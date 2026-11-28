@@ -59,7 +59,8 @@ func (l Layout) State() string { return filepath.Join(l.Base, "state") }
 // Used by agents: their git config and hooks, toolchains and caches.
 func (l Layout) Agent() string { return filepath.Join(l.Base, "agent") }
 
-// Clones and worktrees of the target repositories.
+// The target repositories' base clones, and each task's working clone
+// (git clone --shared from the base; ADR-028), under Worktrees.
 func (l Layout) Repos() string     { return filepath.Join(l.Base, "repos") }
 func (l Layout) Worktrees() string { return filepath.Join(l.Base, "worktrees") }
 

@@ -46,7 +46,7 @@ yagihash/cages/                   (git 管理)
   ca/ logs/ state/                # エージェントに見せない
   agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）
   repos/<owner>/<repo>/           # base clone
-  worktrees/task-N/               # エージェントごとの worktree
+  worktrees/task-N/               # タスクごとの作業場所（repos/ からの `git clone --shared`。ADR-028）
 ~/.local/share/cage/keys/             # マシン全体の Secure Enclave の鍵 blob（ADR-021）
 ```
 
@@ -197,6 +197,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ## proxy
 
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
+- WebSocket などの Upgrade は通さない。内側のアドレスは、IANA の特殊用途の範囲、IPv4 を埋め込んだ IPv6、この Mac のアドレスとリンクのプレフィックスまで含めて判定する（[ADR-027](./adr/027-the-proxy-refuses-upgrades-and-reads-internal-widely.md)）。
 - proxy は、宛先の許可と拒否のポリシーを持たない（[ADR-020](./adr/020-the-proxy-has-no-destination-policy-for-now.md)。試作は見送った）。止めるのは、内側のアドレスへの接続（ADR-017）と、宛先のすり替え（SNI と Host の食い違い）だけである。
 - エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する（[ADR-019](./adr/019-github-operations-are-guarded-on-github.md)）。
 - アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
@@ -225,6 +226,8 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
 - 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
+- タスクの作業場所は、土台の clone から `git clone --shared` で作る（[ADR-028](./adr/028-each-task-works-in-its-own-shared-clone.md)）。`.git` は作業場所の中にあり、土台の objects は読むだけで共有する。`git worktree` は使わない（common dir への書き込みを許すと、土台の `.git/config` を書かれ、sandbox の外の git で任意のコマンドが動くため）。土台では objects を消さない。
+- cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ（ADR-028）。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
 - ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
 - ユーザーの環境から写して渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。

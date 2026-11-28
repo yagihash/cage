@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -224,48 +223,6 @@ func TestAccessLogBodilessResponsesAreOK(t *testing.T) {
 		if e.Outcome != OutcomeOK || e.Incomplete {
 			t.Errorf("%s %s: %+v", e.Method, e.Path, e)
 		}
-	}
-}
-
-func TestAccessLogLetsUpgradesThrough(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Upgrade") != "echo" {
-			http.Error(w, "upgrade expected", http.StatusBadRequest)
-			return
-		}
-		conn, brw, err := w.(http.Hijacker).Hijack()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		fmt.Fprint(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
-		line, _ := brw.ReadString('\n')
-		fmt.Fprint(conn, line)
-	}))
-	defer upstream.Close()
-	f, path := startLoggedProxy(t, upstream)
-
-	c, err := net.Dial("tcp", f.proxyURL.Host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	fmt.Fprintf(c, "GET %s/ HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n", upstream.URL, upstream.Listener.Addr())
-	br := bufio.NewReader(c)
-	resp, err := http.ReadResponse(br, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		t.Fatalf("status = %d, want 101: the upgrade broke with the access log on", resp.StatusCode)
-	}
-	fmt.Fprint(c, "ping\n")
-	if got, _ := br.ReadString('\n'); got != "ping\n" {
-		t.Errorf("echo = %q", got)
-	}
-	if e := readEntries(t, path, 1)[0]; e.Status != http.StatusSwitchingProtocols || e.Outcome != OutcomeOK {
-		t.Errorf("upgrade entry = %+v", e)
 	}
 }
 
