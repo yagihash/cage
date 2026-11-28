@@ -16,7 +16,7 @@ main の ruleset は、いまは approve を 1 件必須にして、エージェ
 
 - gate は、ユーザーの Mac の上で、`cage gate` として動かし続ける。Mac は止めない前提である。gate は、対象のリポジトリの開いている PR を、決まった間隔で GitHub に問い合わせて見る。gate の App（`yagihash-cage-gate`）のトークンは、ほかの役割と同じく、Secure Enclave の鍵で署名した ID Token を ghmint で引き換えて取る（ADR-024）。gate の通信は cage の proxy を通さない。
 - draft の PR は「作業中」とみなす。developer は PR を draft で作り、CI を待ち（sandbox の中で確かめられないテストも、ここで確かめる）、失敗したら直す。作業が終わって CI が通ったら、draft を外す。reviewer の Request changes を受けたら、draft に戻して直し、CI が通ってから外す。gate は、draft の PR では reviewer を起動せず、check も通さない。draft を外すことが「レビューしてよい」の合図になり、途中の push のたびに reviewer が動くことはない。大きなタスクでは、developer は実装の前に、方針だけの draft の PR を出して、ユーザーの意見を聞いてよい（マージせずに閉じることもある）。
-- gate は、draft でない PR で、reviewer の App のレビューがまだない最新のコミットを見つけたら、reviewer のエージェントを sandbox の中で起動する（`cage agent run` と同じ閉じ込め。役割は reviewer）。同時に動かす reviewer は 1 体にする。
+- reviewer のエージェントを起動するのは、gate とは別のプロセスの `cage review` である。`cage review` も Mac の上で動かし続け、draft でない PR で、reviewer の App のレビューがまだない最新のコミットを見つけたら、reviewer を sandbox の中で起動する（`cage agent run` と同じ閉じ込め。役割は reviewer）。同時に動かす reviewer は 1 体にする。gate は判定と check だけを行い、LLM を起動しない。分けておくと、gate を小さく決まった動きのままにでき、reviewer の起動が止まっても gate の判定は止まらず、gate の App のトークンを使うプロセスがエージェントを起動することもない。
 - reviewer は、PR の最新のコミットに対して、GitHub のレビューを出す。通してよければ Approve、直すべきところがあれば Request changes にする。
 - reviewer は、大事な場所の変更（下の一覧）だと分かったら、自分のレビューを最後まで終えて Approve を出したあとで、ユーザーにレビューを依頼する（`requested_reviewers`）。大事な場所でなくても、人に見てほしいと判断したら、同じく依頼する。
 - gate は、PR の最新のコミットに `cage/gate` の check を出す。次の条件がすべてそろうまで通さない（`in_progress` のままにする）。
@@ -36,6 +36,7 @@ main の ruleset は、いまは approve を 1 件必須にして、エージェ
 
 ## Alternatives
 
+- gate が reviewer も起動する案（1 つのプロセス）。gate が LLM のエージェントの起動と管理まで受け持ち、判定の部分が大きくなる。採用しない。
 - gate を GitHub Actions で動かす案。Mac が止まっていても動く。PR がワークフローや判定を書き換えられないように、既定のブランチの定義だけで動かす工夫が要る。Mac は止めないので、採用しない。
 - reviewer が人に見てほしいときに、`needs-human` のラベルを付ける案。誰が付けたかを確かめる必要があり、スマホに通知も届かない。レビューの依頼にする。
 - ユーザーの名義の PR は、作者がユーザーであることを承認の代わりにする案。sandbox の外のセッションが書いた `.github/ghmint/` の変更が、ユーザーが見ないまま入りうる。採用しない。
@@ -45,7 +46,7 @@ main の ruleset は、いまは approve を 1 件必須にして、エージェ
 
 ## Consequences
 
-- Mac が止まっているあいだ、レビューもマージも進まない。
+- Mac が止まっているあいだ、レビューもマージも進まない。`cage gate` と `cage review` の両方を動かしておく必要がある。
 - gate が問い合わせる間隔のぶん、マージが遅れる。
 - reviewer がユーザーへの依頼を忘れても、大事な場所の変更は、ユーザーの Approve がなければ通らない。ユーザーが気づくのが遅れるだけである。
 - reviewer が依頼したことは PR の履歴に残る。ユーザーが Approve すると依頼の一覧からは消えるので、gate は履歴を見る。
