@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.1.4](https://github.com/yagihash/cage/compare/v0.1.3...v0.1.4) - 2026-11-28
+
+### Features
+- feat(review): start the reviewer agent on pull requests that wait for it by @yagihash in https://github.com/yagihash/cage/pull/58
+
 ## [v0.1.3](https://github.com/yagihash/cage/compare/v0.1.2...v0.1.3) - 2026-11-28
 
 ### Features
