@@ -107,7 +107,8 @@ func TestProxy(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	env, _, errb := testEnv(dir)
 	done := make(chan int)
-	go func() { done <- Main(ctx, []string{"cage", "proxy", "--config", cfg}, env) }()
+	// No --config: the default proxy.yaml is looked up in env's working directory.
+	go func() { done <- Main(ctx, []string{"cage", "proxy"}, env) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "ca", "ca.pem")); err == nil {
@@ -126,6 +127,9 @@ func TestProxy(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("cage proxy did not stop")
+	}
+	if s := errb.String(); !strings.Contains(s, "listening on 127.0.0.1:") || strings.Contains(s, "listening on 127.0.0.1:0\n") {
+		t.Errorf("stderr = %q, want the bound address", s)
 	}
 }
 

@@ -34,7 +34,10 @@ func TestLoadConfigErrors(t *testing.T) {
 		"not loopback":    {"listen: 0.0.0.0:18080\nca_dir: ca\n", "only on a loopback address"},
 		"no port":         {"listen: 127.0.0.1\nca_dir: ca\n", "listen"},
 		"no ca_dir":       {"listen: 127.0.0.1:18080\n", "ca_dir is required"},
-		"public hostname": {"listen: example.com:18080\nca_dir: ca\n", "only on a loopback address"},
+		"public hostname": {"listen: example.com:18080\nca_dir: ca\n", "must be a loopback IP address and a port"},
+		"localhost name":  {"listen: localhost:18080\nca_dir: ca\n", "must be a loopback IP address and a port"},
+		"empty port":      {"listen: '127.0.0.1:'\nca_dir: ca\n", "must be a loopback IP address and a port"},
+		"bad allow":       {"listen: 127.0.0.1:18080\nca_dir: ca\nallow_internal: [localhost]\n", "allow_internal \"localhost\""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := LoadConfig(writeConfig(t, tt.yaml))
@@ -45,5 +48,8 @@ func TestLoadConfigErrors(t *testing.T) {
 	}
 	if _, err := LoadConfig(writeConfig(t, "listen: '[::1]:18080'\nca_dir: ca\n")); err != nil {
 		t.Errorf("IPv6 loopback refused: %v", err)
+	}
+	if _, err := LoadConfig(writeConfig(t, "listen: 127.0.0.1:18080\nca_dir: ca\nallow_internal: ['127.0.0.1:5432', '10.0.0.0/8', '[::1]:3000']\n")); err != nil {
+		t.Errorf("valid allow_internal refused: %v", err)
 	}
 }

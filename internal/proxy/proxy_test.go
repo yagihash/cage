@@ -47,17 +47,35 @@ func (l *logBuffer) contains(s string) bool {
 	return false
 }
 
-// startProxy runs the proxy, trusting upstream's certificate for the upstream side.
+// startProxy runs the proxy. The upstream test server listens on loopback, so
+// its address is allowed as an internal destination, and its certificate is
+// trusted on the upstream side.
 func startProxy(t *testing.T, upstream *httptest.Server) *fixture {
+	t.Helper()
+	var cfg Config
+	if upstream != nil {
+		cfg.AllowInternal = []string{upstream.Listener.Addr().String()}
+	}
+	return startProxyWith(t, upstream, cfg)
+}
+
+func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixture {
 	t.Helper()
 	ca, err := LoadOrCreateCA(filepath.Join(t.TempDir(), "ca"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	logs := &logBuffer{}
-	s := NewServer(ca, logs.logf)
+	s, err := NewServer(ca, cfg, logs.logf)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if upstream != nil && upstream.TLS != nil {
-		tr := newUpstreamTransport()
+		allow, err := parseAllowInternal(cfg.AllowInternal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := newUpstreamTransport(allow)
 		pool := x509.NewCertPool()
 		pool.AddCert(upstream.Certificate())
 		tr.TLSClientConfig.RootCAs = pool
@@ -248,9 +266,13 @@ func TestShutdownClosesTunnels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s, err := NewServer(ca, Config{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = Serve(ctx, ln, NewServer(ca, nil)); close(done) }()
+	go func() { _ = Serve(ctx, ln, s); close(done) }()
 	f := &fixture{proxyURL: &url.URL{Scheme: "http", Host: ln.Addr().String()}, ca: ca, logs: &logBuffer{}}
 	c := f.connect(t, "example.com:443")
 	cancel()
@@ -262,6 +284,105 @@ func TestShutdownClosesTunnels(t *testing.T) {
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
 		t.Errorf("the tunnel stayed open after shutdown: %v", err)
+	}
+}
+
+func TestTrackRefusesAfterShutdown(t *testing.T) {
+	s := &Server{}
+	a, b := net.Pipe()
+	defer b.Close()
+	s.closeTunnels()
+	if s.track(a) {
+		t.Error("a tunnel was tracked after shutdown began; it would outlive Serve")
+	}
+}
+
+func TestRefusesInternalDestination(t *testing.T) {
+	for name, upstream := range map[string]*httptest.Server{
+		"https": httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached upstream") })),
+		"http":  httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached upstream") })),
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer upstream.Close()
+			f := startProxyWith(t, upstream, Config{}) // loopback, not in allow_internal
+			resp, err := f.client().Get(upstream.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("status = %d, want 403", resp.StatusCode)
+			}
+			waitFor(t, func() bool { return f.logs.contains("internal address") })
+		})
+	}
+}
+
+func TestRefusesNameResolvingToInternal(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached upstream") }))
+	defer upstream.Close()
+	_, port, _ := net.SplitHostPort(upstream.Listener.Addr().String())
+	f := startProxyWith(t, upstream, Config{})
+	resp, err := f.client().Get("http://localhost:" + port + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403: a name resolving to loopback must be refused like the address", resp.StatusCode)
+	}
+}
+
+func TestRefusesHostPortMismatchInTunnel(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("the request reached upstream")
+	}))
+	defer upstream.Close()
+	f := startProxy(t, upstream)
+	host, _, _ := net.SplitHostPort(upstream.Listener.Addr().String())
+	pool := x509.NewCertPool()
+	pool.AddCert(f.ca.Cert)
+	tc := tls.Client(f.connect(t, upstream.Listener.Addr().String()), &tls.Config{ServerName: host, RootCAs: pool})
+	fmt.Fprintf(tc, "GET / HTTP/1.1\r\nHost: %s:1\r\nConnection: close\r\n\r\n", host)
+	resp, err := http.ReadResponse(bufio.NewReader(tc), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("status = %d, want 421 for a Host header with another port", resp.StatusCode)
+	}
+}
+
+func TestUpstreamHostHeaderComesFromTarget(t *testing.T) {
+	var got string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Host }))
+	defer upstream.Close()
+	f := startProxy(t, upstream)
+	resp, err := f.client().Get(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if want := upstream.Listener.Addr().String(); got != want {
+		t.Errorf("upstream Host = %q, want %q", got, want)
+	}
+}
+
+func TestNormalizeHostPort(t *testing.T) {
+	for in, want := range map[[2]string]string{
+		{"API.GitHub.com:443", ""}:  "api.github.com:443",
+		{"api.github.com.:443", ""}: "api.github.com:443",
+		{"api.github.com", "443"}:   "api.github.com:443",
+		{"[::1]:8443", ""}:          "[::1]:8443",
+		{"example.com:8443", "443"}: "example.com:8443",
+	} {
+		got, err := normalizeHostPort(in[0], in[1])
+		if err != nil || got != want {
+			t.Errorf("normalizeHostPort(%q, %q) = %q, %v; want %q", in[0], in[1], got, err, want)
+		}
+	}
+	if _, err := normalizeHostPort("api.github.com", ""); err == nil {
+		t.Error("a CONNECT target without a port was accepted")
 	}
 }
 

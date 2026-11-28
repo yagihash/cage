@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"container/list"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,8 +14,10 @@ import (
 	"fmt"
 	"io/fs"
 	"math/big"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -27,6 +30,8 @@ const (
 	leafLifetime = 7 * 24 * time.Hour
 	// A cached leaf is replaced this long before it expires.
 	leafRenewBefore = 24 * time.Hour
+	// At most this many leaves are kept; the least recently used goes first.
+	defaultLeafCacheSize = 1024
 )
 
 // CA is the local certificate authority that signs a certificate for each host the proxy decrypts.
@@ -35,9 +40,16 @@ type CA struct {
 	CertPEM []byte
 	key     *ecdsa.PrivateKey
 
-	mu     sync.Mutex
-	leaves map[string]*tls.Certificate
-	now    func() time.Time
+	mu        sync.Mutex
+	leaves    map[string]*list.Element // of *leafEntry
+	lru       *list.List
+	cacheSize int
+	now       func() time.Time
+}
+
+type leafEntry struct {
+	host string
+	cert *tls.Certificate
 }
 
 // CertPath is where the CA certificate is, for agents to trust.
@@ -52,20 +64,36 @@ func LoadOrCreateCA(dir string) (*CA, error) {
 	if err := ownerOnly(dir); err != nil {
 		return nil, err
 	}
-	certPEM, certErr := os.ReadFile(filepath.Join(dir, caCertFile))
-	keyPEM, keyErr := os.ReadFile(filepath.Join(dir, caKeyFile))
+	certPath, keyPath := filepath.Join(dir, caCertFile), filepath.Join(dir, caKeyFile)
+	certPEM, certErr := os.ReadFile(certPath)
 	switch {
-	case errors.Is(certErr, fs.ErrNotExist) && errors.Is(keyErr, fs.ErrNotExist):
+	case errors.Is(certErr, fs.ErrNotExist):
+		// createCA writes the certificate last and atomically, so a key without a
+		// certificate is an interrupted creation: nobody can trust that CA yet.
+		if err := os.Remove(keyPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 		return createCA(dir)
 	case certErr != nil:
 		return nil, certErr
-	case keyErr != nil:
-		return nil, keyErr
 	}
-	if err := ownerOnly(filepath.Join(dir, caKeyFile)); err != nil {
+	if err := ownerOnly(keyPath); err != nil {
 		return nil, err
 	}
-	return parseCA(certPEM, keyPEM)
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	ca, err := parseCA(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("the CA in %s: %w", dir, err)
+	}
+	now := time.Now()
+	if now.Before(ca.Cert.NotBefore) || !now.Before(ca.Cert.NotAfter) {
+		return nil, fmt.Errorf("the CA in %s is valid only from %s to %s; remove the directory to create a new CA, and have agents trust the new one",
+			dir, ca.Cert.NotBefore.Format(time.RFC3339), ca.Cert.NotAfter.Format(time.RFC3339))
+	}
+	return ca, nil
 }
 
 func ownerOnly(path string) error {
@@ -105,11 +133,11 @@ func createCA(dir string) (*CA, error) {
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	// Write the key first and exclusively, so that a half-written CA is never mistaken for a whole one.
+	// The key first, then the certificate by rename: a CA counts as created only once its certificate is in place.
 	if err := writeExclusive(filepath.Join(dir, caKeyFile), keyPEM, 0o600); err != nil {
 		return nil, err
 	}
-	if err := writeExclusive(filepath.Join(dir, caCertFile), certPEM, 0o644); err != nil {
+	if err := writeAtomic(filepath.Join(dir, caCertFile), certPEM, 0o644); err != nil {
 		return nil, err
 	}
 	return parseCA(certPEM, keyPEM)
@@ -124,7 +152,20 @@ func writeExclusive(path string, b []byte, perm fs.FileMode) error {
 		f.Close()
 		return err
 	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
 	return f.Close()
+}
+
+func writeAtomic(path string, b []byte, perm fs.FileMode) error {
+	tmp := path + ".tmp"
+	_ = os.Remove(tmp)
+	if err := writeExclusive(tmp, b, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func parseCA(certPEM, keyPEM []byte) (*CA, error) {
@@ -148,32 +189,61 @@ func parseCA(certPEM, keyPEM []byte) (*CA, error) {
 	if !cert.IsCA {
 		return nil, errors.New("the CA certificate is not a CA")
 	}
-	return &CA{Cert: cert, CertPEM: certPEM, key: key, leaves: map[string]*tls.Certificate{}, now: time.Now}, nil
+	return &CA{
+		Cert: cert, CertPEM: certPEM, key: key,
+		leaves: map[string]*list.Element{}, lru: list.New(), cacheSize: defaultLeafCacheSize,
+		now: time.Now,
+	}, nil
 }
 
-// Leaf returns a certificate for host, signed by the CA.
+// Leaf returns a certificate for host, signed by the CA. Host names are case-insensitive.
 func (ca *CA) Leaf(host string) (*tls.Certificate, error) {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 	now := ca.now()
-	if c, ok := ca.leaves[host]; ok && now.Add(leafRenewBefore).Before(c.Leaf.NotAfter) {
-		return c, nil
+	if e, ok := ca.leaves[host]; ok {
+		entry := e.Value.(*leafEntry)
+		if now.Add(leafRenewBefore).Before(entry.cert.Leaf.NotAfter) {
+			ca.lru.MoveToFront(e)
+			return entry.cert, nil
+		}
+		ca.lru.Remove(e)
+		delete(ca.leaves, host)
 	}
+	c, err := ca.issue(host, now)
+	if err != nil {
+		return nil, err
+	}
+	ca.leaves[host] = ca.lru.PushFront(&leafEntry{host: host, cert: c})
+	for ca.lru.Len() > ca.cacheSize {
+		oldest := ca.lru.Back()
+		ca.lru.Remove(oldest)
+		delete(ca.leaves, oldest.Value.(*leafEntry).host)
+	}
+	return c, nil
+}
+
+func (ca *CA) issue(host string, now time.Time) (*tls.Certificate, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
+	}
+	notAfter := now.Add(leafLifetime)
+	if notAfter.After(ca.Cert.NotAfter) {
+		notAfter = ca.Cert.NotAfter // a leaf never outlives the CA that signed it
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: randomSerial(),
 		Subject:      pkix.Name{CommonName: host},
 		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(leafLifetime),
+		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		SubjectKeyId: keyID(&key.PublicKey),
 	}
-	if ip := parseIP(host); ip != nil {
-		tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+	if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		tmpl.IPAddresses = append(tmpl.IPAddresses, addr.AsSlice())
 	} else {
 		tmpl.DNSNames = []string{host}
 	}
@@ -185,9 +255,7 @@ func (ca *CA) Leaf(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &tls.Certificate{Certificate: [][]byte{der, ca.Cert.Raw}, PrivateKey: key, Leaf: leaf}
-	ca.leaves[host] = c
-	return c, nil
+	return &tls.Certificate{Certificate: [][]byte{der, ca.Cert.Raw}, PrivateKey: key, Leaf: leaf}, nil
 }
 
 func randomSerial() *big.Int {

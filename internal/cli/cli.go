@@ -144,13 +144,19 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	cfg, err := proxy.LoadConfig(*configPath)
+	path := *configPath
+	if !filepath.IsAbs(path) {
+		wd, err := env.Getwd()
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(wd, path)
+	}
+	cfg, err := proxy.LoadConfig(path)
 	if err != nil {
 		return err
 	}
 	logf := func(format string, args ...any) { fmt.Fprintf(env.Stderr, "cage proxy: "+format+"\n", args...) }
-	logf("listening on %s", cfg.Listen)
-	logf("agents must trust the CA in %s", proxy.CertPath(cfg.CADir))
 	return proxy.Run(ctx, cfg, logf)
 }
 
