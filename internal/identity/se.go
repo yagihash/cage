@@ -31,8 +31,13 @@ const HelperName = "cage-se"
 // HelperEnv names the environment variable that points at the helper.
 const HelperEnv = "CAGE_SE"
 
-// signTimeout bounds one call to the helper. crypto.Signer takes no context.
-const signTimeout = 30 * time.Second
+// helperTimeout bounds one call to the helper, whatever the caller's context.
+// A variable only so that tests can shorten it.
+var helperTimeout = 30 * time.Second
+
+// helperWaitDelay bounds how long cage waits for the helper's output after
+// the timeout, in case the helper leaves a child holding its stdout.
+const helperWaitDelay = 5 * time.Second
 
 // maxHelperOutput bounds what is kept of the helper's output.
 const maxHelperOutput = 4096
@@ -91,7 +96,7 @@ func Create(ctx context.Context, helper, blob string) (*Signer, error) {
 	if err != nil {
 		// The helper succeeded, so it wrote the blob, but its output is
 		// unusable. Never removed here: it may be a key that works.
-		return nil, fmt.Errorf("%w; %s was written but may not be usable: check it with cage key show, and remove it by hand only if that fails and the key is in no JWKS", err, blob)
+		return nil, fmt.Errorf("%w; %s was written but may not be usable: check it with cage key show --blob %s, and remove it by hand only if that fails and the key is in no JWKS", err, blob, blob)
 	}
 	return s, nil
 }
@@ -130,9 +135,7 @@ func (s *Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byt
 	if len(digest) != sha256.Size {
 		return nil, fmt.Errorf("identity: digest is %d bytes, want %d", len(digest), sha256.Size)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), signTimeout)
-	defer cancel()
-	out, err := run(ctx, s.helper, "sign", s.blob, digest)
+	out, err := run(context.Background(), s.helper, "sign", s.blob, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -150,9 +153,13 @@ func (s *Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byt
 	return sig, nil
 }
 
-// run calls the helper with an empty environment and returns its stdout.
+// run calls the helper with an empty environment and a time limit, and
+// returns its stdout.
 func run(ctx context.Context, helper, command, blob string, stdin []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, helper, command, blob)
+	cmd.WaitDelay = helperWaitDelay
 	cmd.Env = []string{}
 	cmd.Stdin = bytes.NewReader(stdin)
 	stdout := &limitedBuffer{}

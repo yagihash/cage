@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/identity/identitytest"
 )
@@ -149,4 +150,50 @@ func TestKeyShowWithoutAKey(t *testing.T) {
 	if code := Main(context.Background(), []string{"cage", "key", "show"}, env); code != 1 || !strings.Contains(errb.String(), "cage key create") {
 		t.Errorf("code %d, stderr %q", code, errb.String())
 	}
+}
+
+func TestKeyShowWithAnEmptyKeyDirectory(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	if err := os.MkdirAll(filepath.Join(data, "cage", "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "key", "show"}, env); code != 1 || !strings.Contains(errb.String(), "cage key create") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestUpRefusesAWritableRoot(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	root := filepath.Join(data, "cage")
+	if err := os.Mkdir(root, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	dir := writeProject(t)
+	env, _, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "up"}, env); code != 1 || !strings.Contains(errb.String(), "others must not be able to write") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}
+
+func writeProject(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, config.RootFile), []byte("version: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "rivus")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte("name: rivus\nrepositories: [yagihash/rivus]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

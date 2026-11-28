@@ -134,15 +134,18 @@ func CheckRoot() error {
 // in Root()/<project>, where it lived before projects/ (ADR-021). Starting
 // would silently begin with empty directories and a new CA.
 func CheckNotInOldPlace(project string) error {
-	// Root()/projects and Root()/keys are the new layout itself.
-	if project == "projects" || project == "keys" {
-		return nil
-	}
 	root, err := Root()
 	if err != nil {
 		return err
 	}
 	old := filepath.Join(root, project)
+	// Root()/projects is the parent of every project in the new layout: a
+	// project named ca, state or repos there looks the same as old data of
+	// a project named projects, so that one name goes unchecked. Root()/keys
+	// never holds ca, state or repos in the new layout, so it is checked.
+	if project == "projects" {
+		return nil
+	}
 	for _, sub := range []string{"ca", "state", "repos"} {
 		if fi, err := os.Stat(filepath.Join(old, sub)); err == nil && fi.IsDir() {
 			l, err := For(project)

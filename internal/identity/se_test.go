@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/identity/identitytest"
 )
@@ -228,5 +229,25 @@ func TestCreateSaysWhatToDoWithATornBlob(t *testing.T) {
 	}
 	if _, err := os.Stat(blob); err != nil {
 		t.Errorf("the blob was removed: %v", err)
+	}
+}
+
+func TestEveryHelperCallHasATimeLimit(t *testing.T) {
+	old := helperTimeout
+	helperTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { helperTimeout = old })
+	helper := fake(t, identitytest.Hang)
+	blob := filepath.Join(t.TempDir(), "k.blob")
+	for name, call := range map[string]func() error{
+		"create": func() error { _, err := Create(context.Background(), helper, blob); return err },
+		"open":   func() error { _, err := Open(context.Background(), helper, blob); return err },
+	} {
+		start := time.Now()
+		if err := call(); err == nil {
+			t.Errorf("%s: a hanging helper returned no error", name)
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("%s took %v", name, d)
+		}
 	}
 }

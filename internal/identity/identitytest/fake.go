@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Names the fake answers to.
@@ -28,13 +29,14 @@ const (
 	Flood    = "fake-cage-se-flood"     // prints far more than cage reads
 	Fail     = "fake-cage-se-fail"      // fails with a message on stderr
 	Torn     = "fake-cage-se-torn"      // writes the blob on create, then prints garbage
+	Hang     = "fake-cage-se-hang"      // never answers
 )
 
 // RunIfFake runs the fake and exits when the process was started under one
 // of the fake names.
 func RunIfFake() {
 	switch name := filepath.Base(os.Args[0]); name {
-	case Good, WrongKey, Garbage, Flood, Fail, Torn:
+	case Good, WrongKey, Garbage, Flood, Fail, Torn, Hang:
 		os.Exit(run(name, os.Args[1:]))
 	}
 }
@@ -73,6 +75,10 @@ func run(name string, args []string) int {
 		return 0
 	case Fail:
 		return fail("the Secure Enclave is not available")
+	case Hang:
+		// Not select {}: the runtime would end that as a deadlock.
+		time.Sleep(time.Hour)
+		return 0
 	}
 	command, blob := args[0], args[1]
 	load := func() (*ecdsa.PrivateKey, error) {

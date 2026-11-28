@@ -122,6 +122,9 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := layout.CheckRoot(); err != nil {
+		return err
+	}
 	if err := layout.CheckNotInOldPlace(w.Project.Name); err != nil {
 		return err
 	}
@@ -218,6 +221,11 @@ func runKey(ctx context.Context, env Env, args []string) error {
 			return fmt.Errorf("there is no key at %s yet; create one with cage key create", blob)
 		}
 		return fmt.Errorf("the key blob must be in a private directory: %w", err)
+	}
+	if sub == "show" {
+		if _, err := os.Lstat(blob); errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("there is no key at %s yet; create one with cage key create", blob)
+		}
 	}
 	helper, err := identity.FindHelper()
 	if err != nil {

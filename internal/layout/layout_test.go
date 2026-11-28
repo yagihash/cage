@@ -118,12 +118,18 @@ func TestCheckNotInOldPlace(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(data, "cage", "projects", "rivus")) {
 		t.Errorf("old data: error = %v, want how to move it", err)
 	}
-	// keys/ and projects/ themselves are not old project data.
+	// keys/ with only key blobs is not old project data; keys/ca is.
 	if err := os.MkdirAll(filepath.Join(data, "cage", "keys"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := CheckNotInOldPlace("keys"); err != nil {
 		t.Errorf("keys: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(data, "cage", "keys", "ca"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckNotInOldPlace("keys"); err == nil {
+		t.Error("old data of a project named keys was not found")
 	}
 }
 
