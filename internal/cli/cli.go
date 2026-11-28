@@ -3,6 +3,8 @@ package cli
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/remotehelper"
@@ -46,6 +49,7 @@ var commands = map[string]command{
 	"setup":        {"set up a new project in a cages repository", notYet("Phase 9")},
 	"proxy":        {"run the MITM proxy on its own", runProxy},
 	"agent-config": {"generate the settings and environment for an agent", notYet("Phase 1")},
+	"key":          {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 	"token":        {"mint a token through ghmint with an ID token", notYet("Phase 3")},
 	"jwks":         {"export the JWKS and the OIDC discovery document", notYet("Phase 2")},
 	"version":      {"print the version", runVersion},
@@ -157,6 +161,73 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	return proxy.Run(ctx, cfg, newLogger(env.Stderr).With("component", "proxy"))
+}
+
+// keyFile is the blob of the machine's ID token key in layout.Keys().
+const keyFile = "id-token.blob"
+
+// runKey creates or shows the machine's Secure Enclave key and prints its
+// public JWK, whose kid is the RFC 7638 thumbprint (ADR-004).
+func runKey(ctx context.Context, env Env, args []string) error {
+	const usageLine = "usage: cage key create|show [--blob path]"
+	if len(args) == 0 {
+		return errors.New(usageLine)
+	}
+	sub := args[0]
+	if sub != "create" && sub != "show" {
+		return fmt.Errorf("unknown subcommand %q\n%s", sub, usageLine)
+	}
+	fs := flag.NewFlagSet("cage key "+sub, flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	blob := *blobFlag
+	if blob == "" {
+		dir, err := layout.Keys()
+		if err != nil {
+			return err
+		}
+		if sub == "create" {
+			if err := layout.EnsurePrivateDir(dir); err != nil {
+				return err
+			}
+		}
+		blob = filepath.Join(dir, keyFile)
+	} else if !filepath.IsAbs(blob) {
+		wd, err := env.Getwd()
+		if err != nil {
+			return err
+		}
+		blob = filepath.Join(wd, blob)
+	}
+	helper, err := identity.FindHelper()
+	if err != nil {
+		return err
+	}
+	var s *identity.Signer
+	if sub == "create" {
+		s, err = identity.Create(ctx, helper, blob)
+	} else {
+		s, err = identity.Open(ctx, helper, blob)
+	}
+	if err != nil {
+		return err
+	}
+	jwk, err := identity.PublicJWK(s.Public().(*ecdsa.PublicKey))
+	if err != nil {
+		return err
+	}
+	if sub == "create" {
+		fmt.Fprintf(env.Stderr, "cage: created a key in the Secure Enclave; its blob is %s\n", blob)
+	}
+	enc := json.NewEncoder(env.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(jwk)
 }
 
 // DefaultEnv is the environment of the running process.

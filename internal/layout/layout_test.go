@@ -14,7 +14,7 @@ func TestForUsesXDGDataHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(data, "cage", "rivus"); l.Base != want {
+	if want := filepath.Join(data, "cage", "projects", "rivus"); l.Base != want {
 		t.Errorf("Base = %s, want %s", l.Base, want)
 	}
 }
@@ -27,7 +27,7 @@ func TestForFallsBackToHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(home, ".local", "share", "cage", "rivus"); l.Base != want {
+	if want := filepath.Join(home, ".local", "share", "cage", "projects", "rivus"); l.Base != want {
 		t.Errorf("Base = %s, want %s", l.Base, want)
 	}
 }
@@ -62,5 +62,35 @@ func TestEnsureRefusesLooseDirectory(t *testing.T) {
 	err := l.Ensure()
 	if err == nil || !strings.Contains(err.Error(), "accessible only by its owner") {
 		t.Errorf("Ensure error = %v, want a refusal of the loose directory", err)
+	}
+}
+
+func TestKeysIsBesideTheProjects(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	keys, err := Keys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(data, "cage", "keys"); keys != want {
+		t.Errorf("Keys() = %s, want %s", keys, want)
+	}
+	// A project named keys must not share the key directory.
+	l, err := For("keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Base == keys || strings.HasPrefix(keys, l.Base+string(filepath.Separator)) {
+		t.Errorf("project keys at %s overlaps the key directory %s", l.Base, keys)
+	}
+}
+
+func TestEnsurePrivateDirRefusesAFile(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "keys")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsurePrivateDir(f); err == nil {
+		t.Error("EnsurePrivateDir accepted a file")
 	}
 }

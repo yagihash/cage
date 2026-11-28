@@ -1,0 +1,196 @@
+// Package identity signs cage's ID tokens with a key in the Secure Enclave
+// (ADR-004). The key is used through the cage-se helper, so cage needs no
+// cgo. Signer is a crypto.Signer: the rest of cage does not depend on where
+// the key lives.
+package identity
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"encoding/asn1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// HelperName is the file name of the Secure Enclave helper.
+const HelperName = "cage-se"
+
+// HelperEnv names the environment variable that points at the helper.
+const HelperEnv = "CAGE_SE"
+
+// signTimeout bounds one call to the helper. crypto.Signer takes no context.
+const signTimeout = 30 * time.Second
+
+// maxHelperOutput bounds what is kept of the helper's output.
+const maxHelperOutput = 4096
+
+// FindHelper returns the path of cage-se: $CAGE_SE when it is set, then
+// cage-se next to the running executable (Homebrew installs both in one
+// directory), then cage-se on PATH.
+func FindHelper() (string, error) {
+	if p := os.Getenv(HelperEnv); p != "" {
+		if !filepath.IsAbs(p) {
+			return "", fmt.Errorf("%s must be an absolute path, got %q", HelperEnv, p)
+		}
+		return p, nil
+	}
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), HelperName)
+		if isExecutable(p) {
+			return p, nil
+		}
+	}
+	p, err := exec.LookPath(HelperName)
+	if err != nil {
+		return "", fmt.Errorf("cannot find %s next to cage or on PATH; set %s to its path", HelperName, HelperEnv)
+	}
+	return filepath.Abs(p)
+}
+
+func isExecutable(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+}
+
+// Signer signs SHA-256 digests with an ECDSA P-256 key in the Secure Enclave.
+type Signer struct {
+	helper string
+	blob   string
+	pub    *ecdsa.PublicKey
+}
+
+var _ crypto.Signer = (*Signer)(nil)
+
+// Create makes a new key in the Secure Enclave and writes its blob to blob.
+// It never replaces a blob that exists: the helper creates the file with
+// O_EXCL as well.
+func Create(ctx context.Context, helper, blob string) (*Signer, error) {
+	if _, err := os.Lstat(blob); err == nil {
+		return nil, fmt.Errorf("%s already exists; cage never replaces a key", blob)
+	}
+	out, err := run(ctx, helper, "create", blob, nil)
+	if err != nil {
+		return nil, err
+	}
+	return newSigner(helper, blob, out)
+}
+
+// Open loads the key whose blob is in blob.
+func Open(ctx context.Context, helper, blob string) (*Signer, error) {
+	out, err := run(ctx, helper, "public-key", blob, nil)
+	if err != nil {
+		return nil, err
+	}
+	return newSigner(helper, blob, out)
+}
+
+func newSigner(helper, blob string, out []byte) (*Signer, error) {
+	raw, err := decodeHex(out, 64)
+	if err != nil {
+		return nil, fmt.Errorf("%s printed a malformed public key: %w", HelperName, err)
+	}
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append([]byte{4}, raw...))
+	if err != nil {
+		return nil, fmt.Errorf("%s printed an invalid public key: %w", HelperName, err)
+	}
+	return &Signer{helper: helper, blob: blob, pub: pub}, nil
+}
+
+// Public returns the *ecdsa.PublicKey.
+func (s *Signer) Public() crypto.PublicKey { return s.pub }
+
+// Sign signs a SHA-256 digest and returns an ASN.1 DER signature, as
+// ecdsa.PrivateKey does. The signature is verified before it is returned, so
+// a helper that signs with another key is caught here.
+func (s *Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if opts == nil || opts.HashFunc() != crypto.SHA256 {
+		return nil, errors.New("identity: only SHA-256 digests can be signed")
+	}
+	if len(digest) != sha256.Size {
+		return nil, fmt.Errorf("identity: digest is %d bytes, want %d", len(digest), sha256.Size)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), signTimeout)
+	defer cancel()
+	out, err := run(ctx, s.helper, "sign", s.blob, digest)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := decodeHex(out, 64)
+	if err != nil {
+		return nil, fmt.Errorf("%s printed a malformed signature: %w", HelperName, err)
+	}
+	sig, err := asn1.Marshal(struct{ R, S *big.Int }{new(big.Int).SetBytes(raw[:32]), new(big.Int).SetBytes(raw[32:])})
+	if err != nil {
+		return nil, err
+	}
+	if !ecdsa.VerifyASN1(s.pub, digest, sig) {
+		return nil, fmt.Errorf("%s returned a signature that the key does not verify", HelperName)
+	}
+	return sig, nil
+}
+
+// run calls the helper with an empty environment and returns its stdout.
+func run(ctx context.Context, helper, command, blob string, stdin []byte) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, helper, command, blob)
+	cmd.Env = []string{}
+	cmd.Stdin = bytes.NewReader(stdin)
+	stdout := &limitedBuffer{}
+	stderr := &limitedBuffer{}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("%s %s: %w: %s", HelperName, command, err, msg)
+		}
+		return nil, fmt.Errorf("%s %s: %w", HelperName, command, err)
+	}
+	if stdout.overflow {
+		return nil, fmt.Errorf("%s %s printed more than %d bytes", HelperName, command, maxHelperOutput)
+	}
+	return stdout.Bytes(), nil
+}
+
+func decodeHex(out []byte, n int) ([]byte, error) {
+	b, err := hex.DecodeString(strings.TrimSpace(string(out)))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) != n {
+		return nil, fmt.Errorf("got %d bytes, want %d", len(b), n)
+	}
+	return b, nil
+}
+
+// limitedBuffer keeps the first maxHelperOutput bytes written to it and
+// notes that more came. It does not embed bytes.Buffer: io.Copy would use
+// its ReadFrom and skip the limit.
+type limitedBuffer struct {
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := maxHelperOutput - b.buf.Len(); len(p) > room {
+		b.overflow = true
+		if room > 0 {
+			b.buf.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+func (b *limitedBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *limitedBuffer) String() string { return b.buf.String() }

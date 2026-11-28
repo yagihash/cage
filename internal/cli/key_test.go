@@ -1,0 +1,107 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/identity"
+	"github.com/yagihash/cage/internal/identity/identitytest"
+)
+
+func TestMain(m *testing.M) {
+	identitytest.RunIfFake()
+	os.Exit(m.Run())
+}
+
+func TestKeyCreateAndShow(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	ctx := context.Background()
+
+	env, out, errb := testEnv(t.TempDir())
+	if code := Main(ctx, []string{"cage", "key", "create"}, env); code != 0 {
+		t.Fatalf("create: code %d, stderr %q", code, errb.String())
+	}
+	var created identity.JWK
+	if err := json.Unmarshal(out.Bytes(), &created); err != nil {
+		t.Fatalf("create printed %q: %v", out.String(), err)
+	}
+	if created.Kid == "" || created.Alg != "ES256" {
+		t.Errorf("created JWK = %+v", created)
+	}
+	keys := filepath.Join(data, "cage", "keys")
+	fi, err := os.Stat(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o700 {
+		t.Errorf("%s has mode %v, want 0700", keys, perm)
+	}
+	if _, err := os.Stat(filepath.Join(keys, keyFile)); err != nil {
+		t.Errorf("no blob: %v", err)
+	}
+
+	env, out, errb = testEnv(t.TempDir())
+	if code := Main(ctx, []string{"cage", "key", "show"}, env); code != 0 {
+		t.Fatalf("show: code %d, stderr %q", code, errb.String())
+	}
+	var shown identity.JWK
+	if err := json.Unmarshal(out.Bytes(), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if shown != created {
+		t.Errorf("show = %+v, want %+v", shown, created)
+	}
+
+	env, _, errb = testEnv(t.TempDir())
+	if code := Main(ctx, []string{"cage", "key", "create"}, env); code != 1 || !strings.Contains(errb.String(), "never replaces a key") {
+		t.Errorf("second create: code %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestKeyBlobFlagIsRelativeToTheWorkingDirectory(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	wd := t.TempDir()
+	env, _, errb := testEnv(wd)
+	if code := Main(context.Background(), []string{"cage", "key", "create", "--blob", "k.blob"}, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(wd, "k.blob")); err != nil {
+		t.Errorf("no blob in the working directory: %v", err)
+	}
+}
+
+func TestKeyRefusesALooseKeyDirectory(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	keys := filepath.Join(data, "cage", "keys")
+	if err := os.MkdirAll(keys, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keys, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "key", "create"}, env); code != 1 || !strings.Contains(errb.String(), "accessible only by its owner") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(keys, keyFile)); err == nil {
+		t.Error("a key was created in a loose directory")
+	}
+}
+
+func TestKeyUsage(t *testing.T) {
+	for _, args := range [][]string{{"cage", "key"}, {"cage", "key", "rotate"}, {"cage", "key", "show", "extra"}} {
+		env, _, errb := testEnv(t.TempDir())
+		if code := Main(context.Background(), args, env); code != 1 {
+			t.Errorf("%v: code %d, stderr %q", args, code, errb.String())
+		}
+	}
+}

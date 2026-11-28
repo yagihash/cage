@@ -17,6 +17,7 @@ jobs:
       workflows: ${{ steps.filter.outputs.workflows }}
       go: ${{ steps.filter.outputs.go }}
       adr: ${{ steps.filter.outputs.adr }}
+      swift: ${{ steps.filter.outputs.swift }}
     steps:
       - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
 
@@ -52,6 +53,10 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - '.octocov.yml'
+              - '.github/workflows/ci.yml'
+            # cage-se: the Swift helper and the CI that builds it.
+            swift:
+              - 'se/**'
               - '.github/workflows/ci.yml'
             # regomark: ADR とその検査のルール、CI 自身。ADR のリンク先が消えたり名前が変わったりしても ADR は壊れるので、どこかのファイルが消えたか名前が変わったときにも走らせる。
             adr:
@@ -262,11 +267,43 @@ jobs:
       - name: Check the ADRs
         run: regomark check --format github
 
+  # Builds cage-se, the Secure Enclave helper (ADR-004), on macOS. The runner is a virtual machine without a Secure Enclave, so
+  # signing is tested on a Mac by hand (CAGE_SE_TEST in internal/identity); here the helper must build and refuse cleanly.
+  # cicd-sensor-action runs only on Linux runners, so this job goes without it.
+  cage-se:
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: swiftc -O se/cage-se.swift -o "${RUNNER_TEMP}/cage-se"
+
+      - name: Refuse bad usage, a missing blob and a short digest
+        run: |
+          set +e
+          se="${RUNNER_TEMP}/cage-se"
+          missing="${RUNNER_TEMP}/missing.blob"
+          "$se" 2>/dev/null
+          if [ $? -ne 2 ]; then echo "usage did not exit 2"; exit 1; fi
+          "$se" public-key "$missing" 2>err.txt
+          if [ $? -ne 1 ] || ! grep -q 'cannot read' err.txt; then echo "a missing blob was not refused"; cat err.txt; exit 1; fi
+          printf short | "$se" sign "$missing" 2>err.txt
+          if [ $? -ne 1 ] || ! grep -q '32-byte' err.txt; then echo "a short digest was not refused"; cat err.txt; exit 1; fi
+          exit 0
+
   # The one check that a ruleset requires. Every job above is in `needs`: it fails when one of them failed or was cancelled, and passes
   # when they passed or were skipped (no workflow changed). A job added above has to be added here.
   ci-ok:
     if: always()
-    needs: [changes, ghalint, actionlint, regomark, go-lint, go-test]
+    needs: [changes, ghalint, actionlint, regomark, go-lint, go-test, cage-se]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -279,3 +316,4 @@ jobs:
             workflows
             go
             adr
+            swift

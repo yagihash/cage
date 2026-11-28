@@ -8,7 +8,7 @@
 
 - Go module、CLI の骨組み（`cage setup` / `cage up` / `cage proxy` / `cage agent-config` などのサブコマンドの入口、`git-remote-cage` として起動されたときの切り替え）、CI（test / lint）を作る（ADR-016）。
 - パーツからハーネスのパッケージへの import を禁止するテストを作る（ADR-015）。
-- `cages.yaml`（ルートの目印）と `cage.yaml` を読み込み、検証する。実行時データのディレクトリ（`~/.local/share/cage/<project>/`）を用意する。
+- `cages.yaml`（ルートの目印）と `cage.yaml` を読み込み、検証する。実行時データのディレクトリ（`~/.local/share/cage/projects/<project>/`）を用意する。
 - 事前検証（2026-11-28 に完了。結果は ADR-012〜014 と design.md にある）:
   - GitHub App を issue の assignee にできるか → できない。タスクは cage で管理する（ADR-014）
   - ruleset の必須 check で、出してよい App を指定できるか → できる
@@ -33,7 +33,7 @@
 
 ## Phase 2: identity（Secure Enclave と ID Token）
 
-- `cage-se`（Swift と CryptoKit）を作る。鍵の生成、公開鍵の出力、署名を担う。
+- `cage-se`（Swift と CryptoKit）を作る。鍵の生成、公開鍵の出力、署名を担う。`cage key create` / `cage key show` で使う（2-1）。
 - Go 側に `crypto.Signer` を実装して、ID Token（ES256）を発行する。
 - `cage jwks export` で JWKS と OIDC discovery を出力する。cages リポジトリの Pages で公開する。
 - 実機で検証する:
