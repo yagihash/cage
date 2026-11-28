@@ -130,16 +130,22 @@ func checkGitDir(gitDir string, bad func(string, ...any)) {
 	}
 }
 
-// noLinks reports symbolic links under dir: git follows them out.
+// noLinks reports symbolic links under dir (git follows them out), and any
+// repository there: a clone has none in refs, logs or objects.
 func noLinks(dir, shown string, bad func(string, ...any)) {
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			bad("%s cannot be read: %v", shown, err)
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			rel, _ := filepath.Rel(dir, p)
+		rel, _ := filepath.Rel(dir, p)
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
 			bad("%s/%s is a symbolic link", shown, rel)
+		case p != dir && strings.EqualFold(d.Name(), ".git"):
+			bad("%s/%s is a repository's .git", shown, rel)
+		case p != dir && d.IsDir() && looksBare(p):
+			bad("%s/%s has the layout of a bare repository", shown, rel)
 		}
 		return nil
 	})
@@ -161,9 +167,10 @@ func checkTree(worktree string, bad func(string, ...any)) {
 		}
 	}
 	// Links are not followed: a link to a directory inside the worktree
-	// leads to what the walk sees anyway, and one to a directory outside is
-	// refused (it may be the whole disk, and the agent's cache and temp
-	// directory are outside too).
+	// leads to what the walk sees anyway, but for .git, which the walk
+	// skips, so a link into .git is refused; one to a directory outside is
+	// refused too (it may be the whole disk, and the agent's cache and temp
+	// directory are outside).
 	top := worktree
 	if real, err := filepath.EvalSymlinks(worktree); err == nil {
 		top = real
@@ -187,8 +194,12 @@ func checkTree(worktree string, bad func(string, ...any)) {
 		if d.Type()&fs.ModeSymlink != 0 {
 			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 				target, err := filepath.EvalSymlinks(p)
-				if err != nil || (target != top && !strings.HasPrefix(target, top+string(filepath.Separator))) {
+				switch {
+				case err != nil || (target != top && !strings.HasPrefix(target, top+string(filepath.Separator))):
 					bad("%s links to a directory outside the worktree", name)
+				case inGitDir(top, target):
+					// The walk does not look into .git for repositories.
+					bad("%s links into .git", name)
 				}
 			}
 			return nil
@@ -198,6 +209,17 @@ func checkTree(worktree string, bad func(string, ...any)) {
 		}
 		return nil
 	})
+}
+
+// inGitDir reports whether target is the worktree's .git or below it, in
+// any case (on a case-insensitive volume, .GIT is the same directory).
+func inGitDir(top, target string) bool {
+	rest, ok := strings.CutPrefix(target, top+string(filepath.Separator))
+	if !ok {
+		return false
+	}
+	first, _, _ := strings.Cut(rest, string(filepath.Separator))
+	return strings.EqualFold(first, ".git")
 }
 
 // looksBare reports whether dir has what git looks for in a bare

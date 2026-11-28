@@ -170,3 +170,37 @@ func TestWhatGitItselfLeavesIsTaken(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// From the reviewer agent's review of #60: a repository under .git/refs,
+// reached by a link from the worktree, made git status run its fsmonitor.
+func TestARepositoryInsideGitReachedByALink(t *testing.T) {
+	w := clone(t)
+	inner := filepath.Join(w, ".git", "refs", "evil", "x")
+	if out, err := exec.Command("git", "init", "-q", inner).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	pwned := filepath.Join(t.TempDir(), "pwned")
+	f, err := os.OpenFile(filepath.Join(inner, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("[core]\n\tfsmonitor = touch " + pwned + "\n")
+	f.Close()
+	if err := os.Symlink(filepath.Join(".git", "refs", "evil"), filepath.Join(w, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	err = Check(w)
+	if err == nil || !strings.Contains(err.Error(), "sub links into .git") || !strings.Contains(err.Error(), ".git/refs/evil/x/.git is a repository's .git") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestALinkIntoGitInAnyCase(t *testing.T) {
+	w := clone(t)
+	if err := os.Symlink(filepath.Join(".GIT", "refs"), filepath.Join(w, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(w); err == nil || !strings.Contains(err.Error(), "links into .git") {
+		t.Errorf("err = %v", err)
+	}
+}
