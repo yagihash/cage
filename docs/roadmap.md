@@ -88,13 +88,15 @@
 ## Phase 4: Verified コミット
 
 - `git-remote-cage` を作る。push するコミットを Git Data API で作り直し、手元のブランチを付け替える（ADR-013）。済み（4-1）。
-- 追跡ブランチを向け直す `reference-transaction` hook と、`pushInsteadOf` の設定を、エージェント用の git の設定に含める。
+- 追跡ブランチを向け直す `reference-transaction` hook と、`pushInsteadOf` の設定を、エージェント用の git の設定に含める。済み（4-2）。
 - マージコミットに対応する。済み（4-1）。
 - 素の `git-receive-pack` は、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する（ADR-019）。
 
 完了条件: エージェントが `git push` と `gh pr create` を実行すると、developer の App 名義で、Verified のコミットを含む PR ができる。
 
 この時点で、手動で起動したエージェント 1 体が、identity を分けた状態で PR を作れるようになる。
+
+済み（2026-11-28）: `cage agent run` で起動した sandbox の中のエージェントが、2 回 `git push` し、`gh pr create --draft` で PR（#38、確かめたあと閉じた）を作った。PR の作者は `app/yagihash-cage-developer`、2 つのコミットはどちらも Verified（作者は `yagihash-cage-developer[bot]`、committer は GitHub）で、実行権限の変更も届いた。手元、追跡ブランチ、GitHub のブランチは同じ作り直したコミットを指した。
 
 ## Phase 5: 開発ループ（A）
 

@@ -20,7 +20,7 @@ Accepted
 
 - エージェントは `cage agent run --config agent.yaml --role <role>` で起動する。設定は、cage の側の設定（`agent.yaml` と `proxy.yaml`）から、起動のたびに作り直す。生成したものを手で編集しても残らない。変えたいことは、cage の側の設定に足す。設定を作るだけのコマンドは作らない。中身は `--dry-run` で確かめる。
 - Claude Code には、cage が決めた環境変数だけを渡す（`HOME`、`USER`、`LOGNAME`、`TERM`、`LANG`、`COLORTERM`、固定の `PATH`、役割のポートを指す `HTTPS_PROXY`、`NODE_EXTRA_CA_CERTS`、`CLAUDE_CODE_TMPDIR`）。起動したシェルの環境変数は引き継がない。`HOME` は変えない。
-- sandbox の読み取りは、`/` 全体を禁止し、許した場所だけにする。許すのは、システムのディレクトリ（`/usr`、`/bin`、`/sbin`、`/System`、`/Library`、`/opt/homebrew`、`/etc`、`/private/etc`、`/dev`）、worktree、エージェント用の git の設定と gh の設定、CA の証明書、一時ディレクトリ、`agent.yaml` の `allow_read` である。書き込みは、worktree、gh の設定、一時ディレクトリだけにする。
+- sandbox の読み取りは、`/` 全体を禁止し、許した場所だけにする。許すのは、システムのディレクトリ（`/usr`、`/bin`、`/sbin`、`/System`、`/Library`、`/opt/homebrew`、`/etc`、`/private/etc`、`/dev`、`/bin/sh` がシェルを選ぶリンクのある `/private/var/select`）、worktree、エージェント用の git の設定と gh の設定、CA の証明書、一時ディレクトリ、`agent.yaml` の `allow_read` である。書き込みは、worktree、gh の設定、一時ディレクトリだけにする。
 - 一時ディレクトリは、起動のたびに `/private/tmp/cage.XXXX` を作り（0700）、`CLAUDE_CODE_TMPDIR` にし、終わったら消す。cage のデータの置き場所はパスが長すぎるので使わない。
 - `PATH` は Homebrew を先にする（`xcrun` を通らない git を使う）。
 - Read と Edit のツールには、worktree の外で許可を求めさせ、とくに大事な場所（`~/.ssh`、`~/.config`、`~/.aws`、`~/.gnupg`、`~/Library`、`~/.claude`、鍵の置き場所、CA とログの置き場所、`~/.netrc`、`~/.git-credentials`）は、`permissions.deny` で拒否する。対話の画面で worktree の外を読む許可を求められても、許可しない。

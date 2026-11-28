@@ -27,7 +27,7 @@ func NewTempDir() (string, error) {
 // Write writes the generated files of l, replacing what an earlier run
 // left: the settings are made afresh every time.
 func Write(l Launch) error {
-	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir)} {
+	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir), filepath.Join(l.Dir, hooksDir)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
@@ -40,7 +40,11 @@ func Write(l Launch) error {
 			return err
 		}
 	}
-	return nil
+	hook := filepath.Join(l.Dir, hooksDir, "reference-transaction")
+	if err := writeFile(hook, l.Hook); err != nil {
+		return err
+	}
+	return os.Chmod(hook, 0o700)
 }
 
 func writeFile(path string, b []byte) error {

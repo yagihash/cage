@@ -20,7 +20,12 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/yagihash/cage/internal/proxy"
+	"github.com/yagihash/cage/internal/remotehelper"
 )
+
+// executable is cage's own path; git-remote-cage is installed beside it.
+// A variable for tests.
+var executable = os.Executable
 
 // Config is agent.yaml.
 type Config struct {
@@ -129,7 +134,9 @@ var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // systemRead is what every agent may read besides its own places: the
 // system and Homebrew, nothing of the user's (ADR-026).
-var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/homebrew", "/etc", "/private/etc", "/dev"}
+var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/homebrew", "/etc", "/private/etc", "/dev",
+	// Symlinks only: /bin/sh picks its shell through /private/var/select/sh.
+	"/private/var/select"}
 
 // fixedPath is the agent's PATH. Homebrew first: /usr/bin/git goes through
 // xcrun, which wants to write in the user's temp directory.
@@ -144,6 +151,11 @@ type Launch struct {
 	TmpDir    string
 	Settings  []byte
 	GitConfig []byte
+	// Hook is the reference-transaction hook git-remote-cage needs
+	// (ADR-013), written to Dir/hooks.
+	Hook []byte
+	// HelperDir holds git-remote-cage: it comes first in the agent's PATH.
+	HelperDir string
 	// Claude, Args and Env start the agent: Env is all of its
 	// environment.
 	Claude string
@@ -158,6 +170,7 @@ const (
 	settingsFile  = "settings.json"
 	gitConfigFile = "gitconfig"
 	ghDir         = "gh"
+	hooksDir      = "hooks"
 )
 
 // Plan makes the launch of role with tmpDir as its temp directory. It
@@ -192,7 +205,13 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	gh := filepath.Join(dir, ghDir)
 	gitConfig := filepath.Join(dir, gitConfigFile)
 
-	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, caCert, tmpDir)
+	hooks := filepath.Join(dir, hooksDir)
+	exe, err := executable()
+	if err != nil {
+		return Launch{}, err
+	}
+	helperDir := filepath.Dir(realPath(exe))
+	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, helperDir, caCert, tmpDir)
 	allowRead = append(allowRead, c.AllowRead...)
 	allowWrite := []string{c.Worktree, gh, tmpDir}
 	sandboxEnv := map[string]string{
@@ -264,7 +283,13 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	// No credential helper (the proxy puts the token in), and nothing from
 	// the user's ~/.config/git.
-	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n[init]\n\tdefaultBranch = main\n", gitValue(name), gitValue(email))
+	// Pushes go to git-remote-cage, which replays them as the App's
+	// Verified commits (ADR-013); fetches stay plain HTTPS. Its hook keeps
+	// the remote-tracking branches on the replayed commits. A branch is
+	// pushed to its own name with no upstream set: the sandbox keeps
+	// .git/config from being written.
+	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n\thooksPath = %s\n[url \"cage::https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n[push]\n\tdefault = current\n[init]\n\tdefaultBranch = main\n",
+		gitValue(name), gitValue(email), gitValue(hooks))
 
 	claude := c.Claude
 	if claude == "" {
@@ -288,7 +313,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"HOME":                home,
 		"USER":                u.Username,
 		"LOGNAME":             u.Username,
-		"PATH":                fixedPath,
+		"PATH":                helperDir + ":" + fixedPath,
 		"HTTPS_PROXY":         "http://127.0.0.1:" + portText,
 		"NODE_EXTRA_CA_CERTS": caCert,
 		"CLAUDE_CODE_TMPDIR":  tmpDir,
@@ -300,6 +325,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	return Launch{
 		Role: role, Dir: dir, TmpDir: tmpDir, Settings: append(sj, '\n'), GitConfig: []byte(gc),
+		Hook: []byte(remotehelper.HookScript), HelperDir: helperDir,
 		Claude: claude, Args: args, Env: sortedEnv(env), Worktree: c.Worktree,
 	}, nil
 }
