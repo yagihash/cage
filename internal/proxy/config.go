@@ -94,6 +94,8 @@ func LoadConfig(path string) (Config, error) {
 				return c, err
 			}
 			*p = filepath.Join(home, rest)
+		} else if strings.HasPrefix(*p, "~") {
+			return c, fmt.Errorf("%s: %q: only ~/ is expanded (write the home directory as ~/ or in full)", path, *p)
 		}
 		if filepath.IsAbs(*p) {
 			continue

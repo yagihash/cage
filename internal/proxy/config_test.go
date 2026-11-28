@@ -83,3 +83,11 @@ func TestLoadConfigExpandsHome(t *testing.T) {
 		t.Errorf("ca_dir = %s, log = %s", c.CADir, c.Log.Path)
 	}
 }
+
+func TestLoadConfigRefusesOtherTildes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proxy.yaml")
+	os.WriteFile(path, []byte("listen: 127.0.0.1:18090\nca_dir: ~root/ca\n"), 0o600)
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "only ~/") {
+		t.Errorf("ca_dir: ~root/ca was taken: %v", err)
+	}
+}

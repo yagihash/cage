@@ -208,8 +208,8 @@ func TestRunGivesTheAgentOnlyItsEnvironment(t *testing.T) {
 func TestPlanKeepsTheSettingsAndTheFencesClosed(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	for name, c := range map[string]struct{ yaml, want string }{
-		"worktree holds the settings": {"proxy: proxy.yaml\nworktree: .\n", "keep agent.yaml out"},
-		"allow_read holds them":       {"proxy: proxy.yaml\nworktree: work\nallow_read: [.]\n", "keep agent.yaml out"},
+		"worktree holds the settings": {"proxy: proxy.yaml\nworktree: .\n", "keep data_dir"},
+		"allow_read holds them":       {"proxy: proxy.yaml\nworktree: work\nallow_read: [.]\n", "keep data_dir"},
 		"the home":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [~/]\n", "would open"},
 		"above the home":              {"proxy: proxy.yaml\nworktree: work\nallow_read: [" + filepath.Dir(home) + "]\n", "would open"},
 		"/private":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private]\n", ""}, // refused one way or another, by where the test runs
@@ -266,5 +266,39 @@ func TestDataDirHoldsTheGeneratedFiles(t *testing.T) {
 	}
 	if strings.HasPrefix(l.Dir, filepath.Dir(c.Proxy)) {
 		t.Errorf("the generated files are beside agent.yaml: %s", l.Dir)
+	}
+}
+
+func TestDataDirIsPrivateAndOwned(t *testing.T) {
+	data := t.TempDir()
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\ndata_dir: "+data+"\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(data, 0o777)
+	if err := Write(l); err == nil {
+		t.Error("a data_dir others can write was used")
+	}
+	os.Chmod(data, 0o700)
+	if err := Write(l); err != nil {
+		t.Fatal(err)
+	}
+	other := l
+	other.Owner = "/elsewhere/agent.yaml"
+	if err := Write(other); err == nil || !strings.Contains(err.Error(), "its own data_dir") {
+		t.Errorf("another agent.yaml's Write: %v", err)
+	}
+	if err := Write(l); err != nil {
+		t.Errorf("the same agent.yaml again: %v", err)
+	}
+}
+
+func TestOnlyTildeSlashIsExpanded(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.yaml")
+	os.WriteFile(path, []byte("proxy: proxy.yaml\nworktree: work\ndata_dir: ~root/x\n"), 0o600)
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "only ~/") {
+		t.Errorf("data_dir: ~root/x was taken: %v", err)
 	}
 }
