@@ -195,7 +195,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する（[ADR-019](./adr/019-github-operations-are-guarded-on-github.md)）。
 - アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
 - GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
-- 役割は、接続（ポートまたは Proxy-Authorization）で区別する。
+- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`。[ADR-023](./adr/023-the-role-of-a-request-is-the-port-it-came-in-on.md)）。役割のない `listen` のポートの通信には、トークンを差し込まない。
 
 ### ポリシーの層
 

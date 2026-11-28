@@ -12,10 +12,25 @@ import (
 
 type ctxKey int
 
-const tunnelKey ctxKey = 0
+const (
+	tunnelKey ctxKey = iota
+	roleKey
+)
 
 func withTunnel(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, tunnelKey, id)
+}
+
+// withRole marks ctx with the role of the listener the request came in on.
+func withRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, roleKey, role)
+}
+
+// RoleFrom returns the role of the listener a request came in on, or "" for
+// the listener without a role (listen).
+func RoleFrom(ctx context.Context) string {
+	r, _ := ctx.Value(roleKey).(string)
+	return r
 }
 
 func tunnelID(ctx context.Context) string {
@@ -37,6 +52,7 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	e := &Entry{
 		ID:     newID(),
 		Tunnel: tunnelID(req.Context()),
+		Role:   RoleFrom(req.Context()),
 		Kind:   "request",
 		Scheme: req.URL.Scheme,
 		Host:   req.URL.Host,
@@ -132,19 +148,19 @@ func (s *Server) logRefused(r *http.Request, scheme, host string, status int, re
 		return
 	}
 	_ = s.Log.write(&Entry{
-		Time: s.Log.now(), ID: newID(), Tunnel: tunnelID(r.Context()), Kind: "request",
+		Time: s.Log.now(), ID: newID(), Tunnel: tunnelID(r.Context()), Role: RoleFrom(r.Context()), Kind: "request",
 		Scheme: scheme, Host: host, Method: r.Method, Path: s.Log.Redactor.String(r.URL.Path),
 		Status: status, Outcome: OutcomeRefused, Reason: s.Log.Redactor.String(reason),
 	})
 }
 
 // logTunnel records a CONNECT tunnel refused or failed before any request in it.
-func (s *Server) logTunnel(id, target, outcome, reason string) {
+func (s *Server) logTunnel(id, role, target, outcome, reason string) {
 	if s.Log == nil {
 		return
 	}
 	_ = s.Log.write(&Entry{
-		Time: s.Log.now(), ID: newID(), Tunnel: id, Kind: "tunnel",
+		Time: s.Log.now(), ID: newID(), Tunnel: id, Role: role, Kind: "tunnel",
 		Scheme: "https", Host: target, Outcome: outcome, Reason: s.Log.Redactor.String(reason),
 	})
 }

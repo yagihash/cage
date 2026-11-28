@@ -7,14 +7,22 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 
 	"github.com/goccy/go-yaml"
 )
 
 // Config is the content of proxy.yaml, the proxy's own configuration (ADR-015).
 type Config struct {
-	// Listen is the address to accept proxy connections on: a loopback IP address and a port.
+	// Listen is an address to accept proxy connections on, for agents
+	// without a role: a loopback IP address and a port. No token is put
+	// into what comes in here.
 	Listen string `yaml:"listen"`
+	// Roles maps a role (such as dev) to the address its agents connect to.
+	// The role of a request is the listener it came in on, so an agent
+	// cannot claim another role: its sandbox lets it reach its own port only.
+	Roles map[string]RoleConfig `yaml:"roles"`
 	// CADir holds the local CA. A relative path is relative to the config file.
 	CADir string `yaml:"ca_dir"`
 	// AllowInternal lists the internal destinations (loopback, link-local,
@@ -24,6 +32,12 @@ type Config struct {
 	AllowInternal []string `yaml:"allow_internal"`
 	// Log configures the access log. Without it, nothing is logged.
 	Log *LogConfig `yaml:"log"`
+}
+
+// RoleConfig is what a role's agents connect to.
+type RoleConfig struct {
+	// Listen is a loopback IP address and a port.
+	Listen string `yaml:"listen"`
 }
 
 // LogConfig configures the access log (ADR-018). The log keeps where each
@@ -62,14 +76,39 @@ func LoadConfig(path string) (Config, error) {
 // Validate checks a configuration.
 func (c Config) Validate() error {
 	var errs []error
-	if c.Listen == "" {
-		errs = append(errs, errors.New("listen is required"))
-	} else if ap, err := netip.ParseAddrPort(c.Listen); err != nil {
-		// A name such as "localhost" is refused: what it resolves to is not under the config's control.
-		errs = append(errs, fmt.Errorf("listen %q must be a loopback IP address and a port, such as 127.0.0.1:18080", c.Listen))
-	} else if !ap.Addr().IsLoopback() {
-		// The proxy decrypts traffic and will hold tokens; nothing outside this machine may reach it.
-		errs = append(errs, fmt.Errorf("listen %q: the proxy listens only on a loopback address", c.Listen))
+	if c.Listen == "" && len(c.Roles) == 0 {
+		errs = append(errs, errors.New("listen or roles is required"))
+	}
+	seen := map[netip.AddrPort]string{}
+	for _, a := range c.addresses() {
+		name := "listen"
+		if a.role != "" {
+			name = "roles." + a.role + ".listen"
+			if !rolePattern.MatchString(a.role) {
+				errs = append(errs, fmt.Errorf("role %q must be lowercase letters, digits and hyphens", a.role))
+			}
+		}
+		ap, err := netip.ParseAddrPort(a.addr)
+		switch {
+		case err != nil:
+			// A name such as "localhost" is refused: what it resolves to is not under the config's control.
+			errs = append(errs, fmt.Errorf("%s %q must be a loopback IP address and a port, such as 127.0.0.1:18080", name, a.addr))
+		case !ap.Addr().IsLoopback():
+			// The proxy decrypts traffic and holds tokens; nothing outside this machine may reach it.
+			errs = append(errs, fmt.Errorf("%s %q: the proxy listens only on a loopback address", name, a.addr))
+		case ap.Port() == 0 && a.role != "":
+			// A role's agents are told its port: it must be fixed. listen
+			// may take any free port (0).
+			errs = append(errs, fmt.Errorf("%s %q needs a port", name, a.addr))
+		case ap.Port() == 0:
+		default:
+			ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+			if other, dup := seen[ap]; dup {
+				// Two roles on one port could not be told apart.
+				errs = append(errs, fmt.Errorf("%s %q is also %s", name, a.addr, other))
+			}
+			seen[ap] = name
+		}
 	}
 	if c.CADir == "" {
 		errs = append(errs, errors.New("ca_dir is required"))
@@ -83,6 +122,27 @@ func (c Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+type address struct{ role, addr string }
+
+// addresses lists listen (role "") and the roles' addresses, in a fixed order.
+func (c Config) addresses() []address {
+	var as []address
+	if c.Listen != "" {
+		as = append(as, address{"", c.Listen})
+	}
+	roles := make([]string, 0, len(c.Roles))
+	for r := range c.Roles {
+		roles = append(roles, r)
+	}
+	sort.Strings(roles)
+	for _, r := range roles {
+		as = append(as, address{r, c.Roles[r].Listen})
+	}
+	return as
 }
 
 func logPath(c *Config) *string {

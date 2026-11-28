@@ -164,6 +164,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.untrack(conn)
 	tunnel := newID()
+	role := RoleFrom(r.Context())
 
 	// Until the TLS handshake is done, every read and write has a deadline:
 	// a client that stops reading must not hold the tunnel open.
@@ -178,7 +179,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	first, err := c.r.Peek(1)
 	if err != nil || first[0] != 0x16 { // a TLS handshake record
 		s.log().Warn("refused a tunnel", "target", target, "reason", "the tunnel does not start with TLS")
-		s.logTunnel(tunnel, target, OutcomeRefused, "the tunnel does not start with TLS")
+		s.logTunnel(tunnel, role, target, OutcomeRefused, "the tunnel does not start with TLS")
 		return
 	}
 	var sniMismatch error
@@ -197,9 +198,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if err := tlsConn.Handshake(); err != nil {
 		s.log().Warn("TLS handshake failed", "target", target, "error", err)
 		if sniMismatch != nil {
-			s.logTunnel(tunnel, target, OutcomeRefused, sniMismatch.Error())
+			s.logTunnel(tunnel, role, target, OutcomeRefused, sniMismatch.Error())
 		} else {
-			s.logTunnel(tunnel, target, OutcomeError, "TLS handshake: "+err.Error())
+			s.logTunnel(tunnel, role, target, OutcomeError, "TLS handshake: "+err.Error())
 		}
 		return
 	}
@@ -212,7 +213,11 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          log.New(io.Discard, "", 0),
-		BaseContext:       func(net.Listener) context.Context { return withTunnel(context.Background(), tunnel) },
+		// The requests in the tunnel keep the tunnel's role: the role comes
+		// from the listener the CONNECT came in on, not from the request.
+		BaseContext: func(net.Listener) context.Context {
+			return withRole(withTunnel(context.Background(), tunnel), role)
+		},
 	}
 	_ = srv.Serve(newOneConnListener(tlsConn))
 }
@@ -341,7 +346,15 @@ func (c *notifyCloseConn) Close() error {
 	return err
 }
 
-// Run loads the CA, listens on cfg.Listen and serves until ctx is done.
+// Listener is a listener and the role of the agents that connect to it
+// ("" for none: listen in proxy.yaml).
+type Listener struct {
+	net.Listener
+	Role string
+}
+
+// Run loads the CA, listens on cfg.Listen and on each role's address, and
+// serves until ctx is done.
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -364,36 +377,66 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		}
 		s.Log.OnRecover = func() { s.log().Info("writing the access log again", "path", cfg.Log.Path) }
 	}
-	ln, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return err
+	var lns []Listener
+	defer func() {
+		for _, l := range lns {
+			l.Close()
+		}
+	}()
+	for _, a := range cfg.addresses() {
+		ln, err := net.Listen("tcp", a.addr)
+		if err != nil {
+			return err
+		}
+		lns = append(lns, Listener{Listener: ln, Role: a.role})
+		attrs := []any{"listen", ln.Addr().String()}
+		if a.role != "" {
+			attrs = append(attrs, "role", a.role)
+		}
+		s.log().Info("listening", attrs...)
 	}
-	attrs := []any{"listen", ln.Addr().String(), "ca", CertPath(cfg.CADir)}
+	attrs := []any{"ca", CertPath(cfg.CADir)}
 	if cfg.Log != nil {
 		attrs = append(attrs, "access_log", cfg.Log.Path)
 	}
-	s.log().Info("listening; agents must trust the CA", attrs...)
-	return Serve(ctx, ln, s)
+	s.log().Info("agents must trust the CA", attrs...)
+	return Serve(ctx, s, lns...)
 }
 
-// Serve serves s on ln until ctx is done, then closes every tunnel and waits for them.
-func Serve(ctx context.Context, ln net.Listener, s *Server) error {
-	srv := &http.Server{
-		Handler:           s,
-		ReadHeaderTimeout: readHeaderTimeout,
-		ErrorLog:          log.New(io.Discard, "", 0),
+// Serve serves s on every listener until ctx is done or one of them fails,
+// then closes every tunnel and waits for them. A request carries the role of
+// the listener it came in on (RoleFrom).
+func Serve(ctx context.Context, s *Server, lns ...Listener) error {
+	if len(lns) == 0 {
+		return errors.New("proxy: nothing to listen on")
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
+	errc := make(chan error, len(lns))
+	var srvs []*http.Server
+	for _, l := range lns {
+		role := l.Role
+		srv := &http.Server{
+			Handler:           s,
+			ReadHeaderTimeout: readHeaderTimeout,
+			ErrorLog:          log.New(io.Discard, "", 0),
+			BaseContext:       func(net.Listener) context.Context { return withRole(context.Background(), role) },
+		}
+		srvs = append(srvs, srv)
+		go func() { errc <- srv.Serve(l.Listener) }()
+	}
 	var err error
 	select {
 	case err = <-errc:
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	for _, srv := range srvs {
 		_ = srv.Shutdown(shutdownCtx)
 	}
 	s.closeTunnels()
 	s.active.Wait()
+	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
+	}
 	return err
 }
