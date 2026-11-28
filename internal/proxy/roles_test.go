@@ -86,3 +86,31 @@ func TestRolesInTheConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubInTheConfig(t *testing.T) {
+	ok := "ca_dir: ca\nroles:\n  dev: {listen: 127.0.0.1:18081, policy: cage-developer}\ngithub:\n  repositories: [yagihash/cage]\n  issuer: https://yagihash.github.io/cages\n  key_blob: key.blob\n"
+	c, err := LoadConfig(writeConfig(t, ok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(c.GitHub.KeyBlob) {
+		t.Errorf("key_blob %q is not made absolute", c.GitHub.KeyBlob)
+	}
+	base := "ca_dir: ca\nroles:\n  dev: {listen: 127.0.0.1:18081, policy: cage-developer}\n"
+	for name, tt := range map[string]struct{ yaml, want string }{
+		"no repositories":  {base + "github: {issuer: 'https://x.example'}\n", "at least one"},
+		"bad repository":   {base + "github: {issuer: 'https://x.example', repositories: [cage]}\n", "owner/name"},
+		"repository twice": {base + "github: {issuer: 'https://x.example', repositories: [o/r, O/R]}\n", "twice"},
+		"http issuer":      {base + "github: {issuer: 'http://x.example', repositories: [o/r]}\n", "github.issuer"},
+		"http endpoint":    {base + "github: {issuer: 'https://x.example', endpoint: 'http://sts.example/token', repositories: [o/r]}\n", "github.endpoint"},
+		"no roles":         {"listen: 127.0.0.1:18080\nca_dir: ca\ngithub: {issuer: 'https://x.example', repositories: [o/r]}\n", "needs roles"},
+		"role, no policy":  {"ca_dir: ca\nroles:\n  dev: {listen: 127.0.0.1:18081}\ngithub: {issuer: 'https://x.example', repositories: [o/r]}\n", "roles.dev.policy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadConfig(writeConfig(t, tt.yaml))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}

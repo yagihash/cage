@@ -163,7 +163,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - クレーム名は GitHub Actions の OIDC に合わせる。
 - `sub` は `cage:machine:<hex>` にする。`<hex>` は、マシンのハードウェア UUID（IOPlatformUUID）に `cage-machine:` を前に付けた文字列の SHA-256 である。UUID そのものは公開しない。`cage key show` が、このマシンの `sub` を出力する。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。`sub` は自己申告で、JWKS に複数のマシンの鍵が並ぶと、あるマシンがほかのマシンの UUID を書けてしまう（ADR-022）。
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
-- 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、プロジェクトの対象リポジトリ全体のトークンを使う。このときクレームには `cage_project` と `repositories` の一覧を入れる。GraphQL は、ボディから宛先を特定できればそのリポジトリに絞る。
+- 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、`proxy.yaml` の `github.repositories` の最初のリポジトリのトークンを使う。トークンは、トンネルの宛先が GitHub のホストと完全に一致するときだけ付ける（[ADR-025](./adr/025-tokens-go-only-where-the-tunnel-goes.md)）。
 
 ### トークンの引き換えとキャッシュ
 

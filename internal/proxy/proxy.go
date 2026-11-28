@@ -38,6 +38,9 @@ type Server struct {
 	Logger *slog.Logger
 	// Log records every request in the access log. It may be nil.
 	Log *AccessLog
+	// GitHub puts tokens into the requests of agents with a role. Without
+	// it, requests are relayed as they are.
+	GitHub *GitHub
 
 	mu      sync.Mutex
 	closing bool
@@ -235,6 +238,15 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 				return
 			}
 		}
+		if err := s.GitHub.addCredentials(r, target, RoleFrom(r.Context())); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			s.log().Error("cannot get a token; the request is not relayed", "role", RoleFrom(r.Context()), "target", target, "error", err)
+			s.logRefused(r, "https", target, http.StatusBadGateway, "cage could not get a token")
+			http.Error(w, "cage proxy: cannot get a GitHub token for this request; see cage's log", http.StatusBadGateway)
+			return
+		}
 		rp.ServeHTTP(w, r)
 	})
 }
@@ -271,7 +283,7 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 	}
 }
 
-// normalizeHostPort lowercases the host and adds defaultPort when hostport has
+// normalizeHostPort lowercases the host (and nothing else) and adds defaultPort when hostport has
 // no port. With an empty defaultPort, a port is required.
 func normalizeHostPort(hostport, defaultPort string) (string, error) {
 	host, port, err := net.SplitHostPort(hostport)
@@ -281,7 +293,10 @@ func normalizeHostPort(hostport, defaultPort string) (string, error) {
 		}
 		host, port = strings.Trim(hostport, "[]"), defaultPort
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	// A trailing dot is kept: "api.github.com." is not "api.github.com"
+	// to any check here. A name written another way is treated as another
+	// host, so a check that matches names fails closed.
+	host = strings.ToLower(host)
 	if host == "" || port == "" {
 		return "", fmt.Errorf("%q needs a host and a port", hostport)
 	}
@@ -354,8 +369,8 @@ type Listener struct {
 }
 
 // Run loads the CA, listens on cfg.Listen and on each role's address, and
-// serves until ctx is done.
-func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
+// serves until ctx is done. gh puts tokens into requests; it may be nil.
+func Run(ctx context.Context, cfg Config, logger *slog.Logger, gh *GitHub) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -367,6 +382,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	s.GitHub = gh
 	if cfg.Log != nil {
 		if s.Log, err = OpenAccessLog(cfg.Log.Path); err != nil {
 			return err

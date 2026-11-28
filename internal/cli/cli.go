@@ -191,7 +191,85 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return proxy.Run(ctx, cfg, newLogger(env.Stderr).With("component", "proxy"))
+	logger := newLogger(env.Stderr).With("component", "proxy")
+	var gh *proxy.GitHub
+	if cfg.GitHub != nil {
+		if gh, err = newGitHub(ctx, env, cfg); err != nil {
+			return err
+		}
+	}
+	return proxy.Run(ctx, cfg, logger, gh)
+}
+
+// newGitHub wires the proxy's token injection: ID tokens signed with the
+// machine's key, exchanged at ghmint, cached in memory (ADR-024). The
+// repositories' IDs are looked up once, at start.
+func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, error) {
+	g := cfg.GitHub
+	aud := g.Audience
+	if aud == "" {
+		aud = defaultAudience
+	}
+	endpoint := g.Endpoint
+	if endpoint == "" {
+		if !hostPattern.MatchString(aud) {
+			return nil, fmt.Errorf("github.audience %q is not a host name; give github.endpoint", aud)
+		}
+		endpoint = "https://" + aud + "/token"
+	}
+	type ids struct{ repo, owner string }
+	known := map[string]ids{}
+	for _, r := range g.Repositories {
+		name, rid, oid, err := lookupRepository(ctx, env.httpClient(), r)
+		if err != nil {
+			return nil, err
+		}
+		if name != r {
+			return nil, fmt.Errorf("github.repositories: GitHub names %s %s; write that", r, name)
+		}
+		known[r] = ids{rid, oid}
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return nil, err
+	}
+	machine, err := env.machineUUID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	blob, err := keyBlob(env, g.KeyBlob)
+	if err != nil {
+		return nil, err
+	}
+	s, jwk, err := openKey(ctx, blob)
+	if err != nil {
+		return nil, err
+	}
+	cache := &token.Cache{Minter: &token.Minter{
+		Endpoint:   endpoint,
+		HTTPClient: env.httpClient(),
+		IDToken: func(_ context.Context, r token.Request) (string, error) {
+			id, ok := known[r.Repository]
+			if !ok {
+				return "", fmt.Errorf("%s is not in github.repositories", r.Repository)
+			}
+			t, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
+				Issuer: g.Issuer, Audience: aud, Role: r.Role, Repository: r.Repository,
+				RepositoryID: id.repo, RepositoryOwnerID: id.owner, Host: host, MachineUUID: machine,
+			}, time.Now())
+			return t, err
+		},
+	}}
+	return &proxy.GitHub{
+		Repositories: g.Repositories,
+		Token: func(ctx context.Context, role, repo string) (string, error) {
+			rc, ok := cfg.Roles[role]
+			if !ok {
+				return "", fmt.Errorf("no role %q", role)
+			}
+			return cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: rc.Policy})
+		},
+	}, nil
 }
 
 // keyFile is the blob of the machine's ID token key in layout.Keys().

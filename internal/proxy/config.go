@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/goccy/go-yaml"
 )
@@ -33,12 +34,36 @@ type Config struct {
 	AllowInternal []string `yaml:"allow_internal"`
 	// Log configures the access log. Without it, nothing is logged.
 	Log *LogConfig `yaml:"log"`
+	// GitHub puts GitHub App tokens into the requests of agents with a role
+	// (ADR-024). Without it, requests are relayed as they are.
+	GitHub *GitHubConfig `yaml:"github"`
+}
+
+// GitHubConfig is where tokens come from and where they go.
+type GitHubConfig struct {
+	// Repositories are the project's repositories (owner/name). Tokens go
+	// only to these; the first is used for requests that name none.
+	Repositories []string `yaml:"repositories"`
+	// Issuer is the issuer of the ID tokens: where the JWKS is published.
+	Issuer string `yaml:"issuer"`
+	// Audience is ghmint's host name, the aud of the ID tokens. Empty means
+	// sts.yagihash.dev.
+	Audience string `yaml:"audience"`
+	// Endpoint is ghmint's token endpoint. Empty means https://<audience>/token.
+	Endpoint string `yaml:"endpoint"`
+	// KeyBlob is the Secure Enclave key blob that signs the ID tokens.
+	// Empty means the machine's key; a relative path is relative to the
+	// config file.
+	KeyBlob string `yaml:"key_blob"`
 }
 
 // RoleConfig is what a role's agents connect to.
 type RoleConfig struct {
 	// Listen is a loopback IP address and a port.
 	Listen string `yaml:"listen"`
+	// Policy is the ghmint policy that gives this role's tokens, in each of
+	// the repositories (.github/ghmint/<policy>.rego). Required with github.
+	Policy string `yaml:"policy"`
 }
 
 // LogConfig configures the access log (ADR-018). The log keeps where each
@@ -58,7 +83,7 @@ func LoadConfig(path string) (Config, error) {
 	if err := yaml.NewDecoder(bytes.NewReader(b), yaml.DisallowUnknownField()).Decode(&c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
-	for _, p := range []*string{&c.CADir, logPath(&c)} {
+	for _, p := range []*string{&c.CADir, logPath(&c), keyBlobPath(&c)} {
 		if p == nil || *p == "" || filepath.IsAbs(*p) {
 			continue
 		}
@@ -128,10 +153,42 @@ func (c Config) Validate() error {
 			errs = append(errs, errors.New("log.path is required when log is set"))
 		}
 	}
+	if g := c.GitHub; g != nil {
+		if len(g.Repositories) == 0 {
+			errs = append(errs, errors.New("github.repositories needs at least one repository"))
+		}
+		seenRepo := map[string]bool{}
+		for _, r := range g.Repositories {
+			if !repoPattern.MatchString(r) {
+				errs = append(errs, fmt.Errorf("github.repositories %q must be owner/name", r))
+			}
+			if seenRepo[strings.ToLower(r)] {
+				errs = append(errs, fmt.Errorf("github.repositories has %q twice", r))
+			}
+			seenRepo[strings.ToLower(r)] = true
+		}
+		if !strings.HasPrefix(g.Issuer, "https://") {
+			errs = append(errs, fmt.Errorf("github.issuer %q must be an https URL", g.Issuer))
+		}
+		if g.Endpoint != "" && !strings.HasPrefix(g.Endpoint, "https://") {
+			errs = append(errs, fmt.Errorf("github.endpoint %q must be an https URL", g.Endpoint))
+		}
+		if len(c.Roles) == 0 {
+			errs = append(errs, errors.New("github needs roles: tokens go only to agents with a role"))
+		}
+		for role, rc := range c.Roles {
+			if rc.Policy == "" || strings.ContainsAny(rc.Policy, ":/ ") {
+				errs = append(errs, fmt.Errorf("roles.%s.policy %q must be a ghmint policy name (required with github)", role, rc.Policy))
+			}
+		}
+	}
 	return errors.Join(errs...)
 }
 
-var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var (
+	rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	repoPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$`)
+)
 
 type address struct {
 	role, addr string
@@ -153,6 +210,13 @@ func (c Config) addresses() []address {
 		as = append(as, address{role: r, addr: c.Roles[r].Listen, isRole: true})
 	}
 	return as
+}
+
+func keyBlobPath(c *Config) *string {
+	if c.GitHub == nil {
+		return nil
+	}
+	return &c.GitHub.KeyBlob
 }
 
 func logPath(c *Config) *string {
