@@ -230,11 +230,12 @@ func TestTheAuditorAfterThreeRounds(t *testing.T) {
 	if len(got) != 2 || !got[0].Audit || got[1].Audit {
 		t.Errorf("launched %v", got)
 	}
-	// Once the auditor has decided, the reviewer reviews the head.
-	f.pulls[1] = gate.PullRequest{HeadSHA: "d", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b"), cr("c"), {Login: reviewer, State: "COMMENTED", CommitID: "d", Audit: true}}}
+	// Once the auditor has decided, the user decides: no agent is started
+	// on the pull request again, even after a push.
+	f.pulls[1] = gate.PullRequest{HeadSHA: "e", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b"), cr("c"), {Login: reviewer, State: "COMMENTED", CommitID: "d", Audit: true}}}
 	got = nil
 	w.Round(context.Background())
-	if len(got) != 2 || got[0].Audit || got[0].N != 1 {
+	if len(got) != 1 || got[0].N != 2 {
 		t.Errorf("after the audit: %v", got)
 	}
 }

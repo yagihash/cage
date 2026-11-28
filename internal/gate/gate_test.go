@@ -279,3 +279,33 @@ func TestAnUnknownBaseIsSaidSo(t *testing.T) {
 		t.Errorf("missing = %v", d.Missing)
 	}
 }
+
+func TestAnAuditedPullRequestWaitsForTheUserAlone(t *testing.T) {
+	g := newGate(t, project)
+	audit := Review{Login: reviewer, State: "COMMENTED", CommitID: "old", ID: 9, Audit: true}
+	pr := func(reviews ...Review) PullRequest {
+		return PullRequest{Number: 3, Author: dev, Base: "main", DefaultBranch: "main", HeadSHA: head,
+			Files: []string{"a.go"}, FilesAt: head, ChangedFiles: 1, CIOK: true, Reviews: reviews}
+	}
+	d, err := g.Decide(context.Background(), pr(audit), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Pass || !d.NeedsUser || !slices.Contains(d.Missing, "the user has not approved the head commit") || slices.Contains(d.Missing, "the reviewer has not approved the head commit") {
+		t.Errorf("audited, no approval: %+v", d)
+	}
+	d, _ = g.Decide(context.Background(), pr(audit, Review{Login: user, State: "APPROVED", CommitID: head, ID: 10}), nil)
+	if !d.Pass {
+		t.Errorf("audited, the user approved: %+v", d)
+	}
+	// A plain comment of the reviewer's is no audit.
+	d, _ = g.Decide(context.Background(), pr(Review{Login: reviewer, State: "COMMENTED", CommitID: head, ID: 11}, Review{Login: user, State: "APPROVED", CommitID: head, ID: 12}), nil)
+	if d.Pass || !slices.Contains(d.Missing, "the reviewer has not approved the head commit") {
+		t.Errorf("not audited: %+v", d)
+	}
+	// Someone else's marked comment is no audit either.
+	d, _ = g.Decide(context.Background(), pr(Review{Login: dev, State: "COMMENTED", CommitID: head, ID: 13, Audit: true}, Review{Login: user, State: "APPROVED", CommitID: head, ID: 14}), nil)
+	if d.Pass {
+		t.Errorf("the developer's marked comment made an audit: %+v", d)
+	}
+}

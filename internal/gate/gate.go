@@ -43,6 +43,18 @@ type Review struct {
 	Audit bool
 }
 
+// Audited reports whether the auditor has decided on the pull request: a
+// review of the reviewer's App marked as an audit, on any commit
+// (ADR-031). The auditor shares the reviewer's App (design.md).
+func Audited(reviews []Review, reviewer string) bool {
+	for _, r := range reviews {
+		if r.Audit && strings.EqualFold(r.Login, reviewer) {
+			return true
+		}
+	}
+	return false
+}
+
 // AuditMarker starts the body of an auditor's decision (ADR-031).
 const AuditMarker = "<!-- cage:audit -->"
 
@@ -187,6 +199,7 @@ type input struct {
 	UserRequestedChanges   bool     `json:"user_requested_changes"`
 	ReviewerRequestedUser  bool     `json:"reviewer_requested_user"`
 	AuthorIsUser           bool     `json:"author_is_user"`
+	Audited                bool     `json:"audited"`
 	Files                  []string `json:"files"`
 	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
 	UnreadableDependencies []string `json:"unreadable_dependencies"`
@@ -221,6 +234,7 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		UserRequestedChanges:   UserHolds(pr.Reviews, pr.Dismissals, g.who.User),
 		ReviewerRequestedUser:  Requested(pr.Requests, g.who.Reviewer, g.who.User),
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
+		Audited:                Audited(pr.Reviews, g.who.Reviewer),
 		Files:                  append([]string{}, pr.Files...),
 		UnmergedDependencies:   []int{},
 		UnreadableDependencies: []string{},

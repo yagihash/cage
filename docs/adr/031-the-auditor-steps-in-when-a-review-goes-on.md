@@ -1,4 +1,4 @@
-# ADR-031: レビューの往復が続いたら、auditor が範囲を決め、方針はユーザーに上げる
+# ADR-031: レビューの往復が続いたら、auditor が範囲を決め、そのあとはユーザーの承認でマージする
 
 ## Status
 
@@ -18,8 +18,9 @@ design.md の auditor は、reviewer の App を共用する役割である。
 - auditor が決めてよいのは、範囲である。指摘を、この PR で直すものと、あとに回すものに分ける。あとに回すものは、判断のコメントに並べる。cage のタスク（[ADR-014](./014-tasks-live-in-cage-not-in-github-issues.md)）ができたら、タスクにする。
 - やり方や守りの範囲を変える判断（設計の方針、ADR の決定、何を守りとするか）は、auditor は決めない。選択肢と自分の勧めを判断のコメントに書き、ユーザーにレビューを依頼する。
 - auditor が判断を出さないまま、同じ最新のコミットで試行を使い切ったら、`cage review` は reviewer に戻す。PR が、誰の結論もないまま止まらないようにするためである。
-- auditor のあと、`cage review` は、同じ最新のコミットに reviewer を起動する。reviewer は、最後の auditor の判断に従う。あとに回すことになった指摘では、Request changes を出さない。
-- auditor はマージを決めない。gate の条件（reviewer の Approve、要るときはユーザーの Approve）は変わらない。
+- auditor は、判断を出したら、必ずユーザーにレビューを依頼する。
+- auditor の判断が出た PR では、そこから先はユーザーが決める。gate は、reviewer の Approve を求めず、かわりに最新のコミットへのユーザーの Approve を求める（[internal/gate](../../internal/gate/)）。`cage review` は、その PR に、reviewer も auditor も、もう起動しない。auditor の判断より先に reviewer の Approve を待つと、同じ往復に戻りうるからである。これは gate の条件を緩めるものではない。bot の Approve を、ユーザーの Approve に置き換える。ユーザーの名義の PR は、これまでどおり、ユーザーが admin の bypass でマージする。
+- auditor はマージを決めない。
 
 ## Alternatives
 
@@ -31,5 +32,6 @@ design.md の auditor は、reviewer の App を共用する役割である。
 ## Consequences
 
 - 回数のしきい値は、設定にせず、`cage review` の中に持つ。プロジェクトごとに変えたくなったら、そのときに設定に出す。
-- auditor の判断は、reviewer の App の名前で出る。reviewer の Request changes と、auditor の判断は、印で見分ける。reviewer が印を付けたコメントを出せば、回数は 0 に戻る。同じ App なので、これは防げない。reviewer のプロンプトで、印を使わないように書く。
+- auditor の判断は、reviewer の App の名前で出る。reviewer の Request changes と、auditor の判断は、印で見分ける。reviewer が印を付けたコメントを出せば、その PR は auditor の判断が出たものとして扱われ、ユーザーの Approve が要るようになる。同じ App なので、これは防げないが、ユーザーの承認が要る側にしか働かない。reviewer のプロンプトで、印を使わないように書く。
+- auditor の判断が出た PR は、ユーザーが Approve するまでマージされない。auditor が入るたびに、ユーザーの手が要る。
 - auditor のプロンプトがなければ、auditor は起動せず、往復はこれまでどおり続く。

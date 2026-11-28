@@ -124,6 +124,12 @@ func (w *Watcher) Round(ctx context.Context) error {
 				w.Log.Warn("cannot read", "repo", repo, "pr", n, "err", err)
 				continue
 			}
+			if gate.Audited(pr.Reviews, w.Reviewer) {
+				// The user decides from here (ADR-031): neither the reviewer
+				// nor the auditor is started again.
+				current[Target{Repo: repo, N: n, Head: pr.HeadSHA}] = true
+				continue
+			}
 			if !Waits(pr, w.Reviewer) {
 				current[Target{Repo: repo, N: n, Head: pr.HeadSHA}] = true
 				continue

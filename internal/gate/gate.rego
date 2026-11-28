@@ -21,6 +21,10 @@ needs_user if key_change
 
 needs_user if input.reviewer_requested_user
 
+# Once the auditor has stepped in (ADR-031), the user decides: the user's
+# approval takes the reviewer's place.
+needs_user if input.audited
+
 missing contains "the pull request is a draft" if input.draft
 
 missing contains msg if {
@@ -33,7 +37,10 @@ missing contains "the base branch is unknown" if input.base == ""
 
 missing contains "ci-ok has not passed on the head commit" if not input.ci_ok
 
-missing contains "the reviewer has not approved the head commit" if not input.reviewer_approved
+missing contains "the reviewer has not approved the head commit" if {
+	not input.audited
+	not input.reviewer_approved
+}
 
 missing contains "the user's approval is needed, and the user cannot approve their own pull request: merge it with the bypass" if {
 	needs_user
