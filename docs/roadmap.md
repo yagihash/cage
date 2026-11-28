@@ -4,6 +4,8 @@
 
 各 Phase の「完了条件」を満たしたら、次の Phase に進む。
 
+Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）を、Phase 5（開発ループ）より先に作る（2026-11-29）。sandbox の中の developer に、sandbox の外のセッションが手でタスクを渡す形が動いたので、残りの手間はマージ（利用者がスマホから見ていることが多く、毎回の bypass か approve が要る）とレビューだからである。その間、Phase 5 の役目（タスクを渡す、レビューのあとに会話を続ける）は、cages の `cage/task.sh` で手で回す。
+
 ## Phase 0: 骨組みと事前検証
 
 - Go module、CLI の骨組み（`cage setup` / `cage up` / `cage proxy` / `cage agent run` などのサブコマンドの入口、`git-remote-cage` として起動されたときの切り替え）、CI（test / lint）を作る（ADR-016）。
