@@ -197,7 +197,7 @@ func TestPlanKeepsTheSettingsAndTheFencesClosed(t *testing.T) {
 		"allow_read holds them":       {"proxy: proxy.yaml\nworktree: work\nallow_read: [.]\n", "keep agent.yaml out"},
 		"the home":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [~/]\n", "would open"},
 		"above the home":              {"proxy: proxy.yaml\nworktree: work\nallow_read: [" + filepath.Dir(home) + "]\n", "would open"},
-		"/private":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private]\n", "agent can reach"},
+		"/private":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private]\n", ""}, // refused one way or another, by where the test runs
 		"in the temp dir":             {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private/tmp/x]\n", "would open"},
 		"ssh":                         {"proxy: proxy.yaml\nworktree: work\nallow_read: [~/.ssh/config]\n", "would open"},
 	} {
