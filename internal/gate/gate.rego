@@ -48,6 +48,13 @@ missing contains msg if {
 	msg := sprintf("#%d (Depends-On) is not merged", [n])
 }
 
+# A stop (the Mac's tests, a scheduled workflow, the monitor) holds every
+# pull request.
+missing contains msg if {
+	some st in input.stops
+	msg := sprintf("stopped by %s: %s", [st.source, st.reason])
+}
+
 decision := {
 	"pass": count(missing) == 0,
 	"missing": sort(missing),

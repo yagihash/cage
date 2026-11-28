@@ -44,7 +44,7 @@ func ready() PullRequest {
 
 func decide(t *testing.T, g *Gate, pr PullRequest) Decision {
 	t.Helper()
-	d, err := g.Decide(context.Background(), pr)
+	d, err := g.Decide(context.Background(), pr, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestAProjectCannotLoosenTheGate(t *testing.T) {
 func TestDecideNeedsAHead(t *testing.T) {
 	pr := ready()
 	pr.HeadSHA = ""
-	if _, err := newGate(t, nil).Decide(context.Background(), pr); err == nil {
+	if _, err := newGate(t, nil).Decide(context.Background(), pr, nil); err == nil {
 		t.Error("a pull request without a head commit was decided")
 	}
 }
@@ -175,7 +175,7 @@ func TestDependsOnLookupFailsClosed(t *testing.T) {
 	pr := ready()
 	pr.Body = "Depends-On: #5"
 	pr.Merged = func(int) (bool, error) { return false, errors.New("network") }
-	if _, err := newGate(t, nil).Decide(context.Background(), pr); err == nil {
+	if _, err := newGate(t, nil).Decide(context.Background(), pr, nil); err == nil {
 		t.Error("a failed lookup was taken as merged or not")
 	}
 }
@@ -202,5 +202,36 @@ func TestDependsOn(t *testing.T) {
 	body := "Summary\n\nDepends-On: #12\ndepends-on: #3\n  Depends-On:   #12  \nNot Depends-On: #9\nDepends-On: #0\nDepends-On: 4\n"
 	if got := DependsOn(body); !slices.Equal(got, []int{12, 3}) {
 		t.Errorf("DependsOn = %v", got)
+	}
+}
+
+type fakeStops struct {
+	stops []Stop
+	err   error
+}
+
+func (f fakeStops) Name() string                          { return "the Mac's tests" }
+func (f fakeStops) Stops(context.Context) ([]Stop, error) { return f.stops, f.err }
+
+func TestStopsHoldEveryPullRequest(t *testing.T) {
+	ctx := context.Background()
+	g := newGate(t, project)
+	stops := Stops(ctx,
+		fakeStops{stops: []Stop{{Source: "scheduled workflow nightly", Reason: "go test failed on main"}}},
+		fakeStops{},
+		fakeStops{err: errors.New("the Mac's test runner did not answer")},
+	)
+	if len(stops) != 2 {
+		t.Fatalf("stops = %v", stops)
+	}
+	d, err := g.Decide(ctx, ready(), stops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Pass || len(d.Missing) != 2 || !strings.Contains(d.Missing[0]+d.Missing[1], "nightly") || !strings.Contains(d.Missing[0]+d.Missing[1], "could not be checked") {
+		t.Errorf("decision = %+v", d)
+	}
+	if d, _ := g.Decide(ctx, ready(), Stops(ctx, fakeStops{})); !d.Pass {
+		t.Errorf("no stop held a ready pull request: %v", d.Missing)
 	}
 }

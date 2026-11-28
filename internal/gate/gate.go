@@ -80,6 +80,39 @@ type Decision struct {
 	NeedsUser bool
 }
 
+// Stop is a signal that nothing may be merged: tests that run on the Mac
+// failed, a scheduled workflow failed, the monitor (D) stopped the project.
+// While any stop stands, no pull request passes.
+type Stop struct {
+	// Source names where it came from, such as "scheduled workflow nightly".
+	Source string
+	// Reason says why, in a line.
+	Reason string
+}
+
+// StopSource reports the stops that stand now. Each kind of signal (the
+// Mac's tests, scheduled workflows, the monitor) is one StopSource.
+type StopSource interface {
+	// Name names the source in a stop it could not check.
+	Name() string
+	Stops(ctx context.Context) ([]Stop, error)
+}
+
+// Stops asks every source. A source that cannot answer is a stop itself:
+// what cannot be checked is not taken as fine.
+func Stops(ctx context.Context, sources ...StopSource) []Stop {
+	var out []Stop
+	for _, src := range sources {
+		got, err := src.Stops(ctx)
+		if err != nil {
+			out = append(out, Stop{Source: src.Name(), Reason: "could not be checked: " + err.Error()})
+			continue
+		}
+		out = append(out, got...)
+	}
+	return out
+}
+
 // Gate decides with the built-in rules and a project's policy.
 type Gate struct {
 	who Who
@@ -124,10 +157,16 @@ type input struct {
 	AuthorIsUser          bool     `json:"author_is_user"`
 	Files                 []string `json:"files"`
 	UnmergedDependencies  []int    `json:"unmerged_dependencies"`
+	Stops                 []stop   `json:"stops"`
 }
 
-// Decide decides for pr's head commit.
-func (g *Gate) Decide(ctx context.Context, pr PullRequest) (Decision, error) {
+type stop struct {
+	Source string `json:"source"`
+	Reason string `json:"reason"`
+}
+
+// Decide decides for pr's head commit, while stops stand (see Stops).
+func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decision, error) {
 	if pr.HeadSHA == "" {
 		return Decision{}, errors.New("gate: the pull request has no head commit")
 	}
@@ -142,6 +181,10 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest) (Decision, error) {
 		AuthorIsUser:          strings.EqualFold(pr.Author, g.who.User),
 		Files:                 append([]string{}, pr.Files...),
 		UnmergedDependencies:  []int{},
+		Stops:                 []stop{},
+	}
+	for _, st := range stops {
+		in.Stops = append(in.Stops, stop(st))
 	}
 	for _, n := range DependsOn(pr.Body) {
 		merged := false
