@@ -1,0 +1,104 @@
+# cage ロードマップ
+
+設計は [design.md](./design.md) を参照する。GitHub への対応を優先し、Google Cloud への対応は最後に回す。
+
+各 Phase の「完了条件」を満たしたら、次の Phase に進む。
+
+## Phase 0: 骨組みと事前検証
+
+- Go module、CLI の骨組み（`cage setup` / `cage up` / `cage agent-config` などのサブコマンドの入口）、CI（test / lint）を作る。
+- `cages.yaml`（ルートの目印）と `cage.yaml` を読み込み、検証する。実行時データのディレクトリ（`~/.local/share/cage/<project>/`）を用意する。
+- 事前検証:
+  - GitHub App を issue の assignee にできるか
+  - ruleset の必須 check で、出してよい App を指定できるか
+  - Claude Code の sandbox の proxy の設定項目と、読み取り・書き込みの制限の書き方
+
+完了条件: `cage up` が設定を読み込んで起動し、終了できる。事前検証の結果を design.md に反映している。
+
+## Phase 1: proxy の中核
+
+- プロジェクトごとのローカル CA を生成する。全 HTTPS 通信を MITM する。
+- Rego のポリシーを評価する（本体に組み込む決まりと `<project>/policy/`）。観測モードと強制モードを切り替えられるようにする。
+- JSON Lines のアクセスログを出力する（ボディは上限サイズまで残し、秘密情報は伏せ字にする）。
+- 役割ごとの接続（ポートまたは Proxy-Authorization）を受け付ける。
+- `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。
+
+完了条件: sandbox の中の Claude Code の通信が、全部 cage を通ってログに残る。強制モードでは、ポリシーで拒否した通信が止まる。
+
+## Phase 2: identity（Secure Enclave と ID Token）
+
+- `cage-se`（Swift と CryptoKit）を作る。鍵の生成、公開鍵の出力、署名を担う。
+- Go 側に `crypto.Signer` を実装して、ID Token（ES256）を発行する。
+- `cage jwks export` で JWKS と OIDC discovery を出力する。cages リポジトリの Pages で公開する。
+- 実機で検証する:
+  - 画面のロック中に署名できるか
+  - sandbox の中から Secure Enclave に届くか
+  - blob を別のプロセスから使えるか
+
+完了条件: 発行した ID Token を、公開した JWKS で外部から検証できる。
+
+## Phase 3: GitHub App Token の差し込み
+
+前提: ghmint が複数の App に対応している（ghmint 側で開発する）。
+
+- ghmint の `TokenSource` を作る。通信ごとに宛先のリポジトリを判定し、リポジトリ単位のトークンを取る。宛先を特定できない通信には、プロジェクト全体のトークンを使う。
+- トークンをキャッシュし、期限が切れる前に更新する。
+- `api.github.com` には `Authorization` ヘッダーで、git には Basic 認証で差し込む。エージェントにはダミーのトークンを渡す。
+- ghmint のポリシーの雛形（`cage-developer.rego` など）を作る。最初は手で配置する。
+
+完了条件: sandbox の中の Claude Code が、`gh` と `git fetch` を developer の App の identity で使える。
+
+## Phase 4: Verified コミット
+
+- `git-remote-cage` を作る。push するコミットを `createCommitOnBranch` などで作り直し、手元のブランチを付け替える。
+- `pushInsteadOf` の設定を、`cage agent-config` に含める。
+- 素の `git-receive-pack` を、proxy の組み込みの決まりで拒否する。
+
+完了条件: エージェントが `git push` と `gh pr create` を実行すると、developer の App 名義で、Verified のコミットを含む PR ができる。
+
+この時点で、手動で起動したエージェント 1 体が、identity を分けた状態で PR を作れるようになる。
+
+## Phase 5: 開発ループ（A）
+
+- `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。
+- issue の監視（assignee）、着手する issue の確認（作った人と assign した人）、上限の制御を作る。
+- base clone と、issue ごとの worktree を管理する。
+- `claude -p` を起動して管理する（stream-json の読み取り、resume）。
+- stacked PR に対応する（`Depends-On`、親 PR がマージされたあとの再起動、コンフリクトへの対応）。
+
+完了条件: developer を assign した issue から、PR が自動でできる。
+
+## Phase 6: gate
+
+- `cage/gate` の check run を出す。Rego で判定する（base、`Depends-On`、人の approve、CI、変更したファイル、本体に組み込む決まり）。
+- 停止の状態（D から受け取る）を反映する。
+- `cage up` の起動時に、GitHub 側の設定を確かめる。
+- yagihash/.github に、ruleset、auto-merge、auto-merge を有効にするワークフローを入れる（最初は手で PR を作る）。
+
+完了条件: 条件を満たした PR だけが auto-merge される。
+
+## Phase 7: review（B）と auditor
+
+- reviewer エージェントがレビューを投稿し、`needs_human` を gate に渡す。
+- auditor エージェントが main をレビューし、issue を作って developer を assign する。
+
+完了条件: issue の作成から、実装、レビュー、マージまでが人の手を介さずに回る。
+
+## Phase 8: D と planner
+
+- 指標を集める（main の CI、カバレッジ、ベンチマークなど。プロジェクトごとに拡張できる）。止めるルールを Rego で評価する。
+- ゴールからのズレを LLM で判定する。
+- 日報を作る。
+- planner が `goals.md` から issue を切り出し、依存関係を登録する。
+
+完了条件: ゴールの文書だけを与えれば開発が進み、日報で状況を確認できる。
+
+## Phase 9: `cage setup`
+
+- 対象リポジトリの選定、`cages/<project>/` の作成、yagihash/.github と各対象リポジトリへの PR を自動化する。
+- 手動で行う作業の一覧を出す。
+
+## Phase 10: Google Cloud
+
+- `*.googleapis.com` への差し込み、ダミーの認証情報、`oauth2.googleapis.com/token` の横取りを作る。
+- WIF と SA の impersonation でトークンを取得する。

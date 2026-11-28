@@ -1,0 +1,245 @@
+# cage 設計
+
+cage は、ローカルマシン上で AI エージェントに自律的にソフトウェア開発をさせるためのハーネスである。認証プロキシ、エージェントの起動と管理、レビュー、マージ判定（gate）、監視をひとつのツールとして提供する。
+
+この文書は、2026-11 時点で合意した設計をまとめたものである。未決の項目は末尾の「未決事項」に挙げる。
+
+## 目的
+
+- ユーザー本人の identity でエージェントに PR を作らせると、ユーザーはその PR を自分で approve できない。また、ユーザーの権限をすべてエージェントに渡すことになる。
+- そこで、AI（開発）、AI（レビュー）、マージ判定、ユーザーの identity を分ける。開発した AI が自分でマージする流れをなくす。
+- 人のレビューは極力減らす。大きなゴールに向けたタスクの切り出しから、実装、レビュー、マージまでを AI に任せる。ユーザーは日次で成果を確認して、方向を修正する。
+
+## 役割
+
+| 役割 | 担うこと | 実行主体 | GitHub App |
+|---|---|---|---|
+| planner | ゴールの文書から issue を切り出す。issue 間の依存関係を登録する | LLM エージェント | （未定。reviewer 共用を想定） |
+| dev | issue を実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
+| review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
+| auditor | main に入ったコードや、main 全体をレビューして issue を作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
+| gate | マージしてよいかを判定して、check run を出す | cage 本体（LLM ではない） | `yagihash-cage-gate` |
+| D（監視） | main の健全さとゴールからのズレを監視する。日報を作る。必要ならマージを止める | cage 本体 + LLM | — |
+
+- 役割と App の対応は `cage.yaml` で設定する。App と役割は 1 対 1 ではない。
+- 同じ役割のエージェントは複数並行して動くが、cage はそれらを区別しない（同じ identity と同じポリシーを使う）。
+- 役割は区別する。proxy は役割ごとに、差し込むトークンと適用するポリシーを切り替える。
+
+## 使い方
+
+### ディレクトリ構成
+
+設定は git で管理する（例: `yagihash/cages` リポジトリ）。実行時のデータは、そのリポジトリの外に置く。
+
+```
+yagihash/cages/                   (git 管理)
+  cages.yaml                      # cages リポジトリのルートを示す目印
+  rivus/                          # プロジェクトごとのディレクトリ
+    cage.yaml                     # 対象リポジトリ（複数可）、役割と App の対応、proxy、エージェント、指標
+    policy/*.rego                 # proxy / gate / dispatch / 監視 のポリシー
+    prompts/                      # 各役割のプロンプト
+    goals.md                      # ゴールと方針（planner が読む。ユーザーだけが書き換える）
+
+~/.local/share/cage/rivus/        (git 管理外)
+  ca/ logs/ state/
+  repos/<owner>/<repo>/           # base clone
+  worktrees/issue-N/              # エージェントごとの worktree
+~/.local/share/cage/keys/         # Secure Enclave の鍵 blob
+```
+
+- CA の秘密鍵、ログ、state、clone、worktree は、cages リポジトリに入れない。
+- 1 つのプロジェクトで複数のリポジトリを扱える。複数のプロジェクトを同時に起動できる（proxy、TUI、ポート、CA はプロジェクトごとに分ける）。
+- 全プロジェクト共通の設定（`_shared/`）は、必要になるまで作らない。
+
+### コマンド
+
+```
+$ cd cages && cage setup          # ユーザーが手で実行する
+$ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。Ctrl-C で全部止まる
+```
+
+`cage setup` は、ユーザー本人の権限（gh の認証）で動き、proxy を通らない。次の作業を行う。
+
+1. 対象リポジトリを選ぶ。
+2. `cages/<project>/` の雛形を作る（cages リポジトリへの PR）。
+3. yagihash/.github（gh-infra）に、ruleset やリポジトリ設定の PR を作る。
+4. 各対象リポジトリに、ghmint のポリシー（`.github/ghmint/cage-*.rego`）とワークフローを置く PR を作る。
+5. 手動で行う作業の一覧を出す（App のインストール、`allowed_merge_methods` など）。
+
+GitHub 側の設定を反映する方法（gh-infra への PR か、API での直接設定か）は差し替えられるようにする。
+
+`cage up` は、起動時に GitHub 側の設定を読み取って確かめる。条件（ruleset、check を出してよい App、auto-merge、App のインストールなど）を満たさないリポジトリには着手しない。
+
+`cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
+
+## GitHub App Token の発行
+
+### 流れ
+
+```
+cage-se (Secure Enclave) ─sign→ ID Token (ES256)
+  → ghmint POST /token (scope, policy)
+      ID Token を JWKS で検証する
+      対象リポジトリの .github/ghmint/<policy>.rego を評価する
+      → app, permissions, repositories
+  → GitHub App installation token
+  → cage proxy がリクエストに差し込む
+```
+
+- ghmint を複数の App に対応させる。Rego ポリシーの出力 `app` で、発行に使う App を選ぶ（省略時は default の App）。
+- cage 用の App は全リポジトリにインストールする。権限の絞り込みは ghmint のポリシーで行う。絞り込みが手元の外（Cloud Run）で効くので、手元が破られても被害はポリシーの範囲にとどまる。
+- 検討して採用しなかった案:
+  - cage が KMS で直接 App JWT を作る案。App を全リポジトリにインストールする前提だと、手元が破られたときに全権限が漏れる。
+  - cage 用に ghmint をもう 1 つデプロイする案。2 つの ghmint が同じ `.github/ghmint/*.rego` を読んでしまう。
+
+### ID Token
+
+```json
+{
+  "iss": "https://yagihash.github.io/cages",
+  "sub": "cage:role:dev:repo:yagihash/rivus",
+  "aud": "<ghmint host>",
+  "repository": "yagihash/rivus",
+  "repository_id": "…",
+  "repository_owner": "yagihash",
+  "repository_owner_id": "…",
+  "cage_role": "dev",
+  "cage_host": "<host>",
+  "iat": 0, "exp": 0, "jti": "…"
+}
+```
+
+- ヘッダーは `{"alg":"ES256","kid":"<マシンごとの鍵の RFC 7638 thumbprint>"}`。
+- クレーム名は GitHub Actions の OIDC に合わせる。
+- cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
+- 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、プロジェクトの対象リポジトリ全体のトークンを使う。このときクレームには `cage_project` と `repositories` の一覧を入れる。GraphQL は、ボディから宛先を特定できればそのリポジトリに絞る。
+
+### JWKS
+
+- GitHub Pages（cages リポジトリ）に、`/.well-known/openid-configuration` と `jwks.json` を静的ファイルとして置く。
+- 鍵の追加や入れ替えは PR で行う（`cage jwks export`）。
+
+### Secure Enclave
+
+- CryptoKit を使う Swift の補助バイナリ（`cage-se`）が、鍵の生成、公開鍵の出力、署名を担う。Go の本体は `CGO_ENABLED=0` のまま stdio で呼ぶ。
+- 鍵は `SecureEnclave.P256.Signing.PrivateKey` の `dataRepresentation`（blob）をファイルに保存する（`0600`）。
+  - この方式は entitlement も Developer ID も要らない。
+  - Keychain に保存する方式は、`keychain-access-groups` などの entitlement、プロビジョニングプロファイル、`.app` 化が必須になる。
+- アクセス制御は `.privateKeyUsage` だけにする（Touch ID は求めない）。`AfterFirstUnlockThisDeviceOnly` を明示する。
+- 再起動後、一度もログインしていない間は署名できない。これは受け入れる（`cage up` し直す運用）。
+- CryptoKit の `rawRepresentation` が、そのまま ES256 の r‖s（64 バイト）になる。
+- Go 側は `crypto.Signer` を境目にして、将来 Keychain 方式に移れるようにする。
+- リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる。そのため、エージェントの sandbox で `~/.local/share/cage/**` の読み取りを禁止する。
+- Apple は、blob をファイルに保存する使い方を「文書化されていない実装の詳細」としている。将来の OS で動かなくなる可能性がある。
+
+## proxy
+
+- 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
+- ポリシーは Rego で書き、OPA を組み込んで評価する。ホスト、パス、メソッド、役割、ボディ（GraphQL のオペレーションなど）で判定する。
+- 観測モード（拒否すべき通信もログに残すだけで通す）と強制モードを切り替えられる。
+- アクセスログは JSON Lines で出力する。ボディは上限サイズまで残す。差し込んだトークンと `Authorization` は伏せ字にする。ファイルの権限は `0600` にする。
+- GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
+- 役割は、接続（ポートまたは Proxy-Authorization）で区別する。
+
+### ポリシーの層
+
+cage の中で評価するポリシーには、proxy、gate、dispatch（A）、監視（D）がある。
+
+1. **cage 本体に組み込む決まり**（設定で外せない）
+   - dev、review、auditor の役割に、マージに関わる API（REST の merge、GraphQL の `mergePullRequest`、auto-merge の有効化など）を使わせない。
+   - gate 以外に、check run を書かせない。
+   - エージェントに、cages リポジトリへアクセスさせない。
+   - `.github/ghmint/**` を変える PR には、ユーザーの approve を必須にする。
+2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
+
+1 で拒否したものは、2 で許可しても通らない。
+
+## 閉じ込め
+
+- エージェントは Claude Code を headless（`claude -p --output-format stream-json`）で子プロセスとして起動する。sandbox を有効にする。
+- 通信は全部 cage の proxy を通す。cage は、そのための settings.json と環境変数を生成する（`cage agent-config`）。
+- 次のファイルは読み取りを禁止する。
+  - ユーザーの認証情報（`~/.config/gh`、`~/.ssh`、Keychain）
+  - cage の実行時データ（`~/.local/share/cage/**`）
+  - cages リポジトリ
+- 書き込みは、担当の worktree の中だけに許可する。
+
+## コミット
+
+- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API（GraphQL の `createCommitOnBranch` など）でコミットを作り直して、GitHub に署名させる。
+- 方式の案: git の remote helper（`git-remote-cage`）を作り、`url."cage::https://github.com/".pushInsteadOf` で push だけを差し替える。
+  - エージェントは普段どおり `git push` する。
+  - remote helper は、作り直したコミットに手元のブランチを付け替える。
+  - 通常の `git-receive-pack` は、proxy で拒否する。
+
+## gate とマージ
+
+- main の ruleset:
+  - 必須の check は `cage/gate` で、出してよい App は `yagihash-cage-gate` だけにする。
+  - 承認の数の要件は 0 にする。
+  - bypass は設けない。
+- gate は、条件を満たすまで check を通さない（マージの直前まで `in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
+- gate が判定に使う入力:
+  - reviewer のレビュー結果
+  - ユーザーの approve（必要な PR だけ）
+  - D が見る main の健全さ
+  - CI の結果
+  - 変更したファイル
+  - PR の base
+  - 依存先の PR の状態
+- 判定の条件:
+  - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ）。
+  - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
+  - ユーザーの approve が必要な PR は、プロジェクトのルールで決める。初期のルールでは `.github/**` を対象にする。reviewer の判断（`needs_human`）も入力にできる。`.github/ghmint/**` は本体に組み込む決まりなので外せない。
+- マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。
+- マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。
+
+## 自律ループ
+
+- **A（dispatch）**: issue の assignee に `yagihash-cage-developer` が指定されたら着手する。
+  - App を assign できない場合は、ラベル（`cage:ready`）に切り替える（要検証）。
+  - 着手するのは、ユーザーか auditor / planner が作り、ユーザーか auditor / planner が assign した issue だけにする（issue のイベントで確かめる）。
+  - 「blocked by」の関係や `Depends-On` を見て、着手の順番を決める。
+  - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
+  - 同時に動くエージェントの数、1 日に作る issue の数、1 日に着手する issue の数に上限を設ける。上限に達したら TUI に表示する。
+- **planner**: `goals.md` を読み取り専用で受け取って、issue を切り出す。
+- **auditor**: main をレビューして issue を作る。作った issue は、すべて自動で着手の対象にする。
+- **D（監視）**:
+  - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。
+  - 指標の集め方と止めるルールは、`cage.yaml` とプロジェクトのポリシーで追加できる。
+  - 日次で日報を作る（マージされた PR、ゴールに対する進み具合、指標、ズレの兆候）。ユーザーは日報を読んで、必要なら `goals.md` を直す。
+
+## GitHub 側の設定
+
+yagihash/.github（gh-infra）で管理するもの:
+
+- ruleset（上記）
+- `allow_auto_merge`、`delete_branch_on_merge`、マージ方式の設定
+- auto-merge を有効にするワークフローの配布（FileSet）
+- ghmint のポリシーの配布
+
+手動で行うもの:
+
+- App のインストール
+- ruleset の `allowed_merge_methods`（manifest に書けない）
+- Pages の設定の一部
+
+## Google Cloud（後回し）
+
+- `*.googleapis.com` の `Authorization` を差し替える方式にする。
+- gcloud には `CLOUDSDK_AUTH_ACCESS_TOKEN` でダミーを渡す。ADC にはダミーの `authorized_user` を渡し、`oauth2.googleapis.com/token` を cage が横取りする。
+- 実際のトークンは、Secure Enclave の ID Token、WIF、SA の impersonation で取得する。
+- 上記で対応できないツールがあれば、metadata server を真似る方式を追加する。
+
+## 未決事項
+
+- reviewer がレビューする観点（`prompts/` で定義する。B を作るときに決める）。
+- planner と auditor の App の割り当て。
+- remote helper による Verified 化と stacked PR の組み合わせ（SHA を付け替えたときの子ブランチの扱い）。
+- 実機で確かめること:
+  - 画面のロック中に Secure Enclave で署名できるか
+  - Claude Code の sandbox の中から Secure Enclave に届くか
+  - blob を別のプロセスから使えるか
+  - GitHub App を issue の assignee にできるか
+  - ruleset の必須 check で、出してよい App を指定できるか（gh-infra を含む）
+- Claude Code の sandbox の設定項目（proxy のポート指定など）を、公式ドキュメントで確認すること。
