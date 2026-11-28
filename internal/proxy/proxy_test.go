@@ -80,6 +80,11 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 		tr.TLSClientConfig.RootCAs = pool
 		s.Transport = tr
 	}
+	if cfg.Policy != nil {
+		if s.Policy, err = LoadPolicy(context.Background(), *cfg.Policy); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if cfg.Log != nil {
 		if s.Log, err = OpenAccessLog(cfg.Log.Path); err != nil {
 			t.Fatal(err)

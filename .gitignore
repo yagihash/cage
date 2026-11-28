@@ -1,1 +1,4 @@
 coverage.out
+# What running the example proxy creates: the CA (with its private key) and the access log.
+examples/proxy/ca/
+examples/proxy/logs/

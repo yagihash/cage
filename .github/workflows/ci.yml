@@ -52,6 +52,7 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - '.octocov.yml'
+              - 'examples/**'
               - '.github/workflows/ci.yml'
             # regomark: ADR とその検査のルール、CI 自身。ADR のリンク先が消えたり名前が変わったりしても ADR は壊れるので、どこかのファイルが消えたか名前が変わったときにも走らせる。
             adr:

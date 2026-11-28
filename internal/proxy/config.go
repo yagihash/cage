@@ -24,6 +24,35 @@ type Config struct {
 	AllowInternal []string `yaml:"allow_internal"`
 	// Log configures the access log. Without it, nothing is logged.
 	Log *LogConfig `yaml:"log"`
+	// Policy configures which requests are relayed. Without it, every
+	// request is (internal destinations aside).
+	Policy *PolicyConfig `yaml:"policy"`
+}
+
+// PolicyConfig configures the policy (ADR-019).
+type PolicyConfig struct {
+	// Dir holds the policy, as .rego files of package cage.proxy. A relative
+	// path is relative to the config file.
+	Dir string `yaml:"dir"`
+	// Mode is ModeEnforce (the default) or ModeObserve.
+	Mode string `yaml:"mode"`
+	// Default is what happens to a request no rule allows or denies:
+	// DefaultDeny (the default) or DefaultAllow.
+	Default string `yaml:"default"`
+}
+
+func (p *PolicyConfig) mode() string {
+	if p.Mode == "" {
+		return ModeEnforce
+	}
+	return p.Mode
+}
+
+func (p *PolicyConfig) fallback() string {
+	if p.Default == "" {
+		return DefaultDeny
+	}
+	return p.Default
 }
 
 // LogConfig configures the access log (ADR-018). The log keeps where each
@@ -43,7 +72,7 @@ func LoadConfig(path string) (Config, error) {
 	if err := yaml.NewDecoder(bytes.NewReader(b), yaml.DisallowUnknownField()).Decode(&c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
-	for _, p := range []*string{&c.CADir, logPath(&c)} {
+	for _, p := range []*string{&c.CADir, logPath(&c), policyDir(&c)} {
 		if p == nil || *p == "" || filepath.IsAbs(*p) {
 			continue
 		}
@@ -82,7 +111,29 @@ func (c Config) Validate() error {
 			errs = append(errs, errors.New("log.path is required when log is set"))
 		}
 	}
+	if c.Policy != nil {
+		if c.Policy.Dir == "" {
+			errs = append(errs, errors.New("policy.dir is required when policy is set"))
+		}
+		switch c.Policy.Mode {
+		case "", ModeEnforce, ModeObserve:
+		default:
+			errs = append(errs, fmt.Errorf("policy.mode %q must be %q or %q", c.Policy.Mode, ModeEnforce, ModeObserve))
+		}
+		switch c.Policy.Default {
+		case "", DefaultDeny, DefaultAllow:
+		default:
+			errs = append(errs, fmt.Errorf("policy.default %q must be %q or %q", c.Policy.Default, DefaultDeny, DefaultAllow))
+		}
+	}
 	return errors.Join(errs...)
+}
+
+func policyDir(c *Config) *string {
+	if c.Policy == nil {
+		return nil
+	}
+	return &c.Policy.Dir
 }
 
 func logPath(c *Config) *string {

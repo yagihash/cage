@@ -71,7 +71,13 @@ $ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。
 
 GitHub 側の設定を反映する方法（gh-infra への PR か、API での直接設定か）は差し替えられるようにする。
 
-`cage up` は、起動時に GitHub 側の設定を読み取って確かめる。条件（ruleset、check を出してよい App、auto-merge、App のインストールなど）を満たさないリポジトリには着手しない。
+`cage up` は、起動時に GitHub 側の設定を読み取って確かめる。条件を満たさないリポジトリには着手しない。条件は次のとおり（ADR-009、ADR-019）。
+
+- main の ruleset で、gate の App が出す `cage/gate` が必須の check になっている。
+- 全部のブランチで、署名つきコミットが必須になっている。
+- dev、review、auditor の ghmint のポリシーが、`checks` と `statuses` の権限を渡さない。
+- cages リポジトリに、cage 用の ghmint のポリシーがない。
+- auto-merge が有効で、App がインストールされている。
 
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
@@ -179,8 +185,9 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ## proxy
 
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
-- ポリシーは Rego で書き、OPA を組み込んで評価する。ホスト、パス、メソッド、役割、ボディ（GraphQL のオペレーションなど）で判定する。
-- 観測モード（拒否すべき通信もログに残すだけで通す）と強制モードを切り替えられる。
+- ポリシーは Rego（`package cage.proxy`）で書き、OPA を組み込んで評価する（[ADR-019](./adr/019-the-proxy-policy-decides-destinations-only.md)）。判定に使えるのはメタデータ（役割、scheme、ホスト、ポート、メソッド、パス、クエリ）だけで、ヘッダーとボディは渡さない。`deny` に理由があれば拒否し、なければ `allow` で通し、どちらでもなければ既定（初期値は拒否）に従う。評価に失敗したら拒否する。例は [examples/proxy/](../examples/proxy/) にある。
+- 観測モード（拒否すべき通信も通し、アクセスログに `would_refuse` と理由を残す）と強制モード（`403` を返す）を切り替えられる。初期値は強制モード。
+- GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy では止めない。GitHub の ruleset とトークンの権限で守る（ADR-019）。
 - アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
 - GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
 - 役割は、接続（ポートまたは Proxy-Authorization）で区別する。
@@ -190,10 +197,9 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 cage の中で評価するポリシーには、proxy、gate、dispatch（A）、監視（D）がある。
 
 1. **cage 本体に組み込む決まり**（設定で外せない）
-   - dev、review、auditor の役割に、マージに関わる API（REST の merge、GraphQL の `mergePullRequest`、auto-merge の有効化など）を使わせない。
-   - gate 以外に、check run を書かせない。
-   - エージェントに、cages リポジトリへアクセスさせない。
-   - `.github/ghmint/**` を変える PR には、ユーザーの approve を必須にする。
+   - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く。ADR-017）。
+   - `.github/ghmint/**` を変える PR には、ユーザーの approve を必須にする（gate）。
+   - マージ、check run と status の書き込み、素の git push、cages リポジトリへの書き込みは、本体ではなく GitHub の側で止める（ADR-019）。
 2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
 
 1 で拒否したものは、2 で許可しても通らない。
@@ -224,7 +230,7 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
   - 作り直したコミットを fetch して、手元のブランチを付け替える。
   - git が push のあとに古い SHA で更新する追跡ブランチは、cage が用意する `reference-transaction` hook で向け直す。
   - 古い SHA と作り直した SHA の対応を `git rev-parse --git-common-dir` の下に残し、stacked PR の子を push するときに親を作り直さない。
-  - 通常の `git-receive-pack` は、proxy で拒否する。
+  - 通常の `git-receive-pack` で push した、Verified でないコミットは、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する（ADR-019）。
 
 ## gate とマージ
 
@@ -268,7 +274,7 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 
 yagihash/.github（gh-infra）で管理するもの:
 
-- ruleset（上記）
+- ruleset（上記）。main の `cage/gate` の必須の check と、全部のブランチの署名つきコミットの必須
 - `allow_auto_merge`、`delete_branch_on_merge`、マージ方式の設定
 - auto-merge を有効にするワークフローの配布（FileSet）
 - ghmint のポリシーの配布

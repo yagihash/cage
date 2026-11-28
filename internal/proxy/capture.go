@@ -12,7 +12,20 @@ import (
 
 type ctxKey int
 
-const tunnelKey ctxKey = 0
+const (
+	tunnelKey ctxKey = iota
+	wouldRefuseKey
+)
+
+// withWouldRefuse marks a request that observe mode let through though enforce mode would refuse it.
+func withWouldRefuse(ctx context.Context, reason string) context.Context {
+	return context.WithValue(ctx, wouldRefuseKey, reason)
+}
+
+func wouldRefuse(ctx context.Context) (string, bool) {
+	reason, ok := ctx.Value(wouldRefuseKey).(string)
+	return reason, ok
+}
 
 func withTunnel(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, tunnelKey, id)
@@ -42,6 +55,9 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		Host:   req.URL.Host,
 		Method: req.Method,
 		Path:   t.log.Redactor.String(req.URL.Path),
+	}
+	if reason, ok := wouldRefuse(req.Context()); ok {
+		e.WouldRefuse, e.Reason = true, t.log.Redactor.String(reason)
 	}
 	reqBody := &countingBody{rc: req.Body}
 	if req.Body != nil && req.Body != http.NoBody {

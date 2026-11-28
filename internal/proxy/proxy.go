@@ -38,6 +38,8 @@ type Server struct {
 	Logger *slog.Logger
 	// Log records every request in the access log. It may be nil.
 	Log *AccessLog
+	// Policy decides which requests are relayed. It may be nil: then every request is.
+	Policy *Policy
 
 	mu      sync.Mutex
 	closing bool
@@ -71,6 +73,34 @@ func newUpstreamTransport(allow internalAllowlist) *http.Transport {
 		ExpectContinueTimeout: time.Second,
 		MaxIdleConnsPerHost:   16,
 	}
+}
+
+// checkPolicy decides whether r, to target, may be relayed. It answers a
+// refused request itself and returns false. In observe mode it lets the
+// request through and marks it for the access log, which records that
+// enforce mode would have refused it.
+func (s *Server) checkPolicy(w http.ResponseWriter, r *http.Request, scheme, target string) (*http.Request, bool) {
+	if s.Policy == nil {
+		return r, true
+	}
+	in, err := newPolicyInput(r, scheme, target)
+	if err != nil {
+		s.logRefused(r, scheme, target, http.StatusBadRequest, err.Error())
+		http.Error(w, "cage proxy: bad target", http.StatusBadRequest)
+		return r, false
+	}
+	d := s.Policy.Decide(r.Context(), in)
+	if d.Allowed {
+		return r, true
+	}
+	if !s.Policy.Enforce() {
+		s.log().Info("would refuse a request", "method", r.Method, "scheme", scheme, "target", target, "reason", d.Reason)
+		return r.WithContext(withWouldRefuse(r.Context(), d.Reason)), true
+	}
+	s.log().Warn("refused a request", "method", r.Method, "scheme", scheme, "target", target, "reason", d.Reason)
+	s.logRefused(r, scheme, target, http.StatusForbidden, d.Reason)
+	http.Error(w, "cage proxy: refused by the policy", http.StatusForbidden)
+	return r, false
 }
 
 // upstream is the transport requests are relayed through, logging them when there is an access log.
@@ -138,7 +168,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cage proxy: bad host", http.StatusBadRequest)
 		return
 	}
-	s.reverseProxy("http", target).ServeHTTP(w, r)
+	if r, ok := s.checkPolicy(w, r, "http", target); ok {
+		s.reverseProxy("http", target).ServeHTTP(w, r)
+	}
 }
 
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
@@ -230,7 +262,9 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 				return
 			}
 		}
-		rp.ServeHTTP(w, r)
+		if r, ok := s.checkPolicy(w, r, "https", target); ok {
+			rp.ServeHTTP(w, r)
+		}
 	})
 }
 
@@ -353,6 +387,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	s, err := NewServer(ca, cfg, logger)
 	if err != nil {
 		return err
+	}
+	if cfg.Policy != nil {
+		if s.Policy, err = LoadPolicy(ctx, *cfg.Policy); err != nil {
+			return err
+		}
 	}
 	if cfg.Log != nil {
 		if s.Log, err = OpenAccessLog(cfg.Log.Path); err != nil {

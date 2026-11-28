@@ -22,7 +22,7 @@
 
 - `cage proxy --config proxy.yaml` として、ハーネスなしで単体で動かせるようにする（ADR-015）。
 - プロジェクトごとのローカル CA を生成する。全 HTTPS 通信を MITM する。
-- Rego のポリシーを評価する（本体に組み込む決まりと `<project>/policy/`）。観測モードと強制モードを切り替えられるようにする。
+- Rego のポリシーでメタデータから宛先を判定する。観測モードと強制モードを切り替えられるようにする（ADR-019）。
 - JSON Lines のアクセスログを出力する。残すのはメタデータだけで、クエリ、ヘッダー、ボディは記録しない（ADR-018）。
 - アクセスログを大きさで切り替え、古いものを圧縮して決めた数だけ残す（ADR-018 で決めていない部分）。遅くとも Phase 5 より前に作る。
 - 役割ごとの接続（ポートまたは Proxy-Authorization）を受け付ける。
@@ -59,7 +59,7 @@
 - `git-remote-cage` を作る。push するコミットを Git Data API で作り直し、手元のブランチを付け替える（ADR-013）。
 - 追跡ブランチを向け直す `reference-transaction` hook と、`pushInsteadOf` の設定を、エージェント用の git の設定に含める。
 - マージコミットに対応する。
-- 素の `git-receive-pack` を、proxy の組み込みの決まりで拒否する。
+- 素の `git-receive-pack` は、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する（ADR-019）。
 
 完了条件: エージェントが `git push` と `gh pr create` を実行すると、developer の App 名義で、Verified のコミットを含む PR ができる。
 

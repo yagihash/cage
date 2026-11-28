@@ -3,6 +3,9 @@
 ## Status
 
 Accepted
+Partly replaced by ADR-019
+
+Decision の「素の `git-receive-pack` は、proxy の組み込みの決まりで拒否する」は、ADR-019 で、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否することに置き換えた。
 
 ## Context
 

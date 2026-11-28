@@ -1,0 +1,12 @@
+# An example configuration of `cage proxy`, for running it on its own (ADR-015).
+#   cage proxy --config examples/proxy/proxy.yaml
+listen: 127.0.0.1:18080
+ca_dir: ./ca
+log:
+  path: ./logs/access.jsonl
+policy:
+  dir: ./policy
+  # Start in observe mode: everything is relayed, and the access log marks
+  # what enforce mode would refuse ("would_refuse": true) with the reason.
+  mode: observe
+  default: deny
