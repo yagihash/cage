@@ -76,36 +76,59 @@ func TestEveryCommandHasHelp(t *testing.T) {
 	}
 }
 
-func TestHelpShowsTheFlags(t *testing.T) {
+func TestHelpShowsTheUsageAndFlags(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		want []string
 	}{
-		{[]string{"proxy", "--help"}, []string{"-config"}},
-		{[]string{"agent", "run", "--help"}, []string{"-config", "-role", "-dry-run"}},
-		{[]string{"agent", "--help"}, []string{"-role"}},
-		{[]string{"key", "show", "--help"}, []string{"-blob"}},
-		{[]string{"token", "--help"}, []string{"-issuer", "-policy", "-endpoint"}},
-		{[]string{"token", "id", "--help"}, []string{"-issuer", "-repo"}},
-		{[]string{"jwks", "export", "--help"}, []string{"-issuer", "-out"}},
+		{[]string{"proxy", "--help"}, []string{"usage: cage proxy", "\nflags:\n", "  -config"}},
+		{[]string{"agent", "run", "--help"}, []string{"[-- claude arguments]", "  -config", "  -role", "  -dry-run"}},
+		{[]string{"agent", "--help"}, []string{"usage: cage agent run", "  -role"}},
+		{[]string{"key", "show", "--help"}, []string{"usage: cage key create|show", "  -blob"}},
+		// The flag package decides what asks for help, not cage.
+		{[]string{"key", "--h"}, []string{"cage key create|show: ", "  -blob"}},
+		{[]string{"token", "--role", "dev", "--help"}, []string{"cage token id|mint: ", "  -role"}},
+		{[]string{"token", "--help"}, []string{"[--repo-id N --owner-id N]", "  -issuer", "(required) (mint only)", "(default: https://<aud>/token) (mint only)"}},
+		{[]string{"token", "id", "--help"}, []string{"  -issuer", "  -repo"}},
+		{[]string{"jwks", "export", "--help"}, []string{"usage: cage jwks export", "  -issuer", "  -out"}},
+		{[]string{"version", "--help"}, []string{"usage: cage version"}},
 	} {
-		env, _, errb := testEnv(t.TempDir())
-		if code := Main(context.Background(), append([]string{"cage"}, tc.args...), env); code != 0 {
-			t.Errorf("%v: code %d", tc.args, code)
-		}
-		if !strings.Contains(errb.String(), "\nflags:\n") {
-			t.Errorf("%v: no flags in %q", tc.args, errb.String())
+		env, out, errb := testEnv(t.TempDir())
+		if code := Main(context.Background(), append([]string{"cage"}, tc.args...), env); code != 0 || out.Len() != 0 {
+			t.Errorf("%v: code %d, stdout %q", tc.args, code, out.String())
 		}
 		for _, w := range tc.want {
-			if !strings.Contains(errb.String(), "  "+w) {
-				t.Errorf("%v: %s missing from %q", tc.args, w, errb.String())
+			if !strings.Contains(errb.String(), w) {
+				t.Errorf("%v: %q missing from %q", tc.args, w, errb.String())
 			}
 		}
 	}
-	env, _, errb := testEnv(t.TempDir())
-	Main(context.Background(), []string{"cage", "token", "id", "--help"}, env)
-	if strings.Contains(errb.String(), "-policy") {
-		t.Errorf("token id --help shows mint's flags: %q", errb.String())
+	for _, args := range [][]string{{"token", "id", "--help"}, {"token", "mint", "--help"}} {
+		env, _, errb := testEnv(t.TempDir())
+		Main(context.Background(), append([]string{"cage"}, args...), env)
+		if strings.Contains(errb.String(), "mint only") || (args[1] == "id" && strings.Contains(errb.String(), "  -policy")) {
+			t.Errorf("%v: %q", args, errb.String())
+		}
+	}
+}
+
+func TestCommandsRefuseArguments(t *testing.T) {
+	for _, args := range [][]string{{"version", "foo"}, {"setup", "x"}} {
+		env, out, errb := testEnv(t.TempDir())
+		code := Main(context.Background(), append([]string{"cage"}, args...), env)
+		if code != 1 || out.Len() != 0 || !strings.Contains(errb.String(), "unexpected arguments: "+args[1]) {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+		}
+	}
+}
+
+func TestFlagsWithoutASubcommandShowTheUsage(t *testing.T) {
+	for _, args := range [][]string{{"agent", "--role", "dev"}, {"key", "--blob", "b"}, {"token", "--role", "dev"}, {"jwks", "--issuer", "https://example.com"}} {
+		env, out, errb := testEnv(t.TempDir())
+		code := Main(context.Background(), append([]string{"cage"}, args...), env)
+		if code != 1 || out.Len() != 0 || !strings.Contains(errb.String(), "usage: cage "+args[0]) {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+		}
 	}
 }
 
