@@ -359,3 +359,72 @@ func TestPolicyReasonIsRedactedInTheDiagnosticLog(t *testing.T) {
 		t.Error("the diagnostic log holds the token in the path")
 	}
 }
+
+func TestPolicyMistakesFailClosed(t *testing.T) {
+	in := PolicyInput{Scheme: "https", Host: "api.github.com", Port: 443, Method: "GET", Path: "/", NormalizedPath: "/",
+		Query: map[string][]string{"n": {"abc"}}}
+	for name, tt := range map[string]struct{ src, reason string }{
+		// A failing built-in in a deny rule must refuse, not make the rule quietly not match.
+		"failing built-in": {`allow if true
+deny contains "too big" if to_number(input.query.n[0]) > 10
+`, "the policy failed"},
+		// {} is an empty object in Rego, not an empty set.
+		"deny as an object": {`allow if true
+default deny := {}
+`, "deny must be a set of strings or a boolean"},
+		"deny with a number": {`allow if true
+deny contains 1 if true
+`, "deny must be a set of strings"},
+		"allow as a set": {`allow contains input.host if true
+`, "allow must be a boolean"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := loadTestPolicy(t, PolicyConfig{Dir: writePolicy(t, map[string]string{"p.rego": "package cage.proxy\n" + tt.src}), Default: DefaultAllow})
+			if d := p.Decide(context.Background(), in); d.Allowed || !strings.Contains(d.Reason, tt.reason) {
+				t.Errorf("%+v, want refused with %q", d, tt.reason)
+			}
+		})
+	}
+}
+
+func TestPolicyCannotReachOut(t *testing.T) {
+	for _, call := range []string{
+		`http.send({"method": "get", "url": "http://169.254.169.254/"}).status_code == 200`,
+		`count(net.lookup_ip_addr("example.com")) > 0`,
+		`opa.runtime().env.HOME != ""`,
+	} {
+		dir := writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallow if " + call + "\n"})
+		if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: dir}); err == nil {
+			t.Errorf("a policy calling %s was loaded", call)
+		}
+	}
+}
+
+func TestPolicyReasonsDoNotCarryTheQuery(t *testing.T) {
+	dir := writePolicy(t, map[string]string{"p.rego": `package cage.proxy
+deny contains sprintf("blocked %v", [input.query])
+deny contains concat("", ["x" | some i in numbers.range(1, 400)])
+`})
+	p := loadTestPolicy(t, PolicyConfig{Dir: dir})
+	d := p.Decide(context.Background(), PolicyInput{Scheme: "https", Host: "h", Port: 443, Method: "GET", Path: "/", NormalizedPath: "/",
+		Query: map[string][]string{"token": {"abcd1234"}}})
+	if d.Allowed || strings.Contains(d.Reason, "abcd1234") {
+		t.Errorf("the reason carries the query: %q", d.Reason)
+	}
+	if len(d.Reason) > maxReasonLength+len("denied by the policy: ...") {
+		t.Errorf("the reason is %d bytes long", len(d.Reason))
+	}
+}
+
+func TestLoadPolicyFromADirectoryWithGlobCharacters(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "policy[v2]*")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "p.rego"), []byte("package cage.proxy\nallow if true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: dir}); err != nil {
+		t.Errorf("a directory named with glob characters did not load: %v", err)
+	}
+}

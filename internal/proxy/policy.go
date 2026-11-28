@@ -67,16 +67,19 @@ type Policy struct {
 
 // LoadPolicy compiles the .rego files in dir.
 func LoadPolicy(ctx context.Context, cfg PolicyConfig) (*Policy, error) {
-	files, err := filepath.Glob(filepath.Join(cfg.Dir, "*.rego"))
+	// os.ReadDir, not filepath.Glob: a directory name may hold glob characters.
+	entries, err := os.ReadDir(cfg.Dir)
 	if err != nil {
 		return nil, err
 	}
 	var modules []func(*rego.Rego)
 	var hasPackage, hasRule bool
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.rego") {
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".rego") || strings.HasSuffix(name, "_test.rego") {
 			continue
 		}
+		f := filepath.Join(cfg.Dir, name)
 		b, err := os.ReadFile(f)
 		if err != nil {
 			return nil, err
@@ -110,7 +113,13 @@ func LoadPolicy(ctx context.Context, cfg PolicyConfig) (*Policy, error) {
 	case !hasRule:
 		return nil, fmt.Errorf("the policy in %s defines neither allow nor deny in package %s", cfg.Dir, strings.TrimPrefix(policyQuery, "data."))
 	}
-	q, err := rego.New(append(modules, rego.Query(policyQuery))...).PrepareForEval(ctx)
+	opts := append(modules,
+		rego.Query(policyQuery),
+		// A built-in that fails must refuse the request, not make a deny rule quietly not match.
+		rego.StrictBuiltinErrors(true),
+		rego.Capabilities(policyCapabilities()),
+	)
+	q, err := rego.New(opts...).PrepareForEval(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the policy in %s: %w", cfg.Dir, err)
 	}
@@ -129,11 +138,22 @@ func (p *Policy) Decide(ctx context.Context, in PolicyInput) Decision {
 	if len(rs) > 0 && len(rs[0].Expressions) > 0 {
 		result, _ = rs[0].Expressions[0].Value.(map[string]any)
 	}
-	if reasons := denyReasons(result["deny"]); len(reasons) > 0 {
-		return Decision{Reason: "denied by the policy: " + strings.Join(reasons, "; ")}
+	reasons, err := denyReasons(result["deny"])
+	if err != nil {
+		return Decision{Reason: "the policy failed: " + err.Error()}
 	}
-	if allow, _ := result["allow"].(bool); allow {
-		return Decision{Allowed: true}
+	if len(reasons) > 0 {
+		return Decision{Reason: "denied by the policy: " + sanitizeReason(strings.Join(reasons, "; "), in)}
+	}
+	switch allow := result["allow"].(type) {
+	case nil:
+	case bool:
+		if allow {
+			return Decision{Allowed: true}
+		}
+	default:
+		// A set or a string here is a mistake that would otherwise leave every decision to the default.
+		return Decision{Reason: fmt.Sprintf("the policy failed: allow must be a boolean, not %T", allow)}
 	}
 	if p.fallback == DefaultAllow {
 		return Decision{Allowed: true}
@@ -144,26 +164,74 @@ func (p *Policy) Decide(ctx context.Context, in PolicyInput) Decision {
 // Enforce reports whether refusals are enforced rather than only logged.
 func (p *Policy) Enforce() bool { return p.mode == ModeEnforce }
 
-// denyReasons reads deny, a set of strings (or anything else, which counts as one reason).
-func denyReasons(v any) []string {
+// denyReasons reads deny: a set of strings, or a boolean. Anything else is
+// an error, so that a slip such as `default deny := {}` (an empty object, not
+// a set) is reported rather than read as a reason.
+func denyReasons(v any) ([]string, error) {
 	switch d := v.(type) {
 	case nil:
-		return nil
+		return nil, nil
 	case []any:
 		out := make([]string, 0, len(d))
 		for _, r := range d {
-			out = append(out, fmt.Sprint(r))
+			str, ok := r.(string)
+			if !ok {
+				return nil, fmt.Errorf("deny must be a set of strings, and holds a %T", r)
+			}
+			out = append(out, str)
 		}
 		sort.Strings(out)
-		return out
+		return out, nil
 	case bool:
 		if d {
-			return []string{"deny is true"}
+			return []string{"deny is true"}, nil
 		}
-		return nil
+		return nil, nil
 	default:
-		return []string{fmt.Sprint(d)}
+		return nil, fmt.Errorf("deny must be a set of strings or a boolean, not %T", d)
 	}
+}
+
+// maxReasonLength caps a reason written by the policy, which goes into the logs.
+const maxReasonLength = 256
+
+// sanitizeReason keeps a reason written by the policy from carrying the
+// query, which the logs never keep (ADR-018): the values of the query are
+// redacted, and the reason is cut to a bounded length.
+func sanitizeReason(reason string, in PolicyInput) string {
+	for _, values := range in.Query {
+		for _, v := range values {
+			if len(v) >= 4 {
+				reason = strings.ReplaceAll(reason, v, redacted)
+			}
+		}
+	}
+	if len(reason) > maxReasonLength {
+		reason = reason[:maxReasonLength] + "..."
+	}
+	return reason
+}
+
+// Built-ins the policy may not use: it decides on the metadata it is given,
+// and must not reach the network, resolve names, or read the environment
+// (which would also bypass the proxy's refusal of internal addresses).
+var forbiddenBuiltins = map[string]bool{
+	"http.send":          true,
+	"net.lookup_ip_addr": true,
+	"opa.runtime":        true,
+	"trace":              true,
+}
+
+func policyCapabilities() *ast.Capabilities {
+	caps := ast.CapabilitiesForThisVersion()
+	kept := caps.Builtins[:0]
+	for _, b := range caps.Builtins {
+		if !forbiddenBuiltins[b.Name] {
+			kept = append(kept, b)
+		}
+	}
+	caps.Builtins = kept
+	return caps
 }
 
 // normalizePath is the path as a server that decodes and resolves it would
