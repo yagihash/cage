@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -14,7 +16,8 @@ import (
 // classifies itself (loopback, link-local, private, multicast,
 // unspecified), and a few deprecated blocks that are no destination on the
 // internet either. Blocks that embed an IPv4 address are checked by that
-// address (embeddedIPv4).
+// address (embeddedIPv4); 2001::/23 is below (ietfProtocol). ORCHIDv2 is
+// kept although IANA calls it reachable: it names hosts, it does not route.
 var notGlobal = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),       // "this network"
 	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space (carrier-grade NAT, Tailscale)
@@ -27,6 +30,7 @@ var notGlobal = []netip.Prefix{
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, and 255.255.255.255
 	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use IPv4/IPv6 translation
 	netip.MustParsePrefix("100::/64"),        // discard-only
+	netip.MustParsePrefix("100:0:0:1::/64"),  // dummy prefix
 	netip.MustParsePrefix("2001:2::/48"),     // benchmarking
 	netip.MustParsePrefix("2001:10::/28"),    // ORCHID (deprecated)
 	netip.MustParsePrefix("2001:20::/28"),    // ORCHIDv2
@@ -35,6 +39,21 @@ var notGlobal = []netip.Prefix{
 	netip.MustParsePrefix("5f00::/16"),       // segment routing (SRv6) SIDs
 	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)
 }
+
+// IETF protocol assignments: not globally reachable, but for these blocks
+// (Teredo is judged by the IPv4 it carries).
+var (
+	ietfProtocol = netip.MustParsePrefix("2001::/23")
+	ietfGlobal   = []netip.Prefix{
+		netip.MustParsePrefix("2001::/32"),       // Teredo
+		netip.MustParsePrefix("2001:1::1/128"),   // Port Control Protocol anycast
+		netip.MustParsePrefix("2001:1::2/128"),   // TURN anycast
+		netip.MustParsePrefix("2001:1::3/128"),   // DNS-SD service registration anycast
+		netip.MustParsePrefix("2001:3::/32"),     // AMT
+		netip.MustParsePrefix("2001:4:112::/48"), // AS112-v6
+		netip.MustParsePrefix("2001:30::/28"),    // drone remote ID (DRIP DETs)
+	}
+)
 
 // Blocks that carry an IPv4 address inside an IPv6 one.
 var (
@@ -85,27 +104,35 @@ func isInternal(addr netip.Addr) bool {
 			return true
 		}
 	}
+	if ietfProtocol.Contains(addr) && !slices.ContainsFunc(ietfGlobal, func(p netip.Prefix) bool { return p.Contains(addr) }) {
+		return true
+	}
 	for _, v4 := range embeddedIPv4(addr) {
 		if isInternal(v4) {
 			return true
 		}
 	}
-	return local.contains(addr)
+	return local.Load().contains(addr)
 }
 
 // localNets is this Mac's own addresses and the prefixes of its links: a
 // global address there (a NAS, a printer, a router's page, a service of
 // this Mac listening on all addresses) is inside, whatever its kind. They
-// change with the network, so they are read again after a short while.
+// change with the network, so they are read again after a short while. If
+// they cannot be read, the last ones read are kept and read again at the
+// next dial; if they have never been read, every address is inside.
 type localNets struct {
 	mu      sync.Mutex
 	read    time.Time
+	ok      bool // nets were read at least once
 	nets    []netip.Prefix
 	addrs   func() ([]net.Addr, error)
 	refresh time.Duration
 }
 
-var local = &localNets{addrs: net.InterfaceAddrs, refresh: 2 * time.Second}
+var local atomic.Pointer[localNets]
+
+func init() { local.Store(&localNets{addrs: net.InterfaceAddrs, refresh: 2 * time.Second}) }
 
 // Prefixes shorter than these are not taken as links: an interface with a
 // wide one (some VPNs) must not make the internet internal.
@@ -117,9 +144,9 @@ const (
 func (l *localNets) contains(addr netip.Addr) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if time.Since(l.read) > l.refresh {
-		l.nets = nil
+	if !l.ok || time.Since(l.read) > l.refresh {
 		if as, err := l.addrs(); err == nil {
+			var nets []netip.Prefix
 			for _, a := range as {
 				ipn, ok := a.(*net.IPNet)
 				if !ok {
@@ -131,13 +158,15 @@ func (l *localNets) contains(addr netip.Addr) bool {
 				}
 				ip = ip.Unmap()
 				ones, _ := ipn.Mask.Size()
-				l.nets = append(l.nets, netip.PrefixFrom(ip, ip.BitLen())) // the address itself
+				nets = append(nets, netip.PrefixFrom(ip, ip.BitLen())) // the address itself
 				if (ip.Is4() && ones >= minLinkBits4) || (ip.Is6() && ones >= minLinkBits6) {
-					l.nets = append(l.nets, netip.PrefixFrom(ip, ones).Masked())
+					nets = append(nets, netip.PrefixFrom(ip, ones).Masked())
 				}
 			}
+			l.nets, l.ok, l.read = nets, true, time.Now()
+		} else if !l.ok {
+			return true // fail closed: nothing is known about this Mac's links
 		}
-		l.read = time.Now()
 	}
 	for _, p := range l.nets {
 		if p.Contains(addr) {

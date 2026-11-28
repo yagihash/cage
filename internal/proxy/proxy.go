@@ -262,18 +262,60 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 	})
 }
 
-// refuseUpgrade refuses a protocol upgrade (WebSocket, h2c and the like):
-// after 101 the proxy could only pass bytes it cannot read (ADR-017,
-// ADR-027). It reports whether it did.
+// refuseUpgrade refuses a protocol upgrade (WebSocket and the like): after
+// 101 the proxy could only pass bytes it cannot read (ADR-017, ADR-027).
+// An offer of h2c alone, which a server may ignore (RFC 9110 7.8), is
+// dropped instead, and the request goes on as HTTP/1.1. It reports whether
+// it refused.
 func (s *Server) refuseUpgrade(w http.ResponseWriter, r *http.Request, scheme, target string) bool {
 	if r.Header.Get("Upgrade") == "" && !headerHasToken(r.Header, "Connection", "upgrade") {
 		return false
 	}
-	reason := "a protocol upgrade (" + r.Header.Get("Upgrade") + ")"
+	if onlyH2C(r.Header) {
+		dropUpgrade(r.Header)
+		return false
+	}
+	// A fixed reason: the access log records no header (ADR-018).
+	const reason = "a protocol upgrade"
 	s.log().Warn("refused a request", "role", RoleFrom(r.Context()), "target", target, "reason", reason)
 	s.logRefused(r, scheme, target, http.StatusForbidden, reason)
 	http.Error(w, "cage proxy: protocol upgrades (WebSocket and the like) are not relayed", http.StatusForbidden)
 	return true
+}
+
+// onlyH2C reports whether the request offers h2c and nothing else.
+func onlyH2C(h http.Header) bool {
+	n := 0
+	for _, v := range h.Values("Upgrade") {
+		for _, t := range strings.Split(v, ",") {
+			if !strings.EqualFold(strings.TrimSpace(t), "h2c") {
+				return false
+			}
+			n++
+		}
+	}
+	return n > 0
+}
+
+// dropUpgrade removes an upgrade offer: Upgrade, HTTP2-Settings, and their
+// names in Connection (the other names there stay, so that they are still
+// taken as hop-by-hop).
+func dropUpgrade(h http.Header) {
+	h.Del("Upgrade")
+	h.Del("HTTP2-Settings")
+	var keep []string
+	for _, v := range h.Values("Connection") {
+		for _, t := range strings.Split(v, ",") {
+			t = strings.TrimSpace(t)
+			if t != "" && !strings.EqualFold(t, "upgrade") && !strings.EqualFold(t, "http2-settings") {
+				keep = append(keep, t)
+			}
+		}
+	}
+	h.Del("Connection")
+	if len(keep) > 0 {
+		h.Set("Connection", strings.Join(keep, ", "))
+	}
 }
 
 // headerHasToken reports whether a comma-separated header holds token.

@@ -77,10 +77,15 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, err
 	}
 	e.Status, e.Outcome = resp.StatusCode, OutcomeOK
-	if resp.Body == nil || resp.Body == http.NoBody || resp.StatusCode == http.StatusSwitchingProtocols {
-		// Nothing to read (HEAD, 204, 304, an empty body), or a 101 that
-		// slipped through (upgrades are refused before they get here,
-		// ADR-027), whose body ReverseProxy needs writable: log now.
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// Upgrades are refused before they get here (ADR-027): a 101 is
+		// upstream's mistake, which ReverseProxy answers with 502.
+		e.Status, e.Outcome, e.Reason = http.StatusBadGateway, OutcomeError, "upstream switched protocols unasked"
+		t.finish(e, start, reqBody, nil)
+		return resp, nil
+	}
+	if resp.Body == nil || resp.Body == http.NoBody {
+		// Nothing to read (HEAD, 204, 304, an empty body): log now.
 		t.finish(e, start, reqBody, nil)
 		return resp, nil
 	}

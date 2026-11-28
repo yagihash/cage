@@ -130,7 +130,7 @@ func TestUpgradesAreRefused(t *testing.T) {
 	for _, c := range []struct{ url, upgrade, connection string }{
 		{upstream.URL + "/ws", "websocket", "Upgrade"},
 		{plain.URL + "/ws", "websocket", "Upgrade"},
-		{upstream.URL + "/h2c", "h2c", "Upgrade, HTTP2-Settings"},
+		{upstream.URL + "/h2c-and-ws", "h2c, websocket", "Upgrade, HTTP2-Settings"},
 		{upstream.URL + "/only-connection", "", "keep-alive, upgrade"},
 	} {
 		req, _ := http.NewRequest("GET", c.url, nil)
@@ -151,5 +151,57 @@ func TestUpgradesAreRefused(t *testing.T) {
 		if e.Outcome != OutcomeRefused || !strings.Contains(e.Reason, "upgrade") {
 			t.Errorf("entry = %+v", e)
 		}
+	}
+}
+
+func TestH2COffersAreDropped(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "" || r.Header.Get("HTTP2-Settings") != "" || r.Header.Get("X-Hop") != "" {
+			t.Errorf("upstream got an upgrade offer: %v", r.Header)
+		}
+		io.WriteString(w, "plain")
+	}))
+	defer upstream.Close()
+	f := startProxyWith(t, nil, Config{AllowInternal: []string{upstream.Listener.Addr().String()}})
+	req, _ := http.NewRequest("GET", upstream.URL+"/x", nil)
+	req.Header.Set("Upgrade", "h2c")
+	req.Header.Set("HTTP2-Settings", "AAMAAABkAARAAAAAAAIAAAAA")
+	req.Header.Set("Connection", "Upgrade, HTTP2-Settings, X-Hop")
+	req.Header.Set("X-Hop", "1")
+	resp, err := f.client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(b) != "plain" {
+		t.Errorf("status %d, body %q", resp.StatusCode, b)
+	}
+}
+
+func TestUnaskedSwitchIsAnError(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		rw.Flush()
+	}))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "logs", "access.jsonl")
+	f := startProxyWith(t, nil, Config{AllowInternal: []string{upstream.Listener.Addr().String()}, Log: &LogConfig{Path: path}})
+	resp, err := f.client().Get(upstream.URL + "/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("status %d, want 502", resp.StatusCode)
+	}
+	if e := readEntries(t, path, 1)[0]; e.Outcome != OutcomeError || e.Status != http.StatusBadGateway {
+		t.Errorf("entry = %+v", e)
 	}
 }

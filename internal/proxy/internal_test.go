@@ -8,7 +8,17 @@ import (
 	"time"
 )
 
+// withLocal makes isInternal see these interface addresses.
+func withLocal(t *testing.T, addrs func() ([]net.Addr, error)) {
+	old := local.Load()
+	t.Cleanup(func() { local.Store(old) })
+	local.Store(&localNets{refresh: time.Hour, addrs: addrs})
+}
+
+func noAddrs() ([]net.Addr, error) { return nil, nil }
+
 func TestIsInternal(t *testing.T) {
+	withLocal(t, noAddrs) // not this machine's own links
 	internal := []string{
 		"127.0.0.1", "127.1.2.3", "::1", "10.0.0.1", "172.16.0.1", "192.168.1.1",
 		"169.254.169.254", "fe80::1", "fc00::1", "fd12::1", "100.64.0.1", "0.0.0.0", "::",
@@ -21,14 +31,16 @@ func TestIsInternal(t *testing.T) {
 		"::7f00:1", "::a9fe:a9fe",              // IPv4-compatible
 		"::ffff:0:7f00:1", // SIIT
 		// special-purpose
-		"fec0::1", "100::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:db8::1", "3fff::1", "5f00::1",
+		"fec0::1", "100::1", "100:0:0:1::1", "2001:100::1", "2001:1::4", "2001:4::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:db8::1", "3fff::1", "5f00::1",
 		"192.0.2.1", "198.51.100.1", "203.0.113.1", "192.88.99.1",
 		"fd7a:115c:a1e0::1", "100.100.100.100", "fd00:ec2::254",
 	}
 	public := []string{"140.82.112.3", "8.8.8.8", "2606:4700::1111", "172.32.0.1", "100.128.0.1",
-		"64:ff9b::808:808",                     // NAT64 to 8.8.8.8: a translator's ordinary use
-		"2002:808:808::1",                      // 6to4 of 8.8.8.8
-		"2001:0:4136:e378:8000:63bf:f7f7:f7f7", // Teredo, client 8.8.8.8
+		"64:ff9b::808:808",                                      // NAT64 to 8.8.8.8: a translator's ordinary use
+		"2002:808:808::1",                                       // 6to4 of 8.8.8.8
+		"2001:0:4136:e378:8000:63bf:f7f7:f7f7",                  // Teredo, client 8.8.8.8
+		"2001:1::1", "2001:3::1", "2001:4:112::1", "2001:30::1", // reachable IETF assignments
+		"2001:200::1", // just past 2001::/23
 	}
 	for _, s := range internal {
 		if !isInternal(netip.MustParseAddr(s)) {
@@ -69,15 +81,13 @@ func TestDialControl(t *testing.T) {
 }
 
 func TestLocalNetsAreInternal(t *testing.T) {
-	old := local
-	t.Cleanup(func() { local = old })
-	local = &localNets{refresh: time.Hour, addrs: func() ([]net.Addr, error) {
+	withLocal(t, func() ([]net.Addr, error) {
 		return []net.Addr{
 			&net.IPNet{IP: net.ParseIP("93.184.216.10"), Mask: net.CIDRMask(24, 32)},     // a public IPv4 on a link
 			&net.IPNet{IP: net.ParseIP("2a01:4f8:1:2::10"), Mask: net.CIDRMask(64, 128)}, // a global IPv6 (GUA) link
 			&net.IPNet{IP: net.ParseIP("198.19.5.5"), Mask: net.CIDRMask(1, 32)},         // a VPN's wide prefix
 		}, nil
-	}}
+	})
 	for addr, want := range map[string]bool{
 		"93.184.216.10": true, "93.184.216.200": true, "93.184.217.1": false,
 		"2a01:4f8:1:2::99": true, "2a01:4f8:1:3::1": false,
@@ -86,5 +96,26 @@ func TestLocalNetsAreInternal(t *testing.T) {
 		if got := isInternal(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("isInternal(%s) = %v, want %v", addr, got, want)
 		}
+	}
+}
+
+func TestLocalNetsFailClosed(t *testing.T) {
+	fail := true
+	l := &localNets{refresh: time.Hour, addrs: func() ([]net.Addr, error) {
+		if fail {
+			return nil, errors.New("routing socket")
+		}
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("93.184.216.10"), Mask: net.CIDRMask(24, 32)}}, nil
+	}}
+	if !l.contains(netip.MustParseAddr("8.8.8.8")) {
+		t.Error("with nothing ever read, an address is not taken as inside")
+	}
+	fail = false
+	if l.contains(netip.MustParseAddr("8.8.8.8")) || !l.contains(netip.MustParseAddr("93.184.216.1")) {
+		t.Error("the addresses were not read once they could be")
+	}
+	fail, l.refresh = true, 0
+	if !l.contains(netip.MustParseAddr("93.184.216.1")) {
+		t.Error("a failed read dropped the links read before")
 	}
 }

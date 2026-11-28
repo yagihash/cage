@@ -16,11 +16,12 @@ Accepted
 
 ## Decision
 
-- Upgrade を求めるリクエスト（`Upgrade` ヘッダーか、`Connection` に `upgrade` を含むもの）は、中継する前に `403` で拒否し、アクセスログに残す。CONNECT のトンネルの中でも、平文の http でも同じにする。
+- Upgrade を求めるリクエスト（`Upgrade` ヘッダーか、`Connection` に `upgrade` を含むもの）は、中継する前に `403` で拒否し、アクセスログに残す。CONNECT のトンネルの中でも、平文の http でも同じにする。ログの理由は決まった文にし、ヘッダーの値は残さない（[ADR-018](./018-the-access-log-keeps-only-metadata.md)）。
+- ただし、`h2c` だけの申し出は、サーバーが無視してよいものなので（RFC 9110 7.8）、拒否せずに申し出を取り除き（`Upgrade`、`HTTP2-Settings`、`Connection` のその名前）、HTTP/1.1 として中継する。上流が求められていない `101` を返したら、エラーとして `502` を返し、ログに残す。
 - 内側とみなすアドレスを、次のように広げる。`allow_internal` に明示したものは、これまでどおり通す。
-  - IANA の Special-Purpose Address Registry（IPv4 と IPv6）で「Globally Reachable」が False の範囲を、そのまま表にする。廃止された範囲（site-local、ORCHID、6to4 relay anycast）も入れる。
+  - IANA の Special-Purpose Address Registry（IPv4 と IPv6）で「Globally Reachable」が False の範囲を、そのまま表にする。`2001::/23`（IETF のプロトコル用の割り当て）は、表で True のもの（AMT、AS112-v6 など）と Teredo を除いて内側にする。廃止された範囲（site-local、ORCHID、6to4 relay anycast）と、ホストの名前に使う ORCHIDv2 も入れる。
   - IPv4 を埋め込む形式は、埋め込まれた IPv4 を取り出して、同じ判定に掛け直す。内側の IPv4 を埋め込んだものだけを拒否し、NAT64 での公開の宛先への通信は止めない。Teredo は、サーバーとクライアントの両方を確かめる。
-  - この Mac のインターフェースのアドレスと、そのリンクのプレフィックスに入る宛先を、内側とみなす。ネットワークは変わるので、短い間（2 秒）ごとに読み直す。ただし、IPv4 で /16、IPv6 で /48 より広いプレフィックスは、リンクとはみなさない（VPN の広い経路で、インターネット全体が内側にならないようにする）。
+  - この Mac のインターフェースのアドレスと、そのリンクのプレフィックスに入る宛先を、内側とみなす。ネットワークは変わるので、短い間（2 秒）ごとに読み直す。読めなかったときは、前に読んだものを使い、次の接続で読み直す。一度も読めていなければ、すべての宛先を内側とみなす（閉じる側に倒す）。ただし、IPv4 で /16、IPv6 で /48 より広いプレフィックスは、リンクとはみなさない（VPN の広い経路で、インターネット全体が内側にならないようにする）。
 
 ## Alternatives
 
@@ -31,5 +32,6 @@ Accepted
 
 - WebSocket を使うツールは、proxy の先で動かない。
 - ルーターの WAN 側のアドレス（hairpin NAT で、ルーターの管理画面やポート転送の先に届くことがある）は、手元からは確実に分からないので、塞げない。
+- ネットワークごとの NAT64 のプレフィックス（RFC 6052。キャリアが決めるもの）に埋め込まれた IPv4 は、取り出さない。そうした DNS64 の環境では、内側の IPv4 に名前解決される名前が、そのプレフィックスのアドレスとして届きうる。今は塞がない。
 - 公開のアドレスを持つリンク（公開の IPv4 を直接持つ回線など）では、同じリンクの公開のアドレスにも届かなくなる。
 - 実装は [internal/proxy/internal.go](../../internal/proxy/internal.go) と [internal/proxy/proxy.go](../../internal/proxy/proxy.go)、テストは [internal_test.go](../../internal/proxy/internal_test.go) にある。
