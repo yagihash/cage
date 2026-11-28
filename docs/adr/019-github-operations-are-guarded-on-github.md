@@ -29,7 +29,7 @@ proxy でこれらを止めるには、通信の中身まで見る必要があ�
 - そのため、cage が扱うリポジトリと ghmint のポリシーは、次を満たさなければならない。`cage setup` はこれを設定し、`cage up` は起動のときに確かめ、満たさないリポジトリには着手しない。
   - 全部のブランチで、署名つきコミットを必須にする。
   - main で、gate の App が出す `cage/gate` を必須の check にする（ADR-009）。
-  - dev、review、auditor のトークンに、`checks` と `statuses` の権限を渡さない。
+  - dev、review、auditor のトークンに、`checks` と `statuses` の書き込みの権限を渡さない。読み取りは渡してよい（reviewer は、CI が通ったかを読む）。
   - cages リポジトリに、cage 用の ghmint のポリシーを置かない。
 - 内側のアドレスへの接続の拒否は、proxy の本体に残す（[ADR-017](./017-the-proxy-never-passes-what-it-cannot-read.md)）。GitHub の側では守れないからである。
 

@@ -1,0 +1,235 @@
+package cli
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/review"
+	"github.com/yagihash/cage/internal/token"
+)
+
+// runReview is cage review: it starts the reviewer agent, in its sandbox,
+// on each pull request that waits for its review (ADR-029). It is a process
+// apart from cage gate.
+func runReview(ctx context.Context, env Env, args []string) error {
+	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run]")
+	configPath := fs.String("config", "review.yaml", "the review configuration file")
+	once := fs.Bool("once", false, "do one round and exit")
+	dryRun := fs.Bool("dry-run", false, "print the pull requests that wait for the reviewer and start nothing; read with the user's gh login")
+	if err := parseAll(fs, args); err != nil {
+		return err
+	}
+	path := *configPath
+	if !filepath.IsAbs(path) {
+		wd, err := env.Getwd()
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(wd, path)
+	}
+	cfg, err := review.LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	ac, err := agent.LoadConfig(cfg.Agent)
+	if err != nil {
+		return err
+	}
+	prompt, err := os.ReadFile(cfg.Prompt)
+	if err != nil {
+		return err
+	}
+	var tok func(context.Context, string) (string, error)
+	if *dryRun {
+		out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
+		if err != nil {
+			return fmt.Errorf("gh auth token: %w", err)
+		}
+		user := strings.TrimSpace(string(out))
+		tok = func(context.Context, string) (string, error) { return user, nil }
+	} else {
+		cache, err := newTokenCache(ctx, env, &cfg.GitHub)
+		if err != nil {
+			return err
+		}
+		tok = func(ctx context.Context, repo string) (string, error) {
+			return cache.Token(ctx, token.Request{Role: cfg.Role, Repository: repo, Policy: cfg.TokenPolicy})
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	log := newLogger(env.Stderr).With("component", "review")
+	w := &review.Watcher{
+		GitHub: &gate.GitHub{
+			Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
+			CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
+		},
+		Repositories: cfg.GitHub.Repositories,
+		Reviewer:     cfg.Reviewer,
+		Interval:     cfg.IntervalDuration(),
+		Log:          log,
+		DryRun:       *dryRun,
+		Out:          env.Stdout,
+		Launch: func(ctx context.Context, t review.Target) (bool, error) {
+			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
+				return false, err
+			}
+			return true, launchReviewer(ctx, self, cfg, string(prompt), t, env)
+		},
+	}
+	if *once {
+		return w.Round(ctx)
+	}
+	return w.Run(ctx)
+}
+
+// checkOut puts the reviewer's worktree at t's head, fetched from GitHub
+// (pull/N/head), checked out detached, with nothing left of an earlier
+// review. The agent can write the worktree, so git runs as ADR-028 says:
+// without the user's or the system's config, with no hooks, fsmonitor or
+// ssh command, and only when every config key git reads (the worktree's
+// config.worktree too) is one a plain clone has. token reads the
+// repository, for a private one; it reaches git through the environment,
+// not the command line.
+func checkOut(ctx context.Context, worktree string, t review.Target, token func(context.Context, string) (string, error)) error {
+	// What goes on git's command line from outside is the repository (the
+	// config), the number and the head (GitHub's answer): none may look
+	// like an option.
+	if !commitPattern.MatchString(t.Head) || !repoPattern.MatchString(t.Repo) || t.N <= 0 {
+		return fmt.Errorf("%s: not a pull request's head to check out", t)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	safe := []string{"-C", worktree,
+		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false",
+		"-c", "core.attributesFile=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=",
+		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}
+	git := func(extraEnv []string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append(append([]string{}, safe...), args...)...)
+		cmd.Env = append(append([]string{}, env...), extraEnv...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	// Every key git reads here, with --show-scope: the -c above are
+	// "command", the repository's (config and config.worktree) "local" and
+	// "worktree".
+	list, err := git(nil, "config", "--list", "--show-scope", "--name-only")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(list, "\n") {
+		scope, key, _ := strings.Cut(line, "\t")
+		if scope == "command" || key == "" {
+			continue
+		}
+		if !plainCloneKey(strings.ToLower(key)) {
+			return fmt.Errorf("the reviewer's worktree config sets %s (%s): refused (ADR-028)", key, scope)
+		}
+	}
+	tok, err := token(ctx, t.Repo)
+	if err != nil {
+		return err
+	}
+	auth := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+tok))
+	authEnv := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0=" + auth}
+	url := "https://github.com/" + t.Repo + ".git"
+	if _, err := git(authEnv, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, fmt.Sprintf("+refs/pull/%d/head:refs/cage/review", t.N)); err != nil {
+		return err
+	}
+	got, err := git(nil, "rev-parse", "--verify", "refs/cage/review^{commit}")
+	if err != nil {
+		return err
+	}
+	if got != t.Head {
+		return fmt.Errorf("%s moved to %.12s: reviewed next round", t, got)
+	}
+	for _, args := range [][]string{{"reset", "--quiet", "--hard"}, {"clean", "-q", "-f", "-d", "-x"}, {"checkout", "--quiet", "--detach", t.Head}} {
+		if _, err := git(nil, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var (
+	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+)
+
+// plainCloneKey reports whether key (lower case) is one that git clone
+// writes, and nothing that runs a command or points elsewhere.
+func plainCloneKey(key string) bool {
+	switch key {
+	case "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
+		"core.ignorecase", "core.precomposeunicode", "remote.origin.url", "remote.origin.fetch":
+		return true
+	}
+	if rest, ok := strings.CutPrefix(key, "branch."); ok {
+		for _, end := range []string{".remote", ".merge", ".rebase"} {
+			if strings.HasSuffix(rest, end) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// launchReviewer runs cage agent run for the reviewer's role, as a child
+// process, and keeps its result in the log directory. It ends the agent
+// when the review takes longer than the timeout.
+func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt string, t review.Target, env Env) error {
+	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("%s-%d-%.12s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, time.Now().UTC().Format("20060102T150405Z"))
+	out, err := os.OpenFile(filepath.Join(cfg.LogDir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--",
+		"--append-system-prompt", prompt, "--output-format", "json", "-p", cfg.Task(t))
+	// Its own process group: on the timeout, SIGTERM goes to claude as well,
+	// and whatever is left of the group after the run is killed, so no
+	// reviewer outlives its launch and two never share the worktree.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = time.Minute
+	cmd.Stdout, cmd.Stderr = out, env.Stderr
+	err = cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("the review took longer than %s: %w", cfg.TimeoutDuration(), err)
+		}
+		return err
+	}
+	return nil
+}
