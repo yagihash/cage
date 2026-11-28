@@ -1,0 +1,26 @@
+# octocov (https://github.com/k1LoW/octocov), run by the go-test job in .github/workflows/ci.yml.
+coverage:
+  paths:
+    - coverage.out
+codeToTestRatio:
+  code:
+    - "**/*.go"
+    - "!**/*_test.go"
+  test:
+    - "**/*_test.go"
+testExecutionTime:
+  if: true
+# Compare a pull request with the report of main.
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+comment:
+  if: is_pull_request
+  updatePrevious: true
+summary:
+  if: true
+# Only main stores its report; pull requests are compared against it.
+report:
+  if: is_default_branch
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
