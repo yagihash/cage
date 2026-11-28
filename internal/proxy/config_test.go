@@ -67,3 +67,19 @@ func TestLoadConfigErrors(t *testing.T) {
 		t.Errorf("valid allow_internal refused: %v", err)
 	}
 }
+
+func TestLoadConfigExpandsHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(t.TempDir(), "proxy.yaml")
+	if err := os.WriteFile(path, []byte("listen: 127.0.0.1:18090\nca_dir: ~/data/ca\nlog: {path: ~/data/logs/access.jsonl}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.CADir != filepath.Join(home, "data", "ca") || c.Log.Path != filepath.Join(home, "data", "logs", "access.jsonl") {
+		t.Errorf("ca_dir = %s, log = %s", c.CADir, c.Log.Path)
+	}
+}

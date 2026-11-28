@@ -48,7 +48,13 @@ type Config struct {
 		Email string `yaml:"email"`
 	} `yaml:"git"`
 
-	dir string // where agent.yaml is; generated files go under it
+	// DataDir is where the generated files go (DataDir/agent/<role>/), out
+	// of git when agent.yaml is kept in the cages repository: for example
+	// ~/.local/share/cage/projects/<project>. Empty means agent.yaml's
+	// directory.
+	DataDir string `yaml:"data_dir"`
+
+	dir string // where agent.yaml is
 }
 
 // LoadConfig reads agent.yaml. Relative paths are relative to it, and a
@@ -67,7 +73,7 @@ func LoadConfig(path string) (Config, error) {
 		return c, err
 	}
 	c.dir = realPath(filepath.Dir(abs))
-	paths := []*string{&c.Proxy, &c.Worktree}
+	paths := []*string{&c.Proxy, &c.Worktree, &c.DataDir}
 	if c.Claude != "" && strings.ContainsRune(c.Claude, '/') {
 		paths = append(paths, &c.Claude)
 	}
@@ -203,7 +209,11 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	caDir := realPath(p.CADir)
 	caCert := proxy.CertPath(caDir)
-	dir := filepath.Join(c.dir, "agent", role)
+	data := c.dir
+	if c.DataDir != "" {
+		data = realPath(c.DataDir)
+	}
+	dir := filepath.Join(data, "agent", role)
 	p.CADir = caDir
 	gh := filepath.Join(dir, ghDir)
 	gitConfig := filepath.Join(dir, gitConfigFile)

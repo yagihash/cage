@@ -253,3 +253,18 @@ func TestRunReportsASignal(t *testing.T) {
 		t.Errorf("Run = %d, %v, stderr %q", code, err, errb.String())
 	}
 }
+
+func TestDataDirHoldsTheGeneratedFiles(t *testing.T) {
+	data := t.TempDir()
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\ndata_dir: "+data+"\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(realPath(data), "agent", "dev"); l.Dir != want {
+		t.Errorf("Dir = %s, want %s", l.Dir, want)
+	}
+	if strings.HasPrefix(l.Dir, filepath.Dir(c.Proxy)) {
+		t.Errorf("the generated files are beside agent.yaml: %s", l.Dir)
+	}
+}
