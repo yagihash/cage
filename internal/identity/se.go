@@ -131,8 +131,11 @@ func newSigner(helper, blob string, out []byte) (*Signer, error) {
 func (s *Signer) Public() crypto.PublicKey { return s.pub }
 
 // Sign signs a SHA-256 digest and returns an ASN.1 DER signature, as
-// ecdsa.PrivateKey does. The signature is verified before it is returned, so
-// a helper that signs with another key is caught here.
+// ecdsa.PrivateKey does. The signature is verified against the public key
+// before it is returned, which catches a broken helper that signs with
+// another key than the one it reported. A swapped helper that reports its
+// own key is not caught here: its key is in no published JWKS (ADR-021).
+// It takes no context (crypto.Signer); the helper's time limit bounds it.
 func (s *Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if opts == nil || opts.HashFunc() != crypto.SHA256 {
 		return nil, errors.New("identity: only SHA-256 digests can be signed")
@@ -173,7 +176,7 @@ func run(ctx context.Context, helper, command, blob string, stdin []byte) ([]byt
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%s %s did not finish within %v", HelperName, command, helperTimeout)
+			return nil, fmt.Errorf("%s %s did not finish in time", HelperName, command)
 		}
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("%s %s: %w: %s", HelperName, command, err, msg)
