@@ -6,7 +6,8 @@
 
 ## Phase 0: 骨組みと事前検証
 
-- Go module、CLI の骨組み（`cage setup` / `cage up` / `cage agent-config` などのサブコマンドの入口）、CI（test / lint）を作る。
+- Go module、CLI の骨組み（`cage setup` / `cage up` / `cage proxy` / `cage agent-config` などのサブコマンドの入口、`git-remote-cage` として起動されたときの切り替え）、CI（test / lint）を作る（ADR-016）。
+- パーツからハーネスのパッケージへの import を禁止するテストを作る（ADR-015）。
 - `cages.yaml`（ルートの目印）と `cage.yaml` を読み込み、検証する。実行時データのディレクトリ（`~/.local/share/cage/<project>/`）を用意する。
 - 事前検証（2026-11-28 に完了。結果は ADR-012〜014 と design.md にある）:
   - GitHub App を issue の assignee にできるか → できない。タスクは cage で管理する（ADR-014）
@@ -19,6 +20,7 @@
 
 ## Phase 1: proxy の中核
 
+- `cage proxy --config proxy.yaml` として、ハーネスなしで単体で動かせるようにする（ADR-015）。
 - プロジェクトごとのローカル CA を生成する。全 HTTPS 通信を MITM する。
 - Rego のポリシーを評価する（本体に組み込む決まりと `<project>/policy/`）。観測モードと強制モードを切り替えられるようにする。
 - JSON Lines のアクセスログを出力する（ボディは上限サイズまで残し、秘密情報は伏せ字にする）。
@@ -26,7 +28,7 @@
 - `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。
 - エージェント用のディレクトリ（git の設定と hooks、`cages/<project>/mise.toml` から入れるツールチェーン、キャッシュ、PATH）を用意する（ADR-012）。
 
-完了条件: sandbox の中の Claude Code の通信が、全部 cage を通ってログに残る。強制モードでは、ポリシーで拒否した通信が止まる。
+完了条件: `cage proxy` を単体で起動し、sandbox の中の Claude Code の通信が全部 proxy を通ってログに残る。強制モードでは、ポリシーで拒否した通信が止まる。
 
 ## Phase 2: identity（Secure Enclave と ID Token）
 
