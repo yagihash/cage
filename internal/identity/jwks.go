@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 )
@@ -33,16 +34,25 @@ func (s JWKS) Add(k JWK) JWKS {
 // members it does not know, and keys it cannot have made (only ES256 P-256
 // signing keys with a kid that is their thumbprint).
 func ParseJWKS(b []byte) (JWKS, error) {
-	// Unknown members are refused rather than dropped: the set is written
-	// back, and it must not lose what someone put there by hand.
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	var s JWKS
-	if err := dec.Decode(&s); err != nil {
-		return JWKS{}, err
+	// Anything that would not survive the rewrite is refused rather than
+	// dropped: the set is written back, and it must not lose what someone
+	// put there by hand.
+	top, err := strictObject(b, "keys")
+	if err != nil {
+		return JWKS{}, fmt.Errorf("the set: %w", err)
 	}
-	if dec.More() {
-		return JWKS{}, errors.New("trailing data after the set")
+	var raws []json.RawMessage
+	if err := json.Unmarshal(top["keys"], &raws); err != nil {
+		return JWKS{}, fmt.Errorf("keys: %w", err)
+	}
+	for i, raw := range raws {
+		if _, err := strictObject(raw, "kty", "crv", "x", "y", "kid", "alg", "use"); err != nil {
+			return JWKS{}, fmt.Errorf("key %d: %w", i, err)
+		}
+	}
+	var s JWKS
+	if err := json.Unmarshal(b, &s); err != nil {
+		return JWKS{}, err
 	}
 	seen := map[string]bool{}
 	for i, k := range s.Keys {
@@ -81,13 +91,73 @@ type Discovery struct {
 	ClaimsSupported                  []string `json:"claims_supported"`
 }
 
+// strictObject reads b as one JSON object whose member names are exactly the
+// given names: each at most once, matched with case (encoding/json matches
+// names without case and keeps the last of repeated members, so a hand edit
+// could be dropped on a rewrite without either rule), and nothing after it.
+func strictObject(b []byte, names ...string) (map[string]json.RawMessage, error) {
+	allowed := map[string]bool{}
+	for _, n := range names {
+		allowed[n] = true
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	members := map[string]json.RawMessage{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, _ := t.(string)
+		if !allowed[name] {
+			return nil, fmt.Errorf("unknown member %q", name)
+		}
+		if _, dup := members[name]; dup {
+			return nil, fmt.Errorf("member %q appears twice", name)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		members[name] = v
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("data after the object")
+	}
+	return members, nil
+}
+
+// ParseDiscovery reads a discovery document cage wrote, refusing members it
+// does not know (they would be lost when it is written again).
+func ParseDiscovery(b []byte) (Discovery, error) {
+	if _, err := strictObject(b, "issuer", "jwks_uri", "response_types_supported", "subject_types_supported",
+		"id_token_signing_alg_values_supported", "claims_supported"); err != nil {
+		return Discovery{}, err
+	}
+	var d Discovery
+	if err := json.Unmarshal(b, &d); err != nil {
+		return Discovery{}, err
+	}
+	return d, nil
+}
+
 // checkIssuer refuses an issuer that verifiers would not match exactly with
-// the iss of a token: it must be a lowercase https URL with a host and
-// without user info, a query, a fragment or a trailing slash.
+// the iss of a token: it must be an https URL with a lowercase host, in the
+// form url.Parse gives back, without user info, a query, a fragment or a
+// trailing slash.
 func checkIssuer(issuer string) error {
 	u, err := url.Parse(issuer)
-	if err != nil || !strings.HasPrefix(issuer, "https://") || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.HasSuffix(issuer, "/") || strings.ContainsAny(issuer, "#?") {
+	// u.String() == issuer: nothing url.Parse would escape or rewrite (a
+	// space, an uppercase scheme), so the iss of a token and the URLs in
+	// the discovery document are the same bytes.
+	if err != nil || !strings.HasPrefix(issuer, "https://") || u.Host == "" || u.Host != strings.ToLower(u.Host) || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.HasSuffix(issuer, "/") || strings.ContainsAny(issuer, "#?") ||
+		u.String() != issuer {
 		return fmt.Errorf("the issuer %q must be an https URL without user info, a query, a fragment or a trailing slash", issuer)
 	}
 	return nil

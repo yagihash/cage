@@ -183,7 +183,7 @@ func TestTokenIDHasADefaultAudience(t *testing.T) {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
 	c, err := identity.Verify(strings.TrimSpace(out.String()), publicKey(t, jwk), jwk.Kid, time.Now(), time.Minute)
-	if err != nil || c.Audience != "https://sts.yagihash.dev" {
+	if err != nil || c.Audience != "sts.yagihash.dev" {
 		t.Errorf("aud = %q, %v", c.Audience, err)
 	}
 }
@@ -220,5 +220,21 @@ func TestJWKSExportKeepsToOneIssuer(t *testing.T) {
 	}
 	if code, errs := run("https://example.github.io/cage"); code != 1 || !strings.Contains(errs, "check --issuer and --out") {
 		t.Errorf("another issuer: code %d, stderr %q", code, errs)
+	}
+}
+
+func TestJWKSExportRefusesUnknownDiscoveryMembers(t *testing.T) {
+	withKey(t)
+	out := t.TempDir()
+	disc := filepath.Join(out, ".well-known", "openid-configuration")
+	if err := os.MkdirAll(filepath.Dir(disc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disc, []byte(`{"issuer":"https://example.github.io/cages","scopes_supported":["openid"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "jwks", "export", "--issuer", "https://example.github.io/cages", "--out", out}, env); code != 1 || !strings.Contains(errb.String(), "scopes_supported") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
 	}
 }

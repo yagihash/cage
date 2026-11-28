@@ -307,8 +307,9 @@ func runKey(ctx context.Context, env Env, args []string) error {
 }
 
 // defaultAudience is the aud of ID tokens when --aud is not given: the ghmint
-// that cage's tokens are exchanged at.
-const defaultAudience = "https://sts.yagihash.dev"
+// that cage's tokens are exchanged at. ghmint's audience is its plain host
+// name, without a scheme.
+const defaultAudience = "sts.yagihash.dev"
 
 // runToken issues an ID token signed by the machine's key (cage token id).
 func runToken(ctx context.Context, env Env, args []string) error {
@@ -478,8 +479,8 @@ func runJWKS(ctx context.Context, env Env, args []string) error {
 	// replace.
 	discPath := filepath.Join(dir, filepath.FromSlash(identity.DiscoveryPath))
 	if b, err := os.ReadFile(discPath); err == nil {
-		var have identity.Discovery
-		if err := json.Unmarshal(b, &have); err != nil {
+		have, err := identity.ParseDiscovery(b)
+		if err != nil {
 			return fmt.Errorf("%s: %w", discPath, err)
 		}
 		if have.Issuer != disc.Issuer {

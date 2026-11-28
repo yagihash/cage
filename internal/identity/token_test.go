@@ -237,7 +237,7 @@ func TestNewDiscovery(t *testing.T) {
 	if d.JWKSURI != "https://example.github.io/cages/jwks.json" || d.IDTokenSigningAlgValuesSupported[0] != "ES256" {
 		t.Errorf("discovery = %+v", d)
 	}
-	for _, bad := range []string{"http://example.com", "https://example.com/", "https://example.com?x=1", "https://example.com?", "https://example.com#f", "https://u@example.com", "example.com", "https://"} {
+	for _, bad := range []string{"http://example.com", "https://example.com/", "https://example.com?x=1", "https://example.com?", "https://example.com#f", "https://u@example.com", "example.com", "https://", "https://Example.com/cages", "https://example.com/a b", "HTTPS://example.com"} {
 		if _, err := NewDiscovery(bad); err == nil {
 			t.Errorf("NewDiscovery(%q) accepted it", bad)
 		}
@@ -254,5 +254,26 @@ func TestParseJWKSRefusesUnknownMembers(t *testing.T) {
 	}
 	if _, err := ParseJWKS([]byte(strings.Replace(string(b), `{"keys"`, `{"note":"x","keys"`, 1))); err == nil {
 		t.Error("ParseJWKS dropped a top-level member instead of refusing it")
+	}
+}
+
+func TestParseJWKSRefusesRepeatedOrMiscasedMembers(t *testing.T) {
+	a, _ := testKey(t)
+	k, _ := PublicJWK(&a.PublicKey)
+	one, _ := json.Marshal(k)
+	key := string(one)
+	for name, set := range map[string]string{
+		"repeated keys": `{"keys":[` + key + `],"keys":[]}`,
+		"miscased keys": `{"Keys":[` + key + `]}`,
+		"repeated kid":  `{"keys":[` + strings.Replace(key, `"kid":`, `"kid":"x","kid":`, 1) + `]}`,
+		"miscased kid":  `{"keys":[` + strings.Replace(key, `"kid":`, `"Kid":`, 1) + `]}`,
+		"trailing data": `{"keys":[` + key + `]} {}`,
+	} {
+		if _, err := ParseJWKS([]byte(set)); err == nil {
+			t.Errorf("%s: ParseJWKS accepted it", name)
+		}
+	}
+	if _, err := ParseJWKS([]byte(`{"keys":[` + key + `]}`)); err != nil {
+		t.Errorf("a plain set: %v", err)
 	}
 }

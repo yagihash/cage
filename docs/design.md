@@ -146,7 +146,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 {
   "iss": "https://yagihash.github.io/cages",
   "sub": "cage:machine:<SHA-256(\"cage-machine:\" + IOPlatformUUID) の hex>",
-  "aud": "https://sts.yagihash.dev",
+  "aud": "sts.yagihash.dev",
   "repository": "yagihash/rivus",
   "repository_id": "…",
   "repository_owner": "yagihash",
@@ -159,7 +159,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 
 - ヘッダーは `{"alg":"ES256","kid":"<マシンごとの鍵の RFC 7638 thumbprint>","typ":"JWT"}`。
 - 有効期間は 5 分で、`nbf` は `iat` と同じにする。`jti` は毎回ランダムにする。1 回の ghmint とのやりとりのために発行して、使い捨てる。
-- `cage token id` で発行できる（`--issuer`、`--role`、`--repo`）。`aud` の既定値は `https://sts.yagihash.dev`（cage のトークンを引き換える ghmint）で、`--aud` で差し替えられる。issuer は cage に埋め込まず、渡す。公開リポジトリの ID は、認証なしの GitHub の API で調べる。private なリポジトリは `--repo-id` と `--owner-id` で渡す。
+- `cage token id` で発行できる（`--issuer`、`--role`、`--repo`）。`aud` の既定値は `sts.yagihash.dev`（cage のトークンを引き換える ghmint。ghmint の audience はスキームのないホスト名）で、`--aud` で差し替えられる。issuer は cage に埋め込まず、渡す。公開リポジトリの ID は、認証なしの GitHub の API で調べる。private なリポジトリは `--repo-id` と `--owner-id` で渡す。
 - クレーム名は GitHub Actions の OIDC に合わせる。
 - `sub` は `cage:machine:<hex>` にする。`<hex>` は、マシンのハードウェア UUID（IOPlatformUUID）に `cage-machine:` を前に付けた文字列の SHA-256 である。UUID そのものは公開しない。`cage key show` が、このマシンの `sub` を出力する。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。`sub` は自己申告で、JWKS に複数のマシンの鍵が並ぶと、あるマシンがほかのマシンの UUID を書けてしまう（ADR-022）。
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
