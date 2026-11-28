@@ -310,7 +310,7 @@ func runKey(ctx context.Context, env Env, args []string) error {
 	return enc.Encode(jwk)
 }
 
-var hostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?$`)
+var hostPattern = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?$`)
 
 // defaultAudience is the aud of ID tokens when --aud is not given: the ghmint
 // that cage's tokens are exchanged at. ghmint's audience is its plain host

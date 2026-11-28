@@ -75,12 +75,15 @@ func TestMintFailures(t *testing.T) {
 	}{
 		"refused":         {403, `{"error":"invalid_grant","error_description":"policy denied"}`, "invalid_grant: policy denied"},
 		"no error body":   {502, `bad gateway`, "no error in the answer"},
-		"not json":        {200, `<html>`, "not JSON"},
+		"not json":        {200, `<html>`, "not the expected JSON"},
 		"no token":        {200, `{"token_type":"Bearer","expires_in":3599}`, "no usable access_token"},
 		"other type":      {200, `{"access_token":"TOKEN","token_type":"mac","expires_in":3599}`, "not Bearer"},
 		"no expiry":       {200, `{"access_token":"TOKEN","token_type":"Bearer"}`, "no expires_in"},
 		"negative expiry": {200, `{"access_token":"TOKEN","token_type":"Bearer","expires_in":-1}`, "no expires_in"},
 		"too long":        {200, `{"x":"` + strings.Repeat("a", maxAnswerBytes) + `"}`, "too long"},
+		"string expiry":   {200, `{"access_token":"TOKEN","token_type":"Bearer","expires_in":"3600"}`, "not the expected JSON"},
+		"nul in token":    {200, `{"access_token":"TOKEN\u0000","token_type":"Bearer","expires_in":3599}`, "no usable access_token"},
+		"non-ascii token": {200, `{"access_token":"TOKENé","token_type":"Bearer","expires_in":3599}`, "no usable access_token"},
 		"short life":      {200, `{"access_token":"TOKEN","token_type":"Bearer","expires_in":30}`, "lives only 30s"},
 		"error only":      {403, `{"error":"invalid_grant"}`, "(invalid_grant)"},
 		"control chars":   {400, `{"error":"x\u001b[31m","error_description":"` + strings.Repeat("d", 500) + `"}`, "x?[31m"},
@@ -166,9 +169,12 @@ func TestCacheKeepsATokenUntilCloseToExpiry(t *testing.T) {
 	if r, _ := c.Token(ctx, review); r == a || m.calls.Load() != 2 {
 		t.Errorf("another role got %q after %d mints", r, m.calls.Load())
 	}
-	now = now.Add(time.Hour - RefreshBefore) // exactly RefreshBefore left: not good enough
-	if d, _ := c.Token(ctx, dev); d == a || m.calls.Load() != 3 {
-		t.Errorf("a token close to expiry was handed out again (%q, %d mints)", d, m.calls.Load())
+	now = now.Add(time.Hour - RefreshBefore) // exactly RefreshBefore left: due
+	if d, _ := c.Token(ctx, dev); d != a {
+		t.Errorf("while the new one is minted, got %q, want the old token", d)
+	}
+	if d := newToken(t, c, a); m.calls.Load() != 3 {
+		t.Errorf("refreshed to %q after %d mints, want 3", d, m.calls.Load())
 	}
 }
 
@@ -269,7 +275,9 @@ func TestDirectClientIgnoresTheEnvironmentsProxy(t *testing.T) {
 
 func TestCacheSharesAFailedMint(t *testing.T) {
 	m := &countingMinter{err: errors.New("ghmint is down"), gate: make(chan struct{})}
-	c := &Cache{Minter: m}
+	var waiting sync.WaitGroup
+	waiting.Add(8)
+	c := &Cache{Minter: m, waiting: waiting.Done}
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {
@@ -279,10 +287,7 @@ func TestCacheSharesAFailedMint(t *testing.T) {
 			_, errs[i] = c.Token(context.Background(), dev)
 		}()
 	}
-	for m.calls.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(20 * time.Millisecond) // let the others start waiting
+	waiting.Wait() // all eight wait for the one mint
 	close(m.gate)
 	wg.Wait()
 	if m.calls.Load() != 1 {
@@ -292,6 +297,44 @@ func TestCacheSharesAFailedMint(t *testing.T) {
 		if err == nil {
 			t.Error("a caller got no error")
 		}
+	}
+}
+
+// clock is a test clock that a background mint may read while the test
+// moves it.
+type clock struct{ unix atomic.Int64 }
+
+func (c *clock) now() time.Time      { return time.Unix(c.unix.Load(), 0) }
+func (c *clock) add(d time.Duration) { c.unix.Add(int64(d / time.Second)) }
+func newClock(t time.Time) *clock    { c := &clock{}; c.unix.Store(t.Unix()); return c }
+func (c *Cache) minting(r Request) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.entries[r].mint != nil
+}
+
+func TestCacheHandsOutTheOldTokenWhileRefreshing(t *testing.T) {
+	clk := newClock(time.Unix(1_800_000_000, 0))
+	m := &countingMinter{expiry: clk.now().Add(time.Hour)}
+	c := &Cache{Minter: m, Now: clk.now}
+	old, _ := c.Token(context.Background(), dev)
+	// Past the refresh point, ghmint hangs and then fails.
+	m.gate, m.err = make(chan struct{}), errors.New("ghmint is down")
+	clk.add(time.Hour - RefreshBefore + time.Second)
+	if got, err := c.Token(context.Background(), dev); got != old || err != nil {
+		t.Errorf("while refreshing: %q, %v; want the old token", got, err)
+	}
+	close(m.gate)
+	for c.minting(dev) {
+		time.Sleep(time.Millisecond)
+	}
+	if got, err := c.Token(context.Background(), dev); got != old || err != nil {
+		t.Errorf("after a failed refresh: %q, %v; want the old token", got, err)
+	}
+	// Too close to its expiry: the error, not the token.
+	clk.add(RefreshBefore - StaleAfter)
+	if got, err := c.Token(context.Background(), dev); err == nil {
+		t.Errorf("a token %s before expiry was handed out: %q", StaleAfter, got)
 	}
 }
 
@@ -326,7 +369,22 @@ func TestCacheRefreshesShortTokensHalfwayThrough(t *testing.T) {
 		t.Errorf("before half its life: %q, %d mints", b, m.calls.Load())
 	}
 	now = now.Add(time.Minute) // 3 of 5 minutes gone
-	if b, _ := c.Token(context.Background(), dev); b == a || m.calls.Load() != 2 {
-		t.Errorf("after half its life: %q, %d mints", b, m.calls.Load())
+	newToken(t, c, a)
+	if m.calls.Load() != 2 {
+		t.Errorf("after half its life: %d mints, want 2", m.calls.Load())
 	}
+}
+
+// newToken asks c for dev's token until it is not old, and returns it.
+func newToken(t *testing.T, c *Cache, old string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if v, err := c.Token(context.Background(), dev); err == nil && v != old {
+			return v
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the token was not refreshed")
+	return ""
 }

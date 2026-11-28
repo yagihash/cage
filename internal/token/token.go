@@ -74,7 +74,12 @@ const (
 // the environment (HTTPS_PROXY): cage's own requests must not pass through
 // cage's proxy, which may itself be waiting for a token.
 func DirectClient() *http.Client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	var tr *http.Transport
+	if d, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = d.Clone()
+	} else {
+		tr = &http.Transport{ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}
+	}
 	tr.Proxy = nil
 	return &http.Client{Transport: tr}
 }
@@ -153,10 +158,10 @@ func (m *Minter) Mint(ctx context.Context, r Request) (Token, error) {
 		ExpiresIn   int64  `json:"expires_in"`
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
-		return Token{}, fmt.Errorf("token: ghmint's answer for %s is not JSON", r)
+		return Token{}, fmt.Errorf("token: ghmint's answer for %s is not the expected JSON", r)
 	}
 	switch {
-	case a.AccessToken == "" || strings.ContainsAny(a.AccessToken, " \t\r\n"):
+	case !headerSafe(a.AccessToken):
 		return Token{}, fmt.Errorf("token: ghmint's answer for %s has no usable access_token", r)
 	case !strings.EqualFold(a.TokenType, "bearer"):
 		return Token{}, fmt.Errorf("token: ghmint's answer for %s has token_type %q, not Bearer", r, printable(a.TokenType))
@@ -195,6 +200,20 @@ func (r Request) check() error {
 		return fmt.Errorf("token: %w", err)
 	}
 	return nil
+}
+
+// headerSafe reports whether a token can go into a header as it is:
+// printable ASCII without spaces, and not empty.
+func headerSafe(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x21 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // printable keeps what ghmint said readable and short in an error message.

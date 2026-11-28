@@ -12,6 +12,10 @@ import (
 // tokens live an hour.
 const RefreshBefore = 10 * time.Minute
 
+// StaleAfter is how long before its expiry a cached token stops being
+// handed out while a new one is being minted.
+const StaleAfter = time.Minute
+
 // Source returns tokens.
 type Source interface {
 	Token(ctx context.Context, r Request) (string, error)
@@ -20,7 +24,8 @@ type Source interface {
 // Cache keeps one token per request and mints a new one when it is due.
 // Concurrent calls for the same request share one mint and its outcome, a
 // failure too; calls for different requests do not wait for each other. A
-// failed mint is not kept: the next call after it tries again.
+// failed mint is not kept: the next call after it tries again, and a token
+// that is still usable stays.
 type Cache struct {
 	Minter interface {
 		Mint(ctx context.Context, r Request) (Token, error)
@@ -30,6 +35,7 @@ type Cache struct {
 
 	mu      sync.Mutex
 	entries map[Request]*entry
+	waiting func() // for tests: called when a call starts waiting for a mint
 }
 
 type entry struct {
@@ -48,7 +54,9 @@ var _ Source = (*Cache)(nil)
 
 // Token returns a token for r. It is good for at least RefreshBefore, or
 // for half of its life when ghmint gave one that lives less than twice
-// that.
+// that. Past that point a new one is minted in the background, and the old
+// one is handed out until StaleAfter before its expiry: a slow or failing
+// ghmint does not hold up or fail requests while a usable token is in hand.
 func (c *Cache) Token(ctx context.Context, r Request) (string, error) {
 	c.mu.Lock()
 	if c.entries == nil {
@@ -59,7 +67,8 @@ func (c *Cache) Token(ctx context.Context, r Request) (string, error) {
 		e = &entry{}
 		c.entries[r] = e
 	}
-	if e.tok.Value != "" && c.now().Before(e.refreshAt) {
+	now := c.now()
+	if e.tok.Value != "" && now.Before(e.refreshAt) {
 		v := e.tok.Value
 		c.mu.Unlock()
 		return v, nil
@@ -73,16 +82,28 @@ func (c *Cache) Token(ctx context.Context, r Request) (string, error) {
 		// own time limit.
 		go c.run(context.WithoutCancel(ctx), r, e, m)
 	}
+	if e.tok.Value != "" && now.Before(e.tok.Expiry.Add(-StaleAfter)) {
+		v := e.tok.Value
+		c.mu.Unlock()
+		return v, nil
+	}
 	c.mu.Unlock()
+	if c.waiting != nil {
+		c.waiting()
+	}
 	select {
 	case <-m.done:
-		if m.err != nil {
-			return "", m.err
-		}
-		return m.tok.Value, nil
 	case <-ctx.Done():
-		return "", ctx.Err()
+		select {
+		case <-m.done: // ready too: the token is worth more than the error
+		default:
+			return "", ctx.Err()
+		}
 	}
+	if m.err != nil {
+		return "", m.err
+	}
+	return m.tok.Value, nil
 }
 
 func (c *Cache) run(ctx context.Context, r Request, e *entry, m *mint) {
