@@ -29,7 +29,8 @@ main の ruleset は、いまは approve を 1 件必須にして、エージェ
   - プロジェクトの設定（`cages/<project>/`）で足すもの。cage のリポジトリでは、`docs/adr/**` と、gate 自身の判定のコードとポリシー。
 - ユーザーの名義の PR（sandbox の外のセッションが出すものも含む）が大事な場所を変えるときは、gate は通さない。ユーザーは自分の PR を承認できないからである。その PR は、ユーザーが admin の bypass（PR からのマージに限る）でマージする。大事な場所を変えない PR は、ほかの PR と同じく、reviewer と gate を通る。
 - main の ruleset は、`cage/gate`（出してよいのは gate の App だけ）を必須の check にし、承認の数の要件は 0 にする。bypass は、admin の PR からのマージ（上の PR のため）と、gh-infra の App（ADR-019 の前から、空のリポジトリへの最初の配布のため）に限る。ADR-009 の「bypass は設けない」は、この形に改める。
-- auto-merge は、ADR-009 のとおり、cage の外で有効にする。
+- auto-merge は、ADR-009 のとおり、cage の外で有効にする。GitHub Actions のワークフロー（`pull_request_target` の `opened`、`reopened`、`ready_for_review`。draft には有効にしない）が、`gh pr merge --auto --merge` を実行する。`pull_request_target` は既定のブランチのワークフローの定義で動くので、PR からは書き換えられない。トークンは ghmint-action で、ghmint の既定の App から取る。ポリシー（`.github/ghmint/auto-merge.rego`）は、このワークフローを既定のブランチの上で、専用の environment の中で動かしたときだけトークンを出す。`GITHUB_TOKEN` は使わない。`GITHUB_TOKEN` で有効にした auto-merge のマージは、ほかのワークフロー（main への push で動く tagpr など）を起動しないからである。
+- auto-merge を有効にすること自体は守りにならない。マージできるかは、必須の `cage/gate` が決める。そのため、すべての PR に有効にする。gate を通らない PR（ユーザーの名義で大事な場所を変えるものなど）は、待ったままになる。
 
 ## Alternatives
 
