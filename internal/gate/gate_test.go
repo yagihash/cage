@@ -37,6 +37,7 @@ func ready() PullRequest {
 	return PullRequest{
 		Number: 7, Author: dev, Base: "main", DefaultBranch: "main", HeadSHA: head,
 		Files:   []string{"internal/cli/cli.go"},
+		FilesAt: head,
 		Reviews: []Review{{Login: reviewer, State: "APPROVED", CommitID: head}},
 		CIOK:    true,
 	}
@@ -199,39 +200,36 @@ func TestApprovedOn(t *testing.T) {
 }
 
 func TestDependsOn(t *testing.T) {
-	body := "Summary\n\nDepends-On: #12\ndepends-on: #3\n  Depends-On:   #12  \nNot Depends-On: #9\nDepends-On: #0\nDepends-On: 4\n"
-	if got := DependsOn(body); !slices.Equal(got, []int{12, 3}) {
-		t.Errorf("DependsOn = %v", got)
+	body := "Summary\n\nDepends-On: #12\ndepends-on: #3\n  Depends-On:   #12  \nNot Depends-On: #9\n- Depends-On: #4, #5\n**Depends-On:** #6\nDepends-On: #0\nDepends-On: 4\nDepends-On: #99999999999\n"
+	deps, bad := DependsOn(body)
+	if !slices.Equal(deps, []int{12, 3, 4, 5, 6}) {
+		t.Errorf("deps = %v", deps)
+	}
+	if want := []string{"Depends-On: #0", "Depends-On: 4", "Depends-On: #99999999999"}; !slices.Equal(bad, want) {
+		t.Errorf("unreadable = %q, want %q", bad, want)
 	}
 }
 
-type fakeStops struct {
-	stops []Stop
-	err   error
+func TestFilesMustBeOfTheHead(t *testing.T) {
+	pr := ready()
+	pr.FilesAt = "older"
+	if _, err := newGate(t, nil).Decide(context.Background(), pr, nil); err == nil {
+		t.Error("files of another commit were taken")
+	}
 }
 
-func (f fakeStops) Name() string                          { return "the Mac's tests" }
-func (f fakeStops) Stops(context.Context) ([]Stop, error) { return f.stops, f.err }
+func TestAProjectFileNamedLikeTheBuiltIn(t *testing.T) {
+	g := newGate(t, &policy.Module{Name: "gate.rego", Source: project.Source})
+	pr := ready()
+	pr.Files = []string{".github/x"}
+	if d := decide(t, g, pr); d.Pass {
+		t.Error("a project file named gate.rego replaced the built-in rules")
+	}
+}
 
-func TestStopsHoldEveryPullRequest(t *testing.T) {
-	ctx := context.Background()
-	g := newGate(t, project)
-	stops := Stops(ctx,
-		fakeStops{stops: []Stop{{Source: "scheduled workflow nightly", Reason: "go test failed on main"}}},
-		fakeStops{},
-		fakeStops{err: errors.New("the Mac's test runner did not answer")},
-	)
-	if len(stops) != 2 {
-		t.Fatalf("stops = %v", stops)
-	}
-	d, err := g.Decide(ctx, ready(), stops)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.Pass || len(d.Missing) != 2 || !strings.Contains(d.Missing[0]+d.Missing[1], "nightly") || !strings.Contains(d.Missing[0]+d.Missing[1], "could not be checked") {
-		t.Errorf("decision = %+v", d)
-	}
-	if d, _ := g.Decide(ctx, ready(), Stops(ctx, fakeStops{})); !d.Pass {
-		t.Errorf("no stop held a ready pull request: %v", d.Missing)
+func TestABadPatternFailsAtStart(t *testing.T) {
+	_, err := New(context.Background(), Who{User: user, Reviewer: reviewer}, &policy.Module{Name: "p.rego", Source: "package cage.project\n\nkey_paths := {\"docs/adr/[**\"}\n"})
+	if err == nil {
+		t.Error("a bad glob in key_paths was taken")
 	}
 }

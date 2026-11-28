@@ -4,8 +4,8 @@
 package cage.gate
 
 # Changes here always need the user's approval: ghmint's policies,
-# workflows, and the like.
-builtin_key_paths := {".github/**"}
+# workflows, and the like, and CODEOWNERS wherever GitHub reads it.
+builtin_key_paths := {".github/**", "CODEOWNERS", "docs/CODEOWNERS"}
 
 key_paths := builtin_key_paths | {p | some p in data.cage.project.key_paths}
 
@@ -35,6 +35,15 @@ missing contains "the reviewer has not approved the head commit" if not input.re
 missing contains "the user's approval is needed, and the user cannot approve their own pull request: merge it with the bypass" if {
 	needs_user
 	input.author_is_user
+}
+
+# The user's change request stands until the user approves or dismisses
+# it, whatever the pull request changes.
+missing contains "the user requested changes" if input.user_requested_changes
+
+missing contains msg if {
+	some line in input.unreadable_dependencies
+	msg := sprintf("cannot read %q: write Depends-On: #N", [line])
 }
 
 missing contains "the user has not approved the head commit" if {

@@ -32,3 +32,24 @@ func TestPackage(t *testing.T) {
 		t.Error("an empty module has a package")
 	}
 }
+
+func TestOnlyDeterministicBuiltins(t *testing.T) {
+	ctx := context.Background()
+	for _, src := range []string{
+		"package t\n\nanswer := http.send({\"method\": \"GET\", \"url\": \"https://example.com\"})\n",
+		"package t\n\nanswer := time.now_ns()\n",
+		"package t\n\nanswer := rand.intn(\"x\", 10)\n",
+		"package t\n\nanswer := net.lookup_ip_addr(\"example.com\")\n",
+	} {
+		if _, err := Prepare(ctx, "data.t.answer", Module{Name: "t.rego", Source: src}); err == nil {
+			t.Errorf("a nondeterministic built-in compiled: %s", src)
+		}
+	}
+}
+
+func TestModuleNamesAreUnique(t *testing.T) {
+	m := Module{Name: "gate.rego", Source: "package t\n\nanswer := 1\n"}
+	if _, err := Prepare(context.Background(), "data.t.answer", m, m); err == nil {
+		t.Error("two modules with one name were taken")
+	}
+}

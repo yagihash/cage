@@ -20,6 +20,10 @@ import (
 //go:embed gate.rego
 var builtin string
 
+// builtinName is the built-in module's name, which no project file has:
+// OPA keeps modules by name, and a second gate.rego would replace it.
+const builtinName = "cage:builtin/gate.rego"
+
 // ProjectPackage is the package a project's policy must declare.
 const ProjectPackage = "cage.project"
 
@@ -51,8 +55,10 @@ type PullRequest struct {
 	DefaultBranch string
 	HeadSHA       string
 	Body          string
-	// Files are the paths the pull request changes (renames: both paths).
+	// Files are the paths the pull request changes (renames: both paths),
+	// as listed at FilesAt, which must be HeadSHA.
 	Files    []string
+	FilesAt  string
 	Reviews  []Review
 	Requests []ReviewRequest
 	// CIOK is whether the required CI check (ci-ok) passed on HeadSHA.
@@ -125,7 +131,7 @@ func New(ctx context.Context, who Who, project *policy.Module) (*Gate, error) {
 	if who.User == "" || who.Reviewer == "" {
 		return nil, errors.New("gate: the user and the reviewer App must be named")
 	}
-	modules := []policy.Module{{Name: "gate.rego", Source: builtin}}
+	modules := []policy.Module{{Name: builtinName, Source: builtin}}
 	if project != nil {
 		// A project may only add data under cage.project: a module in
 		// cage.gate could add or redefine the built-in rules.
@@ -142,22 +148,29 @@ func New(ctx context.Context, who Who, project *policy.Module) (*Gate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gate: %w", err)
 	}
+	// Patterns are checked only when they are matched: match each once now,
+	// so that a bad one fails here and not in every decision.
+	if _, err := q.Eval(ctx, input{Files: []string{"x"}, UnmergedDependencies: []int{}, UnreadableDependencies: []string{}, Stops: []stop{}}); err != nil {
+		return nil, fmt.Errorf("gate: the key paths: %w", err)
+	}
 	return &Gate{who: who, q: q}, nil
 }
 
 // input is what gate.rego reads.
 type input struct {
-	Draft                 bool     `json:"draft"`
-	Base                  string   `json:"base"`
-	BaseIsDefault         bool     `json:"base_is_default"`
-	CIOK                  bool     `json:"ci_ok"`
-	ReviewerApproved      bool     `json:"reviewer_approved"`
-	UserApproved          bool     `json:"user_approved"`
-	ReviewerRequestedUser bool     `json:"reviewer_requested_user"`
-	AuthorIsUser          bool     `json:"author_is_user"`
-	Files                 []string `json:"files"`
-	UnmergedDependencies  []int    `json:"unmerged_dependencies"`
-	Stops                 []stop   `json:"stops"`
+	Draft                  bool     `json:"draft"`
+	Base                   string   `json:"base"`
+	BaseIsDefault          bool     `json:"base_is_default"`
+	CIOK                   bool     `json:"ci_ok"`
+	ReviewerApproved       bool     `json:"reviewer_approved"`
+	UserApproved           bool     `json:"user_approved"`
+	UserRequestedChanges   bool     `json:"user_requested_changes"`
+	ReviewerRequestedUser  bool     `json:"reviewer_requested_user"`
+	AuthorIsUser           bool     `json:"author_is_user"`
+	Files                  []string `json:"files"`
+	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
+	UnreadableDependencies []string `json:"unreadable_dependencies"`
+	Stops                  []stop   `json:"stops"`
 }
 
 type stop struct {
@@ -170,23 +183,34 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 	if pr.HeadSHA == "" {
 		return Decision{}, errors.New("gate: the pull request has no head commit")
 	}
+	if pr.FilesAt != pr.HeadSHA {
+		// Approvals and CI are of HeadSHA: the files must be too.
+		return Decision{}, fmt.Errorf("gate: the files were listed at %q, not at the head commit %q", pr.FilesAt, pr.HeadSHA)
+	}
 	in := input{
-		Draft:                 pr.Draft,
-		Base:                  pr.Base,
-		BaseIsDefault:         pr.Base != "" && pr.Base == pr.DefaultBranch,
-		CIOK:                  pr.CIOK,
-		ReviewerApproved:      ApprovedOn(pr.Reviews, g.who.Reviewer, pr.HeadSHA),
-		UserApproved:          ApprovedOn(pr.Reviews, g.who.User, pr.HeadSHA),
-		ReviewerRequestedUser: Requested(pr.Requests, g.who.Reviewer, g.who.User),
-		AuthorIsUser:          strings.EqualFold(pr.Author, g.who.User),
-		Files:                 append([]string{}, pr.Files...),
-		UnmergedDependencies:  []int{},
-		Stops:                 []stop{},
+		Draft:                  pr.Draft,
+		Base:                   pr.Base,
+		BaseIsDefault:          pr.Base != "" && pr.Base == pr.DefaultBranch,
+		CIOK:                   pr.CIOK,
+		ReviewerApproved:       ApprovedOn(pr.Reviews, g.who.Reviewer, pr.HeadSHA),
+		UserApproved:           ApprovedOn(pr.Reviews, g.who.User, pr.HeadSHA),
+		UserRequestedChanges:   Standing(pr.Reviews, g.who.User) == "CHANGES_REQUESTED",
+		ReviewerRequestedUser:  Requested(pr.Requests, g.who.Reviewer, g.who.User),
+		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
+		Files:                  append([]string{}, pr.Files...),
+		UnmergedDependencies:   []int{},
+		UnreadableDependencies: []string{},
+		Stops:                  []stop{},
 	}
 	for _, st := range stops {
 		in.Stops = append(in.Stops, stop(st))
 	}
-	for _, n := range DependsOn(pr.Body) {
+	deps, unreadable := DependsOn(pr.Body)
+	in.UnreadableDependencies = append(in.UnreadableDependencies, unreadable...)
+	for _, n := range deps {
+		if n == pr.Number {
+			continue // itself: it would wait for ever
+		}
 		merged := false
 		if pr.Merged != nil {
 			var err error
@@ -242,19 +266,29 @@ func strings_(v any) ([]string, bool) {
 	return out, true
 }
 
-// ApprovedOn reports whether login's standing review approves commit head:
-// the last review by login that is not only a comment must be an approval of
-// head. A later push makes an approval of an older commit count for nothing.
-func ApprovedOn(reviews []Review, login, head string) bool {
-	var last *Review
-	for i := range reviews {
-		r := &reviews[i]
-		if !strings.EqualFold(r.Login, login) || r.State == "COMMENTED" {
-			continue
+// Standing returns the state of login's standing review: its last review
+// that is not only a comment (APPROVED, CHANGES_REQUESTED, DISMISSED), or ""
+// for none.
+func Standing(reviews []Review, login string) string {
+	st, _ := standing(reviews, login)
+	return st
+}
+
+func standing(reviews []Review, login string) (string, string) {
+	state, commit := "", ""
+	for _, r := range reviews {
+		if strings.EqualFold(r.Login, login) && r.State != "COMMENTED" {
+			state, commit = r.State, r.CommitID
 		}
-		last = r
 	}
-	return last != nil && last.State == "APPROVED" && last.CommitID == head
+	return state, commit
+}
+
+// ApprovedOn reports whether login's standing review approves commit head.
+// A later push makes an approval of an older commit count for nothing.
+func ApprovedOn(reviews []Review, login, head string) bool {
+	state, commit := standing(reviews, login)
+	return state == "APPROVED" && commit == head
 }
 
 // Requested reports whether actor asked requested for a review at any time
@@ -266,15 +300,43 @@ func Requested(requests []ReviewRequest, actor, requested string) bool {
 	})
 }
 
-var dependsOn = regexp.MustCompile(`(?mi)^\s*Depends-On:\s*#(\d+)\s*$`)
+var (
+	// A line that means to name dependencies: Depends-On:, maybe in a list
+	// item or in bold.
+	dependsOnLine = regexp.MustCompile(`(?i)^\s*(?:[-*+]\s+)?(?:\*\*|__)?depends-on:?(?:\*\*|__)?:?\s*(.*)$`)
+	dependsOnRef  = regexp.MustCompile(`^#([1-9][0-9]{0,8})$`)
+)
 
-// DependsOn returns the pull requests a body names in Depends-On: #N lines.
-func DependsOn(body string) []int {
-	var out []int
-	for _, m := range dependsOn.FindAllStringSubmatch(body, -1) {
-		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && !slices.Contains(out, n) {
-			out = append(out, n)
+// DependsOn returns the pull requests a body names in Depends-On lines
+// (Depends-On: #5, or a list: #5, #6), and the Depends-On lines it cannot
+// read: those must not be skipped in silence, or the gate would not wait.
+func DependsOn(body string) (deps []int, unreadable []string) {
+	for _, line := range strings.Split(body, "\n") {
+		m := dependsOnLine.FindStringSubmatch(strings.TrimRight(line, "\r"))
+		if m == nil {
+			continue
+		}
+		refs := strings.FieldsFunc(m[1], func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+		var got []int
+		ok := len(refs) > 0
+		for _, ref := range refs {
+			rm := dependsOnRef.FindStringSubmatch(ref)
+			if rm == nil {
+				ok = false
+				break
+			}
+			n, _ := strconv.Atoi(rm[1])
+			got = append(got, n)
+		}
+		if !ok {
+			unreadable = append(unreadable, strings.TrimSpace(line))
+			continue
+		}
+		for _, n := range got {
+			if !slices.Contains(deps, n) {
+				deps = append(deps, n)
+			}
 		}
 	}
-	return out
+	return deps, unreadable
 }
