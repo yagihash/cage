@@ -27,7 +27,8 @@ type Entry struct {
 	Time       time.Time `json:"ts"`
 	ID         string    `json:"id"`
 	Tunnel     string    `json:"tunnel,omitempty"`
-	Kind       string    `json:"kind"` // "request", or "tunnel" for a CONNECT tunnel refused before any request
+	Role       string    `json:"role,omitempty"` // the role of the listener; empty for listen
+	Kind       string    `json:"kind"`           // "request", or "tunnel" for a CONNECT tunnel refused before any request
 	Scheme     string    `json:"scheme,omitempty"`
 	Host       string    `json:"host"`
 	Method     string    `json:"method,omitempty"`

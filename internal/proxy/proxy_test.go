@@ -22,6 +22,7 @@ import (
 
 type fixture struct {
 	proxyURL *url.URL
+	roleURLs map[string]*url.URL
 	ca       *CA
 	logs     *logBuffer
 }
@@ -86,15 +87,41 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 		}
 		t.Cleanup(func() { s.Log.Close() })
 	}
+	// One listener without a role, and one for each role in cfg.Roles (on
+	// a free port, whatever the config says).
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	lns := []Listener{{Listener: ln}}
+	roleURLs := map[string]*url.URL{}
+	for role := range cfg.Roles {
+		rl, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lns = append(lns, Listener{Listener: rl, Role: role})
+		roleURLs[role] = &url.URL{Scheme: "http", Host: rl.Addr().String()}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = Serve(ctx, ln, s); close(done) }()
+	go func() { _ = Serve(ctx, s, lns...); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return &fixture{proxyURL: &url.URL{Scheme: "http", Host: ln.Addr().String()}, ca: ca, logs: logs}
+	return &fixture{proxyURL: &url.URL{Scheme: "http", Host: ln.Addr().String()}, roleURLs: roleURLs, ca: ca, logs: logs}
+}
+
+// as returns a copy of f whose client and connect go through role's
+// listener. An unknown role fails the test: a nil proxy URL would send the
+// requests around the proxy.
+func (f *fixture) as(t *testing.T, role string) *fixture {
+	t.Helper()
+	u, ok := f.roleURLs[role]
+	if !ok {
+		t.Fatalf("no listener for role %q", role)
+	}
+	g := *f
+	g.proxyURL = u
+	return &g
 }
 
 func (f *fixture) client() *http.Client {
@@ -277,7 +304,7 @@ func TestShutdownClosesTunnels(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = Serve(ctx, ln, s); close(done) }()
+	go func() { _ = Serve(ctx, s, Listener{Listener: ln}); close(done) }()
 	f := &fixture{proxyURL: &url.URL{Scheme: "http", Host: ln.Addr().String()}, ca: ca, logs: &logBuffer{}}
 	c := f.connect(t, "example.com:443")
 	cancel()
