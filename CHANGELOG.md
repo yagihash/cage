@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.1.3](https://github.com/yagihash/cage/compare/v0.1.2...v0.1.3) - 2026-11-28
+
+### Features
+- feat(agent): bound the agent's tools with dontAsk, and give staticcheck a cache by @yagihash in https://github.com/yagihash/cage/pull/51
+- feat(gate): decide whether a pull request may be merged by @yagihash in https://github.com/yagihash/cage/pull/54
+- feat(gate): watch pull requests and report the cage/gate check by @yagihash in https://github.com/yagihash/cage/pull/55
+- feat(ci): turn on auto-merge for every ready pull request by @yagihash in https://github.com/yagihash/cage/pull/56
+- ci: check only the licenses on Go changes, build the release on the release PR by @yagihash in https://github.com/yagihash/cage/pull/57
+### Bug Fixes
+- fix(cli): show each command's summary and flags in its --help by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/50
+
 ## [v0.1.2](https://github.com/yagihash/cage/compare/v0.1.1...v0.1.2) - 2026-11-28
 
 ## [v0.1.1](https://github.com/yagihash/cage/compare/v0.1.0...v0.1.1) - 2026-11-28
