@@ -51,7 +51,8 @@ func TestLoadConfig(t *testing.T) {
 
 func TestLoadConfigErrors(t *testing.T) {
 	for name, tt := range map[string]struct{ yaml, want string }{
-		"unknown field":    {"listen: 127.0.0.1:1\nca_dir: ca\nlog: x\n", "log"},
+		"unknown field":    {"listen: 127.0.0.1:1\nca_dir: ca\nbogus: x\n", "bogus"},
+		"log not a map":    {"listen: 127.0.0.1:1\nca_dir: ca\nlog: x\n", "log"},
 		"no listen":        {"ca_dir: ca\n", "listen is required"},
 		"not loopback":     {"listen: 0.0.0.0:18080\nca_dir: ca\n", "only on a loopback address"},
 		"no port":          {"listen: 127.0.0.1\nca_dir: ca\n", "listen"},

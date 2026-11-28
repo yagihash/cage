@@ -81,3 +81,49 @@ func TestTrimPartialRune(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactorTruncated(t *testing.T) {
+	r := &Redactor{}
+	r.AddSecret("registered-secret-value")
+	for name, tt := range map[string]struct{ in, want string }{
+		"token cut by the limit":  {`{"auth":"` + testToken[:20], `{"auth":"[REDACTED]`},
+		"key cut by the limit":    {"key: -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0", "key: [REDACTED]"},
+		"jwt cut by the limit":    {"jwt eyJhbGciOiJIUzI1", "jwt [REDACTED]"},
+		"registered secret cut":   {"x registered-sec", "x [REDACTED]"},
+		"whole token still found": {"a " + testToken + " b", "a [REDACTED] b"},
+		"nothing at the cut":      {"plain text that was cut", "plain text that was cut"},
+	} {
+		if got := r.Truncated(tt.in); got != tt.want {
+			t.Errorf("%s: Truncated(%q) = %q, want %q", name, tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestRedactorQueryDoesNotGiveUpOnMalformed(t *testing.T) {
+	r := &Redactor{}
+	got := r.Query("access_token=myplainsecret123&q=100%zz&a%20b=c")
+	if strings.Contains(got, "myplainsecret123") {
+		t.Errorf("a malformed query leaked a secret parameter: %q", got)
+	}
+	if !strings.Contains(got, "q=100%zz") || !strings.Contains(got, "a%20b=c") {
+		t.Errorf("the rest of the query changed: %q", got)
+	}
+}
+
+func TestRedactorKeepsOnlyKnownAuthSchemes(t *testing.T) {
+	r := &Redactor{}
+	got := r.Header(http.Header{
+		"X-Session-Token": {"9f8e7d6c5b4a39281706 v2"},
+		"Authorization":   {"9f8e7d6c5b4a39281706 v2"},
+		"X-Api-Key":       {"abcdef0123456789 suffix"},
+	})
+	for name, want := range map[string]string{
+		"X-Session-Token": "[REDACTED]",
+		"Authorization":   "[REDACTED]",
+		"X-Api-Key":       "[REDACTED]",
+	} {
+		if v := got[name]; len(v) != 1 || v[0] != want {
+			t.Errorf("%s = %v, want %q", name, v, want)
+		}
+	}
+}

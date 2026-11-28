@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -66,12 +67,31 @@ type Message struct {
 // AccessLog appends entries to a JSON Lines file, one entry per line.
 // A nil *AccessLog logs nothing.
 type AccessLog struct {
-	Redactor     *Redactor
+	Redactor *Redactor
+	// OnError is called when writing an entry fails after it last worked, and
+	// OnRecover when it works again: entries are lost in between.
+	OnError   func(error)
+	OnRecover func()
+
 	maxBodyBytes int
 
-	mu  sync.Mutex
-	f   *os.File
-	now func() time.Time
+	mu      sync.Mutex
+	f       *os.File
+	failing bool
+	now     func() time.Time
+}
+
+// ownedByMe refuses a file or directory that another user owns: they could
+// read the log through it, or swap what it points at.
+func ownedByMe(fi fs.FileInfo) error {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil // not a Unix file system: ownership cannot be told
+	}
+	if uid := os.Getuid(); int(st.Uid) != uid {
+		return fmt.Errorf("owned by uid %d, not by this user (uid %d)", st.Uid, uid)
+	}
+	return nil
 }
 
 // OpenAccessLog opens path for appending, creating it readable only by its
@@ -87,14 +107,18 @@ func OpenAccessLog(path string, maxBodyBytes int) (*AccessLog, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ownedByMe(dfi); err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
 	if dfi.Mode().Perm()&0o022 != 0 {
 		return nil, fmt.Errorf("%s has mode %v; others must not be able to write to the access log's directory", dir, dfi.Mode().Perm())
 	}
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%s is a symbolic link", path)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	// O_NOFOLLOW: a symbolic link at path is refused at open, not in a separate check that could race.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("%s is a symbolic link", path)
+		}
 		return nil, err
 	}
 	fi, err := f.Stat()
@@ -105,6 +129,10 @@ func OpenAccessLog(path string, maxBodyBytes int) (*AccessLog, error) {
 	if !fi.Mode().IsRegular() {
 		f.Close()
 		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if err := ownedByMe(fi); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		f.Close()
@@ -135,6 +163,19 @@ func (l *AccessLog) write(e *Entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_, err = l.f.Write(b)
+	// Report when writing starts failing and when it works again, not on every entry.
+	switch {
+	case err != nil && !l.failing:
+		l.failing = true
+		if l.OnError != nil {
+			l.OnError(err)
+		}
+	case err == nil && l.failing:
+		l.failing = false
+		if l.OnRecover != nil {
+			l.OnRecover()
+		}
+	}
 	return err
 }
 
@@ -160,12 +201,12 @@ func (c *bodyCapture) Write(p []byte) (int, error) {
 	if room := c.limit - c.buf.Len(); room > 0 {
 		if len(p) > room {
 			c.buf.Write(p[:room])
-			c.truncated = true
+			c.truncated = c.limit > 0
 		} else {
 			c.buf.Write(p)
 		}
-	} else if len(p) > 0 {
-		c.truncated = true
+	} else if len(p) > 0 && c.limit > 0 {
+		c.truncated = true // with no limit, nothing was meant to be kept, so nothing was cut
 	}
 	return len(p), nil
 }
@@ -220,7 +261,11 @@ func (l *AccessLog) message(h http.Header, c *bodyCapture) *Message {
 		body = trimPartialRune(body)
 	}
 	if utf8.Valid(body) {
-		m.Body = l.Redactor.String(string(body))
+		if m.BodyTruncated {
+			m.Body = l.Redactor.Truncated(string(body))
+		} else {
+			m.Body = l.Redactor.String(string(body))
+		}
 	} else {
 		m.Body, m.BodyEncoding = base64.StdEncoding.EncodeToString(body), "base64"
 	}

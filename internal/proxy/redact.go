@@ -13,7 +13,6 @@ const redacted = "[REDACTED]"
 
 // A header whose lowercased name contains one of these carries a credential
 // (Authorization, Cookie, X-Api-Key, Dd-Api-Key, X-Amz-Security-Token, ...).
-// Its value is replaced; an authorization scheme such as "Bearer" is kept.
 // Matching parts of names, not a list of names, errs on the side of redacting.
 var secretHeaderWords = []string{"auth", "token", "secret", "key", "cookie", "session", "password", "signature", "credential"}
 
@@ -27,6 +26,10 @@ func isSecretHeader(name string) bool {
 	return false
 }
 
+// Authorization schemes kept in front of a redacted credential, so the log
+// still tells which kind of credential was sent.
+var authSchemes = []string{"basic", "bearer", "digest", "token", "negotiate", "ntlm", "oauth", "aws4-hmac-sha256", "hoba", "mutual", "vapid"}
+
 // Well-known credential formats, redacted wherever they appear in a body, a query or a header.
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{30,}`),                                 // GitHub tokens
@@ -37,6 +40,11 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+`), // JWTs
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`),
 }
+
+// The starts of those formats. When a body is cut at the size limit, a
+// credential that runs into the cut no longer matches its full pattern; from
+// such a start to the end of the cut text is redacted instead.
+var secretStarts = regexp.MustCompile(`(gh[pousr]_|github_pat_|sk-ant-|ya29\.|AKIA|eyJ)[A-Za-z0-9._-]*$|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$`)
 
 // Query parameters whose values are credentials.
 var secretParams = []string{"access_token", "token", "api_key", "apikey", "key", "client_secret", "password", "sig", "signature"}
@@ -77,6 +85,27 @@ func (r *Redactor) String(s string) string {
 	return s
 }
 
+// Truncated redacts s, the start of a longer text cut at a size limit. On top
+// of String, it redacts a credential that the cut left without its end, and
+// a registered secret of which only a prefix made it in.
+func (r *Redactor) Truncated(s string) string {
+	s = r.String(s)
+	s = secretStarts.ReplaceAllString(s, redacted)
+	if r != nil {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		for _, v := range r.values {
+			for n := min(len(v)-1, len(s)); n >= 4; n-- {
+				if strings.HasSuffix(s, v[:n]) {
+					s = s[:len(s)-n] + redacted
+					break
+				}
+			}
+		}
+	}
+	return s
+}
+
 // Header returns a redacted copy of h.
 func (r *Redactor) Header(h http.Header) map[string][]string {
 	if len(h) == 0 {
@@ -87,9 +116,12 @@ func (r *Redactor) Header(h http.Header) map[string][]string {
 		canon := http.CanonicalHeaderKey(name)
 		vs := make([]string, len(values))
 		for i, v := range values {
-			if isSecretHeader(canon) {
-				vs[i] = redactCredential(v)
-			} else {
+			switch {
+			case canon == "Authorization" || canon == "Proxy-Authorization":
+				vs[i] = redactAuthorization(v)
+			case isSecretHeader(canon):
+				vs[i] = redacted
+			default:
 				vs[i] = r.String(v)
 			}
 		}
@@ -98,31 +130,36 @@ func (r *Redactor) Header(h http.Header) map[string][]string {
 	return out
 }
 
-// redactCredential keeps an authorization scheme ("Bearer", "token", "Basic") and drops the rest.
-func redactCredential(v string) string {
-	if scheme, _, ok := strings.Cut(v, " "); ok && scheme != "" && !strings.ContainsAny(scheme, "=;") {
+// redactAuthorization keeps a known authorization scheme ("Bearer", "Basic", ...) and drops the rest.
+func redactAuthorization(v string) string {
+	if scheme, _, ok := strings.Cut(strings.TrimSpace(v), " "); ok && slices.Contains(authSchemes, strings.ToLower(scheme)) {
 		return scheme + " " + redacted
 	}
 	return redacted
 }
 
-// Query redacts a raw query string.
+// Query redacts a raw query string. It splits the query itself rather than
+// with url.ParseQuery, so that a malformed part cannot make it give up on
+// redacting secret parameters, and it keeps the encoding of the rest as sent.
 func (r *Redactor) Query(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	q, err := url.ParseQuery(raw)
-	if err != nil {
-		return r.String(raw)
-	}
-	for name, values := range q {
-		for i, v := range values {
-			if slices.Contains(secretParams, strings.ToLower(name)) {
-				values[i] = redacted
-			} else {
-				values[i] = r.String(v)
-			}
+	parts := strings.Split(raw, "&")
+	for i, part := range parts {
+		name, value, hasValue := strings.Cut(part, "=")
+		key := name
+		if unescaped, err := url.QueryUnescape(name); err == nil {
+			key = unescaped
+		}
+		switch {
+		case slices.Contains(secretParams, strings.ToLower(key)):
+			parts[i] = name + "=" + redacted
+		case hasValue:
+			parts[i] = r.String(name) + "=" + r.String(value)
+		default:
+			parts[i] = r.String(part)
 		}
 	}
-	return strings.ReplaceAll(q.Encode(), url.QueryEscape(redacted), redacted)
+	return strings.Join(parts, "&")
 }

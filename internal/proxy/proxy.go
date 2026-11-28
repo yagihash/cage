@@ -359,6 +359,10 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return err
 		}
 		defer s.Log.Close()
+		s.Log.OnError = func(err error) {
+			s.log().Error("cannot write the access log; entries are being lost", "path", cfg.Log.Path, "error", err)
+		}
+		s.Log.OnRecover = func() { s.log().Info("writing the access log again", "path", cfg.Log.Path) }
 	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {

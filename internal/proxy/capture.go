@@ -39,7 +39,7 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		Scheme: req.URL.Scheme,
 		Host:   req.URL.Host,
 		Method: req.Method,
-		Path:   req.URL.Path,
+		Path:   t.log.Redactor.String(req.URL.Path),
 		Query:  t.log.Redactor.Query(req.URL.RawQuery),
 	}
 	reqCap := &bodyCapture{limit: t.log.maxBodyBytes}
@@ -49,20 +49,26 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	resp, err := t.next.RoundTrip(req)
 	if err != nil {
-		e.Outcome, e.Reason = OutcomeError, err.Error()
+		e.Outcome, e.Reason = OutcomeError, t.log.Redactor.String(err.Error())
 		var internal *internalTargetError
 		if errors.As(err, &internal) {
-			e.Outcome, e.Reason = OutcomeRefused, internal.Error()
+			e.Outcome, e.Reason = OutcomeRefused, t.log.Redactor.String(internal.Error())
 		}
 		t.finish(e, start, reqHeader, reqCap, nil, nil)
 		return nil, err
 	}
-	respCap := &bodyCapture{limit: t.log.maxBodyBytes}
 	e.Status, e.Outcome = resp.StatusCode, OutcomeOK
 	respHeader := resp.Header.Clone()
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// An upgraded connection (WebSocket and the like) must keep its writable body for
+		// ReverseProxy, and it is not a request and response any more: log the handshake now.
+		t.finish(e, start, reqHeader, reqCap, respHeader, nil)
+		return resp, nil
+	}
+	respCap := &bodyCapture{limit: t.log.maxBodyBytes}
 	resp.Body = &loggedBody{rc: resp.Body, w: respCap, done: func(err error) {
 		if err != nil && !errors.Is(err, io.EOF) {
-			e.Outcome, e.Reason = OutcomeError, "response body: "+err.Error()
+			e.Outcome, e.Reason = OutcomeError, "response body: "+t.log.Redactor.String(err.Error())
 		}
 		t.finish(e, start, reqHeader, reqCap, respHeader, respCap)
 	}}
@@ -128,8 +134,8 @@ func (s *Server) logRefused(r *http.Request, scheme, host string, status int, re
 	now := s.Log.now()
 	_ = s.Log.write(&Entry{
 		Time: now, ID: newID(), Tunnel: tunnelID(r.Context()), Kind: "request",
-		Scheme: scheme, Host: host, Method: r.Method, Path: r.URL.Path, Query: s.Log.Redactor.Query(r.URL.RawQuery),
-		Status: status, Outcome: OutcomeRefused, Reason: reason,
+		Scheme: scheme, Host: host, Method: r.Method, Path: s.Log.Redactor.String(r.URL.Path), Query: s.Log.Redactor.Query(r.URL.RawQuery),
+		Status: status, Outcome: OutcomeRefused, Reason: s.Log.Redactor.String(reason),
 		Request: s.Log.message(r.Header, nil),
 	})
 }
@@ -141,6 +147,6 @@ func (s *Server) logTunnel(id, target, outcome, reason string) {
 	}
 	_ = s.Log.write(&Entry{
 		Time: s.Log.now(), ID: newID(), Tunnel: id, Kind: "tunnel",
-		Scheme: "https", Host: target, Outcome: outcome, Reason: reason,
+		Scheme: "https", Host: target, Outcome: outcome, Reason: s.Log.Redactor.String(reason),
 	})
 }

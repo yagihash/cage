@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -171,6 +172,9 @@ func TestAccessLogKeepsNoBodiesByDefault(t *testing.T) {
 	if e.Request.BodyBytes != int64(len("request body")) || e.Response.BodyBytes != int64(len("response body")) {
 		t.Errorf("body sizes = %d, %d", e.Request.BodyBytes, e.Response.BodyBytes)
 	}
+	if e.Request.BodyTruncated || e.Response.BodyTruncated {
+		t.Error("bodies that were not meant to be kept are marked as truncated")
+	}
 }
 
 func TestAccessLogDecodesGzipAndKeepsBinaryAsBase64(t *testing.T) {
@@ -309,4 +313,96 @@ func TestOpenAccessLogRefusesUnsafePlaces(t *testing.T) {
 		t.Fatalf("a 0600 file in a readable directory was refused: %v", err)
 	}
 	l.Close()
+}
+
+func TestAccessLogRedactsPath(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer upstream.Close()
+	f, path := startLoggedProxy(t, upstream, 0)
+	resp, err := f.client().Get(upstream.URL + "/bot/" + testToken + "/sendMessage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if e := readEntries(t, path, 1)[0]; e.Path != "/bot/[REDACTED]/sendMessage" {
+		t.Errorf("path = %q", e.Path)
+	}
+}
+
+func TestAccessLogLetsUpgradesThrough(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "echo" {
+			http.Error(w, "upgrade expected", http.StatusBadRequest)
+			return
+		}
+		conn, brw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprint(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+		line, _ := brw.ReadString('\n')
+		fmt.Fprint(conn, line)
+	}))
+	defer upstream.Close()
+	f, path := startLoggedProxy(t, upstream, 1024)
+
+	c, err := net.Dial("tcp", f.proxyURL.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprintf(c, "GET %s/ HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n", upstream.URL, upstream.Listener.Addr())
+	br := bufio.NewReader(c)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101: the upgrade broke with the access log on", resp.StatusCode)
+	}
+	fmt.Fprint(c, "ping\n")
+	if got, _ := br.ReadString('\n'); got != "ping\n" {
+		t.Errorf("echo = %q", got)
+	}
+	if e := readEntries(t, path, 1)[0]; e.Status != http.StatusSwitchingProtocols || e.Outcome != OutcomeOK {
+		t.Errorf("upgrade entry = %+v", e)
+	}
+}
+
+func TestAccessLogReportsWriteFailuresOnce(t *testing.T) {
+	l, err := OpenAccessLog(filepath.Join(t.TempDir(), "access.jsonl"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errs int
+	l.OnError = func(error) { errs++ }
+	l.f.Close() // every write fails from now on
+	for range 3 {
+		_ = l.write(&Entry{ID: "x"})
+	}
+	if errs != 1 {
+		t.Errorf("OnError called %d times for three failed writes, want once", errs)
+	}
+}
+
+func TestOwnedByMe(t *testing.T) {
+	mine, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ownedByMe(mine); err != nil {
+		t.Errorf("own directory refused: %v", err)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("running as root: everything is owned by this user")
+	}
+	root, err := os.Stat("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ownedByMe(root); err == nil {
+		t.Error("a directory owned by root was accepted")
+	}
 }
