@@ -25,8 +25,11 @@ missing contains "the pull request is a draft" if input.draft
 
 missing contains msg if {
 	not input.base_is_default
+	input.base != ""
 	msg := sprintf("the base is %s, not the default branch", [input.base])
 }
+
+missing contains "the base branch is unknown" if input.base == ""
 
 missing contains "ci-ok has not passed on the head commit" if not input.ci_ok
 
@@ -38,7 +41,8 @@ missing contains "the user's approval is needed, and the user cannot approve the
 }
 
 # The user's change request stands until the user approves or dismisses
-# it, whatever the pull request changes.
+# it, whatever the pull request changes (a dismissal by anyone else does
+# not count).
 missing contains "the user requested changes" if input.user_requested_changes
 
 missing contains msg if {

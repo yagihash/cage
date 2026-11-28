@@ -66,9 +66,9 @@ func TestDecide(t *testing.T) {
 		"ci not passed":            {func(p *PullRequest) { p.CIOK = false }, false, "ci-ok"},
 		"no review":                {func(p *PullRequest) { p.Reviews = nil }, false, "reviewer has not approved"},
 		"review of an old commit":  {func(p *PullRequest) { p.Reviews[0].CommitID = "old" }, false, "reviewer has not approved"},
-		"changes requested after":  {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "CHANGES_REQUESTED", head}) }, false, "reviewer has not approved"},
-		"a comment after approval": {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "COMMENTED", head}) }, true, ""},
-		"another app approves":     {func(p *PullRequest) { p.Reviews = []Review{{"someone[bot]", "APPROVED", head}} }, false, "reviewer has not approved"},
+		"changes requested after":  {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "CHANGES_REQUESTED", head, 0}) }, false, "reviewer has not approved"},
+		"a comment after approval": {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "COMMENTED", head, 0}) }, true, ""},
+		"another app approves":     {func(p *PullRequest) { p.Reviews = []Review{{"someone[bot]", "APPROVED", head, 0}} }, false, "reviewer has not approved"},
 		"built-in key place":       {func(p *PullRequest) { p.Files = []string{".github/ghmint/cage-developer.rego"} }, false, "user has not approved"},
 		"workflow":                 {func(p *PullRequest) { p.Files = []string{"README.md", ".github/workflows/ci.yml"} }, false, "user has not approved"},
 		"project key place":        {func(p *PullRequest) { p.Files = []string{"docs/adr/030-x.md"} }, false, "user has not approved"},
@@ -76,7 +76,7 @@ func TestDecide(t *testing.T) {
 		"key place, user approved": {func(p *PullRequest) { p.Files = []string{".github/x"}; p.Reviews = append(p.Reviews, userApproves) }, true, ""},
 		"key place, user approved an old commit": {func(p *PullRequest) {
 			p.Files = []string{".github/x"}
-			p.Reviews = append(p.Reviews, Review{user, "APPROVED", "old"})
+			p.Reviews = append(p.Reviews, Review{user, "APPROVED", "old", 0})
 		}, false, "user has not approved"},
 		"key place, user only": {func(p *PullRequest) {
 			p.Files = []string{".github/x"}
@@ -186,12 +186,12 @@ func TestApprovedOn(t *testing.T) {
 		reviews []Review
 		want    bool
 	}{
-		"approved":                {[]Review{{reviewer, "APPROVED", head}}, true},
-		"case of the login":       {[]Review{{"Yagihash-Cage-Reviewer[bot]", "APPROVED", head}}, true},
-		"dismissed":               {[]Review{{reviewer, "APPROVED", head}, {reviewer, "DISMISSED", head}}, false},
-		"approved again":          {[]Review{{reviewer, "CHANGES_REQUESTED", head}, {reviewer, "APPROVED", head}}, true},
-		"only comments":           {[]Review{{reviewer, "COMMENTED", head}}, false},
-		"approval of a later one": {[]Review{{reviewer, "APPROVED", head}, {reviewer, "APPROVED", "newer"}}, false},
+		"approved":                {[]Review{{reviewer, "APPROVED", head, 0}}, true},
+		"case of the login":       {[]Review{{"Yagihash-Cage-Reviewer[bot]", "APPROVED", head, 0}}, true},
+		"dismissed":               {[]Review{{reviewer, "APPROVED", head, 0}, {reviewer, "DISMISSED", head, 0}}, false},
+		"approved again":          {[]Review{{reviewer, "CHANGES_REQUESTED", head, 0}, {reviewer, "APPROVED", head, 0}}, true},
+		"only comments":           {[]Review{{reviewer, "COMMENTED", head, 0}}, false},
+		"approval of a later one": {[]Review{{reviewer, "APPROVED", head, 0}, {reviewer, "APPROVED", "newer", 0}}, false},
 	} {
 		if got := ApprovedOn(c.reviews, reviewer, head); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
@@ -200,12 +200,12 @@ func TestApprovedOn(t *testing.T) {
 }
 
 func TestDependsOn(t *testing.T) {
-	body := "Summary\n\nDepends-On: #12\ndepends-on: #3\n  Depends-On:   #12  \nNot Depends-On: #9\n- Depends-On: #4, #5\n**Depends-On:** #6\nDepends-On: #0\nDepends-On: 4\nDepends-On: #99999999999\n"
+	body := "Summary\n\nDepends-On: #12\ndepends-on: #3\n  Depends-On:   #12  \nNot Depends-On: #9\nThis depends on #9.\n- Depends-On: #4, #5\n**Depends-On:** #6\n1. Depends-On: #7\n> Depends-On: #8\n`Depends-On: #10`\nDepends-On: #0\nDepends-On: 4\nDepends-On: #99999999999\nDepends on: #11\nDependsOn: #11\nDepends On #11\n"
 	deps, bad := DependsOn(body)
-	if !slices.Equal(deps, []int{12, 3, 4, 5, 6}) {
+	if !slices.Equal(deps, []int{12, 3, 4, 5, 6, 7, 8, 10}) {
 		t.Errorf("deps = %v", deps)
 	}
-	if want := []string{"Depends-On: #0", "Depends-On: 4", "Depends-On: #99999999999"}; !slices.Equal(bad, want) {
+	if want := []string{"Depends-On: #0", "Depends-On: 4", "Depends-On: #99999999999", "Depends on: #11", "DependsOn: #11", "Depends On #11"}; !slices.Equal(bad, want) {
 		t.Errorf("unreadable = %q, want %q", bad, want)
 	}
 }
@@ -231,5 +231,49 @@ func TestABadPatternFailsAtStart(t *testing.T) {
 	_, err := New(context.Background(), Who{User: user, Reviewer: reviewer}, &policy.Module{Name: "p.rego", Source: "package cage.project\n\nkey_paths := {\"docs/adr/[**\"}\n"})
 	if err == nil {
 		t.Error("a bad glob in key_paths was taken")
+	}
+}
+
+func TestDismissalsByOthersDoNotLiftTheUsersRequest(t *testing.T) {
+	g := newGate(t, project)
+	for name, c := range map[string]struct {
+		dismissals []Dismissal
+		pass       bool
+	}{
+		"dismissed by the developer": {[]Dismissal{{Actor: dev, ReviewID: 41}}, false},
+		"nobody knows by whom":       {nil, false},
+		"another review dismissed":   {[]Dismissal{{Actor: user, ReviewID: 40}}, false},
+		"dismissed by the user":      {[]Dismissal{{Actor: user, ReviewID: 41}}, true},
+	} {
+		pr := ready()
+		pr.Reviews = append(pr.Reviews, Review{user, "DISMISSED", "old", 41})
+		pr.Dismissals = c.dismissals
+		d := decide(t, g, pr)
+		if d.Pass != c.pass {
+			t.Errorf("%s: pass = %v, want %v (%v)", name, d.Pass, c.pass, d.Missing)
+		}
+		if !c.pass && !slices.Contains(d.Missing, "the user requested changes") {
+			t.Errorf("%s: missing = %v", name, d.Missing)
+		}
+	}
+}
+
+func TestEveryChangedFileMustBeListed(t *testing.T) {
+	pr := ready()
+	pr.ChangedFiles = 2
+	if _, err := newGate(t, nil).Decide(context.Background(), pr, nil); err == nil {
+		t.Error("a partial file list was decided on")
+	}
+	pr.ChangedFiles = 1
+	if _, err := newGate(t, nil).Decide(context.Background(), pr, nil); err != nil {
+		t.Errorf("a full list: %v", err)
+	}
+}
+
+func TestAnUnknownBaseIsSaidSo(t *testing.T) {
+	pr := ready()
+	pr.Base = ""
+	if d := decide(t, newGate(t, nil), pr); d.Pass || !slices.Contains(d.Missing, "the base branch is unknown") {
+		t.Errorf("missing = %v", d.Missing)
 	}
 }

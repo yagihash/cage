@@ -36,6 +36,8 @@ type Review struct {
 	State string
 	// CommitID is the commit the review was made on.
 	CommitID string
+	// ID is GitHub's review ID, which a dismissal names.
+	ID int64
 }
 
 // ReviewRequest is a review_requested event in the pull request's timeline.
@@ -44,6 +46,14 @@ type ReviewRequest struct {
 	Actor string
 	// Requested is whom it was asked of.
 	Requested string
+}
+
+// Dismissal is a review_dismissed event in the pull request's timeline.
+type Dismissal struct {
+	// Actor is who dismissed the review.
+	Actor string
+	// ReviewID is the review that was dismissed.
+	ReviewID int64
 }
 
 // PullRequest is what the gate reads about one pull request.
@@ -57,10 +67,14 @@ type PullRequest struct {
 	Body          string
 	// Files are the paths the pull request changes (renames: both paths),
 	// as listed at FilesAt, which must be HeadSHA.
-	Files    []string
-	FilesAt  string
-	Reviews  []Review
-	Requests []ReviewRequest
+	Files      []string
+	FilesAt    string
+	Reviews    []Review
+	Requests   []ReviewRequest
+	Dismissals []Dismissal
+	// ChangedFiles is GitHub's count of changed files: Files must hold at
+	// least that many (the files API stops at 3000).
+	ChangedFiles int
 	// CIOK is whether the required CI check (ci-ok) passed on HeadSHA.
 	CIOK bool
 	// Merged reports whether pull request n is merged, for Depends-On.
@@ -151,7 +165,7 @@ func New(ctx context.Context, who Who, project *policy.Module) (*Gate, error) {
 	// Patterns are checked only when they are matched: match each once now,
 	// so that a bad one fails here and not in every decision.
 	if _, err := q.Eval(ctx, input{Files: []string{"x"}, UnmergedDependencies: []int{}, UnreadableDependencies: []string{}, Stops: []stop{}}); err != nil {
-		return nil, fmt.Errorf("gate: the key paths: %w", err)
+		return nil, fmt.Errorf("gate: a trial decision failed (the project's policy, its key_paths patterns?): %w", err)
 	}
 	return &Gate{who: who, q: q}, nil
 }
@@ -183,6 +197,10 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 	if pr.HeadSHA == "" {
 		return Decision{}, errors.New("gate: the pull request has no head commit")
 	}
+	if len(pr.Files) < pr.ChangedFiles {
+		// Some changed files are missing: a key place could be among them.
+		return Decision{}, fmt.Errorf("gate: %d changed files were listed of %d", len(pr.Files), pr.ChangedFiles)
+	}
 	if pr.FilesAt != pr.HeadSHA {
 		// Approvals and CI are of HeadSHA: the files must be too.
 		return Decision{}, fmt.Errorf("gate: the files were listed at %q, not at the head commit %q", pr.FilesAt, pr.HeadSHA)
@@ -194,7 +212,7 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		CIOK:                   pr.CIOK,
 		ReviewerApproved:       ApprovedOn(pr.Reviews, g.who.Reviewer, pr.HeadSHA),
 		UserApproved:           ApprovedOn(pr.Reviews, g.who.User, pr.HeadSHA),
-		UserRequestedChanges:   Standing(pr.Reviews, g.who.User) == "CHANGES_REQUESTED",
+		UserRequestedChanges:   UserHolds(pr.Reviews, pr.Dismissals, g.who.User),
 		ReviewerRequestedUser:  Requested(pr.Requests, g.who.Reviewer, g.who.User),
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
 		Files:                  append([]string{}, pr.Files...),
@@ -291,6 +309,40 @@ func ApprovedOn(reviews []Review, login, head string) bool {
 	return state == "APPROVED" && commit == head
 }
 
+// UserHolds reports whether login's change request stands. A review that
+// was dismissed by someone other than login still stands, as does one whose
+// dismissal cannot be told apart: an agent with write access can dismiss
+// reviews, and must not lift the user's objection.
+func UserHolds(reviews []Review, dismissals []Dismissal, login string) bool {
+	state := ""
+	for _, r := range reviews {
+		if !strings.EqualFold(r.Login, login) {
+			continue
+		}
+		switch r.State {
+		case "COMMENTED":
+			continue
+		case "DISMISSED":
+			if dismissedBy(dismissals, r.ID, login) {
+				state = "DISMISSED"
+			} else {
+				// GitHub keeps no state but DISMISSED: what was dismissed
+				// may have been a change request, so it stands.
+				state = "CHANGES_REQUESTED"
+			}
+		default:
+			state = r.State
+		}
+	}
+	return state == "CHANGES_REQUESTED"
+}
+
+func dismissedBy(dismissals []Dismissal, id int64, login string) bool {
+	return id != 0 && slices.ContainsFunc(dismissals, func(d Dismissal) bool {
+		return d.ReviewID == id && strings.EqualFold(d.Actor, login)
+	})
+}
+
 // Requested reports whether actor asked requested for a review at any time
 // in the pull request (the request leaves the list of requested reviewers
 // once answered, but stays in the timeline).
@@ -301,9 +353,13 @@ func Requested(requests []ReviewRequest, actor, requested string) bool {
 }
 
 var (
-	// A line that means to name dependencies: Depends-On:, maybe in a list
-	// item or in bold.
-	dependsOnLine = regexp.MustCompile(`(?i)^\s*(?:[-*+]\s+)?(?:\*\*|__)?depends-on:?(?:\*\*|__)?:?\s*(.*)$`)
+	// Markup that may come before a line's words: quotes, list items
+	// (numbered too), bold, inline code.
+	lineMarkup = regexp.MustCompile("^(?:\\s|>|[-*+]\\s|[0-9]+[.)]\\s|\\*\\*|__|`)+")
+	// A line that means to name dependencies, however it is spelled.
+	dependsOnWord = regexp.MustCompile(`(?i)^depends[\s_-]*on\b`)
+	// The one form that is read.
+	dependsOnLine = regexp.MustCompile("(?i)^depends-on(?:\\*\\*|__)?:(?:\\*\\*|__)?\\s*(.*?)[\\s`*_]*$")
 	dependsOnRef  = regexp.MustCompile(`^#([1-9][0-9]{0,8})$`)
 )
 
@@ -312,8 +368,13 @@ var (
 // read: those must not be skipped in silence, or the gate would not wait.
 func DependsOn(body string) (deps []int, unreadable []string) {
 	for _, line := range strings.Split(body, "\n") {
-		m := dependsOnLine.FindStringSubmatch(strings.TrimRight(line, "\r"))
+		text := lineMarkup.ReplaceAllString(strings.TrimRight(line, "\r"), "")
+		if !dependsOnWord.MatchString(text) {
+			continue
+		}
+		m := dependsOnLine.FindStringSubmatch(text)
 		if m == nil {
+			unreadable = append(unreadable, strings.TrimSpace(line))
 			continue
 		}
 		refs := strings.FieldsFunc(m[1], func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
