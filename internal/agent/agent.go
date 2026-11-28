@@ -253,6 +253,9 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// change what another task builds through a shared module cache.
 	cache := filepath.Join(dir, cacheDir, cacheKey(c.Worktree))
 	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, bin, exe, realPath(exe), caCert, tmpDir, cache)
+	// Files among them, for the Read rules (the rest are directories); some
+	// are written only after Plan, so the disk cannot tell.
+	readFiles := map[string]bool{gitConfig: true, exe: true, realPath(exe): true, caCert: true}
 	allowRead = append(allowRead, c.AllowRead...)
 	allowWrite := []string{c.Worktree, gh, tmpDir, cache}
 	sandboxEnv := map[string]string{
@@ -268,12 +271,15 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"GOMODCACHE":          filepath.Join(cache, "go", "pkg", "mod"),
 		"GOCACHE":             filepath.Join(cache, "go-build"),
 		"GOFLAGS":             "-modcacherw", // so that the cache can be removed
+		"STATICCHECK_CACHE":   filepath.Join(cache, "staticcheck"),
 	}
-	// The Read and Edit tools are not sandboxed. Outside the worktree they
-	// ask first (and are refused when nobody can answer); the places that
-	// matter most are refused even then. Deny rules win over allow rules,
-	// so the home directory as a whole cannot be denied: the worktree is
-	// often under it.
+	// The Read and Edit tools (and Grep, Glob, Write) run inside Claude
+	// Code, not in the sandbox: only permission rules bound them. The
+	// dontAsk mode refuses whatever no allow rule matches, without asking,
+	// so Read reaches only what the sandbox lets Bash read and Edit only
+	// the worktree. The places that matter most are denied besides. Deny
+	// rules win over allow rules, so the home directory as a whole cannot
+	// be denied: the worktree is often under it.
 	fences, err := fencedDirs(p)
 	if err != nil {
 		return Launch{}, err
@@ -283,6 +289,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	for _, a := range append(append([]string{}, c.AllowRead...), c.Worktree) {
 		if within(dir, a) {
 			return Launch{}, fmt.Errorf("%s (the generated settings) is inside %s, which the agent can reach: keep data_dir (agent.yaml's directory when it is not set) out of the worktree and allow_read", dir, a)
+		}
+	}
+	// A pattern character in a path would make its rule match other places.
+	for _, p := range append(append([]string{c.Worktree, dir}, c.AllowRead...), exe, realPath(exe), caCert) {
+		if strings.ContainsAny(p, globChars) {
+			return Launch{}, fmt.Errorf("%q has one of %s, which permission rules read as a pattern: use a path without them", p, globChars)
 		}
 	}
 	if err := checkAlternates(c.Worktree, c.AllowRead, fences); err != nil {
@@ -300,6 +312,14 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	for _, f := range []string{"~/.netrc", "~/.git-credentials"} {
 		deny = append(deny, "Read("+f+")", "Edit("+f+")")
 	}
+	// Files in the worktree that act outside the sandbox when someone opens
+	// it: git's config and hooks (core.fsmonitor runs on git status), and
+	// the settings of Claude Code and editors. Claude Code refuses these
+	// itself even under an allow rule (checked for real); this does not
+	// rely on that.
+	for _, d := range []string{".git", ".claude", ".vscode", ".idea"} {
+		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, d)+"/**)")
+	}
 	deny = append(deny, "WebFetch", "WebSearch")
 	settings := map[string]any{
 		"sandbox": map[string]any{
@@ -314,7 +334,11 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 				"allowWrite": allowWrite,
 			},
 		},
-		"permissions": map[string]any{"deny": deny},
+		// An agent started with -p has nobody to answer a prompt, so nothing
+		// may ask: dontAsk refuses what the allow rules do not name (auto
+		// mode would let a classifier approve reads and edits anywhere).
+		// Bash is bounded by the sandbox, so all of it is allowed.
+		"permissions": map[string]any{"deny": deny, "allow": toolRules(allowRead, readFiles, c.Worktree), "defaultMode": "dontAsk"},
 		"env":         sandboxEnv,
 	}
 	sj, err := json.MarshalIndent(settings, "", "  ")
@@ -437,6 +461,28 @@ func checkAllowRead(a string, fences []string) error {
 	}
 	return nil
 }
+
+// toolRules allows Bash (which the sandbox bounds), Read and its kin on
+// what the sandbox lets Bash read, and edits in the worktree only.
+func toolRules(allowRead []string, files map[string]bool, worktree string) []string {
+	rules := []string{"Bash"}
+	for _, p := range allowRead {
+		rules = append(rules, "Read("+rulePath(p, files[p])+")")
+	}
+	return append(rules, "Edit("+rulePath(worktree, false)+")")
+}
+
+// rulePath is p as a permission rule's absolute path (//...): the file, or
+// the directory with everything under it.
+func rulePath(p string, file bool) string {
+	if file {
+		return "/" + p
+	}
+	return "/" + strings.TrimSuffix(p, "/") + "/**"
+}
+
+// globChars are what permission rules (gitignore patterns) treat specially.
+const globChars = "*?[]{}!()\\"
 
 // cacheKey names a worktree's cache: its base name, and a hash of its path
 // so that two worktrees with one name do not share.

@@ -325,7 +325,7 @@ func TestTheAgentHasItsOwnCaches(t *testing.T) {
 	if !slices.Contains(s.Sandbox.Filesystem.AllowWrite, cache) {
 		t.Errorf("the cache is not writable: %v", s.Sandbox.Filesystem.AllowWrite)
 	}
-	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE"} {
+	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE", "STATICCHECK_CACHE"} {
 		if !strings.HasPrefix(s.Env[k], cache+"/") {
 			t.Errorf("%s = %q, not under %s", k, s.Env[k], cache)
 		}
@@ -371,5 +371,61 @@ func TestAlternatesMustBeOpened(t *testing.T) {
 	os.WriteFile(filepath.Join(c.Worktree, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
 	if err := checkAlternates(c.Worktree, nil, nil); err == nil || !strings.Contains(err.Error(), "not a directory") {
 		t.Errorf("a .git file: %v", err)
+	}
+}
+
+func TestTheToolsOutsideTheSandboxAreBounded(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	os.MkdirAll(c.Worktree, 0o700)
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Permissions struct {
+			DefaultMode string   `json:"defaultMode"`
+			Allow       []string `json:"allow"`
+			Deny        []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(l.Settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Permissions.DefaultMode != "dontAsk" || len(s.Permissions.Deny) == 0 {
+		t.Errorf("permissions = %+v", s.Permissions)
+	}
+	var edits []string
+	for _, r := range s.Permissions.Allow {
+		if strings.HasPrefix(r, "Edit(") || strings.HasPrefix(r, "Write(") {
+			edits = append(edits, r)
+		}
+	}
+	if want := []string{"Edit(/" + c.Worktree + "/**)"}; !slices.Equal(edits, want) {
+		t.Errorf("edits allowed = %v, want %v", edits, want)
+	}
+	for _, want := range []string{"Bash", "Read(/" + c.Worktree + "/**)", "Read(//usr/**)"} {
+		if !slices.Contains(s.Permissions.Allow, want) {
+			t.Errorf("allow lacks %s: %v", want, s.Permissions.Allow)
+		}
+	}
+	if !slices.Contains(s.Permissions.Allow, "Read(/"+filepath.Join(l.Dir, "gitconfig")+")") {
+		t.Errorf("gitconfig is not allowed as a file before it is written: %v", s.Permissions.Allow)
+	}
+	for _, d := range []string{".git", ".claude", ".vscode", ".idea"} {
+		if want := "Edit(/" + filepath.Join(c.Worktree, d) + "/**)"; !slices.Contains(s.Permissions.Deny, want) {
+			t.Errorf("deny lacks %s", want)
+		}
+	}
+	for _, r := range s.Permissions.Allow {
+		if strings.Contains(r, l.Dir+"/settings.json") || r == "Read(/"+l.Dir+"/**)" {
+			t.Errorf("the generated settings may be read: %s", r)
+		}
+	}
+}
+
+func TestPatternCharactersInPathsAreRefused(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: 'app[1]'\n")
+	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "pattern") {
+		t.Errorf("a worktree named app[1]: %v", err)
 	}
 }
