@@ -1,0 +1,58 @@
+# The gate's built-in rules (ADR-029). A project adds the places where a
+# change needs the user's approval in package cage.project
+# (key_paths := {"docs/adr/**"}); it cannot take any away.
+package cage.gate
+
+# Changes here always need the user's approval: ghmint's policies,
+# workflows, and the like.
+builtin_key_paths := {".github/**"}
+
+key_paths := builtin_key_paths | {p | some p in data.cage.project.key_paths}
+
+key_files contains f if {
+	some f in input.files
+	some p in key_paths
+	glob.match(p, ["/"], f)
+}
+
+key_change if count(key_files) > 0
+
+needs_user if key_change
+
+needs_user if input.reviewer_requested_user
+
+missing contains "the pull request is a draft" if input.draft
+
+missing contains msg if {
+	not input.base_is_default
+	msg := sprintf("the base is %s, not the default branch", [input.base])
+}
+
+missing contains "ci-ok has not passed on the head commit" if not input.ci_ok
+
+missing contains "the reviewer has not approved the head commit" if not input.reviewer_approved
+
+missing contains "the user's approval is needed, and the user cannot approve their own pull request: merge it with the bypass" if {
+	needs_user
+	input.author_is_user
+}
+
+missing contains "the user has not approved the head commit" if {
+	needs_user
+	not input.author_is_user
+	not input.user_approved
+}
+
+missing contains msg if {
+	some n in input.unmerged_dependencies
+	msg := sprintf("#%d (Depends-On) is not merged", [n])
+}
+
+decision := {
+	"pass": count(missing) == 0,
+	"missing": sort(missing),
+	"key_files": sort(key_files),
+	"needs_user": needs_user,
+}
+
+default needs_user := false
