@@ -25,7 +25,7 @@ func startLoggedProxy(t *testing.T, upstream *httptest.Server, maxBody int) (*fi
 	path := filepath.Join(t.TempDir(), "logs", "access.jsonl")
 	f := startProxyWith(t, upstream, Config{
 		AllowInternal: []string{upstream.Listener.Addr().String()},
-		Log:           &LogConfig{Path: path, MaxBodyBytes: &maxBody},
+		Log:           &LogConfig{Path: path, Bodies: BodiesAll, MaxBodyBytes: &maxBody},
 	})
 	return f, path
 }
@@ -144,6 +144,32 @@ func TestAccessLogWithoutBodies(t *testing.T) {
 	m := readEntries(t, path, 1)[0].Response
 	if m.Body != "" || m.BodyBytes != int64(len("secret-ish body")) {
 		t.Errorf("response = %+v", m)
+	}
+}
+
+func TestAccessLogKeepsNoBodiesByDefault(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		fmt.Fprint(w, "response body")
+	}))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "access.jsonl")
+	f := startProxyWith(t, upstream, Config{
+		AllowInternal: []string{upstream.Listener.Addr().String()},
+		Log:           &LogConfig{Path: path}, // no bodies setting
+	})
+	resp, err := f.client().Post(upstream.URL, "text/plain", strings.NewReader("request body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	e := readEntries(t, path, 1)[0]
+	if e.Request.Body != "" || e.Response.Body != "" {
+		t.Errorf("bodies were logged by default: %+v %+v", e.Request, e.Response)
+	}
+	if e.Request.BodyBytes != int64(len("request body")) || e.Response.BodyBytes != int64(len("response body")) {
+		t.Errorf("body sizes = %d, %d", e.Request.BodyBytes, e.Response.BodyBytes)
 	}
 }
 

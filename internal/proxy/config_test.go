@@ -36,8 +36,16 @@ func TestLoadConfig(t *testing.T) {
 	if want := filepath.Join(filepath.Dir(p), "logs", "access.jsonl"); c.Log.Path != want {
 		t.Errorf("Log.Path = %s, want %s", c.Log.Path, want)
 	}
+	if c.Log.maxBodyBytes() != 0 {
+		t.Errorf("max body = %d, want 0: bodies are not kept by default", c.Log.maxBodyBytes())
+	}
+
+	p = writeConfig(t, "listen: 127.0.0.1:18080\nca_dir: ./ca\nlog:\n  path: a.jsonl\n  bodies: all\n")
+	if c, err = LoadConfig(p); err != nil {
+		t.Fatal(err)
+	}
 	if c.Log.maxBodyBytes() != DefaultMaxBodyBytes {
-		t.Errorf("max body = %d, want the default", c.Log.maxBodyBytes())
+		t.Errorf("max body = %d, want the default with bodies: all", c.Log.maxBodyBytes())
 	}
 }
 
@@ -54,6 +62,7 @@ func TestLoadConfigErrors(t *testing.T) {
 		"bad allow":        {"listen: 127.0.0.1:18080\nca_dir: ca\nallow_internal: [localhost]\n", "allow_internal \"localhost\""},
 		"log without path": {"listen: 127.0.0.1:18080\nca_dir: ca\nlog: {max_body_bytes: 10}\n", "log.path is required"},
 		"negative body":    {"listen: 127.0.0.1:18080\nca_dir: ca\nlog: {path: a.jsonl, max_body_bytes: -1}\n", "must not be negative"},
+		"bad bodies":       {"listen: 127.0.0.1:18080\nca_dir: ca\nlog: {path: a.jsonl, bodies: some}\n", `log.bodies "some"`},
 		"unknown log key":  {"listen: 127.0.0.1:18080\nca_dir: ca\nlog: {path: a.jsonl, rotate: true}\n", "rotate"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -26,17 +26,32 @@ type Config struct {
 	Log *LogConfig `yaml:"log"`
 }
 
+// Which bodies the access log keeps.
+const (
+	// BodiesNone keeps no bodies, only their sizes. It is the default:
+	// most bytes are model prompts and telemetry, which tell little about
+	// what an agent did to the outside world.
+	BodiesNone = "none"
+	// BodiesAll keeps every request and response body, up to MaxBodyBytes.
+	BodiesAll = "all"
+)
+
 // LogConfig configures the access log (ADR-018).
 type LogConfig struct {
 	// Path is the JSON Lines file. A relative path is relative to the config file.
 	Path string `yaml:"path"`
-	// MaxBodyBytes is how much of each request and response body is kept.
-	// 0 keeps no bodies; omitted, DefaultMaxBodyBytes.
+	// Bodies is BodiesNone (the default) or BodiesAll.
+	Bodies string `yaml:"bodies"`
+	// MaxBodyBytes is how much of each request and response body is kept
+	// when bodies are kept; omitted, DefaultMaxBodyBytes.
 	MaxBodyBytes *int `yaml:"max_body_bytes"`
 }
 
-// maxBodyBytes is MaxBodyBytes with its default.
+// maxBodyBytes is how much of each body the log keeps: 0 unless bodies are kept.
 func (l *LogConfig) maxBodyBytes() int {
+	if l.Bodies != BodiesAll {
+		return 0
+	}
 	if l.MaxBodyBytes == nil {
 		return DefaultMaxBodyBytes
 	}
@@ -93,6 +108,11 @@ func (c Config) Validate() error {
 		}
 		if c.Log.MaxBodyBytes != nil && *c.Log.MaxBodyBytes < 0 {
 			errs = append(errs, errors.New("log.max_body_bytes must not be negative"))
+		}
+		switch c.Log.Bodies {
+		case "", BodiesNone, BodiesAll:
+		default:
+			errs = append(errs, fmt.Errorf("log.bodies %q must be %q or %q", c.Log.Bodies, BodiesNone, BodiesAll))
 		}
 	}
 	return errors.Join(errs...)
