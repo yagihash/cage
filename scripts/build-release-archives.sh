@@ -73,8 +73,9 @@ go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}
     mkdir -p "${dest}"
     found=0
     for f in "${dir}"/*; do
-      case "$(basename "$f")" in
-        LICENSE* | LICENCE* | COPYING* | NOTICE* | PATENTS*)
+      # In any case: some modules ship License.txt (github.com/agnivade/levenshtein, through OPA).
+      case "$(basename "$f" | tr '[:upper:]' '[:lower:]')" in
+        license* | licence* | copying* | notice* | patents*)
           cp "$f" "${dest}/"
           found=1
           ;;

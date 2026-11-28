@@ -200,7 +200,7 @@ func TestApprovedOn(t *testing.T) {
 }
 
 func TestDependsOn(t *testing.T) {
-	body := "Summary\n\nDepends-On: #12\ndepends-on: #3\n  Depends-On:   #12  \nNot Depends-On: #9\nThis depends on #9.\n- Depends-On: #4, #5\n**Depends-On:** #6\n1. Depends-On: #7\n> Depends-On: #8\n`Depends-On: #10`\nDepends-On: #0\nDepends-On: 4\nDepends-On: #99999999999\nDepends on: #11\nDependsOn: #11\nDepends On #11\n"
+	body := "Summary\n\nDepends-On: #12\ndepends-on: #3\n  Depends-On:   #12  \nNot Depends-On: #9\nThis depends on #9.\n- Depends-On: #4, #5\n**Depends-On:** #6\n1. Depends-On: #7\n> Depends-On: #8\n`Depends-On: #10`\nDepends-On: #0\nDepends-On: 4\nDepends-On: #99999999999\nDepends on: #11\nDependsOn: #11\nDepends On #11\n- `Depends-On` lines are read when deciding.\nDepends on the API change landing first.\n"
 	deps, bad := DependsOn(body)
 	if !slices.Equal(deps, []int{12, 3, 4, 5, 6, 7, 8, 10}) {
 		t.Errorf("deps = %v", deps)

@@ -1,0 +1,332 @@
+package gate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"unicode/utf8"
+)
+
+const repo = "o/r"
+
+// fakeGitHub answers the gate's reads for one pull request, #7, and keeps
+// the check runs it is sent.
+type fakeGitHub struct {
+	mu      sync.Mutex
+	heads   []string // the head the pull request reports, one per read; the last repeats
+	reads   int
+	runs    []map[string]any
+	patched []map[string]any
+	auth    []string
+
+	failTimeline bool
+}
+
+func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.auth = append(f.auth, r.Header.Get("Authorization"))
+	path := r.URL.Path
+	page := r.URL.Query().Get("page")
+	emptyAfterFirst := func(v any) {
+		if page != "" && page != "1" {
+			w.Write([]byte("[]"))
+			return
+		}
+		json.NewEncoder(w).Encode(v)
+	}
+	switch {
+	case r.Method == http.MethodGet && path == "/repos/o/r/pulls":
+		emptyAfterFirst([]map[string]any{{"number": 7}})
+	case r.Method == http.MethodGet && path == "/repos/o/r/pulls/7":
+		head := f.heads[min(f.reads, len(f.heads)-1)]
+		f.reads++
+		json.NewEncoder(w).Encode(map[string]any{
+			"number": 7, "state": "open", "draft": false, "body": "Depends-On: #5", "changed_files": 2,
+			"user": map[string]any{"login": "yagihash-cage-developer[bot]"},
+			"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "o/r", "default_branch": "main"}},
+			"head": map[string]any{"sha": head},
+		})
+	case r.Method == http.MethodGet && path == "/repos/o/r/pulls/5":
+		json.NewEncoder(w).Encode(map[string]any{"number": 5, "merged": true})
+	case path == "/repos/o/r/pulls/7/files":
+		emptyAfterFirst([]map[string]any{{"filename": "a.go"}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml"}})
+	case path == "/repos/o/r/pulls/7/reviews":
+		emptyAfterFirst([]map[string]any{
+			{"id": 3, "user": map[string]any{"login": user}, "state": "PENDING", "commit_id": head},
+			{"id": 1, "user": map[string]any{"login": reviewer}, "state": "APPROVED", "commit_id": head},
+			{"id": 2, "user": map[string]any{"login": user}, "state": "DISMISSED", "commit_id": "old"},
+		})
+	case path == "/repos/o/r/issues/7/timeline" && f.failTimeline:
+		http.Error(w, "boom", http.StatusInternalServerError)
+	case path == "/repos/o/r/issues/7/timeline":
+		emptyAfterFirst([]map[string]any{
+			{"event": "review_requested", "actor": map[string]any{"login": reviewer}, "requested_reviewer": map[string]any{"login": user}},
+			{"event": "review_dismissed", "actor": map[string]any{"login": user}, "dismissed_review": map[string]any{"review_id": 2}},
+			{"event": "commented", "actor": map[string]any{"login": dev}},
+		})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/o/r/commits/") && strings.HasSuffix(path, "/check-runs"):
+		var out []map[string]any
+		switch r.URL.Query().Get("check_name") {
+		case "ci-ok":
+			out = []map[string]any{
+				{"id": 90, "name": "ci-ok", "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "someone-else"}},
+				{"id": 91, "name": "ci-ok", "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}},
+			}
+		case CheckName:
+			for i := len(f.runs) - 1; i >= 0; i-- { // the latest first
+				out = append(out, f.runs[i])
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"check_runs": out})
+	case r.Method == http.MethodPost && path == "/repos/o/r/check-runs":
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		body["id"] = float64(100 + len(f.runs))
+		body["app"] = map[string]any{"slug": "yagihash-cage-gate"}
+		f.runs = append(f.runs, body)
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("{}"))
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/repos/o/r/check-runs/"):
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.patched = append(f.patched, body)
+		last := f.runs[len(f.runs)-1]
+		for k, v := range body {
+			last[k] = v
+		}
+		w.Write([]byte("{}"))
+	default:
+		http.Error(w, "unexpected "+r.Method+" "+path, http.StatusNotFound)
+	}
+}
+
+func newFake(t *testing.T, heads ...string) (*fakeGitHub, *GitHub) {
+	t.Helper()
+	f := &fakeGitHub{heads: heads}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	return f, &GitHub{
+		Base:       srv.URL,
+		Token:      func(context.Context, string) (string, error) { return "the-gate-token", nil },
+		HTTPClient: srv.Client(),
+		App:        "yagihash-cage-gate", CIApp: "github-actions", CICheck: "ci-ok",
+	}
+}
+
+func TestReadAPullRequest(t *testing.T) {
+	f, g := newFake(t, head)
+	pr, err := g.PullRequest(context.Background(), repo, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.HeadSHA != head || pr.FilesAt != head || pr.Base != "main" || pr.DefaultBranch != "main" || pr.ChangedFiles != 2 || !pr.CIOK {
+		t.Errorf("pr = %+v", pr)
+	}
+	if want := []string{"a.go", ".github/new.yml", "docs/old.yml"}; !slices.Equal(pr.Files, want) {
+		t.Errorf("files = %v, want %v (a rename counts both paths)", pr.Files, want)
+	}
+	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
+		t.Errorf("requests %v, dismissals %v, reviews %v", pr.Requests, pr.Dismissals, pr.Reviews)
+	}
+	if merged, err := pr.Merged(5); err != nil || !merged {
+		t.Errorf("#5 merged = %v, %v", merged, err)
+	}
+	for _, a := range f.auth {
+		if a != "Bearer the-gate-token" {
+			t.Errorf("Authorization = %q", a)
+		}
+	}
+}
+
+func TestAHeadThatMovesIsReadAgain(t *testing.T) {
+	_, g := newFake(t, head, "newer")
+	if _, err := g.PullRequest(context.Background(), repo, 7); !errors.Is(err, errMoved) {
+		t.Errorf("err = %v, want errMoved", err)
+	}
+}
+
+func TestReport(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	wait := Decision{Missing: []string{"the user has not approved the head commit"}, KeyFiles: []string{".github/new.yml"}, NeedsUser: true}
+	pass := Decision{Pass: true}
+
+	if changed, err := g.Report(ctx, repo, head, wait); err != nil || !changed || len(f.runs) != 1 {
+		t.Fatalf("first report: %v %v, runs %d", changed, err, len(f.runs))
+	}
+	if r := f.runs[0]; r["status"] != "in_progress" || r["name"] != CheckName || r["head_sha"] != head {
+		t.Errorf("run = %v", r)
+	}
+	if !strings.Contains(f.runs[0]["output"].(map[string]any)["summary"].(string), ".github/new.yml") {
+		t.Errorf("the key files are not in the summary: %v", f.runs[0]["output"])
+	}
+	if changed, _ := g.Report(ctx, repo, head, wait); changed {
+		t.Error("the same decision was reported again")
+	}
+	if changed, err := g.Report(ctx, repo, head, pass); err != nil || !changed || len(f.patched) != 1 || f.runs[0]["conclusion"] != "success" {
+		t.Fatalf("passing: %v %v, patched %v", changed, err, f.patched)
+	}
+	if changed, _ := g.Report(ctx, repo, head, pass); changed {
+		t.Error("the pass was reported again")
+	}
+	// A completed run cannot go back to waiting: a new run is made.
+	if changed, err := g.Report(ctx, repo, head, wait); err != nil || !changed || len(f.runs) != 2 || f.runs[1]["status"] != "in_progress" {
+		t.Errorf("waiting again: %v %v, runs %v", changed, err, f.runs)
+	}
+}
+
+func TestOthersChecksAreNotTheGates(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	f.runs = []map[string]any{{"id": float64(50), "name": CheckName, "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "someone-else"}}}
+	if _, err := g.Report(ctx, repo, head, Decision{Missing: []string{"x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.patched) != 0 || len(f.runs) != 2 {
+		t.Errorf("another App's run was changed: patched %v, runs %d", f.patched, len(f.runs))
+	}
+}
+
+func TestRoundReportsEachPullRequest(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	var out strings.Builder
+	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Out: &out}
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// .github/ changed and the reviewer asked for the user, who has not approved.
+	if len(f.runs) != 1 || f.runs[0]["status"] != "in_progress" {
+		t.Errorf("runs = %v", f.runs)
+	}
+	r.DryRun, f.runs = true, nil
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.runs) != 0 || !strings.Contains(out.String(), "o/r#7") || !strings.Contains(out.String(), "user has not approved") {
+		t.Errorf("dry run: runs %v, out %q", f.runs, out.String())
+	}
+}
+
+func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestEveryCIRunMustPass(t *testing.T) {
+	for name, c := range map[string]struct {
+		runs []map[string]any
+		want bool
+	}{
+		"one passed":            {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}}, true},
+		"one of two failed":     {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}, {"status": "completed", "conclusion": "failure", "app": map[string]any{"slug": "github-actions"}}}, false},
+		"one still running":     {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}, {"status": "in_progress", "app": map[string]any{"slug": "github-actions"}}}, false},
+		"only another App's":    {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "x"}}}, false},
+		"none":                  {nil, false},
+		"another App's failure": {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}, {"status": "completed", "conclusion": "failure", "app": map[string]any{"slug": "x"}}}, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{"check_runs": c.runs})
+		}))
+		g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"}
+		got, err := g.ciPassed(context.Background(), repo, head)
+		srv.Close()
+		if err != nil || got != c.want {
+			t.Errorf("%s: %v, %v; want %v", name, got, err, c.want)
+		}
+	}
+}
+
+func TestConditionalRequestsAndTheRateLimit(t *testing.T) {
+	calls, limited := 0, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if limited {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "4102444800")
+			http.Error(w, "rate limit exceeded", http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Write([]byte(`{"head": {"sha": "abc123"}}`))
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	for i := 0; i < 2; i++ {
+		if h, err := g.Head(context.Background(), repo, 7); err != nil || h != head {
+			t.Fatalf("read %d: %q, %v", i, h, err)
+		}
+	}
+	limited = true
+	_, err := g.Head(context.Background(), repo, 7)
+	var rl *RateLimitError
+	if !errors.As(err, &rl) || rl.Reset.Year() != 2100 {
+		t.Errorf("err = %v, want the rate limit until 2100", err)
+	}
+}
+
+func TestAnUndecidablePullRequestDoesNotKeepItsPass(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	f.runs = []map[string]any{{"id": float64(100), "name": CheckName, "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "yagihash-cage-gate"},
+		"output": map[string]any{"title": "May be merged", "summary": "Every condition is met.\n"}}}
+	failing := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Out: io.Discard}
+	failing.GitHub.Token = func(_ context.Context, _ string) (string, error) { return "the-gate-token", nil }
+	// The timeline cannot be read: no decision.
+	f.mu.Lock()
+	f.failTimeline = true
+	f.mu.Unlock()
+	if err := failing.Round(ctx); err == nil {
+		t.Fatal("a round that could not read the timeline passed")
+	}
+	if len(f.runs) != 2 || f.runs[1]["status"] != "in_progress" || !strings.Contains(f.runs[1]["output"].(map[string]any)["title"].(string), "could not decide") {
+		t.Errorf("runs = %v", f.runs)
+	}
+}
+
+func TestAMissingDependencyIsUnmerged(t *testing.T) {
+	_, g := newFake(t, head)
+	pr, err := g.PullRequest(context.Background(), repo, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged, err := pr.Merged(1); err != nil || merged {
+		t.Errorf("#1 (not a pull request): %v, %v", merged, err)
+	}
+}
+
+func TestClipKeepsCharactersWhole(t *testing.T) {
+	s := strings.Repeat("あ", 100) // 300 bytes
+	got := clip(s, 255)
+	if len(got) > 255 || !utf8.ValidString(got) || !strings.HasSuffix(got, "...") {
+		t.Errorf("clip = %q (%d bytes)", got, len(got))
+	}
+}
+
+func TestPassesAreWithdrawnAtStart(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	f.runs = []map[string]any{{"id": float64(100), "name": CheckName, "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "yagihash-cage-gate"},
+		"output": map[string]any{"title": "May be merged", "summary": "Every condition is met.\n"}}}
+	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Out: io.Discard}
+	if err := r.Withdraw(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.runs) != 2 || f.runs[1]["status"] != "in_progress" || !strings.Contains(f.runs[1]["output"].(map[string]any)["title"].(string), "started again") {
+		t.Fatalf("runs = %v", f.runs)
+	}
+	// Waiting already: nothing to withdraw.
+	if err := r.Withdraw(ctx); err != nil || len(f.runs) != 2 {
+		t.Errorf("a second withdrawal: %v, runs %d", err, len(f.runs))
+	}
+}
