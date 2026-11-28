@@ -100,7 +100,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			}
 			prompt, err := os.ReadFile(path)
 			if err != nil {
-				return false, err
+				return true, err // counted as a try: it will not mend itself
 			}
 			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
 				return false, err
@@ -220,7 +220,11 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt 
 	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("%s-%d-%.12s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, time.Now().UTC().Format("20060102T150405Z"))
+	kind := ""
+	if t.Audit {
+		kind = "-audit"
+	}
+	name := fmt.Sprintf("%s-%d-%.12s%s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, kind, time.Now().UTC().Format("20060102T150405Z"))
 	out, err := os.OpenFile(filepath.Join(cfg.LogDir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -132,6 +133,12 @@ func (w *Watcher) Round(ctx context.Context) error {
 				after = 3
 			}
 			t := Target{Repo: repo, N: n, Head: pr.HeadSHA, Audit: Rounds(pr, w.Reviewer) >= after}
+			if t.Audit && w.tried[t] >= max {
+				// The auditor has left this head without a decision: let the
+				// reviewer review it, so the pull request is not stuck.
+				w.Log.Error("the auditor made no decision; the reviewer reviews instead", "pr", t.String())
+				t.Audit = false
+			}
 			current[t] = true
 			if w.DryRun {
 				fmt.Fprintf(w.Out, "%s waits for the reviewer\n", t)
@@ -161,19 +168,20 @@ func (w *Watcher) Round(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Rounds counts the head commits the reviewer requested changes on since
-// its last audit (a review marked as one): how long the review has gone
-// back and forth (ADR-031).
+// Rounds counts the head commits the reviewer requested changes on in a
+// row: since its last audit (a review marked as one) or its last Approve
+// (ADR-031). A dismissed review still counts: dismissing must not hold the
+// count down.
 func Rounds(pr gate.PullRequest, reviewer string) int {
 	heads := map[string]bool{}
 	for _, r := range pr.Reviews {
-		if r.Login != reviewer {
+		if !strings.EqualFold(r.Login, reviewer) {
 			continue
 		}
 		switch {
-		case r.Audit:
+		case r.Audit, r.State == "APPROVED":
 			heads = map[string]bool{}
-		case r.State == "CHANGES_REQUESTED":
+		case r.State == "CHANGES_REQUESTED", r.State == "DISMISSED":
 			heads[r.CommitID] = true
 		}
 	}
@@ -189,7 +197,7 @@ func Waits(pr gate.PullRequest, reviewer string) bool {
 		return false
 	}
 	for _, r := range pr.Reviews {
-		if r.Login == reviewer && r.CommitID == pr.HeadSHA && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") {
+		if strings.EqualFold(r.Login, reviewer) && r.CommitID == pr.HeadSHA && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") {
 			return false
 		}
 	}

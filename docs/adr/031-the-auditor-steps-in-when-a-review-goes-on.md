@@ -12,11 +12,12 @@ design.md の auditor は、reviewer の App を共用する役割である。
 
 ## Decision
 
-- `cage review` は、PR ごとに、往復の回数を数える。最後の auditor の判断よりあとで、reviewer が Request changes を出した、違う最新のコミットの数である。数えるのは、PR のレビューの一覧から決まった規則で行い、LLM に判断させない（[internal/review](../../internal/review/)）。
+- `cage review` は、PR ごとに、往復の回数を数える。最後の auditor の判断か、reviewer の最後の Approve よりあとで、reviewer が Request changes を出した、違う最新のコミットの数である。却下（dismiss）された Request changes も数える。却下できる側が、回数を抑えられないようにするためである。数えるのは、PR のレビューの一覧から決まった規則で行い、LLM に判断させない（[internal/review](../../internal/review/)）。
 - 回数が 3 に達し、最新のコミットに reviewer の結論（Approve か Request changes）がなければ、`cage review` は reviewer の代わりに auditor を起動する。auditor は、reviewer と同じ閉じ込めの中で（`cage agent run` の review の役割、reviewer の App）、auditor のプロンプトで動く。
 - auditor は、PR、全部のレビューとスレッド、関係する ADR を読み、判断を最新のコミットへのレビューのコメント（COMMENTED）として出す。本文は、決まった印（`<!-- cage:audit -->`）で始める。この印のあるコメントが、往復の回数を 0 に戻す。gate は、コメントを数えない。
 - auditor が決めてよいのは、範囲である。指摘を、この PR で直すものと、あとに回すものに分ける。あとに回すものは、判断のコメントに並べる。cage のタスク（[ADR-014](./014-tasks-live-in-cage-not-in-github-issues.md)）ができたら、タスクにする。
 - やり方や守りの範囲を変える判断（設計の方針、ADR の決定、何を守りとするか）は、auditor は決めない。選択肢と自分の勧めを判断のコメントに書き、ユーザーにレビューを依頼する。
+- auditor が判断を出さないまま、同じ最新のコミットで試行を使い切ったら、`cage review` は reviewer に戻す。PR が、誰の結論もないまま止まらないようにするためである。
 - auditor のあと、`cage review` は、同じ最新のコミットに reviewer を起動する。reviewer は、最後の auditor の判断に従う。あとに回すことになった指摘では、Request changes を出さない。
 - auditor はマージを決めない。gate の条件（reviewer の Approve、要るときはユーザーの Approve）は変わらない。
 

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,6 +200,9 @@ func TestRounds(t *testing.T) {
 		want    int
 	}{
 		"none":                        {nil, 0},
+		"reset by an Approve":         {[]gate.Review{cr("a"), cr("b"), {Login: reviewer, State: "APPROVED", CommitID: "c"}, cr("d")}, 1},
+		"dismissed ones count":        {[]gate.Review{cr("a"), {Login: reviewer, State: "DISMISSED", CommitID: "b"}, cr("c")}, 3},
+		"the login in another case":   {[]gate.Review{cr("a"), {Login: "Yagihash-Cage-Reviewer[bot]", State: "CHANGES_REQUESTED", CommitID: "b"}}, 2},
 		"three heads":                 {[]gate.Review{cr("a"), cr("b"), cr("c")}, 3},
 		"twice on one head":           {[]gate.Review{cr("a"), cr("a"), cr("b")}, 2},
 		"since the last audit":        {[]gate.Review{cr("a"), cr("b"), cr("c"), {Login: reviewer, State: "COMMENTED", CommitID: "c", Audit: true}, cr("d")}, 1},
@@ -232,5 +236,21 @@ func TestTheAuditorAfterThreeRounds(t *testing.T) {
 	w.Round(context.Background())
 	if len(got) != 2 || got[0].Audit || got[0].N != 1 {
 		t.Errorf("after the audit: %v", got)
+	}
+}
+
+func TestTheReviewerTakesOverFromAnAuditorThatDecidesNothing(t *testing.T) {
+	cr := func(head string) gate.Review {
+		return gate.Review{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head}
+	}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b"), cr("c")}}}}
+	var got []bool
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(_ context.Context, t Target) (bool, error) { got = append(got, t.Audit); return true, nil }}
+	for i := 0; i < 3; i++ {
+		w.Round(context.Background())
+	}
+	if want := []bool{true, true, false}; !slices.Equal(got, want) {
+		t.Errorf("audits %v, want %v", got, want)
 	}
 }
