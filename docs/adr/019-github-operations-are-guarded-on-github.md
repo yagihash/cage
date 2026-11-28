@@ -12,7 +12,7 @@ proxy でこれらを止めるには、通信の中身まで見る必要があ�
 
 一方、これらの操作は GitHub の側でも制限できる。
 
-- main の ruleset は、gate の App が出した `cage/gate` の check を必須にしている（[ADR-009](./009-merges-are-decided-by-the-gate.md)）。gate を通らない PR は、どの API でもマージできない。同じ名前の status をリポジトリの管理者が出しても通らないことを、実機で確かめた。
+- main の ruleset で、gate の App が出した `cage/gate` の check を必須にできる（[ADR-009](./009-merges-are-decided-by-the-gate.md)）。そうすれば、gate を通らない PR は、どの API でもマージできない。同じ名前の status をリポジトリの管理者が出しても通らないことを、実機で確かめた。
 - 署名つきコミットの必須を全部のブランチにかければ、Verified でない push は GitHub が拒否する。
 - エージェントのトークンに `checks` と `statuses` の権限を渡さなければ、check run も status も書けない。
 - cages リポジトリには cage 用の ghmint のポリシーを置かないので、cages リポジトリ向けのトークンは発行されない。
@@ -39,6 +39,8 @@ proxy でこれらを止めるには、通信の中身まで見る必要があ�
 - GitHub の操作の制限を、proxy と GitHub の両方に持たせる案。エラーは早く分かりやすくなるが、同じ決まりを 2 か所で持つと、食い違ったときにどちらが正しいか分からなくなる。採用しない。
 
 ## Consequences
+
+- yagihash/cage は、gate ができるまで（Phase 6）、この条件を満たさない（2026-11-28 時点）。main の ruleset が求めるのは、PR、署名つきコミット、`ci-ok` だけで、承認は 0 件でよく、`cage/gate` は必須でない。署名つきコミットの必須も、main にしかかかっていない。そのため、developer の App のトークンを持つエージェントは、自分の PR をマージできる。ghmint は既定のブランチからポリシーを読むので、`.github/ghmint/` を書き換える PR をマージすれば、次に取り直すトークンの権限（App の選択も）を広げられる。広げられるのは、そのリポジトリの中だけである。それまでは、トークンを持つエージェントは試しのセッションでしか動かさず、実際の作業はさせない。
 
 - GitHub の側の設定がずれると、制限が外れる。`cage up` の起動のときの確認が、守りの一部になる。
 - エージェントが禁じられた操作を試すと、proxy ではなく GitHub がエラーを返す。
