@@ -125,9 +125,6 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	if err := layout.CheckRoot(); err != nil {
 		return err
 	}
-	if err := layout.CheckNotInOldPlace(w.Project.Name); err != nil {
-		return err
-	}
 	l, err := layout.For(w.Project.Name)
 	if err != nil {
 		return err

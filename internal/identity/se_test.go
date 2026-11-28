@@ -243,8 +243,8 @@ func TestEveryHelperCallHasATimeLimit(t *testing.T) {
 		"open":   func() error { _, err := Open(context.Background(), helper, blob); return err },
 	} {
 		start := time.Now()
-		if err := call(); err == nil {
-			t.Errorf("%s: a hanging helper returned no error", name)
+		if err := call(); err == nil || !strings.Contains(err.Error(), "did not finish") {
+			t.Errorf("%s: error = %v, want a timeout", name, err)
 		}
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("%s took %v", name, d)

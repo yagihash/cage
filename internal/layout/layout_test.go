@@ -105,46 +105,6 @@ func TestCheckPrivateDirCreatesNothing(t *testing.T) {
 	}
 }
 
-func TestCheckNotInOldPlace(t *testing.T) {
-	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
-	if err := CheckNotInOldPlace("rivus"); err != nil {
-		t.Errorf("no old data: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(data, "cage", "rivus", "ca"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	err := CheckNotInOldPlace("rivus")
-	if err == nil || !strings.Contains(err.Error(), filepath.Join(data, "cage", "projects", "rivus")) {
-		t.Errorf("old data: error = %v, want how to move it", err)
-	}
-	// keys/ with only key blobs is not old project data; keys/ca is.
-	if err := os.MkdirAll(filepath.Join(data, "cage", "keys"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckNotInOldPlace("keys"); err != nil {
-		t.Errorf("keys: %v", err)
-	}
-	if err := os.Mkdir(filepath.Join(data, "cage", "keys", "ca"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckNotInOldPlace("keys"); err == nil {
-		t.Error("old data of a project named keys was not found")
-	}
-}
-
-func TestCheckNotInOldPlaceSkipsTheNewLayout(t *testing.T) {
-	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
-	// A project named state lives in projects/state, which looks like old data of a project named projects.
-	if err := os.MkdirAll(filepath.Join(data, "cage", "projects", "state"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckNotInOldPlace("projects"); err != nil {
-		t.Errorf("projects: %v", err)
-	}
-}
-
 func TestCheckRoot(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
@@ -163,5 +123,24 @@ func TestCheckRoot(t *testing.T) {
 	}
 	if err := CheckRoot(); err == nil || !strings.Contains(err.Error(), "others must not be able to write") {
 		t.Errorf("0777 root: error = %v", err)
+	}
+}
+
+func TestEnsureRefusesALooseProjectsDirectory(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	l, err := For("rivus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := filepath.Dir(l.Base)
+	if err := os.MkdirAll(projects, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(projects, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Ensure(); err == nil || !strings.Contains(err.Error(), projects) {
+		t.Errorf("Ensure error = %v, want a refusal of %s", err, projects)
 	}
 }

@@ -18,7 +18,7 @@ Accepted
 - Go の側は、`cage-se` が返した署名を、`cage-se` が返した公開鍵で検証してから使う。別の鍵で署名する補助バイナリを、ここで見つけるためである。
 - Go の側は、`cage-se` を空の環境変数で呼び、出力の大きさに上限を設け、時間を区切る。
 - 鍵は作り直さない。`cage-se` は blob を `O_EXCL` と `O_NOFOLLOW` で作り、ファイルがあれば失敗する。Go の側も、blob（壊れたリンクも含む）があれば `cage-se` を呼ばずに止める。鍵を入れ替えるときは、別の名前の blob を作る。
-- マシン全体で共有するもの（鍵の blob など）と、プロジェクトの実行時データを、ディレクトリで分ける。鍵は `~/.local/share/cage/keys/`、プロジェクトは `~/.local/share/cage/projects/<project>/` に置く（`XDG_DATA_HOME` があればそれに従う）。どちらも、自分の持ち物でないディレクトリや、持ち主以外が読み書きできるディレクトリは使わない（`--blob` で場所を指定したときも同じ）。古い場所（`~/.local/share/cage/<project>/`）にプロジェクトのデータが残っていれば、空のまま始めずに、移し方を示して止める。置き場所は [internal/layout](../../internal/layout/) が持つ。
+- マシン全体で共有するもの（鍵の blob など）と、プロジェクトの実行時データを、ディレクトリで分ける。鍵は `~/.local/share/cage/keys/`、プロジェクトは `~/.local/share/cage/projects/<project>/` に置く（`XDG_DATA_HOME` があればそれに従う）。どちらも、自分の持ち物でないディレクトリや、持ち主以外が読み書きできるディレクトリは使わない（`--blob` で場所を指定したときも同じ）。`projects/` のように、途中のディレクトリも同じく確かめる。古い場所（`~/.local/share/cage/<project>/`）からの移行は作らない。この配置に変えたのは、cage を一度もリリースしていないときで、古い場所のデータを持つ利用者はいないからである。置き場所は [internal/layout](../../internal/layout/) が持つ。
 - `cage-se` は、環境変数 `CAGE_SE`（絶対パスに限る）、`cage` と同じディレクトリ、PATH の順に探す。
 
 ## Alternatives

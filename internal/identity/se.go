@@ -90,6 +90,11 @@ func Create(ctx context.Context, helper, blob string) (*Signer, error) {
 	}
 	out, err := run(ctx, helper, "create", blob, nil)
 	if err != nil {
+		if _, statErr := os.Lstat(blob); statErr == nil {
+			// Most likely the helper wrote the blob and then failed or ran out
+			// of time; it may also be another run's. Never removed here.
+			return nil, fmt.Errorf("%w; %s now exists: check it with cage key show --blob %s before doing anything with it", err, blob, blob)
+		}
 		return nil, err
 	}
 	s, err := newSigner(helper, blob, out)
@@ -167,6 +172,9 @@ func run(ctx context.Context, helper, command, blob string, stdin []byte) ([]byt
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%s %s did not finish within %v", HelperName, command, helperTimeout)
+		}
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("%s %s: %w: %s", HelperName, command, err, msg)
 		}

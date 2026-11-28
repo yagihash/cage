@@ -64,7 +64,9 @@ func (l Layout) Repos() string     { return filepath.Join(l.Base, "repos") }
 func (l Layout) Worktrees() string { return filepath.Join(l.Base, "worktrees") }
 
 func (l Layout) dirs() []string {
-	return []string{l.Base, l.CA(), l.Logs(), l.State(), l.Agent(), l.Repos(), l.Worktrees()}
+	// The parent (Root()/projects) first: another user who could write to
+	// it could swap the project's directory for their own.
+	return []string{filepath.Dir(l.Base), l.Base, l.CA(), l.Logs(), l.State(), l.Agent(), l.Repos(), l.Worktrees()}
 }
 
 // Ensure creates the directories, readable only by the user. It refuses an
@@ -126,35 +128,6 @@ func CheckRoot() error {
 	}
 	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
 		return fmt.Errorf("%s has mode %v; others must not be able to write to it (chmod go-w)", root, fs.FileMode(perm))
-	}
-	return nil
-}
-
-// CheckNotInOldPlace refuses to start project when its runtime data is still
-// in Root()/<project>, where it lived before projects/ (ADR-021). Starting
-// would silently begin with empty directories and a new CA.
-func CheckNotInOldPlace(project string) error {
-	root, err := Root()
-	if err != nil {
-		return err
-	}
-	old := filepath.Join(root, project)
-	// Root()/projects is the parent of every project in the new layout: a
-	// project named ca, state or repos there looks the same as old data of
-	// a project named projects, so that one name goes unchecked. Root()/keys
-	// never holds ca, state or repos in the new layout, so it is checked.
-	if project == "projects" {
-		return nil
-	}
-	for _, sub := range []string{"ca", "state", "repos"} {
-		if fi, err := os.Stat(filepath.Join(old, sub)); err == nil && fi.IsDir() {
-			l, err := For(project)
-			if err != nil {
-				return err
-			}
-			return fmt.Errorf("the runtime data of %s is in %s, the old place; move it with: mkdir -p %s && mv %s %s",
-				project, old, filepath.Dir(l.Base), old, l.Base)
-		}
 	}
 	return nil
 }
