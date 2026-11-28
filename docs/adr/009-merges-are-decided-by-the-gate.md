@@ -19,6 +19,7 @@ Accepted
 - gate は、PR の base が default branch でなければ通さない。PR の本文に書いた依存先（`Depends-On: #N`）がマージされていなければ通さない。
 - マージは GitHub の auto-merge に任せる。auto-merge は、cage の外で GitHub Actions のワークフローが有効にする。cage の App はマージに関わらない。
 - マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。
+- gate の動かし方、reviewer との受け渡し、ユーザーの承認が要る PR、bypass の扱いは、[ADR-029](./029-the-gate-passes-on-the-reviewers-and-the-users-approvals.md) で決める。
 
 ## Alternatives
 

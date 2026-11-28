@@ -210,7 +210,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 
 1. **cage 本体に組み込む決まり**（設定で外せない）
    - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く。ADR-017）。
-   - `.github/ghmint/**` を変える PR には、ユーザーの approve を必須にする（gate）。
+   - `.github/**` を変える PR には、ユーザーの approve を必須にする（gate。ADR-029）。
    - マージ、check run と status の書き込み、素の git push、cages リポジトリへのアクセスは、本体ではなく GitHub の側で制限する（ADR-019）。
 2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
 
@@ -250,23 +250,23 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 
 ## gate とマージ
 
+gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gate-passes-on-the-reviewers-and-the-users-approvals.md)）。
+
 - main の ruleset:
   - 必須の check は `cage/gate` で、出してよい App は `yagihash-cage-gate` だけにする。
   - 承認の数の要件は 0 にする。
-  - bypass は設けない。
-- gate は、条件を満たすまで check を通さない（マージの直前まで `in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
-- gate が判定に使う入力:
-  - reviewer のレビュー結果
-  - ユーザーの approve（必要な PR だけ）
-  - D が見る main の健全さ
-  - CI の結果
-  - 変更したファイル
-  - PR の base
-  - 依存先の PR の状態
-- 判定の条件:
+  - bypass は、admin の PR からのマージ（ユーザーの名義で大事な場所を変える PR のため）と、gh-infra の App に限る。
+- gate は、ユーザーの Mac の上で `cage gate` として動かし続け、開いている PR を決まった間隔で見る。
+- reviewer の App のレビューがない最新のコミットを見つけたら、gate が reviewer のエージェントを sandbox の中で起動する（1 体ずつ）。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
+- gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
+- 判定の条件（すべて最新のコミットについて）:
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ）。
+  - CI の `ci-ok` が通っていること。
+  - reviewer の App のレビューが Approve であること。
+  - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
-  - ユーザーの approve が必要な PR は、プロジェクトのルールで決める。初期のルールでは `.github/**` を対象にする。reviewer の判断（`needs_human`）も入力にできる。`.github/ghmint/**` は本体に組み込む決まりなので外せない。
+- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
+- ユーザーの名義の PR が大事な場所を変えるときは、gate は通さず、ユーザーが bypass でマージする。
 - マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。
 - マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。
 

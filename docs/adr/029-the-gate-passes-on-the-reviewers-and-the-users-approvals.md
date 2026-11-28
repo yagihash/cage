@@ -1,0 +1,48 @@
+# ADR-029: gate は Mac の上で動き、reviewer の承認と、大事な変更ではユーザーの承認を確かめて通す
+
+## Status
+
+Accepted
+
+## Context
+
+[ADR-009](./009-merges-are-decided-by-the-gate.md) は、マージを gate の check（`cage/gate`）で決め、GitHub の auto-merge に任せると決めた。その中身は Phase 6 で決めることになっていた。
+
+sandbox の中の developer が PR を作れるようになった（Phase 4）。いま、マージのたびにユーザーが admin の bypass か approve をしている。ユーザーはスマホから見ていることが多い。レビューは、sandbox の外のセッションが手で回している。そこで、Phase 5（開発ループ）より先に、gate と reviewer を作る（2026-11-29）。
+
+main の ruleset は、いまは approve を 1 件必須にして、エージェントの App が自分の PR をマージできないようにしている（[ADR-019](./019-github-operations-are-guarded-on-github.md)）。
+
+## Decision
+
+- gate は、ユーザーの Mac の上で、`cage gate` として動かし続ける。Mac は止めない前提である。gate は、対象のリポジトリの開いている PR を、決まった間隔で GitHub に問い合わせて見る。gate の App（`yagihash-cage-gate`）のトークンは、ほかの役割と同じく、Secure Enclave の鍵で署名した ID Token を ghmint で引き換えて取る（ADR-024）。gate の通信は cage の proxy を通さない。
+- gate は、reviewer の App のレビューがまだない PR の最新のコミットを見つけたら、reviewer のエージェントを sandbox の中で起動する（`cage agent run` と同じ閉じ込め。役割は reviewer）。同時に動かす reviewer は 1 体にする。
+- reviewer は、PR の最新のコミットに対して、GitHub のレビューを出す。通してよければ Approve、直すべきところがあれば Request changes にする。
+- reviewer は、大事な場所の変更（下の一覧）だと分かったら、自分のレビューを最後まで終えて Approve を出したあとで、ユーザーにレビューを依頼する（`requested_reviewers`）。大事な場所でなくても、人に見てほしいと判断したら、同じく依頼する。
+- gate は、PR の最新のコミットに `cage/gate` の check を出す。次の条件がすべてそろうまで通さない（`in_progress` のままにする）。
+  - PR の base が default branch である。
+  - 最新のコミットで、CI の `ci-ok` が通っている。
+  - 最新のコミットに対する reviewer の App のレビューが Approve で、そのあとに Request changes がない。
+  - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼した（PR の履歴にその出来事がある）なら、最新のコミットに対するユーザーの Approve がある。
+  - 本文の `Depends-On: #N` に書いた PR が、すべてマージ済みである。
+- 大事な場所を変えたかどうかは、gate が PR の変更したファイルの一覧から、決まった規則（Rego）で判定する。reviewer の判断にも、PR の本文やラベルにも頼らない。大事な場所は、次のとおりにする。
+  - 本体に組み込む決まり（外せない）: `.github/**`（ghmint のポリシー、ワークフロー、CODEOWNERS など）。
+  - プロジェクトの設定（`cages/<project>/`）で足すもの。cage のリポジトリでは、`docs/adr/**` と、gate 自身の判定のコードとポリシー。
+- ユーザーの名義の PR（sandbox の外のセッションが出すものも含む）が大事な場所を変えるときは、gate は通さない。ユーザーは自分の PR を承認できないからである。その PR は、ユーザーが admin の bypass（PR からのマージに限る）でマージする。大事な場所を変えない PR は、ほかの PR と同じく、reviewer と gate を通る。
+- main の ruleset は、`cage/gate`（出してよいのは gate の App だけ）を必須の check にし、承認の数の要件は 0 にする。bypass は、admin の PR からのマージ（上の PR のため）と、gh-infra の App（ADR-019 の前から、空のリポジトリへの最初の配布のため）に限る。ADR-009 の「bypass は設けない」は、この形に改める。
+- auto-merge は、ADR-009 のとおり、cage の外で有効にする。
+
+## Alternatives
+
+- gate を GitHub Actions で動かす案。Mac が止まっていても動く。PR がワークフローや判定を書き換えられないように、既定のブランチの定義だけで動かす工夫が要る。Mac は止めないので、採用しない。
+- reviewer が人に見てほしいときに、`needs-human` のラベルを付ける案。誰が付けたかを確かめる必要があり、スマホに通知も届かない。レビューの依頼にする。
+- ユーザーの名義の PR は、作者がユーザーであることを承認の代わりにする案。sandbox の外のセッションが書いた `.github/ghmint/` の変更が、ユーザーが見ないまま入りうる。採用しない。
+- ユーザーが付けたラベル（`owner-approved` など）を承認の代わりにする案。ユーザーが bypass でマージするのと手間が変わらず、仕組みが増える。採用しない。
+- 大事な場所の変更かどうかを、reviewer に判断させる案。reviewer は LLM なので、見落としうる。gate が決まった規則で判定し、reviewer の依頼は承認を求める方向にだけ働かせる。
+
+## Consequences
+
+- Mac が止まっているあいだ、レビューもマージも進まない。
+- gate が問い合わせる間隔のぶん、マージが遅れる。
+- reviewer がユーザーへの依頼を忘れても、大事な場所の変更は、ユーザーの Approve がなければ通らない。ユーザーが気づくのが遅れるだけである。
+- reviewer が依頼したことは PR の履歴に残る。ユーザーが Approve すると依頼の一覧からは消えるので、gate は履歴を見る。
+- ユーザーの名義の PR で大事な場所を変えるものは、これまでどおりユーザーが手でマージする。
