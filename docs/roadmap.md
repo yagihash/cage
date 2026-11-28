@@ -6,7 +6,7 @@
 
 ## Phase 0: 骨組みと事前検証
 
-- Go module、CLI の骨組み（`cage setup` / `cage up` / `cage proxy` / `cage agent-config` などのサブコマンドの入口、`git-remote-cage` として起動されたときの切り替え）、CI（test / lint）を作る（ADR-016）。
+- Go module、CLI の骨組み（`cage setup` / `cage up` / `cage proxy` / `cage agent run` などのサブコマンドの入口、`git-remote-cage` として起動されたときの切り替え）、CI（test / lint）を作る（ADR-016）。
 - パーツからハーネスのパッケージへの import を禁止するテストを作る（ADR-015）。
 - `cages.yaml`（ルートの目印）と `cage.yaml` を読み込み、検証する。実行時データのディレクトリ（`~/.local/share/cage/projects/<project>/`）を用意する。
 - 事前検証（2026-11-28 に完了。結果は ADR-012〜014 と design.md にある）:
@@ -26,7 +26,7 @@
 - JSON Lines のアクセスログを出力する。残すのはメタデータだけで、クエリ、ヘッダー、ボディは記録しない（ADR-018）。
 - アクセスログを大きさで切り替え、古いものを圧縮して決めた数だけ残す（ADR-018 で決めていない部分）。遅くとも Phase 5 より前に作る。
 - ~~役割ごとの接続を受け付ける~~ 済み（Phase 3 の 3-1。役割ごとのポート。ADR-023）。
-- `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。ホームを読めないので、ツールの設定の置き場所（`GH_CONFIG_DIR` など）もエージェント用のディレクトリに向ける。読み取りの禁止には、ホームに加えて、利用者の一時ディレクトリと `/private/tmp` も入れる。エージェントは、決めた環境変数だけで起動する（Phase 3 の確かめで分かったこと）。
+- ~~`cage agent-config`~~ 済み: `cage agent run` で、`agent.yaml` と `proxy.yaml` から Claude Code 用の settings.json と git の設定を作り、決めた環境変数だけで起動する（ADR-026）。読み取りは `/` 全体を禁止して、許した場所だけにする。
 - エージェント用のディレクトリ（git の設定と hooks、`cages/<project>/mise.toml` から入れるツールチェーン、キャッシュ、PATH）を用意する（ADR-012）。
 
 完了条件: `cage proxy` を単体で起動し、sandbox の中の Claude Code の通信が全部 proxy を通ってログに残る。
@@ -72,11 +72,18 @@
 - sandbox は、起動したシェルの環境変数をそのまま引き継いだ。ssh-agent、cmux、Claude Code のメッセージの Unix ソケットは、パスが見えても接続を拒否された。一方、ホームの外にある利用者の一時ディレクトリ（`/var/folders/<…>/`）と `/private/tmp` は読めた。cmux の computer use の認証ファイルも読めた（ソケットに届かないので使えないが、proxy を通して外に送り出せる）。
 - Claude Code の Datadog へのテレメトリは、proxy で失敗した。
 
-ここで分かったことは、`cage agent-config` と、エージェントの起動に引き継ぐ（Phase 1 の 1-5）。
+ここで分かったことは、`cage agent run`（Phase 1 の 1-5、ADR-026）に引き継いだ。
 
 - `denyRead` に、ホームに加えて、利用者の一時ディレクトリ（`/var/folders/<…>/`）と `/private/tmp` を入れ、エージェント用の一時ディレクトリだけを許す。
 - エージェントは、決めた環境変数だけで起動する。起動したシェルの環境変数を引き継がせない。
 - テレメトリを切るかどうかを決める。
+
+## エージェントの活動の記録（OpenTelemetry）
+
+- proxy が、cage 専用の名前（`otel.cage.internal` など）への通信を外に送らずに受け、Claude Code の OpenTelemetry のログとメトリクスを受け取る。どの役割の活動かは、受け付けたポートで決まる（ADR-023）。
+- エージェントのプロンプトとツールの引数を含めて、Claude Code が出せるものを全部残す。人ではなくエージェントのプロンプトであり、機微な情報が入るなら、それ自体が問題だからである。中身を含むので、エージェントに見せない `logs/` の下に、0600 で残す。アクセスログ（ADR-018 のメタデータだけの決まり）とは分ける。ADR に残す。
+- 最初は JSON Lines に残すだけにし、あとで collector に送り直せるようにする。`cage agent run` は、OpenTelemetry を有効にする環境変数を渡す。
+- Claude Code 自身が Anthropic に送るテレメトリを切るかどうかも、ここで決める。
 
 ## Phase 4: Verified コミット
 

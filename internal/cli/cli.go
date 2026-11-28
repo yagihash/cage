@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
@@ -137,14 +138,14 @@ func notYet(phase string) func(context.Context, Env, []string) error {
 }
 
 var commands = map[string]command{
-	"up":           {"run the harness for the project in the current directory", runUp},
-	"setup":        {"set up a new project in a cages repository", notYet("Phase 9")},
-	"proxy":        {"run the MITM proxy on its own", runProxy},
-	"agent-config": {"generate the settings and environment for an agent", notYet("Phase 1")},
-	"key":          {"create or show the machine's Secure Enclave key for ID tokens", runKey},
-	"token":        {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
-	"jwks":         {"export the JWKS and the OIDC discovery document", runJWKS},
-	"version":      {"print the version", runVersion},
+	"up":      {"run the harness for the project in the current directory", runUp},
+	"setup":   {"set up a new project in a cages repository", notYet("Phase 9")},
+	"proxy":   {"run the MITM proxy on its own", runProxy},
+	"agent":   {"run Claude Code for a role in its sandbox (agent run)", runAgent},
+	"key":     {"create or show the machine's Secure Enclave key for ID tokens", runKey},
+	"token":   {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
+	"jwks":    {"export the JWKS and the OIDC discovery document", runJWKS},
+	"version": {"print the version", runVersion},
 }
 
 // Main runs cage with os-style arguments: args[0] is the program name. When
@@ -170,6 +171,10 @@ func Main(ctx context.Context, args []string, env Env) int {
 	if err := cmd.run(ctx, env, args[2:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
+		}
+		var exit exitCode
+		if errors.As(err, &exit) {
+			return int(exit)
 		}
 		fmt.Fprintf(env.Stderr, "cage %s: %v\n", name, err)
 		return 1
@@ -230,6 +235,91 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	<-ctx.Done()
 	fmt.Fprintln(env.Stdout, "cage: stopped")
 	return nil
+}
+
+// exitCode is a command's exit status passed on as it is (an agent's).
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
+// runAgent runs Claude Code for a role inside its sandbox (ADR-026).
+func runAgent(ctx context.Context, env Env, args []string) error {
+	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--dry-run] [-- claude arguments]"
+	if len(args) == 0 || args[0] != "run" {
+		return errors.New(usageLine)
+	}
+	fs := flag.NewFlagSet("cage agent run", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	configPath := fs.String("config", "agent.yaml", "the agent configuration file")
+	role := fs.String("role", "", "the role, as in proxy.yaml (required)")
+	dryRun := fs.Bool("dry-run", false, "write the settings and show how the agent would start, without starting it")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *role == "" {
+		return errors.New(usageLine)
+	}
+	path := *configPath
+	if !filepath.IsAbs(path) {
+		wd, err := env.Getwd()
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(wd, path)
+	}
+	c, err := agent.LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	p, err := proxy.LoadConfig(c.Proxy)
+	if err != nil {
+		return err
+	}
+	tmp, err := agent.NewTempDir()
+	if err != nil {
+		return err
+	}
+	l, err := agent.Plan(c, p, *role, tmp, fs.Args())
+	if err != nil {
+		os.RemoveAll(tmp)
+		return err
+	}
+	if err := agent.Write(l); err != nil {
+		os.RemoveAll(tmp)
+		return err
+	}
+	if *dryRun {
+		exe, err := agent.Executable(l)
+		if err != nil {
+			exe = l.Claude
+		}
+		fmt.Fprintf(env.Stdout, "settings: %s\ngit config: %s\ntemp directory: %s (left for you; remove it when done)\nworking directory: %s\n\nenv -i \\\n", filepath.Join(l.Dir, "settings.json"), filepath.Join(l.Dir, "gitconfig"), l.TmpDir, l.Worktree)
+		for _, kv := range l.Env {
+			fmt.Fprintf(env.Stdout, "  %s \\\n", shellQuote(kv))
+		}
+		fmt.Fprintf(env.Stdout, "  %s", shellQuote(exe))
+		for _, a := range l.Args {
+			fmt.Fprintf(env.Stdout, " %s", shellQuote(a))
+		}
+		fmt.Fprintln(env.Stdout)
+		return nil
+	}
+	code, err := agent.Run(ctx, l, env.Stdin, env.Stdout, env.Stderr)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return exitCode(code)
+	}
+	return nil
+}
+
+// shellQuote quotes s for a POSIX shell.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=:@+,") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // runProxy runs the proxy on its own with proxy.yaml (ADR-015).

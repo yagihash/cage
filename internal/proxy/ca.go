@@ -55,6 +55,9 @@ type leafEntry struct {
 // CertPath is where the CA certificate is, for agents to trust.
 func CertPath(dir string) string { return filepath.Join(dir, caCertFile) }
 
+// CACertPath is where the CA certificate is in caDir: what clients trust.
+func CACertPath(caDir string) string { return filepath.Join(caDir, caCertFile) }
+
 // LoadOrCreateCA reads the CA in dir, or creates one when dir holds none.
 // The directory and the key are readable only by their owner.
 func LoadOrCreateCA(dir string) (*CA, error) {

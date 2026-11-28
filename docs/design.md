@@ -88,7 +88,7 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 ```
 $ cage proxy --config proxy.yaml      # MITM proxy（ログ、トークンの差し込み）
 $ cage token github ...               # ID Token を作り、ghmint から installation token を取る
-$ cage agent-config ...               # エージェント用の settings、git の設定、環境変数を作る
+$ cage agent run --config agent.yaml --role dev   # 役割の sandbox で Claude Code を起動する（ADR-026）
 $ cage jwks export                    # JWKS と OIDC discovery の文書を出す
 git-remote-cage                        # git が push のときに呼ぶ remote helper
 ```
@@ -218,9 +218,9 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 ## 閉じ込め
 
 - エージェントは Claude Code を headless（`claude -p --output-format stream-json`）で子プロセスとして起動する。sandbox を有効にする。
-- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json と環境変数を生成する（`cage agent-config`）。
+- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json を生成し、決めた環境変数だけで Claude Code を起動する（`cage agent run`。[ADR-026](./adr/026-agents-start-with-only-what-cage-sets.md)）。
 - エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012-agents-get-only-what-cage-provides.md)）。
-  - 読み取りは、ホーム全体を禁止し（`sandbox.filesystem.denyRead: ["~/"]`）、worktree とエージェント用のディレクトリだけを許可する。
+  - 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する（ADR-026）。
   - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
