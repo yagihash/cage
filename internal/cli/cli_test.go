@@ -47,7 +47,7 @@ func TestNoCommandShowsUsage(t *testing.T) {
 
 func TestNotImplemented(t *testing.T) {
 	env, _, errb := testEnv(t.TempDir())
-	if code := Main(context.Background(), []string{"cage", "token"}, env); code != 1 {
+	if code := Main(context.Background(), []string{"cage", "setup"}, env); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
 	if !strings.Contains(errb.String(), "not implemented yet") {

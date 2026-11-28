@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,7 +113,7 @@ func TestTokenIDRefuses(t *testing.T) {
 		"bad name":      {append(base, "--repo", "o/r?x"), "characters GitHub allows"},
 		"one id":        {append(base, "--repo", "yagihash/rivus", "--repo-id", "1"), "both --repo-id and --owner-id"},
 		"no repo":       {base, "usage"},
-		"no subcommand": {[]string{"cage", "token"}, "Phase 3"},
+		"no subcommand": {[]string{"cage", "token"}, "usage"},
 	} {
 		env, _, errb := testEnv(t.TempDir())
 		env.HTTPClient = client
@@ -236,5 +238,36 @@ func TestJWKSExportRefusesUnknownDiscoveryMembers(t *testing.T) {
 	env, _, errb := testEnv(t.TempDir())
 	if code := Main(context.Background(), []string{"cage", "jwks", "export", "--issuer", "https://example.github.io/cages", "--out", out}, env); code != 1 || !strings.Contains(errb.String(), "scopes_supported") {
 		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestTokenMintShowsOnlyThatItWorked(t *testing.T) {
+	withKey(t)
+	secret := "ghs_" + strings.Repeat("y", 36)
+	var got url.Values
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST sts.yagihash.dev/token", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		got = r.PostForm
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3599}`, secret)
+	})
+	env, out, errb := testEnv(t.TempDir())
+	env.HTTPClient = httptest.NewTestServer(t, mux).Client()
+	args := []string{"cage", "token", "mint", "--issuer", "https://example.github.io/cages", "--role", "dev", "--repo", "o/r", "--repo-id", "7", "--owner-id", "8", "--policy", "cage-developer"}
+	if code := Main(context.Background(), args, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	if got.Get("scope") != "o/r:cage-developer" || got.Get("assertion") == "" {
+		t.Errorf("form = %v", got)
+	}
+	if strings.Contains(out.String()+errb.String(), secret) {
+		t.Error("the token reached the terminal")
+	}
+	if !strings.Contains(out.String(), "ghmint gave a token for dev on o/r (cage-developer)") {
+		t.Errorf("stdout = %q", out.String())
+	}
+	env, _, errb = testEnv(t.TempDir())
+	if code := Main(context.Background(), args[:len(args)-2], env); code != 1 || !strings.Contains(errb.String(), "usage") {
+		t.Errorf("without --policy: code %d, stderr %q", code, errb.String())
 	}
 }

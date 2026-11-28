@@ -165,6 +165,12 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
 - 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、プロジェクトの対象リポジトリ全体のトークンを使う。このときクレームには `cage_project` と `repositories` の一覧を入れる。GraphQL は、ボディから宛先を特定できればそのリポジトリに絞る。
 
+### トークンの引き換えとキャッシュ
+
+- ghmint の `/token` を RFC 7523 の形で呼ぶ（`grant_type=jwt-bearer`、`assertion=<ID Token>`、`scope=<owner>/<repo>:<policy>`）。答えの `expires_in` から期限を決める（[ADR-024](./adr/024-github-app-tokens-stay-in-the-proxy.md)）。
+- トークンは cage のメモリの中だけに置き、ログ、エラー、端末に出さない。役割、リポジトリ、ポリシーの組ごとに 1 つ持ち、期限の 10 分前を過ぎたら取り直す。同じ組を同時に求められたら、ghmint には 1 回だけ問い合わせる。
+- `cage token mint` で、ghmint で引き換えられるかを確かめられる（トークンは出さず、期限だけを出す）。実装は `internal/token`。
+
 ### JWKS
 
 - GitHub Pages（cages リポジトリ）に、`/.well-known/openid-configuration` と `jwks.json` を静的ファイルとして置く。

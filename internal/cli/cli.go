@@ -23,6 +23,7 @@ import (
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/remotehelper"
+	"github.com/yagihash/cage/internal/token"
 )
 
 // Version is set at build time.
@@ -74,7 +75,7 @@ var commands = map[string]command{
 	"proxy":        {"run the MITM proxy on its own", runProxy},
 	"agent-config": {"generate the settings and environment for an agent", notYet("Phase 1")},
 	"key":          {"create or show the machine's Secure Enclave key for ID tokens", runKey},
-	"token":        {"issue an ID token (token id); minting GitHub tokens comes in Phase 3", runToken},
+	"token":        {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
 	"jwks":         {"export the JWKS and the OIDC discovery document", runJWKS},
 	"version":      {"print the version", runVersion},
 }
@@ -313,26 +314,33 @@ const defaultAudience = "sts.yagihash.dev"
 
 // runToken issues an ID token signed by the machine's key (cage token id).
 func runToken(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage token id --issuer URL [--aud AUDIENCE] --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]"
-	if len(args) == 0 || args[0] != "id" {
-		return fmt.Errorf("%s\n(minting GitHub App tokens through ghmint comes in Phase 3: %w)", usageLine, errNotImplemented)
+	const usageLine = "usage: cage token id|mint --issuer URL [--aud AUDIENCE] --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]\n" +
+		"       cage token mint ... --policy NAME [--endpoint URL]"
+	if len(args) == 0 || (args[0] != "id" && args[0] != "mint") {
+		return errors.New(usageLine)
 	}
-	fs := flag.NewFlagSet("cage token id", flag.ContinueOnError)
+	sub := args[0]
+	fs := flag.NewFlagSet("cage token "+sub, flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	issuer := fs.String("issuer", "", "the issuer URL, where the JWKS is published (required)")
-	aud := fs.String("aud", defaultAudience, "the audience, the verifier's URL")
+	aud := fs.String("aud", defaultAudience, "the audience: ghmint's host name")
 	role := fs.String("role", "", "the role the token is for, such as dev (required)")
 	repo := fs.String("repo", "", "the repository, as owner/name (required)")
 	repoID := fs.String("repo-id", "", "the repository ID (looked up on GitHub when empty)")
 	ownerID := fs.String("owner-id", "", "the owner ID (looked up on GitHub when empty)")
 	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
+	var policy, endpoint *string
+	if sub == "mint" {
+		policy = fs.String("policy", "", "the ghmint policy in the repository, such as cage-developer (required)")
+		endpoint = fs.String("endpoint", "", "ghmint's token endpoint (default: https://<aud>/token)")
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	if *issuer == "" || *aud == "" || *role == "" || *repo == "" {
+	if *issuer == "" || *aud == "" || *role == "" || *repo == "" || (sub == "mint" && *policy == "") {
 		return errors.New(usageLine)
 	}
 	if (*repoID == "") != (*ownerID == "") {
@@ -364,14 +372,37 @@ func runToken(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	token, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
-		Issuer: *issuer, Audience: *aud, Role: *role, Repository: *repo,
-		RepositoryID: *repoID, RepositoryOwnerID: *ownerID, Host: host, MachineUUID: machine,
-	}, time.Now())
+	issue := func(role, repo string) (string, error) {
+		t, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
+			Issuer: *issuer, Audience: *aud, Role: role, Repository: repo,
+			RepositoryID: *repoID, RepositoryOwnerID: *ownerID, Host: host, MachineUUID: machine,
+		}, time.Now())
+		return t, err
+	}
+	if sub == "id" {
+		t, err := issue(*role, *repo)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(env.Stdout, t)
+		return nil
+	}
+	ep := *endpoint
+	if ep == "" {
+		ep = "https://" + *aud + "/token"
+	}
+	m := &token.Minter{
+		Endpoint:   ep,
+		HTTPClient: env.httpClient(),
+		IDToken:    func(_ context.Context, r token.Request) (string, error) { return issue(r.Role, r.Repository) },
+	}
+	tok, err := m.Mint(ctx, token.Request{Role: *role, Repository: *repo, Policy: *policy})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(env.Stdout, token)
+	// Only that it worked: the token itself never reaches the terminal.
+	fmt.Fprintf(env.Stdout, "cage: ghmint gave a token for %s on %s (%s), valid until %s\n",
+		*role, *repo, *policy, tok.Expiry.Local().Format(time.RFC3339))
 	return nil
 }
 
