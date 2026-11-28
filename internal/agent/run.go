@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/yagihash/cage/internal/remotehelper"
 )
 
 // TempRoot is where agents' temp directories go. It must be short: Claude
@@ -27,7 +29,7 @@ func NewTempDir() (string, error) {
 // Write writes the generated files of l, replacing what an earlier run
 // left: the settings are made afresh every time.
 func Write(l Launch) error {
-	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir)} {
+	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir), filepath.Join(l.Dir, hooksDir), filepath.Join(l.Dir, binDir)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
@@ -36,19 +38,36 @@ func Write(l Launch) error {
 		}
 	}
 	for name, b := range map[string][]byte{settingsFile: l.Settings, gitConfigFile: l.GitConfig} {
-		if err := writeFile(filepath.Join(l.Dir, name), b); err != nil {
+		if err := writeFile(filepath.Join(l.Dir, name), b, 0o600); err != nil {
 			return err
 		}
 	}
-	return nil
+	// Executable the moment it appears: a push in between would skip it.
+	if err := writeFile(filepath.Join(l.Dir, hooksDir, "reference-transaction"), l.Hook, 0o700); err != nil {
+		return err
+	}
+	return replaceSymlink(l.Cage, filepath.Join(l.Dir, binDir, remotehelper.Name))
 }
 
-func writeFile(path string, b []byte) error {
+// replaceSymlink points link at target, replacing what is there at once.
+func replaceSymlink(target, link string) error {
+	tmp := link + ".new"
+	os.Remove(tmp)
+	if err := os.Symlink(target, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, link)
+}
+
+func writeFile(path string, b []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
-	// CreateTemp makes it 0600, which the rename keeps.
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(b); err != nil {
 		tmp.Close()

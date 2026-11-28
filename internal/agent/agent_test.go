@@ -109,15 +109,24 @@ func TestPlan(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("env names = %v, want %v", got, want)
 	}
-	if env["HTTPS_PROXY"] != "http://127.0.0.1:18091" || env["CLAUDE_CODE_TMPDIR"] != "/private/tmp/cage.1" || env["PATH"] != fixedPath {
+	if env["HTTPS_PROXY"] != "http://127.0.0.1:18091" || env["CLAUDE_CODE_TMPDIR"] != "/private/tmp/cage.1" || env["PATH"] != filepath.Join(l.Dir, "bin")+":"+fixedPath {
 		t.Errorf("env = %v", env)
 	}
 	wantArgs := []string{"--settings", filepath.Join(l.Dir, "settings.json"), "--setting-sources", "", "--strict-mcp-config", "--model", "m", "-p", "hi"}
 	if !slices.Equal(l.Args, wantArgs) {
 		t.Errorf("args = %q", l.Args)
 	}
-	if !strings.Contains(string(l.GitConfig), `name = "cage dev"`) || !strings.Contains(string(l.GitConfig), "helper =\n") {
-		t.Errorf("gitconfig = %s", l.GitConfig)
+	gc := string(l.GitConfig)
+	for _, want := range []string{`name = "cage dev"`, "helper =\n", `[url "cage::https://github.com/"]` + "\n\tpushInsteadOf = https://github.com/", `hooksPath = "` + filepath.Join(l.Dir, "hooks") + `"`, "[push]\n\tdefault = current"} {
+		if !strings.Contains(gc, want) {
+			t.Errorf("gitconfig lacks %q", want)
+		}
+	}
+	if !slices.Contains(fs.AllowRead, filepath.Join(l.Dir, "bin")) || !slices.Contains(fs.AllowRead, l.Cage) || !slices.Contains(fs.AllowRead, filepath.Join(l.Dir, "hooks")) {
+		t.Errorf("allowRead lacks the helper, cage or the hooks: %v", fs.AllowRead)
+	}
+	if slices.Contains(fs.AllowRead, filepath.Dir(l.Cage)) {
+		t.Errorf("the directory cage is in is opened: %v", fs.AllowRead)
 	}
 }
 
@@ -168,10 +177,16 @@ func TestRunGivesTheAgentOnlyItsEnvironment(t *testing.T) {
 	if err := Write(l); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"settings.json", "gitconfig"} {
-		if fi, err := os.Stat(filepath.Join(l.Dir, f)); err != nil || fi.Mode().Perm() != 0o600 {
+	for f, mode := range map[string]os.FileMode{"settings.json": 0o600, "gitconfig": 0o600, "hooks/reference-transaction": 0o700} {
+		if fi, err := os.Stat(filepath.Join(l.Dir, f)); err != nil || fi.Mode().Perm() != mode {
 			t.Errorf("%s: %v %v", f, fi.Mode(), err)
 		}
+	}
+	if target, err := os.Readlink(filepath.Join(l.Dir, "bin", "git-remote-cage")); err != nil || target != l.Cage {
+		t.Errorf("git-remote-cage links to %q (%v), want %q", target, err, l.Cage)
+	}
+	if err := Write(l); err != nil { // again: the link is replaced
+		t.Errorf("a second Write: %v", err)
 	}
 	code, err := Run(context.Background(), l, strings.NewReader(""), os.Stdout, os.Stderr)
 	if err != nil || code != 3 {
