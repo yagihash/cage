@@ -110,10 +110,17 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 	return &fixture{proxyURL: &url.URL{Scheme: "http", Host: ln.Addr().String()}, roleURLs: roleURLs, ca: ca, logs: logs}
 }
 
-// as returns a copy of f whose client and connect go through role's listener.
-func (f *fixture) as(role string) *fixture {
+// as returns a copy of f whose client and connect go through role's
+// listener. An unknown role fails the test: a nil proxy URL would send the
+// requests around the proxy.
+func (f *fixture) as(t *testing.T, role string) *fixture {
+	t.Helper()
+	u, ok := f.roleURLs[role]
+	if !ok {
+		t.Fatalf("no listener for role %q", role)
+	}
 	g := *f
-	g.proxyURL = f.roleURLs[role]
+	g.proxyURL = u
 	return &g
 }
 

@@ -35,9 +35,9 @@ func TestRequestsCarryTheirListenersRole(t *testing.T) {
 		resp.Body.Close()
 	}
 	get(f, upstream.URL+"/none")
-	get(f.as("dev"), upstream.URL+"/dev")       // in a CONNECT tunnel
-	get(f.as("review"), plain.URL+"/review")    // an absolute http:// URL
-	get(f.as("dev"), upstream.URL+"/dev-again") // a new tunnel keeps the role
+	get(f.as(t, "dev"), upstream.URL+"/dev")       // in a CONNECT tunnel
+	get(f.as(t, "review"), plain.URL+"/review")    // an absolute http:// URL
+	get(f.as(t, "dev"), upstream.URL+"/dev-again") // a new tunnel keeps the role
 
 	roles := map[string]string{}
 	for _, e := range readEntries(t, path, 4) {
@@ -53,7 +53,7 @@ func TestRequestsCarryTheirListenersRole(t *testing.T) {
 func TestARefusedTunnelIsLoggedWithItsRole(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "logs", "access.jsonl")
 	f := startProxyWith(t, nil, Config{Log: &LogConfig{Path: path}, Roles: map[string]RoleConfig{"dev": {}}})
-	c := f.as("dev").connect(t, "example.com:443")
+	c := f.as(t, "dev").connect(t, "example.com:443")
 	c.Write([]byte("not TLS"))
 	e := readEntries(t, path, 1)[0]
 	if e.Kind != "tunnel" || e.Role != "dev" || e.Outcome != OutcomeRefused {
@@ -67,7 +67,7 @@ func TestRolesInTheConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.addresses(); len(got) != 2 || got[0] != (address{"dev", "127.0.0.1:18081"}) || got[1] != (address{"review", "127.0.0.1:18082"}) {
+	if got := c.addresses(); len(got) != 2 || got[0] != (address{"dev", "127.0.0.1:18081", true}) || got[1] != (address{"review", "127.0.0.1:18082", true}) {
 		t.Errorf("addresses = %v", got)
 	}
 	for name, tt := range map[string]struct{ yaml, want string }{

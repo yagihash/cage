@@ -20,8 +20,9 @@ type Config struct {
 	// into what comes in here.
 	Listen string `yaml:"listen"`
 	// Roles maps a role (such as dev) to the address its agents connect to.
-	// The role of a request is the listener it came in on, so an agent
-	// cannot claim another role: its sandbox lets it reach its own port only.
+	// The role of a request is the listener it came in on: nothing in the
+	// request can change it. That an agent cannot reach another role's port
+	// rests on its sandbox, which is still to be confirmed (ADR-023).
 	Roles map[string]RoleConfig `yaml:"roles"`
 	// CADir holds the local CA. A relative path is relative to the config file.
 	CADir string `yaml:"ca_dir"`
@@ -79,14 +80,18 @@ func (c Config) Validate() error {
 	if c.Listen == "" && len(c.Roles) == 0 {
 		errs = append(errs, errors.New("listen or roles is required"))
 	}
+	for role := range c.Roles {
+		// Every key, the empty one too: an empty role would otherwise pass
+		// as a second listener without a role.
+		if !rolePattern.MatchString(role) {
+			errs = append(errs, fmt.Errorf("role %q must be lowercase letters, digits and hyphens", role))
+		}
+	}
 	seen := map[netip.AddrPort]string{}
 	for _, a := range c.addresses() {
 		name := "listen"
-		if a.role != "" {
+		if a.isRole {
 			name = "roles." + a.role + ".listen"
-			if !rolePattern.MatchString(a.role) {
-				errs = append(errs, fmt.Errorf("role %q must be lowercase letters, digits and hyphens", a.role))
-			}
 		}
 		ap, err := netip.ParseAddrPort(a.addr)
 		switch {
@@ -96,13 +101,15 @@ func (c Config) Validate() error {
 		case !ap.Addr().IsLoopback():
 			// The proxy decrypts traffic and holds tokens; nothing outside this machine may reach it.
 			errs = append(errs, fmt.Errorf("%s %q: the proxy listens only on a loopback address", name, a.addr))
-		case ap.Port() == 0 && a.role != "":
+		case ap.Port() == 0 && a.isRole:
 			// A role's agents are told its port: it must be fixed. listen
 			// may take any free port (0).
 			errs = append(errs, fmt.Errorf("%s %q needs a port", name, a.addr))
 		case ap.Port() == 0:
 		default:
-			ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+			// One socket, however it is written: IPv4-mapped IPv6 and an
+			// IPv6 zone name the same address.
+			ap = netip.AddrPortFrom(ap.Addr().Unmap().WithZone(""), ap.Port())
 			if other, dup := seen[ap]; dup {
 				// Two roles on one port could not be told apart.
 				errs = append(errs, fmt.Errorf("%s %q is also %s", name, a.addr, other))
@@ -126,13 +133,16 @@ func (c Config) Validate() error {
 
 var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-type address struct{ role, addr string }
+type address struct {
+	role, addr string
+	isRole     bool // from roles, not listen
+}
 
 // addresses lists listen (role "") and the roles' addresses, in a fixed order.
 func (c Config) addresses() []address {
 	var as []address
 	if c.Listen != "" {
-		as = append(as, address{"", c.Listen})
+		as = append(as, address{addr: c.Listen})
 	}
 	roles := make([]string, 0, len(c.Roles))
 	for r := range c.Roles {
@@ -140,7 +150,7 @@ func (c Config) addresses() []address {
 	}
 	sort.Strings(roles)
 	for _, r := range roles {
-		as = append(as, address{r, c.Roles[r].Listen})
+		as = append(as, address{role: r, addr: c.Roles[r].Listen, isRole: true})
 	}
 	return as
 }
