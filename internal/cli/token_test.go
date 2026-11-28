@@ -1,0 +1,169 @@
+package cli
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yagihash/cage/internal/identity"
+	"github.com/yagihash/cage/internal/identity/identitytest"
+)
+
+// withKey makes a key with the fake helper and returns its JWK.
+func withKey(t *testing.T) identity.JWK {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	env, out, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "key", "create"}, env); code != 0 {
+		t.Fatalf("key create: code %d, stderr %q", code, errb.String())
+	}
+	var jwk identity.JWK
+	if err := json.Unmarshal(out.Bytes(), &jwk); err != nil {
+		t.Fatal(err)
+	}
+	return jwk
+}
+
+func publicKey(t *testing.T, k identity.JWK) *ecdsa.PublicKey {
+	t.Helper()
+	b, _ := json.Marshal(identity.JWKS{Keys: []identity.JWK{k}})
+	set, err := identity.ParseJWKS(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := set.Keys[0].PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+// fakeGitHub answers for api.github.com on an in-memory network: the code
+// under test keeps the real URL.
+func fakeGitHub(t *testing.T) *http.Client {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET api.github.com/repos/yagihash/rivus", func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil {
+			t.Error("the lookup did not use https")
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the lookup sent credentials")
+		}
+		w.Write([]byte(`{"id":1360015006,"owner":{"id":1553908}}`))
+	})
+	return httptest.NewTestServer(t, mux).Client()
+}
+
+func TestTokenID(t *testing.T) {
+	jwk := withKey(t)
+	env, out, errb := testEnv(t.TempDir())
+	env.HTTPClient = fakeGitHub(t)
+	args := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--aud", "https://ghmint.example.com", "--role", "dev", "--repo", "yagihash/rivus"}
+	if code := Main(context.Background(), args, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	c, err := identity.Verify(strings.TrimSpace(out.String()), publicKey(t, jwk), jwk.Kid, time.Now(), time.Minute)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if c.RepositoryID != "1360015006" || c.RepositoryOwnerID != "1553908" || c.Subject != "cage:role:dev:repo:yagihash/rivus" {
+		t.Errorf("claims = %+v", c)
+	}
+}
+
+func TestTokenIDWithGivenIDs(t *testing.T) {
+	jwk := withKey(t)
+	env, out, errb := testEnv(t.TempDir())
+	args := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--aud", "a", "--role", "dev", "--repo", "o/private", "--repo-id", "7", "--owner-id", "8"}
+	if code := Main(context.Background(), args, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	c, err := identity.Verify(strings.TrimSpace(out.String()), publicKey(t, jwk), jwk.Kid, time.Now(), time.Minute)
+	if err != nil || c.RepositoryID != "7" || c.RepositoryOwnerID != "8" {
+		t.Errorf("claims = %+v, %v", c, err)
+	}
+}
+
+func TestTokenIDRefuses(t *testing.T) {
+	withKey(t)
+	client := fakeGitHub(t)
+	base := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--aud", "a", "--role", "dev"}
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"private repo":  {append(base, "--repo", "o/private"), "--repo-id and --owner-id"},
+		"one id":        {append(base, "--repo", "yagihash/rivus", "--repo-id", "1"), "both --repo-id and --owner-id"},
+		"no repo":       {base, "usage"},
+		"no subcommand": {[]string{"cage", "token"}, "Phase 3"},
+	} {
+		env, _, errb := testEnv(t.TempDir())
+		env.HTTPClient = client
+		if code := Main(context.Background(), c.args, env); code != 1 || !strings.Contains(errb.String(), c.want) {
+			t.Errorf("%s: code %d, stderr %q, want %q", name, code, errb.String(), c.want)
+		}
+	}
+}
+
+func TestJWKSExport(t *testing.T) {
+	jwk := withKey(t)
+	out := t.TempDir()
+	args := []string{"cage", "jwks", "export", "--issuer", "https://example.github.io/cages", "--out", out}
+	for range 2 {
+		env, _, errb := testEnv(t.TempDir())
+		if code := Main(context.Background(), args, env); code != 0 {
+			t.Fatalf("code %d, stderr %q", code, errb.String())
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(out, "jwks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := identity.ParseJWKS(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Keys) != 1 || set.Keys[0] != jwk {
+		t.Errorf("jwks = %s", b)
+	}
+	d, err := os.ReadFile(filepath.Join(out, ".well-known", "openid-configuration"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disc identity.Discovery
+	if err := json.Unmarshal(d, &disc); err != nil || disc.JWKSURI != "https://example.github.io/cages/jwks.json" {
+		t.Errorf("discovery = %s (%v)", d, err)
+	}
+
+	// A second machine's key is added beside the first.
+	second := withKey(t)
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), args, env); code != 0 {
+		t.Fatalf("second key: code %d, stderr %q", code, errb.String())
+	}
+	b, _ = os.ReadFile(filepath.Join(out, "jwks.json"))
+	if set, err = identity.ParseJWKS(b); err != nil || len(set.Keys) != 2 || set.Keys[0] != jwk || set.Keys[1] != second {
+		t.Errorf("jwks after the second key = %s (%v)", b, err)
+	}
+}
+
+func TestJWKSExportRefusesABrokenSet(t *testing.T) {
+	withKey(t)
+	out := t.TempDir()
+	if err := os.WriteFile(filepath.Join(out, "jwks.json"), []byte(`{"keys":[{"kty":"RSA"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "jwks", "export", "--issuer", "https://example.github.io/cages", "--out", out}, env); code != 1 {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}
