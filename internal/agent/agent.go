@@ -152,6 +152,9 @@ var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/
 	// Symlinks only: /bin/sh picks its shell through /private/var/select/sh.
 	"/private/var/select"}
 
+// allowedTools are the commands every task runs, allowed without asking.
+var allowedTools = []string{"Bash(git:*)", "Bash(gh:*)", "Bash(go:*)", "Bash(gofmt:*)"}
+
 // fixedPath is the agent's PATH. Homebrew first: /usr/bin/git goes through
 // xcrun, which wants to write in the user's temp directory.
 const fixedPath = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -268,6 +271,8 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"GOMODCACHE":          filepath.Join(cache, "go", "pkg", "mod"),
 		"GOCACHE":             filepath.Join(cache, "go-build"),
 		"GOFLAGS":             "-modcacherw", // so that the cache can be removed
+		"STATICCHECK_CACHE":   filepath.Join(cache, "staticcheck"),
+		"XDG_CACHE_HOME":      filepath.Join(cache, "xdg"), // tools that follow it
 	}
 	// The Read and Edit tools are not sandboxed. Outside the worktree they
 	// ask first (and are refused when nobody can answer); the places that
@@ -314,7 +319,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 				"allowWrite": allowWrite,
 			},
 		},
-		"permissions": map[string]any{"deny": deny},
+		// An agent started with -p has nobody to answer a permission prompt:
+		// its Edit tool was refused on every file, and compound Bash commands
+		// were held for approval. The sandbox bounds what the agent can reach,
+		// so the auto mode decides the rest, and the tools of every task
+		// (git, gh, go) are allowed outright. The deny rules still win.
+		"permissions": map[string]any{"deny": deny, "allow": allowedTools, "defaultMode": "auto"},
 		"env":         sandboxEnv,
 	}
 	sj, err := json.MarshalIndent(settings, "", "  ")

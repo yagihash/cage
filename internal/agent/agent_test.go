@@ -325,7 +325,7 @@ func TestTheAgentHasItsOwnCaches(t *testing.T) {
 	if !slices.Contains(s.Sandbox.Filesystem.AllowWrite, cache) {
 		t.Errorf("the cache is not writable: %v", s.Sandbox.Filesystem.AllowWrite)
 	}
-	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE"} {
+	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE", "STATICCHECK_CACHE", "XDG_CACHE_HOME"} {
 		if !strings.HasPrefix(s.Env[k], cache+"/") {
 			t.Errorf("%s = %q, not under %s", k, s.Env[k], cache)
 		}
@@ -371,5 +371,26 @@ func TestAlternatesMustBeOpened(t *testing.T) {
 	os.WriteFile(filepath.Join(c.Worktree, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
 	if err := checkAlternates(c.Worktree, nil, nil); err == nil || !strings.Contains(err.Error(), "not a directory") {
 		t.Errorf("a .git file: %v", err)
+	}
+}
+
+func TestTheAgentIsNotHeldForApproval(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Permissions struct {
+			DefaultMode string   `json:"defaultMode"`
+			Allow       []string `json:"allow"`
+			Deny        []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(l.Settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Permissions.DefaultMode != "auto" || len(s.Permissions.Deny) == 0 || !slices.Contains(s.Permissions.Allow, "Bash(gh:*)") || !slices.Contains(s.Permissions.Allow, "Bash(git:*)") {
+		t.Errorf("permissions = %+v", s.Permissions)
 	}
 }
