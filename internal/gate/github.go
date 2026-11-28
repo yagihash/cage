@@ -268,7 +268,10 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		if r.State == "PENDING" {
 			continue // a draft review, which only its author sees
 		}
-		audit := r.State == "COMMENTED" && strings.HasPrefix(strings.TrimSpace(r.Body), AuditMarker)
+		// In any state: what an auditor's App posts with the marker is an
+		// audit, an Approve included, so it can never stand for the
+		// reviewer's approval.
+		audit := strings.HasPrefix(strings.TrimSpace(r.Body), AuditMarker)
 		pr.Reviews = append(pr.Reviews, Review{Login: r.User.Login, State: r.State, CommitID: r.CommitID, ID: r.ID, Audit: audit})
 	}
 	events, err := list[struct {
@@ -379,6 +382,18 @@ func (g *GitHub) mine(ctx context.Context, repo, sha string) (*checkRun, error) 
 		}
 	}
 	return nil, nil
+}
+
+// MarkAudited posts the audit marker on pull request n's head sha, as a
+// comment, and asks user for a review: from here the user decides
+// (ADR-031). It is posted with the reviewer's token, before the auditor
+// starts, so that nothing the auditor posts can stand for an approval.
+func (g *GitHub) MarkAudited(ctx context.Context, repo string, n int, sha, user, why string) error {
+	body := map[string]any{"commit_id": sha, "event": "COMMENT", "body": AuditMarker + "\n" + why}
+	if err := g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews", body, nil); err != nil {
+		return err
+	}
+	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/requested_reviewers", map[string]any{"reviewers": []string{user}}, nil)
 }
 
 // Report sets the gate's check on sha to d, changing it only when it

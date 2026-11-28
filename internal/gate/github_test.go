@@ -331,3 +331,26 @@ func TestPassesAreWithdrawnAtStart(t *testing.T) {
 		t.Errorf("a second withdrawal: %v, runs %d", err, len(f.runs))
 	}
 }
+
+func TestMarkAudited(t *testing.T) {
+	var got []string
+	var review map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path)
+		if strings.HasSuffix(r.URL.Path, "/reviews") {
+			json.NewDecoder(r.Body).Decode(&review)
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	if err := g.MarkAudited(context.Background(), repo, 7, head, user, "why"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"POST /repos/o/r/pulls/7/reviews", "POST /repos/o/r/pulls/7/requested_reviewers"}; !slices.Equal(got, want) {
+		t.Errorf("requests %v", got)
+	}
+	if review["event"] != "COMMENT" || review["commit_id"] != head || !strings.HasPrefix(review["body"].(string), AuditMarker) {
+		t.Errorf("review %v", review)
+	}
+}

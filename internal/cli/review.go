@@ -81,11 +81,12 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	log := newLogger(env.Stderr).With("component", "review")
+	gh := &gate.GitHub{
+		Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
+		CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
+	}
 	w := &review.Watcher{
-		GitHub: &gate.GitHub{
-			Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
-			CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
-		},
+		GitHub:       gh,
 		Repositories: cfg.GitHub.Repositories,
 		Reviewer:     cfg.Reviewer,
 		AuditAfter:   auditAfter(cfg),
@@ -93,6 +94,10 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		Log:          log,
 		DryRun:       *dryRun,
 		Out:          env.Stdout,
+		Mark: func(ctx context.Context, t review.Target) error {
+			return gh.MarkAudited(ctx, t.Repo, t.N, t.Head, cfg.User,
+				"The reviewer requested changes on several head commits in a row, so cage review called in the auditor. From here the user decides: the gate waits for the user's approval, not the reviewer's, and no reviewer runs on this pull request again (ADR-031).\n\n🤖 Posted by cage review")
+		},
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
 			path := cfg.Prompt
 			if t.Audit {

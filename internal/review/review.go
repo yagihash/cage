@@ -44,6 +44,9 @@ type Watcher struct {
 	Repositories []string
 	// Reviewer is the reviewer App's login.
 	Reviewer string
+	// Mark posts the audit marker on t's head and asks the user for a
+	// review, before the auditor starts (ADR-031).
+	Mark func(ctx context.Context, t Target) error
 	// Launch runs the reviewer on t and returns when it has finished.
 	// started says whether the reviewer itself ran: a failure before it
 	// (a fetch) is tried again next round without counting.
@@ -139,13 +142,24 @@ func (w *Watcher) Round(ctx context.Context) error {
 				after = 3
 			}
 			t := Target{Repo: repo, N: n, Head: pr.HeadSHA, Audit: Rounds(pr, w.Reviewer) >= after}
-			if t.Audit && w.tried[t] >= max {
-				// The auditor has left this head without a decision: let the
-				// reviewer review it, so the pull request is not stuck.
-				w.Log.Error("the auditor made no decision; the reviewer reviews instead", "pr", t.String())
-				t.Audit = false
-			}
 			current[t] = true
+			if t.Audit {
+				// The marker first: from here the user decides, whatever the
+				// auditor posts, and the auditor runs once (ADR-031).
+				if w.DryRun {
+					fmt.Fprintf(w.Out, "%s goes to the auditor\n", t)
+					continue
+				}
+				if err := w.Mark(ctx, t); err != nil {
+					w.Log.Warn("cannot mark the pull request as audited", "pr", t.String(), "err", err)
+					continue
+				}
+				w.Log.Info("auditing", "pr", t.String())
+				if _, err := w.Launch(ctx, t); err != nil {
+					w.Log.Warn("the audit failed; the user decides", "pr", t.String(), "err", err)
+				}
+				continue
+			}
 			if w.DryRun {
 				fmt.Fprintf(w.Out, "%s waits for the reviewer\n", t)
 				continue
@@ -175,9 +189,10 @@ func (w *Watcher) Round(ctx context.Context) error {
 }
 
 // Rounds counts the head commits the reviewer requested changes on in a
-// row: since its last audit (a review marked as one) or its last Approve
-// (ADR-031). A dismissed review still counts: dismissing must not hold the
-// count down.
+// row: since its last Approve, or since a marked review (ADR-031). A
+// dismissed review neither counts nor resets: GitHub keeps no trace of
+// whether it was an Approve (dismissed as stale on a push) or a change
+// request.
 func Rounds(pr gate.PullRequest, reviewer string) int {
 	heads := map[string]bool{}
 	for _, r := range pr.Reviews {
@@ -187,7 +202,7 @@ func Rounds(pr gate.PullRequest, reviewer string) int {
 		switch {
 		case r.Audit, r.State == "APPROVED":
 			heads = map[string]bool{}
-		case r.State == "CHANGES_REQUESTED", r.State == "DISMISSED":
+		case r.State == "CHANGES_REQUESTED":
 			heads[r.CommitID] = true
 		}
 	}

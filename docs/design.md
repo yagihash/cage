@@ -19,7 +19,7 @@ cage は、ローカルマシン上で AI エージェントに自律的にソ�
 | planner | ゴールの文書からタスクを切り出す。タスク間の依存関係を登録する | LLM エージェント | （未定。reviewer 共用を想定） |
 | dev | タスクを実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
 | review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
-| auditor | main に入ったコードや、main 全体をレビューしてタスクを作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
+| auditor | main に入ったコードや、main 全体をレビューしてタスクを作る。レビューの往復が続いた PR で、範囲を決め、方針をユーザーに上げる（ADR-031） | LLM エージェント | `yagihash-cage-reviewer`（共用） |
 | gate | マージしてよいかを判定して、check run を出す | cage 本体（LLM ではない） | `yagihash-cage-gate` |
 | D（監視） | main の健全さとゴールからのズレを監視する。日報を作る。必要ならマージを止める | cage 本体 + LLM | — |
 
@@ -280,7 +280,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gat
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
   - 同時に動くエージェントの数、1 日に作るタスクの数、1 日に着手するタスクの数に上限を設ける。上限に達したら TUI に表示する。
 - **planner**: `goals.md` を読み取り専用で受け取って、タスクを切り出し、依存関係を登録する。
-- **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
+- **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。レビューの往復が続いた PR では、`cage review` に呼ばれて、範囲を決め、方針をユーザーに上げる。そのあとは、ユーザーの Approve でマージする（[ADR-031](./adr/031-the-auditor-steps-in-when-a-review-goes-on.md)）。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。
   - 指標の集め方と止めるルールは、`cage.yaml` とプロジェクトのポリシーで追加できる。

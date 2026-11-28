@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -199,15 +198,15 @@ func TestRounds(t *testing.T) {
 		reviews []gate.Review
 		want    int
 	}{
-		"none":                        {nil, 0},
-		"reset by an Approve":         {[]gate.Review{cr("a"), cr("b"), {Login: reviewer, State: "APPROVED", CommitID: "c"}, cr("d")}, 1},
-		"dismissed ones count":        {[]gate.Review{cr("a"), {Login: reviewer, State: "DISMISSED", CommitID: "b"}, cr("c")}, 3},
-		"the login in another case":   {[]gate.Review{cr("a"), {Login: "Yagihash-Cage-Reviewer[bot]", State: "CHANGES_REQUESTED", CommitID: "b"}}, 2},
-		"three heads":                 {[]gate.Review{cr("a"), cr("b"), cr("c")}, 3},
-		"twice on one head":           {[]gate.Review{cr("a"), cr("a"), cr("b")}, 2},
-		"since the last audit":        {[]gate.Review{cr("a"), cr("b"), cr("c"), {Login: reviewer, State: "COMMENTED", CommitID: "c", Audit: true}, cr("d")}, 1},
-		"someone else's":              {[]gate.Review{cr("a"), {Login: "yagihash", State: "CHANGES_REQUESTED", CommitID: "b"}}, 1},
-		"a plain comment is no reset": {[]gate.Review{cr("a"), {Login: reviewer, State: "COMMENTED", CommitID: "a"}, cr("b")}, 2},
+		"none":                                   {nil, 0},
+		"reset by an Approve":                    {[]gate.Review{cr("a"), cr("b"), {Login: reviewer, State: "APPROVED", CommitID: "c"}, cr("d")}, 1},
+		"dismissed ones neither count nor reset": {[]gate.Review{cr("a"), {Login: reviewer, State: "DISMISSED", CommitID: "b"}, cr("c")}, 2},
+		"the login in another case":              {[]gate.Review{cr("a"), {Login: "Yagihash-Cage-Reviewer[bot]", State: "CHANGES_REQUESTED", CommitID: "b"}}, 2},
+		"three heads":                            {[]gate.Review{cr("a"), cr("b"), cr("c")}, 3},
+		"twice on one head":                      {[]gate.Review{cr("a"), cr("a"), cr("b")}, 2},
+		"since the last audit":                   {[]gate.Review{cr("a"), cr("b"), cr("c"), {Login: reviewer, State: "COMMENTED", CommitID: "c", Audit: true}, cr("d")}, 1},
+		"someone else's":                         {[]gate.Review{cr("a"), {Login: "yagihash", State: "CHANGES_REQUESTED", CommitID: "b"}}, 1},
+		"a plain comment is no reset":            {[]gate.Review{cr("a"), {Login: reviewer, State: "COMMENTED", CommitID: "a"}, cr("b")}, 2},
 	} {
 		if got := Rounds(gate.PullRequest{Reviews: c.reviews}, reviewer); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
@@ -225,6 +224,7 @@ func TestTheAuditorAfterThreeRounds(t *testing.T) {
 	}}
 	var got []Target
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Mark:   func(context.Context, Target) error { return nil },
 		Launch: func(_ context.Context, t Target) (bool, error) { got = append(got, t); return true, nil }}
 	w.Round(context.Background())
 	if len(got) != 2 || !got[0].Audit || got[1].Audit {
@@ -240,18 +240,43 @@ func TestTheAuditorAfterThreeRounds(t *testing.T) {
 	}
 }
 
-func TestTheReviewerTakesOverFromAnAuditorThatDecidesNothing(t *testing.T) {
+func TestTheAuditorRunsOnceAfterTheMark(t *testing.T) {
 	cr := func(head string) gate.Review {
 		return gate.Review{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head}
 	}
 	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b"), cr("c")}}}}
-	var got []bool
+	var marked, launched int
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
-		Launch: func(_ context.Context, t Target) (bool, error) { got = append(got, t.Audit); return true, nil }}
-	for i := 0; i < 3; i++ {
+		Mark: func(_ context.Context, t Target) error {
+			marked++
+			// What GitHub then shows: the marker, from the reviewer's App.
+			pr := f.pulls[1]
+			pr.Reviews = append(pr.Reviews, gate.Review{Login: reviewer, State: "COMMENTED", CommitID: t.Head, Audit: true})
+			f.pulls[1] = pr
+			return nil
+		},
+		Launch: func(_ context.Context, tg Target) (bool, error) {
+			if !tg.Audit {
+				t.Errorf("the reviewer was started: %v", tg)
+			}
+			launched++
+			return true, errors.New("the auditor posted nothing")
+		}}
+	for i := 0; i < 4; i++ {
 		w.Round(context.Background())
 	}
-	if want := []bool{true, true, false}; !slices.Equal(got, want) {
-		t.Errorf("audits %v, want %v", got, want)
+	if marked != 1 || launched != 1 {
+		t.Errorf("marked %d, launched %d; want 1 and 1", marked, launched)
 	}
+}
+
+func TestNoAuditorWithoutTheMark(t *testing.T) {
+	cr := func(head string) gate.Review {
+		return gate.Review{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head}
+	}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b"), cr("c")}}}}
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Mark:   func(context.Context, Target) error { return errors.New("403") },
+		Launch: func(_ context.Context, tg Target) (bool, error) { t.Errorf("launched %v", tg); return true, nil }}
+	w.Round(context.Background())
 }

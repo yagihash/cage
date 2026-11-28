@@ -38,14 +38,14 @@ type Review struct {
 	CommitID string
 	// ID is GitHub's review ID, which a dismissal names.
 	ID int64
-	// Audit says the review is an auditor's decision: a comment whose
-	// body starts with AuditMarker (ADR-031). The gate does not count it.
+	// Audit says the review carries the audit marker (its body starts
+	// with AuditMarker), in whatever state (ADR-031).
 	Audit bool
 }
 
-// Audited reports whether the auditor has decided on the pull request: a
-// review of the reviewer's App marked as an audit, on any commit
-// (ADR-031). The auditor shares the reviewer's App (design.md).
+// Audited reports whether the auditor has been called in on the pull
+// request: a review of the reviewer's App marked as an audit, on any
+// commit (ADR-031). The auditor shares the reviewer's App (design.md).
 func Audited(reviews []Review, reviewer string) bool {
 	for _, r := range reviews {
 		if r.Audit && strings.EqualFold(r.Login, reviewer) {

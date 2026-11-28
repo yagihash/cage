@@ -309,3 +309,19 @@ func TestAnAuditedPullRequestWaitsForTheUserAlone(t *testing.T) {
 		t.Errorf("the developer's marked comment made an audit: %+v", d)
 	}
 }
+
+// Whatever the auditor posts can never stand for the reviewer's approval:
+// a marked Approve is an audit, and the user's approval is needed.
+func TestAMarkedApproveIsAnAudit(t *testing.T) {
+	g := newGate(t, project)
+	pr := PullRequest{Number: 3, Author: dev, Base: "main", DefaultBranch: "main", HeadSHA: head,
+		Files: []string{"a.go"}, FilesAt: head, ChangedFiles: 1, CIOK: true,
+		Reviews: []Review{{Login: reviewer, State: "APPROVED", CommitID: head, ID: 1, Audit: true}}}
+	d, err := g.Decide(context.Background(), pr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Pass || !slices.Contains(d.Missing, "the user has not approved the head commit") {
+		t.Errorf("%+v", d)
+	}
+}
