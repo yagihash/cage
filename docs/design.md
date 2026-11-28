@@ -314,3 +314,12 @@ yagihash/.github（gh-infra）で管理するもの:
   - ruleset の必須 check で、出してよい App を指定できる。gate の App が出した `cage/gate` だけが認められ、同じ名前の status をリポジトリの管理者が出してもマージは拒否された（「was not set by the expected GitHub app」）。既存の `Required checks` の ruleset も、同じ仕組み（`integration_id`）で gh-infra から管理している。
   - GitHub App は issue の assignee にできない（ADR-014）。
 - タスクのデータベースの形式と、エージェントがタスクを読み書きする口の具体的な形（ADR-014）。
+- TUI（Phase 5 で決める）。たたき台は、左にタスクの一覧（役割と状態）と「人の判断が要るもの」、右に選んだタスクのエージェントの動き、下に proxy、トークン、ghmint、gate の状態とキーの案内を出す形。ほしい機能:
+  - cage の設定を編集するための Claude Code のセッションを、cage の外（sandbox の外、ユーザーの権限）で、cages リポジトリのプロジェクトのディレクトリに立ち上げる。
+  - 設定を読み直す。動いているエージェントの設定は起動したときのままで、次に起動するエージェントから効く。proxy のポートや役割が変わるときは、proxy を立て直す。
+- 動いているエージェントのセッションに、人が加わる方法（auditor との相談など）。案:
+  1. cage の TUI が取り次ぐ。headless の Claude Code に、標準入力から stream-json でメッセージを渡す（`--input-format stream-json`）。cage は出力を全部読める。
+  2. 区切りのいいところで止め、同じ sandbox の設定で、続きを対話の画面で開く（`claude --resume <session-id>`）。話しているあいだ、そのエージェントは止まる。
+  3. ターミナルエミュレーター（cmux など）のペインで、対話の Claude Code として動かし、ペインに切り替えて加わる。cage は出力を構造化された形で受け取りにくく、ターミナルごとの対応が要る。
+  
+  エージェントを動かす場所を差し替えられるようにし、既定を 1、対応するターミナルがあれば 3 も選べる、という形を考えている。2 は、どちらの形でも逃げ道として使える。
