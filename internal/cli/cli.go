@@ -10,14 +10,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/identity"
@@ -41,6 +42,69 @@ type Env struct {
 	// MachineUUID returns this Mac's hardware UUID. Nil means
 	// identity.MachineUUID.
 	MachineUUID func(context.Context) (string, error)
+	// GH runs the gh command with args and returns its standard output.
+	// Nil means the gh in PATH.
+	GH func(ctx context.Context, args ...string) ([]byte, error)
+}
+
+func (e Env) gh(ctx context.Context, args ...string) ([]byte, error) {
+	if e.GH != nil {
+		return e.GH(ctx, args...)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	// Like cage's other requests, never through a proxy from the
+	// environment, which may be cage's own (ADR-024).
+	for _, kv := range os.Environ() {
+		switch k, _, _ := strings.Cut(kv, "="); strings.ToUpper(k) {
+		case "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY":
+		default:
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	var out, errb limitedBuffer
+	out.max, errb.max = 1<<20, 4<<10
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(errb.String()); msg != "" {
+			return nil, fmt.Errorf("%s", printable(msg))
+		}
+		return nil, err
+	}
+	if out.overflow {
+		return nil, errors.New("gh's answer is too long")
+	}
+	return out.Bytes(), nil
+}
+
+// limitedBuffer keeps up to max bytes and notes whether more came.
+type limitedBuffer struct {
+	b        []byte
+	max      int
+	overflow bool
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if room := l.max - len(l.b); len(p) > room {
+		l.b = append(l.b, p[:max(room, 0)]...)
+		l.overflow = true
+		return len(p), nil
+	}
+	l.b = append(l.b, p...)
+	return len(p), nil
+}
+
+func (l *limitedBuffer) Bytes() []byte  { return l.b }
+func (l *limitedBuffer) String() string { return string(l.b) }
+
+// printable replaces control characters, so that what a command printed
+// cannot rewrite the terminal.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, s)
 }
 
 func (e Env) machineUUID(ctx context.Context) (string, error) {
@@ -220,9 +284,9 @@ func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, e
 	type ids struct{ repo, owner string }
 	known := map[string]ids{}
 	for _, r := range g.Repositories {
-		name, rid, oid, err := lookupRepository(ctx, env.httpClient(), r)
+		name, rid, oid, err := lookupRepository(ctx, env, r)
 		if err != nil {
-			return nil, fmt.Errorf("github.repositories: %w (cage proxy looks the IDs up without credentials, so a private repository cannot be used yet)", err)
+			return nil, fmt.Errorf("github.repositories: %w", err)
 		}
 		if name != r {
 			return nil, fmt.Errorf("github.repositories: GitHub names %s %s; write that", r, name)
@@ -430,7 +494,7 @@ func runToken(ctx context.Context, env Env, args []string) error {
 		return errors.New("give both --repo-id and --owner-id, or neither")
 	}
 	if *repoID == "" {
-		name, rid, oid, err := lookupRepository(ctx, env.httpClient(), *repo)
+		name, rid, oid, err := lookupRepository(ctx, env, *repo)
 		if err != nil {
 			return err
 		}
@@ -493,37 +557,21 @@ func runToken(ctx context.Context, env Env, args []string) error {
 	return nil
 }
 
-// githubAPI is where lookupRepository asks.
-const githubAPI = "https://api.github.com"
-
 // lookupRepository returns GitHub's own name of a public repository (the
 // case and owner GitHub has, after a rename or a transfer) and the IDs of
 // the repository and its owner, without authentication.
-func lookupRepository(ctx context.Context, client *http.Client, repo string) (name, repoID, ownerID string, err error) {
+func lookupRepository(ctx context.Context, env Env, repo string) (name, repoID, ownerID string, err error) {
 	if err := identity.CheckRepository(repo); err != nil {
 		return "", "", "", err
 	}
-	owner, rname, _ := strings.Cut(repo, "/")
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPI+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(rname), nil)
+	// Through gh, with the user's own GitHub login: only to read the IDs,
+	// never for anything an agent does. The name is checked above, so it
+	// is a plain path.
+	out, err := env.gh(ctx, "api", "--hostname", "github.com", "-H", "Accept: application/vnd.github+json", "repos/"+repo)
 	if err != nil {
-		return "", "", "", err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
-	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusOK:
-	case resp.StatusCode == http.StatusNotFound:
-		return "", "", "", fmt.Errorf("look up %s on GitHub: not found (a private repository needs --repo-id and --owner-id)", repo)
-	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %s, probably the rate limit for requests without credentials; wait, or pass --repo-id and --owner-id", repo, resp.Status)
-	default:
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %s", repo, resp.Status)
+		return "", "", "", fmt.Errorf("look up %s on GitHub with gh: %w (is gh logged in, and can its account see the repository?)", repo, err)
 	}
 	var r struct {
 		ID       int64  `json:"id"`
@@ -532,11 +580,11 @@ func lookupRepository(ctx context.Context, client *http.Client, repo string) (na
 			ID int64 `json:"id"`
 		} `json:"owner"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
+	if err := json.Unmarshal(out, &r); err != nil {
+		return "", "", "", fmt.Errorf("look up %s on GitHub with gh: the answer is not the expected JSON", repo)
 	}
 	if r.ID <= 0 || r.Owner.ID <= 0 || identity.CheckRepository(r.FullName) != nil {
-		return "", "", "", fmt.Errorf("look up %s on GitHub: the answer has no name or IDs", repo)
+		return "", "", "", fmt.Errorf("look up %s on GitHub with gh: the answer has no name or IDs", repo)
 	}
 	return r.FullName, strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.Owner.ID, 10), nil
 }
