@@ -141,3 +141,12 @@ func TestKeyShowRefusesALooseKeyDirectory(t *testing.T) {
 		t.Errorf("show: code %d, stderr %q", code, errb.String())
 	}
 }
+
+func TestKeyShowWithoutAKey(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "key", "show"}, env); code != 1 || !strings.Contains(errb.String(), "cage key create") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}

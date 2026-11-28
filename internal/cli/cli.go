@@ -191,6 +191,9 @@ func runKey(ctx context.Context, env Env, args []string) error {
 	}
 	blob := *blobFlag
 	if blob == "" {
+		if err := layout.CheckRoot(); err != nil {
+			return err
+		}
 		dir, err := layout.Keys()
 		if err != nil {
 			return err
@@ -211,6 +214,9 @@ func runKey(ctx context.Context, env Env, args []string) error {
 	// The blob signs as this machine: it must sit where only the user can
 	// read or replace it (ADR-021), for --blob as well.
 	if err := layout.CheckPrivateDir(filepath.Dir(blob)); err != nil {
+		if sub == "show" && errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("there is no key at %s yet; create one with cage key create", blob)
+		}
 		return fmt.Errorf("the key blob must be in a private directory: %w", err)
 	}
 	helper, err := identity.FindHelper()

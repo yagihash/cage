@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"os"
 	"os/exec"
@@ -79,20 +80,20 @@ var _ crypto.Signer = (*Signer)(nil)
 func Create(ctx context.Context, helper, blob string) (*Signer, error) {
 	if _, err := os.Lstat(blob); err == nil {
 		return nil, fmt.Errorf("%s already exists; cage never replaces a key", blob)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("cannot tell whether %s exists: %w", blob, err)
 	}
 	out, err := run(ctx, helper, "create", blob, nil)
-	if err == nil {
-		var s *Signer
-		if s, err = newSigner(helper, blob, out); err == nil {
-			return s, nil
-		}
+	if err != nil {
+		return nil, err
 	}
-	if _, statErr := os.Lstat(blob); statErr == nil {
-		// The helper wrote a blob but did not finish. Never removed here:
-		// it may be a key that works.
+	s, err := newSigner(helper, blob, out)
+	if err != nil {
+		// The helper succeeded, so it wrote the blob, but its output is
+		// unusable. Never removed here: it may be a key that works.
 		return nil, fmt.Errorf("%w; %s was written but may not be usable: check it with cage key show, and remove it by hand only if that fails and the key is in no JWKS", err, blob)
 	}
-	return nil, err
+	return s, nil
 }
 
 // Open loads the key whose blob is in blob.

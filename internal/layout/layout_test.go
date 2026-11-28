@@ -126,3 +126,36 @@ func TestCheckNotInOldPlace(t *testing.T) {
 		t.Errorf("keys: %v", err)
 	}
 }
+
+func TestCheckNotInOldPlaceSkipsTheNewLayout(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	// A project named state lives in projects/state, which looks like old data of a project named projects.
+	if err := os.MkdirAll(filepath.Join(data, "cage", "projects", "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckNotInOldPlace("projects"); err != nil {
+		t.Errorf("projects: %v", err)
+	}
+}
+
+func TestCheckRoot(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	if err := CheckRoot(); err != nil {
+		t.Errorf("missing root: %v", err)
+	}
+	root := filepath.Join(data, "cage")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRoot(); err != nil {
+		t.Errorf("0755 root: %v", err)
+	}
+	if err := os.Chmod(root, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRoot(); err == nil || !strings.Contains(err.Error(), "others must not be able to write") {
+		t.Errorf("0777 root: error = %v", err)
+	}
+}

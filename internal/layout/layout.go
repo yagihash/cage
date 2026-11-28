@@ -106,10 +106,38 @@ func CheckPrivateDir(dir string) error {
 	return nil
 }
 
+// CheckRoot refuses Root() when the user does not own it or others can
+// write to it: another user could then swap keys/ or projects/ for their own.
+// A missing Root() passes; it is created with mode 0700.
+func CheckRoot() error {
+	root, err := Root()
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s is owned by uid %d, not by you", root, st.Uid)
+	}
+	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
+		return fmt.Errorf("%s has mode %v; others must not be able to write to it (chmod go-w)", root, fs.FileMode(perm))
+	}
+	return nil
+}
+
 // CheckNotInOldPlace refuses to start project when its runtime data is still
 // in Root()/<project>, where it lived before projects/ (ADR-021). Starting
 // would silently begin with empty directories and a new CA.
 func CheckNotInOldPlace(project string) error {
+	// Root()/projects and Root()/keys are the new layout itself.
+	if project == "projects" || project == "keys" {
+		return nil
+	}
 	root, err := Root()
 	if err != nil {
 		return err

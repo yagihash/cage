@@ -61,8 +61,9 @@ func TestPublicJWK(t *testing.T) {
 }
 
 func TestPublicJWKPadsCoordinates(t *testing.T) {
-	// A coordinate with leading zero bytes must still be 32 bytes long.
-	for range 200 {
+	// A coordinate with leading zero bytes must still be 32 bytes long. About
+	// 1 in 256 keys has one; 10000 tries miss with a chance of about 1e-17.
+	for range 10000 {
 		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
@@ -80,7 +81,7 @@ func TestPublicJWKPadsCoordinates(t *testing.T) {
 		}
 		return
 	}
-	t.Skip("no key with a short x in 200 tries")
+	t.Fatal("no key with a short x in 10000 tries")
 }
 
 func TestPublicJWKRefusesOtherCurves(t *testing.T) {
