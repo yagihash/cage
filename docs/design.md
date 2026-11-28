@@ -46,7 +46,7 @@ yagihash/cages/                   (git 管理)
   ca/ logs/ state/                # エージェントに見せない
   agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）
   repos/<owner>/<repo>/           # base clone
-  worktrees/task-N/               # エージェントごとの worktree
+  worktrees/task-N/               # タスクごとの作業場所（repos/ からの `git clone --shared`。ADR-028）
 ~/.local/share/cage/keys/             # マシン全体の Secure Enclave の鍵 blob（ADR-021）
 ```
 
@@ -226,6 +226,8 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
 - 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
+- タスクの作業場所は、土台の clone から `git clone --shared` で作る（[ADR-028](./adr/028-each-task-works-in-its-own-shared-clone.md)）。`.git` は作業場所の中にあり、土台の objects は読むだけで共有する。`git worktree` は使わない（common dir への書き込みを許すと、土台の `.git/config` を書かれ、sandbox の外の git で任意のコマンドが動くため）。土台では objects を消さない。
+- cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ（ADR-028）。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
 - ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
 - ユーザーの環境から写して渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。
