@@ -141,6 +141,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cage proxy: bad host", http.StatusBadRequest)
 		return
 	}
+	// Plain http never gets a token; from an agent with a role, it does not
+	// carry the agent's own credentials to GitHub either (ADR-025).
+	if host, _, err := net.SplitHostPort(target); err == nil && s.GitHub != nil && RoleFrom(r.Context()) != "" && isGitHubHost(host) {
+		r.Header.Del("Authorization")
+	}
 	s.reverseProxy("http", target).ServeHTTP(w, r)
 }
 

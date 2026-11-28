@@ -37,30 +37,33 @@ func startGitHubProxy(t *testing.T, tokenErr error) *githubFixture {
 		io.WriteString(w, "ok")
 	}))
 	t.Cleanup(upstream.Close)
-	f := startProxyWith(t, nil, Config{Roles: map[string]RoleConfig{"dev": {}}})
-	s := f.server
 	// Every destination is the fake upstream; it is trusted under its own name.
 	pool := x509.NewCertPool()
 	pool.AddCert(upstream.Certificate())
-	addr := upstream.Listener.Addr().String()
-	s.Transport = &http.Transport{
+	g.fixture = startProxySetUp(t, nil, Config{Roles: map[string]RoleConfig{"dev": {}}}, func(s *Server) {
+		s.Transport = upstreamFor(upstream.Listener.Addr().String(), pool)
+		s.GitHub = &GitHub{
+			Repositories: []string{"yagihash/cage", "yagihash/cages"},
+			Token: func(_ context.Context, role, repo string) (string, error) {
+				g.mints.Add(1)
+				if tokenErr != nil {
+					return "", tokenErr
+				}
+				return "tok-" + role + "-" + repo, nil
+			},
+		}
+	})
+	return g
+}
+
+// upstreamFor sends every request to addr, trusting pool for TLS.
+func upstreamFor(addr string, pool *x509.CertPool) *http.Transport {
+	return &http.Transport{
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		},
 		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "example.com"},
 	}
-	s.GitHub = &GitHub{
-		Repositories: []string{"yagihash/cage", "yagihash/cages"},
-		Token: func(_ context.Context, role, repo string) (string, error) {
-			g.mints.Add(1)
-			if tokenErr != nil {
-				return "", tokenErr
-			}
-			return "tok-" + role + "-" + repo, nil
-		},
-	}
-	g.fixture = f
-	return g
 }
 
 func (g *githubFixture) do(t *testing.T, f *fixture, method, url string) int {

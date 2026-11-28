@@ -62,6 +62,13 @@ func startProxy(t *testing.T, upstream *httptest.Server) *fixture {
 
 func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixture {
 	t.Helper()
+	return startProxySetUp(t, upstream, cfg, nil)
+}
+
+// startProxySetUp is startProxyWith, with setup run on the server before it
+// serves (changing it afterwards would race with its handlers).
+func startProxySetUp(t *testing.T, upstream *httptest.Server, cfg Config, setup func(*Server)) *fixture {
+	t.Helper()
 	ca, err := LoadOrCreateCA(filepath.Join(t.TempDir(), "ca"))
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +110,9 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 		}
 		lns = append(lns, Listener{Listener: rl, Role: role})
 		roleURLs[role] = &url.URL{Scheme: "http", Host: rl.Addr().String()}
+	}
+	if setup != nil {
+		setup(s)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

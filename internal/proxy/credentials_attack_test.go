@@ -2,12 +2,16 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -118,15 +122,48 @@ func TestTokensCannotBeTrickedOut(t *testing.T) {
 	}
 }
 
-func TestPlainHTTPToGitHubGetsNoToken(t *testing.T) {
-	g := startGitHubProxy(t, nil)
-	g.do(t, g.as(t, "dev"), "GET", "http://api.github.com/repos/yagihash/cage/pulls")
-	if g.mints.Load() != 0 {
-		t.Errorf("a token was asked for plain http")
-	}
-	for k, v := range g.auth {
-		if strings.Contains(v, "tok-") {
-			t.Errorf("a token went to %s over plain http", k)
+func TestPlainHTTPToGitHubGetsNoTokenAndLosesItsAuthorization(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string][]string{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got[r.Host+r.URL.Path] = r.Header.Values("Authorization")
+		mu.Unlock()
+	}))
+	defer upstream.Close()
+	var mints atomic.Int32
+	f := startProxySetUp(t, nil, Config{Roles: map[string]RoleConfig{"dev": {}}}, func(s *Server) {
+		s.Transport = upstreamFor(upstream.Listener.Addr().String(), nil)
+		s.GitHub = &GitHub{Repositories: []string{"yagihash/cage"}, Token: func(context.Context, string, string) (string, error) {
+			mints.Add(1)
+			return "tok", nil
+		}}
+	})
+	send := func(f *fixture, url string) {
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header.Set("Authorization", "token dummy")
+		resp, err := f.client().Do(req)
+		if err != nil {
+			t.Fatal(err)
 		}
+		resp.Body.Close()
+	}
+	send(f.as(t, "dev"), "http://api.github.com/repos/yagihash/cage/pulls")
+	send(f.as(t, "dev"), "http://example.com/x")
+	send(f, "http://github.com/y")
+	mu.Lock()
+	defer mu.Unlock()
+	for key, want := range map[string][]string{
+		"api.github.com/repos/yagihash/cage/pulls": nil, // a role's: dropped, nothing added
+		"example.com/x": {"token dummy"}, // not GitHub: as it was
+		"github.com/y":  {"token dummy"}, // no role: as it was
+	} {
+		v, ok := got[key]
+		if !ok || strings.Join(v, ",") != strings.Join(want, ",") {
+			t.Errorf("%s: upstream got %q (reached: %v), want %q", key, v, ok, want)
+		}
+	}
+	if mints.Load() != 0 {
+		t.Errorf("a token was asked for plain http")
 	}
 }

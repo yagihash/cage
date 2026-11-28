@@ -222,7 +222,7 @@ func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, e
 	for _, r := range g.Repositories {
 		name, rid, oid, err := lookupRepository(ctx, env.httpClient(), r)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("github.repositories: %w (cage proxy looks the IDs up without credentials, so a private repository cannot be used yet)", err)
 		}
 		if name != r {
 			return nil, fmt.Errorf("github.repositories: GitHub names %s %s; write that", r, name)
