@@ -42,12 +42,12 @@ yagihash/cages/                   (git 管理)
     prompts/                      # 各役割のプロンプト
     goals.md                      # ゴールと方針（planner が読む。ユーザーだけが書き換える）
 
-~/.local/share/cage/rivus/        (git 管理外)
+~/.local/share/cage/projects/rivus/   (git 管理外)
   ca/ logs/ state/                # エージェントに見せない
   agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）
   repos/<owner>/<repo>/           # base clone
   worktrees/task-N/               # エージェントごとの worktree
-~/.local/share/cage/keys/         # Secure Enclave の鍵 blob
+~/.local/share/cage/keys/             # マシン全体の Secure Enclave の鍵 blob（ADR-021）
 ```
 
 - CA の秘密鍵、ログ、state、clone、worktree は、cages リポジトリに入れない。
@@ -177,6 +177,8 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 再起動後、一度もログインしていない間は署名できない。これは受け入れる（`cage up` し直す運用）。
 - CryptoKit の `rawRepresentation` が、そのまま ES256 の r‖s（64 バイト）になる。
 - Go 側は `crypto.Signer` を境目にして、将来 Keychain 方式に移れるようにする。
+- `cage-se` は SHA-256 の digest に署名する（`create` / `public-key` / `sign`）。Go の側は、返った署名を公開鍵で検証してから使う。鍵は作り直さない（[ADR-021](./adr/021-cage-se-signs-digests-and-never-replaces-a-key.md)）。
+- `cage key create` で鍵を作り、`cage key show` で公開鍵の JWK（kid は RFC 7638 の thumbprint）を出力する。鍵の blob は `~/.local/share/cage/keys/id-token.blob` に置く。
 - リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる（識別子の違う別のバイナリや、別の場所にコピーした blob でも署名できることを試作で確かめた）。そのため、エージェントの sandbox で blob の置き場所の読み取りを禁止する。
 - sandbox の中からは、blob を読める場所に置いても署名できなかった（Secure Enclave を仲介する `com.apple.ctkd.token-client` への接続を sandbox が拒否する）。この二重の守りを保つため、sandbox の分離を弱める設定は有効にしない（ADR-012）。
 - 試作では、ad-hoc 署名だけのバイナリで鍵の生成と署名ができ、約 1 分の画面のロック中も署名できた。

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Layout is the runtime data directory of one project.
@@ -16,18 +17,38 @@ type Layout struct {
 	Base string
 }
 
-// For returns the layout of project under $XDG_DATA_HOME/cage, or
-// ~/.local/share/cage when XDG_DATA_HOME is not set.
-func For(project string) (Layout, error) {
+// Root returns $XDG_DATA_HOME/cage, or ~/.local/share/cage when
+// XDG_DATA_HOME is not set. It holds what the whole machine shares (keys/)
+// and each project's runtime data (projects/<project>/).
+func Root() (string, error) {
 	data := os.Getenv("XDG_DATA_HOME")
 	if data == "" || !filepath.IsAbs(data) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return Layout{}, err
+			return "", err
 		}
 		data = filepath.Join(home, ".local", "share")
 	}
-	return Layout{Base: filepath.Join(data, "cage", project)}, nil
+	return filepath.Join(data, "cage"), nil
+}
+
+// Keys returns the directory of the machine's Secure Enclave key blobs. It is
+// hidden from agents (ADR-004).
+func Keys() (string, error) {
+	root, err := Root()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "keys"), nil
+}
+
+// For returns the layout of project under Root()/projects.
+func For(project string) (Layout, error) {
+	root, err := Root()
+	if err != nil {
+		return Layout{}, err
+	}
+	return Layout{Base: filepath.Join(root, "projects", project)}, nil
 }
 
 // Hidden from agents.
@@ -43,31 +64,73 @@ func (l Layout) Repos() string     { return filepath.Join(l.Base, "repos") }
 func (l Layout) Worktrees() string { return filepath.Join(l.Base, "worktrees") }
 
 func (l Layout) dirs() []string {
-	return []string{l.Base, l.CA(), l.Logs(), l.State(), l.Agent(), l.Repos(), l.Worktrees()}
+	// The parent (Root()/projects) first: another user who could write to
+	// it could swap the project's directory for their own.
+	return []string{filepath.Dir(l.Base), l.Base, l.CA(), l.Logs(), l.State(), l.Agent(), l.Repos(), l.Worktrees()}
 }
 
 // Ensure creates the directories, readable only by the user. It refuses an
 // existing directory that others can read or write, rather than loosening or
 // silently tightening what someone set up.
 func (l Layout) Ensure() error {
-	var errs []error
+	// Stop at the first directory refused: nothing is made inside a
+	// directory that is not safe, and the parents come first in dirs().
 	for _, d := range l.dirs() {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		fi, err := os.Stat(d)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !fi.IsDir() {
-			errs = append(errs, fmt.Errorf("%s is not a directory", d))
-			continue
-		}
-		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
-			errs = append(errs, fmt.Errorf("%s has mode %v; it must be accessible only by its owner (chmod 700)", d, fs.FileMode(perm)))
+		if err := EnsurePrivateDir(d); err != nil {
+			return err
 		}
 	}
-	return errors.Join(errs...)
+	return nil
+}
+
+// EnsurePrivateDir creates dir and its parents with mode 0700, then checks
+// it with CheckPrivateDir.
+func EnsurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return CheckPrivateDir(dir)
+}
+
+// CheckPrivateDir refuses dir unless it is a directory that the user owns and
+// that others cannot read or write. It creates nothing.
+func CheckPrivateDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s is owned by uid %d, not by you", dir, st.Uid)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("%s has mode %v; it must be accessible only by its owner (chmod 700)", dir, fs.FileMode(perm))
+	}
+	return nil
+}
+
+// CheckRoot refuses Root() when the user does not own it or others can
+// write to it: another user could then swap keys/ or projects/ for their own.
+// A missing Root() passes; it is created with mode 0700.
+func CheckRoot() error {
+	root, err := Root()
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s is owned by uid %d, not by you", root, st.Uid)
+	}
+	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
+		return fmt.Errorf("%s has mode %v; others must not be able to write to it (chmod go-w)", root, fs.FileMode(perm))
+	}
+	return nil
 }

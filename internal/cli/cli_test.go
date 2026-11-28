@@ -93,7 +93,7 @@ func TestUp(t *testing.T) {
 			t.Errorf("stdout = %q, want it to contain %q", out.String(), want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_DATA_HOME"), "cage", "rivus", "state")); err != nil {
+	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_DATA_HOME"), "cage", "projects", "rivus", "state")); err != nil {
 		t.Errorf("runtime data directory was not created: %v", err)
 	}
 }
