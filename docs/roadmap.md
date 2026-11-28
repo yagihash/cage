@@ -26,7 +26,7 @@
 - JSON Lines のアクセスログを出力する。残すのはメタデータだけで、クエリ、ヘッダー、ボディは記録しない（ADR-018）。
 - アクセスログを大きさで切り替え、古いものを圧縮して決めた数だけ残す（ADR-018 で決めていない部分）。遅くとも Phase 5 より前に作る。
 - ~~役割ごとの接続を受け付ける~~ 済み（Phase 3 の 3-1。役割ごとのポート。ADR-023）。
-- `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。ホームを読めないので、ツールの設定の置き場所（`GH_CONFIG_DIR` など）もエージェント用のディレクトリに向ける。
+- `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。ホームを読めないので、ツールの設定の置き場所（`GH_CONFIG_DIR` など）もエージェント用のディレクトリに向ける。読み取りの禁止には、ホームに加えて、利用者の一時ディレクトリと `/private/tmp` も入れる。エージェントは、決めた環境変数だけで起動する（Phase 3 の確かめで分かったこと）。
 - エージェント用のディレクトリ（git の設定と hooks、`cages/<project>/mise.toml` から入れるツールチェーン、キャッシュ、PATH）を用意する（ADR-012）。
 
 完了条件: `cage proxy` を単体で起動し、sandbox の中の Claude Code の通信が全部 proxy を通ってログに残る。
@@ -52,8 +52,8 @@
 進め方:
 
 - 3-1: proxy が役割ごとのポートで待ち受け、通信の役割を知る（ADR-023）。済み。
-- 3-2: ID Token を ghmint で GitHub App のトークンに引き換え、キャッシュする（`internal/token`、`cage token mint`。ADR-024）。
-- 3-3: 宛先のリポジトリを判定して、トークンを差し込む。エージェントが送ったダミーの認証は捨てる（ADR-025）。
+- 3-2: ID Token を ghmint で GitHub App のトークンに引き換え、キャッシュする（`internal/token`、`cage token mint`。ADR-024）。済み。
+- 3-3: 宛先のリポジトリを判定して、トークンを差し込む。エージェントが送ったダミーの認証は捨てる（ADR-025）。済み。
 - 3-4: sandbox の中の Claude Code で、`gh` と `git fetch` が developer の App で動くことを確かめる。sandbox が、エージェントを自分の役割のポートにしか通信させないことも確かめる（ADR-023）。エージェントが、鍵の blob（`~/.local/share/cage/keys/`）と `cage-se` を使えないことも確かめる（使えると、ID Token を自分で署名して、どの役割のトークンも取れてしまう）。確かめは試しのセッションだけで行い、gate ができるまで、トークンを持つエージェントに実際の作業はさせない（ADR-019）。
 
 - ghmint の `TokenSource` を作る。通信ごとに宛先のリポジトリを判定し、リポジトリ単位のトークンを取る。宛先を特定できない通信には、`github.repositories` の最初のリポジトリのトークンを使う（ADR-025）。
@@ -62,6 +62,21 @@
 - ghmint のポリシーの雛形（`cage-developer.rego` など）を作る。最初は手で配置する。
 
 完了条件: sandbox の中の Claude Code が、`gh` と `git fetch` を developer の App の identity で使える。
+
+済み（2026-11-28）: 手で書いた sandbox の設定で、headless の Claude Code を試しのセッションとして動かした。
+
+- 本物の ghmint で、`cage-developer` のポリシーから developer の App のトークンが出た（`cage token mint`）。
+- sandbox の中で、`gh api /installation/repositories`（yagihash/cage だけが返った）、`gh pr list`（GraphQL）、`git fetch`、`git push --dry-run`（認証が要る）が、developer の App で動いた。エージェントが渡されたのはダミーのトークンだけである。
+- ほかの役割のポート、役割のないポート、proxy を通さない通信、ssh での GitHub への接続（sandbox の SOCKS の proxy が拒否した）は、どれも届かなかった。アクセスログでは、通信は全部 `dev` の役割だった。
+- 鍵の blob、`cage-se`、`~/.config/gh/hosts.yml`、CA の秘密鍵、proxy のログは読めなかった。
+- sandbox は、起動したシェルの環境変数をそのまま引き継いだ。ssh-agent、cmux、Claude Code のメッセージの Unix ソケットは、パスが見えても接続を拒否された。一方、ホームの外にある利用者の一時ディレクトリ（`/var/folders/<…>/`）と `/private/tmp` は読めた。cmux の computer use の認証ファイルも読めた（ソケットに届かないので使えないが、proxy を通して外に送り出せる）。
+- Claude Code の Datadog へのテレメトリは、proxy で失敗した。
+
+ここで分かったことは、`cage agent-config` と、エージェントの起動に引き継ぐ（Phase 1 の 1-5）。
+
+- `denyRead` に、ホームに加えて、利用者の一時ディレクトリ（`/var/folders/<…>/`）と `/private/tmp` を入れ、エージェント用の一時ディレクトリだけを許す。
+- エージェントは、決めた環境変数だけで起動する。起動したシェルの環境変数を引き継がせない。
+- テレメトリを切るかどうかを決める。
 
 ## Phase 4: Verified コミット
 
