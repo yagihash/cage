@@ -68,6 +68,9 @@ func TestKeyBlobFlagIsRelativeToTheWorkingDirectory(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
 	wd := t.TempDir()
+	if err := os.Chmod(wd, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	env, _, errb := testEnv(wd)
 	if code := Main(context.Background(), []string{"cage", "key", "create", "--blob", "k.blob"}, env); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
@@ -103,5 +106,38 @@ func TestKeyUsage(t *testing.T) {
 		if code := Main(context.Background(), args, env); code != 1 {
 			t.Errorf("%v: code %d, stderr %q", args, code, errb.String())
 		}
+	}
+}
+
+func TestKeyRefusesABlobInALooseDirectory(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	wd := t.TempDir()
+	if err := os.Chmod(wd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(wd)
+	if code := Main(context.Background(), []string{"cage", "key", "create", "--blob", "k.blob"}, env); code != 1 || !strings.Contains(errb.String(), "private directory") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(wd, "k.blob")); err == nil {
+		t.Error("a blob was created in a loose directory")
+	}
+}
+
+func TestKeyShowRefusesALooseKeyDirectory(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv(identity.HelperEnv, identitytest.Fake(t, identitytest.Good))
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "key", "create"}, env); code != 0 {
+		t.Fatalf("create: code %d, stderr %q", code, errb.String())
+	}
+	if err := os.Chmod(filepath.Join(data, "cage", "keys"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb = testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "key", "show"}, env); code != 1 || !strings.Contains(errb.String(), "accessible only by its owner") {
+		t.Errorf("show: code %d, stderr %q", code, errb.String())
 	}
 }

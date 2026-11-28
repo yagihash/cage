@@ -219,3 +219,14 @@ func TestSecureEnclave(t *testing.T) {
 		t.Error("the signature does not verify")
 	}
 }
+
+func TestCreateSaysWhatToDoWithATornBlob(t *testing.T) {
+	blob := filepath.Join(t.TempDir(), "k.blob")
+	_, err := Create(context.Background(), fake(t, identitytest.Torn), blob)
+	if err == nil || !strings.Contains(err.Error(), blob) || !strings.Contains(err.Error(), "cage key show") {
+		t.Errorf("Create error = %v, want the blob and what to do", err)
+	}
+	if _, err := os.Stat(blob); err != nil {
+		t.Errorf("the blob was removed: %v", err)
+	}
+}

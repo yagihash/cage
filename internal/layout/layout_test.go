@@ -94,3 +94,35 @@ func TestEnsurePrivateDirRefusesAFile(t *testing.T) {
 		t.Error("EnsurePrivateDir accepted a file")
 	}
 }
+
+func TestCheckPrivateDirCreatesNothing(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "keys")
+	if err := CheckPrivateDir(d); err == nil {
+		t.Error("CheckPrivateDir accepted a missing directory")
+	}
+	if _, err := os.Stat(d); err == nil {
+		t.Error("CheckPrivateDir created the directory")
+	}
+}
+
+func TestCheckNotInOldPlace(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	if err := CheckNotInOldPlace("rivus"); err != nil {
+		t.Errorf("no old data: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(data, "cage", "rivus", "ca"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckNotInOldPlace("rivus")
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(data, "cage", "projects", "rivus")) {
+		t.Errorf("old data: error = %v, want how to move it", err)
+	}
+	// keys/ and projects/ themselves are not old project data.
+	if err := os.MkdirAll(filepath.Join(data, "cage", "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckNotInOldPlace("keys"); err != nil {
+		t.Errorf("keys: %v", err)
+	}
+}

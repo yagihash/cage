@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,13 +27,14 @@ const (
 	Garbage  = "fake-cage-se-garbage"   // prints something that is not hex
 	Flood    = "fake-cage-se-flood"     // prints far more than cage reads
 	Fail     = "fake-cage-se-fail"      // fails with a message on stderr
+	Torn     = "fake-cage-se-torn"      // writes the blob on create, then prints garbage
 )
 
 // RunIfFake runs the fake and exits when the process was started under one
 // of the fake names.
 func RunIfFake() {
 	switch name := filepath.Base(os.Args[0]); name {
-	case Good, WrongKey, Garbage, Flood, Fail:
+	case Good, WrongKey, Garbage, Flood, Fail, Torn:
 		os.Exit(run(name, os.Args[1:]))
 	}
 }
@@ -116,6 +118,10 @@ func run(name string, args []string) int {
 		if err := f.Close(); err != nil {
 			return fail("close: %v", err)
 		}
+		if name == Torn {
+			fmt.Println("torn")
+			return 0
+		}
 		return printPublic(k)
 	case "public-key":
 		k, err := load()
@@ -133,12 +139,14 @@ func run(name string, args []string) int {
 				return fail("generate: %v", err)
 			}
 		}
-		digest := make([]byte, 64)
-		n, _ := os.Stdin.Read(digest)
-		if n != sha256.Size {
-			return fail("expected a 32-byte digest, got %d bytes", n)
+		digest, err := io.ReadAll(io.LimitReader(os.Stdin, 64))
+		if err != nil {
+			return fail("read: %v", err)
 		}
-		r, s, err := ecdsa.Sign(rand.Reader, k, digest[:n])
+		if len(digest) != sha256.Size {
+			return fail("expected a 32-byte digest, got %d bytes", len(digest))
+		}
+		r, s, err := ecdsa.Sign(rand.Reader, k, digest)
 		if err != nil {
 			return fail("sign: %v", err)
 		}

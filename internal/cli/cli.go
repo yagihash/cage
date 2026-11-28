@@ -122,6 +122,9 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := layout.CheckNotInOldPlace(w.Project.Name); err != nil {
+		return err
+	}
 	l, err := layout.For(w.Project.Name)
 	if err != nil {
 		return err
@@ -204,6 +207,11 @@ func runKey(ctx context.Context, env Env, args []string) error {
 			return err
 		}
 		blob = filepath.Join(wd, blob)
+	}
+	// The blob signs as this machine: it must sit where only the user can
+	// read or replace it (ADR-021), for --blob as well.
+	if err := layout.CheckPrivateDir(filepath.Dir(blob)); err != nil {
+		return fmt.Errorf("the key blob must be in a private directory: %w", err)
 	}
 	helper, err := identity.FindHelper()
 	if err != nil {

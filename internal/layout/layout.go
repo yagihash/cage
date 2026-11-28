@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Layout is the runtime data directory of one project.
@@ -77,12 +78,18 @@ func (l Layout) Ensure() error {
 	return errors.Join(errs...)
 }
 
-// EnsurePrivateDir creates dir and its parents with mode 0700, and refuses an
-// existing dir that is not a directory or that others can read or write.
+// EnsurePrivateDir creates dir and its parents with mode 0700, then checks
+// it with CheckPrivateDir.
 func EnsurePrivateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	return CheckPrivateDir(dir)
+}
+
+// CheckPrivateDir refuses dir unless it is a directory that the user owns and
+// that others cannot read or write. It creates nothing.
+func CheckPrivateDir(dir string) error {
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return err
@@ -90,8 +97,33 @@ func EnsurePrivateDir(dir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s is owned by uid %d, not by you", dir, st.Uid)
+	}
 	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
 		return fmt.Errorf("%s has mode %v; it must be accessible only by its owner (chmod 700)", dir, fs.FileMode(perm))
+	}
+	return nil
+}
+
+// CheckNotInOldPlace refuses to start project when its runtime data is still
+// in Root()/<project>, where it lived before projects/ (ADR-021). Starting
+// would silently begin with empty directories and a new CA.
+func CheckNotInOldPlace(project string) error {
+	root, err := Root()
+	if err != nil {
+		return err
+	}
+	old := filepath.Join(root, project)
+	for _, sub := range []string{"ca", "state", "repos"} {
+		if fi, err := os.Stat(filepath.Join(old, sub)); err == nil && fi.IsDir() {
+			l, err := For(project)
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("the runtime data of %s is in %s, the old place; move it with: mkdir -p %s && mv %s %s",
+				project, old, filepath.Dir(l.Base), old, l.Base)
+		}
 	}
 	return nil
 }
