@@ -146,7 +146,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 {
   "iss": "https://yagihash.github.io/cages",
   "sub": "cage:role:dev:repo:yagihash/rivus",
-  "aud": "<ghmint host>",
+  "aud": "https://sts.yagihash.dev",
   "repository": "yagihash/rivus",
   "repository_id": "…",
   "repository_owner": "yagihash",
@@ -159,7 +159,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 
 - ヘッダーは `{"alg":"ES256","kid":"<マシンごとの鍵の RFC 7638 thumbprint>","typ":"JWT"}`。
 - 有効期間は 5 分で、`nbf` は `iat` と同じにする。`jti` は毎回ランダムにする。1 回の ghmint とのやりとりのために発行して、使い捨てる。
-- `cage token id` で発行できる（`--issuer`、`--aud`、`--role`、`--repo`）。issuer は cage に埋め込まず、渡す。公開リポジトリの ID は、認証なしの GitHub の API で調べる。private なリポジトリは `--repo-id` と `--owner-id` で渡す。
+- `cage token id` で発行できる（`--issuer`、`--role`、`--repo`）。`aud` の既定値は `https://sts.yagihash.dev`（cage のトークンを引き換える ghmint）で、`--aud` で差し替えられる。issuer は cage に埋め込まず、渡す。公開リポジトリの ID は、認証なしの GitHub の API で調べる。private なリポジトリは `--repo-id` と `--owner-id` で渡す。
 - クレーム名は GitHub Actions の OIDC に合わせる。
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
 - 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、プロジェクトの対象リポジトリ全体のトークンを使う。このときクレームには `cage_project` と `repositories` の一覧を入れる。GraphQL は、ボディから宛先を特定できればそのリポジトリに絞る。

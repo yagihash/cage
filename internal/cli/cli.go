@@ -289,16 +289,20 @@ func runKey(ctx context.Context, env Env, args []string) error {
 	return enc.Encode(jwk)
 }
 
+// defaultAudience is the aud of ID tokens when --aud is not given: the ghmint
+// that cage's tokens are exchanged at.
+const defaultAudience = "https://sts.yagihash.dev"
+
 // runToken issues an ID token signed by the machine's key (cage token id).
 func runToken(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage token id --issuer URL --aud AUDIENCE --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]"
+	const usageLine = "usage: cage token id --issuer URL [--aud AUDIENCE] --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]"
 	if len(args) == 0 || args[0] != "id" {
 		return fmt.Errorf("%s\n(minting GitHub App tokens through ghmint comes in Phase 3: %w)", usageLine, errNotImplemented)
 	}
 	fs := flag.NewFlagSet("cage token id", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	issuer := fs.String("issuer", "", "the issuer URL, where the JWKS is published (required)")
-	aud := fs.String("aud", "", "the audience, the verifier's URL (required)")
+	aud := fs.String("aud", defaultAudience, "the audience, the verifier's URL")
 	role := fs.String("role", "", "the role the token is for, such as dev (required)")
 	repo := fs.String("repo", "", "the repository, as owner/name (required)")
 	repoID := fs.String("repo-id", "", "the repository ID (looked up on GitHub when empty)")

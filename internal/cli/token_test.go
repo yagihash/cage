@@ -75,7 +75,7 @@ func TestTokenID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
-	if c.RepositoryID != "1360015006" || c.RepositoryOwnerID != "1553908" || c.Subject != "cage:role:dev:repo:yagihash/rivus" {
+	if c.RepositoryID != "1360015006" || c.RepositoryOwnerID != "1553908" || c.Subject != "cage:role:dev:repo:yagihash/rivus" || c.Audience != "https://ghmint.example.com" {
 		t.Errorf("claims = %+v", c)
 	}
 }
@@ -165,5 +165,18 @@ func TestJWKSExportRefusesABrokenSet(t *testing.T) {
 	env, _, errb := testEnv(t.TempDir())
 	if code := Main(context.Background(), []string{"cage", "jwks", "export", "--issuer", "https://example.github.io/cages", "--out", out}, env); code != 1 {
 		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestTokenIDHasADefaultAudience(t *testing.T) {
+	jwk := withKey(t)
+	env, out, errb := testEnv(t.TempDir())
+	args := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--role", "dev", "--repo", "o/r", "--repo-id", "7", "--owner-id", "8"}
+	if code := Main(context.Background(), args, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	c, err := identity.Verify(strings.TrimSpace(out.String()), publicKey(t, jwk), jwk.Kid, time.Now(), time.Minute)
+	if err != nil || c.Audience != "https://sts.yagihash.dev" {
+		t.Errorf("aud = %q, %v", c.Audience, err)
 	}
 }
