@@ -22,14 +22,14 @@
 
 - `cage proxy --config proxy.yaml` として、ハーネスなしで単体で動かせるようにする（ADR-015）。
 - プロジェクトごとのローカル CA を生成する。全 HTTPS 通信を MITM する。
-- Rego のポリシーを評価する（本体に組み込む決まりと `<project>/policy/`）。観測モードと強制モードを切り替えられるようにする。
+- ~~Rego のポリシーで宛先を許可・拒否する~~ 見送った（ADR-020）。GitHub の操作は GitHub の側で制限する（ADR-019）。
 - JSON Lines のアクセスログを出力する。残すのはメタデータだけで、クエリ、ヘッダー、ボディは記録しない（ADR-018）。
 - アクセスログを大きさで切り替え、古いものを圧縮して決めた数だけ残す（ADR-018 で決めていない部分）。遅くとも Phase 5 より前に作る。
 - 役割ごとの接続（ポートまたは Proxy-Authorization）を受け付ける。
 - `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。ホームを読めないので、ツールの設定の置き場所（`GH_CONFIG_DIR` など）もエージェント用のディレクトリに向ける。
 - エージェント用のディレクトリ（git の設定と hooks、`cages/<project>/mise.toml` から入れるツールチェーン、キャッシュ、PATH）を用意する（ADR-012）。
 
-完了条件: `cage proxy` を単体で起動し、sandbox の中の Claude Code の通信が全部 proxy を通ってログに残る。強制モードでは、ポリシーで拒否した通信が止まる。
+完了条件: `cage proxy` を単体で起動し、sandbox の中の Claude Code の通信が全部 proxy を通ってログに残る。
 
 ## Phase 2: identity（Secure Enclave と ID Token）
 
@@ -59,7 +59,7 @@
 - `git-remote-cage` を作る。push するコミットを Git Data API で作り直し、手元のブランチを付け替える（ADR-013）。
 - 追跡ブランチを向け直す `reference-transaction` hook と、`pushInsteadOf` の設定を、エージェント用の git の設定に含める。
 - マージコミットに対応する。
-- 素の `git-receive-pack` を、proxy の組み込みの決まりで拒否する。
+- 素の `git-receive-pack` は、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する（ADR-019）。
 
 完了条件: エージェントが `git push` と `gh pr create` を実行すると、developer の App 名義で、Verified のコミットを含む PR ができる。
 
@@ -77,7 +77,7 @@
 
 ## Phase 6: gate
 
-- `cage/gate` の check run を出す。Rego で判定する（base、`Depends-On`、人の approve、CI、変更したファイル、本体に組み込む決まり）。
+- `cage/gate` の check run を出す。Rego で判定する（base、`Depends-On`、人の approve、CI、変更したファイル、本体に組み込む決まり）。proxy の宛先のポリシーの試作とレビューで分かったこと（ADR-020）を引き継ぐ。
 - 停止の状態（D から受け取る）を反映する。
 - `cage up` の起動時に、GitHub 側の設定を確かめる。
 - yagihash/.github に、ruleset、auto-merge、auto-merge を有効にするワークフローを入れる（最初は手で PR を作る）。
