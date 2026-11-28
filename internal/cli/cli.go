@@ -149,6 +149,7 @@ func init() {
 		"setup":   {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
 		"proxy":   {"run the MITM proxy on its own", runProxy},
 		"gate":    {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
+		"review":  {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
 		"agent":   {"run Claude Code for a role in its sandbox (agent run)", runAgent},
 		"key":     {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":   {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},

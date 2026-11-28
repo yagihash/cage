@@ -1,0 +1,136 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/gate"
+)
+
+const reviewer = "yagihash-cage-reviewer[bot]"
+
+type fakeReader struct {
+	pulls map[int]gate.PullRequest
+	err   map[int]error
+}
+
+func (f *fakeReader) OpenPulls(context.Context, string) ([]int, error) {
+	var ns []int
+	for n := 1; n <= 10; n++ {
+		if _, ok := f.pulls[n]; ok {
+			ns = append(ns, n)
+		} else if _, ok := f.err[n]; ok {
+			ns = append(ns, n)
+		}
+	}
+	return ns, nil
+}
+
+func (f *fakeReader) PullRequest(_ context.Context, _ string, n int) (gate.PullRequest, error) {
+	if err := f.err[n]; err != nil {
+		return gate.PullRequest{}, err
+	}
+	return f.pulls[n], nil
+}
+
+func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestWaits(t *testing.T) {
+	ready := gate.PullRequest{HeadSHA: "h", CIOK: true}
+	for name, c := range map[string]struct {
+		pr   gate.PullRequest
+		want bool
+	}{
+		"ready":                    {ready, true},
+		"a draft":                  {gate.PullRequest{HeadSHA: "h", CIOK: true, Draft: true}, false},
+		"CI not passed":            {gate.PullRequest{HeadSHA: "h"}, false},
+		"reviewed":                 {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "COMMENTED", CommitID: "h"}}}, false},
+		"reviewed an older head":   {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}}, true},
+		"reviewed by someone else": {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: "yagihash", State: "APPROVED", CommitID: "h"}}}, true},
+	} {
+		if got := Waits(c.pr, reviewer); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestRoundReviewsWhatWaitsAndGivesUp(t *testing.T) {
+	f := &fakeReader{
+		pulls: map[int]gate.PullRequest{
+			1: {HeadSHA: "a", CIOK: true},
+			2: {HeadSHA: "b", CIOK: true, Draft: true},
+			3: {HeadSHA: "c", CIOK: true},
+		},
+		err: map[int]error{4: errors.New("boom")},
+	}
+	var launched []string
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(_ context.Context, t Target) error {
+			launched = append(launched, t.String())
+			if t.N == 3 {
+				return errors.New("the agent failed")
+			}
+			return nil
+		}}
+	for i := 0; i < 3; i++ {
+		if err := w.Round(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Neither review got made: each head is tried twice, then left until a new push.
+	if want := "o/r#1@a o/r#3@c o/r#1@a o/r#3@c"; strings.Join(launched, " ") != want {
+		t.Errorf("launched %v, want %s", launched, want)
+	}
+	f.pulls[1] = gate.PullRequest{HeadSHA: "a2", CIOK: true}
+	launched = nil
+	w.Round(context.Background())
+	if len(launched) != 1 || launched[0] != "o/r#1@a2" {
+		t.Errorf("after a push: %v", launched)
+	}
+}
+
+func TestDryRunStartsNothing(t *testing.T) {
+	var out strings.Builder
+	w := &Watcher{GitHub: &fakeReader{pulls: map[int]gate.PullRequest{5: {HeadSHA: "abc", CIOK: true}}}, Repositories: []string{"o/r"},
+		Reviewer: reviewer, Log: quiet(), DryRun: true, Out: &out,
+		Launch: func(context.Context, Target) error { t.Fatal("launched in a dry run"); return nil }}
+	if err := w.Round(context.Background()); err != nil || !strings.Contains(out.String(), "o/r#5@abc waits") {
+		t.Errorf("%v, %q", err, out.String())
+	}
+}
+
+func TestLoadConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "review.yaml")
+	good := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r[bot]\nuser: u\nagent: agent-review.yaml\nprompt: prompts/reviewer.md\nlog_dir: logs\n"
+	os.WriteFile(p, []byte(good), 0o600)
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Role != "review" || c.TokenPolicy != "cage-reviewer" || c.TimeoutDuration().Minutes() != 30 || c.IntervalDuration().Seconds() != 60 || c.Agent != filepath.Join(dir, "agent-review.yaml") {
+		t.Errorf("config = %+v", c)
+	}
+	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}); !strings.Contains(task, "pull request 7 of o/r") || !strings.Contains(task, "abc") || !strings.Contains(task, "login is u") {
+		t.Errorf("task = %q", task)
+	}
+	for name, body := range map[string]string{
+		"no agent":        strings.Replace(good, "agent: agent-review.yaml\n", "", 1),
+		"a person":        strings.Replace(good, "reviewer: r[bot]", "reviewer: r", 1),
+		"a bot user":      strings.Replace(good, "user: u", "user: u[bot]", 1),
+		"too short":       good + "timeout: 10s\n",
+		"unknown field":   good + "merge: yes\n",
+		"no repositories": strings.Replace(good, "repositories: [o/r], ", "", 1),
+	} {
+		os.WriteFile(p, []byte(body), 0o600)
+		if _, err := LoadConfig(p); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
