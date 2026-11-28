@@ -81,7 +81,7 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 		s.Transport = tr
 	}
 	if cfg.Log != nil {
-		if s.Log, err = OpenAccessLog(cfg.Log.Path, cfg.Log.maxBodyBytes()); err != nil {
+		if s.Log, err = OpenAccessLog(cfg.Log.Path); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Log.Close() })

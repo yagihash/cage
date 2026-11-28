@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,8 +24,9 @@ func tunnelID(ctx context.Context) string {
 }
 
 // loggingTransport relays through next and writes an access log entry once
-// the response body is done (read to the end, or closed). Bodies are copied
-// up to the limit as they pass, so streams are not held back.
+// the response body is done (read to the end, or closed). It counts the
+// bytes of the bodies as they pass and copies nothing, so streams are not
+// held back.
 type loggingTransport struct {
 	next http.RoundTripper
 	log  *AccessLog
@@ -40,89 +42,87 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		Host:   req.URL.Host,
 		Method: req.Method,
 		Path:   t.log.Redactor.String(req.URL.Path),
-		Query:  t.log.Redactor.Query(req.URL.RawQuery),
 	}
-	reqCap := &bodyCapture{limit: t.log.maxBodyBytes}
-	reqHeader := req.Header.Clone()
+	reqBody := &countingBody{rc: req.Body}
 	if req.Body != nil && req.Body != http.NoBody {
-		req.Body = &teeReadCloser{rc: req.Body, w: reqCap}
+		req.Body = reqBody
+	} else {
+		reqBody.eof.Store(true)
 	}
 	resp, err := t.next.RoundTrip(req)
 	if err != nil {
-		e.Outcome, e.Reason = OutcomeError, t.log.Redactor.String(err.Error())
+		// The status is the one ErrorHandler answers the client with.
+		e.Status, e.Outcome, e.Reason = http.StatusBadGateway, OutcomeError, t.log.Redactor.String(err.Error())
 		var internal *internalTargetError
 		if errors.As(err, &internal) {
-			e.Outcome, e.Reason = OutcomeRefused, t.log.Redactor.String(internal.Error())
+			e.Status, e.Outcome, e.Reason = http.StatusForbidden, OutcomeRefused, t.log.Redactor.String(internal.Error())
 		}
-		t.finish(e, start, reqHeader, reqCap, nil, nil)
+		t.finish(e, start, reqBody, nil)
 		return nil, err
 	}
 	e.Status, e.Outcome = resp.StatusCode, OutcomeOK
-	respHeader := resp.Header.Clone()
-	if resp.StatusCode == http.StatusSwitchingProtocols {
-		// An upgraded connection (WebSocket and the like) must keep its writable body for
-		// ReverseProxy, and it is not a request and response any more: log the handshake now.
-		t.finish(e, start, reqHeader, reqCap, respHeader, nil)
+	if resp.Body == nil || resp.Body == http.NoBody || resp.StatusCode == http.StatusSwitchingProtocols {
+		// Nothing to read (HEAD, 204, 304, an empty body), or an upgraded
+		// connection (WebSocket and the like), whose body ReverseProxy needs
+		// writable and which is not a request and response any more: log now.
+		t.finish(e, start, reqBody, nil)
 		return resp, nil
 	}
-	respCap := &bodyCapture{limit: t.log.maxBodyBytes}
-	resp.Body = &loggedBody{rc: resp.Body, w: respCap, done: func(err error) {
+	respBody := &countingBody{rc: resp.Body}
+	respBody.done = func(err error) {
 		if err != nil && !errors.Is(err, io.EOF) {
-			e.Outcome, e.Reason = OutcomeError, "response body: "+t.log.Redactor.String(err.Error())
+			// The client went away, stopped reading, or upstream broke off: the transfer is incomplete.
+			e.Outcome, e.Reason, e.Incomplete = OutcomeError, "response body: "+t.log.Redactor.String(err.Error()), true
 		}
-		t.finish(e, start, reqHeader, reqCap, respHeader, respCap)
-	}}
+		t.finish(e, start, reqBody, respBody)
+	}
+	resp.Body = respBody
 	return resp, nil
 }
 
-func (t *loggingTransport) finish(e *Entry, start time.Time, reqH http.Header, reqC *bodyCapture, respH http.Header, respC *bodyCapture) {
+func (t *loggingTransport) finish(e *Entry, start time.Time, req, resp *countingBody) {
 	end := t.log.now()
 	e.Time, e.DurationMS = end, end.Sub(start).Milliseconds()
-	e.Request = t.log.message(reqH, reqC)
-	if respH != nil {
-		e.Response = t.log.message(respH, respC)
+	e.ReqBytes = req.n.Load()
+	if !req.eof.Load() {
+		e.Incomplete = true // upstream answered (or failed) before reading the whole request body
+	}
+	if resp != nil {
+		e.RespBytes = resp.n.Load()
 	}
 	_ = t.log.write(e)
 }
 
-type teeReadCloser struct {
-	rc io.ReadCloser
-	w  io.Writer
-}
+// errClosedEarly is what done gets when a body is closed before its end.
+var errClosedEarly = errors.New("closed before the end of the body")
 
-func (t *teeReadCloser) Read(p []byte) (int, error) {
-	n, err := t.rc.Read(p)
-	if n > 0 {
-		_, _ = t.w.Write(p[:n])
-	}
-	return n, err
-}
-
-func (t *teeReadCloser) Close() error { return t.rc.Close() }
-
-// loggedBody copies what is read into w and calls done once, at the end of
-// the body or when it is closed, whichever comes first.
-type loggedBody struct {
+// countingBody counts what is read through it and calls done, if set, once:
+// at the end of the body or when it is closed, whichever comes first.
+type countingBody struct {
 	rc   io.ReadCloser
-	w    io.Writer
+	n    atomic.Int64
+	eof  atomic.Bool
 	once sync.Once
 	done func(error)
 }
 
-func (b *loggedBody) Read(p []byte) (int, error) {
+func (b *countingBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
-	if n > 0 {
-		_, _ = b.w.Write(p[:n])
+	b.n.Add(int64(n))
+	if errors.Is(err, io.EOF) {
+		b.eof.Store(true)
 	}
-	if err != nil {
+	if err != nil && b.done != nil {
 		b.once.Do(func() { b.done(err) })
 	}
 	return n, err
 }
 
-func (b *loggedBody) Close() error {
+func (b *countingBody) Close() error {
 	err := b.rc.Close()
-	b.once.Do(func() { b.done(nil) })
+	if b.done != nil {
+		b.once.Do(func() { b.done(errClosedEarly) }) // reached only if Read did not see the end
+	}
 	return err
 }
 
@@ -131,12 +131,10 @@ func (s *Server) logRefused(r *http.Request, scheme, host string, status int, re
 	if s.Log == nil {
 		return
 	}
-	now := s.Log.now()
 	_ = s.Log.write(&Entry{
-		Time: now, ID: newID(), Tunnel: tunnelID(r.Context()), Kind: "request",
-		Scheme: scheme, Host: host, Method: r.Method, Path: s.Log.Redactor.String(r.URL.Path), Query: s.Log.Redactor.Query(r.URL.RawQuery),
+		Time: s.Log.now(), ID: newID(), Tunnel: tunnelID(r.Context()), Kind: "request",
+		Scheme: scheme, Host: host, Method: r.Method, Path: s.Log.Redactor.String(r.URL.Path),
 		Status: status, Outcome: OutcomeRefused, Reason: s.Log.Redactor.String(reason),
-		Request: s.Log.message(r.Header, nil),
 	})
 }
 

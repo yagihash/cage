@@ -181,7 +181,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
 - ポリシーは Rego で書き、OPA を組み込んで評価する。ホスト、パス、メソッド、役割、ボディ（GraphQL のオペレーションなど）で判定する。
 - 観測モード（拒否すべき通信もログに残すだけで通す）と強制モードを切り替えられる。
-- アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-bodies-only-where-chosen.md)）。既定では、ボディを残さず大きさだけを残す。ボディを残す通信はポリシーで選ぶ（初期のポリシーでは、書き込みのリクエスト）。残すボディは上限の大きさまでで、認証情報の部分は伏せ字にする。ファイルの権限は `0600` にする。
+- アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
 - GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
 - 役割は、接続（ポートまたは Proxy-Authorization）で区別する。
 

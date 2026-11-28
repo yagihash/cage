@@ -355,7 +355,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		return err
 	}
 	if cfg.Log != nil {
-		if s.Log, err = OpenAccessLog(cfg.Log.Path, cfg.Log.maxBodyBytes()); err != nil {
+		if s.Log, err = OpenAccessLog(cfg.Log.Path); err != nil {
 			return err
 		}
 		defer s.Log.Close()
