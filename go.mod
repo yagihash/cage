@@ -2,7 +2,10 @@ module github.com/yagihash/cage
 
 go 1.27.4
 
-require github.com/goccy/go-yaml v1.19.2
+require (
+	github.com/goccy/go-yaml v1.19.2
+	github.com/m-mizutani/masq v0.2.3
+)
 
 require (
 	github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c // indirect

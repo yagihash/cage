@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -33,8 +34,10 @@ type Server struct {
 	// Transport sends requests upstream. It must not use a proxy itself, and
 	// it must refuse internal destinations that are not allowed.
 	Transport http.RoundTripper
-	// Logf reports what the proxy refused or failed at.
-	Logf func(format string, args ...any)
+	// Logger reports what the proxy refused or failed at. It may be nil.
+	Logger *slog.Logger
+	// Log records every request in the access log. It may be nil.
+	Log *AccessLog
 
 	mu      sync.Mutex
 	closing bool
@@ -44,21 +47,24 @@ type Server struct {
 
 // NewServer returns a server that signs with ca and sends upstream directly,
 // refusing internal destinations other than those cfg allows.
-func NewServer(ca *CA, cfg Config, logf func(string, ...any)) (*Server, error) {
+func NewServer(ca *CA, cfg Config, logger *slog.Logger) (*Server, error) {
 	allow, err := parseAllowInternal(cfg.AllowInternal)
 	if err != nil {
 		return nil, err
 	}
-	return &Server{CA: ca, Transport: newUpstreamTransport(allow), Logf: logf}, nil
+	return &Server{CA: ca, Transport: newUpstreamTransport(allow), Logger: logger}, nil
 }
 
 func newUpstreamTransport(allow internalAllowlist) *http.Transport {
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: dialControl(allow)}
 	return &http.Transport{
 		// Never the environment's proxy: cage may itself run with HTTPS_PROXY pointing at a proxy.
-		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
+		Proxy:             nil,
+		DialContext:       dialer.DialContext,
+		ForceAttemptHTTP2: true,
+		// Relay what the client asked for: without this, Transport adds an
+		// Accept-Encoding the client never sent and decompresses behind its back.
+		DisableCompression:    true,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout:   handshakeTimeout,
 		IdleConnTimeout:       90 * time.Second,
@@ -67,10 +73,19 @@ func newUpstreamTransport(allow internalAllowlist) *http.Transport {
 	}
 }
 
-func (s *Server) logf(format string, args ...any) {
-	if s.Logf != nil {
-		s.Logf(format, args...)
+// upstream is the transport requests are relayed through, logging them when there is an access log.
+func (s *Server) upstream() http.RoundTripper {
+	if s.Log == nil {
+		return s.Transport
 	}
+	return &loggingTransport{next: s.Transport, log: s.Log}
+}
+
+func (s *Server) log() *slog.Logger {
+	if s.Logger == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return s.Logger
 }
 
 // track registers a hijacked tunnel. It returns false once the server is shutting down.
@@ -113,11 +128,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Scheme != "http" || r.URL.Host == "" {
+		s.logRefused(r, r.URL.Scheme, r.Host, http.StatusBadRequest, "not a proxy request")
 		http.Error(w, "cage proxy: only proxy requests (CONNECT, or an absolute http:// URL) are accepted", http.StatusBadRequest)
 		return
 	}
 	target, err := normalizeHostPort(r.URL.Host, "80")
 	if err != nil {
+		s.logRefused(r, "http", r.URL.Host, http.StatusBadRequest, "bad host")
 		http.Error(w, "cage proxy: bad host", http.StatusBadRequest)
 		return
 	}
@@ -138,7 +155,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, brw, err := hj.Hijack()
 	if err != nil {
-		s.logf("connect %s: hijack: %v", target, err)
+		s.log().Error("cannot take over the CONNECT connection", "target", target, "error", err)
 		return
 	}
 	defer conn.Close()
@@ -146,6 +163,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return // shutting down
 	}
 	defer s.untrack(conn)
+	tunnel := newID()
 
 	// Until the TLS handshake is done, every read and write has a deadline:
 	// a client that stops reading must not hold the tunnel open.
@@ -159,22 +177,30 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	c := &bufferedConn{Conn: conn, r: brw.Reader}
 	first, err := c.r.Peek(1)
 	if err != nil || first[0] != 0x16 { // a TLS handshake record
-		s.logf("connect %s: refused: the tunnel does not start with TLS", target)
+		s.log().Warn("refused a tunnel", "target", target, "reason", "the tunnel does not start with TLS")
+		s.logTunnel(tunnel, target, OutcomeRefused, "the tunnel does not start with TLS")
 		return
 	}
+	var sniMismatch error
 	tlsConn := tls.Server(c, &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			// The host the policy sees (CONNECT) and the host the client talks to (SNI) must be the same.
 			if hello.ServerName != "" && !strings.EqualFold(hello.ServerName, host) {
-				return nil, fmt.Errorf("SNI %q does not match the CONNECT host %q", hello.ServerName, host)
+				sniMismatch = fmt.Errorf("SNI %q does not match the CONNECT host %q", hello.ServerName, host)
+				return nil, sniMismatch
 			}
 			return s.CA.Leaf(host)
 		},
 	})
 	if err := tlsConn.Handshake(); err != nil {
-		s.logf("connect %s: TLS handshake: %v", target, err)
+		s.log().Warn("TLS handshake failed", "target", target, "error", err)
+		if sniMismatch != nil {
+			s.logTunnel(tunnel, target, OutcomeRefused, sniMismatch.Error())
+		} else {
+			s.logTunnel(tunnel, target, OutcomeError, "TLS handshake: "+err.Error())
+		}
 		return
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
@@ -186,6 +212,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          log.New(io.Discard, "", 0),
+		BaseContext:       func(net.Listener) context.Context { return withTunnel(context.Background(), tunnel) },
 	}
 	_ = srv.Serve(newOneConnListener(tlsConn))
 }
@@ -197,7 +224,8 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 		// Domain fronting: the Host header must name the host and port the tunnel was opened to.
 		if r.Host != "" {
 			if got, err := normalizeHostPort(r.Host, "443"); err != nil || got != target {
-				s.logf("connect %s: refused: Host %q does not match", target, r.Host)
+				s.log().Warn("refused a request", "target", target, "reason", "the Host header does not match", "host_header", r.Host)
+				s.logRefused(r, "https", target, http.StatusMisdirectedRequest, fmt.Sprintf("Host %q does not match the CONNECT host", r.Host))
 				http.Error(w, "cage proxy: the Host header does not match the CONNECT host", http.StatusMisdirectedRequest)
 				return
 			}
@@ -217,7 +245,7 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 			pr.Out.Host = outHost
 			// No X-Forwarded-* headers: they would tell upstream about this machine.
 		},
-		Transport: s.Transport,
+		Transport: s.upstream(),
 		// Pass streams on as they come. ReverseProxy already does so for server-sent events and for
 		// responses without a Content-Length; this keeps it so for any response.
 		FlushInterval: -1,
@@ -228,11 +256,11 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 			}
 			var internal *internalTargetError
 			if errors.As(err, &internal) {
-				s.logf("%s %s://%s: refused: %v", r.Method, scheme, target, internal)
+				s.log().Warn("refused a request", "method", r.Method, "scheme", scheme, "target", target, "reason", internal.Error())
 				http.Error(w, "cage proxy: the destination is an internal address", http.StatusForbidden)
 				return
 			}
-			s.logf("%s %s://%s%s: %v", r.Method, scheme, target, r.URL.Path, err)
+			s.log().Warn("upstream request failed", "method", r.Method, "scheme", scheme, "target", target, "path", r.URL.Path, "error", err)
 			http.Error(w, "cage proxy: upstream request failed", http.StatusBadGateway)
 		},
 	}
@@ -314,7 +342,7 @@ func (c *notifyCloseConn) Close() error {
 }
 
 // Run loads the CA, listens on cfg.Listen and serves until ctx is done.
-func Run(ctx context.Context, cfg Config, logf func(string, ...any)) error {
+func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -322,16 +350,25 @@ func Run(ctx context.Context, cfg Config, logf func(string, ...any)) error {
 	if err != nil {
 		return err
 	}
-	s, err := NewServer(ca, cfg, logf)
+	s, err := NewServer(ca, cfg, logger)
 	if err != nil {
 		return err
+	}
+	if cfg.Log != nil {
+		if s.Log, err = OpenAccessLog(cfg.Log.Path, cfg.Log.maxBodyBytes()); err != nil {
+			return err
+		}
+		defer s.Log.Close()
 	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}
-	s.logf("listening on %s", ln.Addr())
-	s.logf("agents must trust the CA in %s", CertPath(cfg.CADir))
+	attrs := []any{"listen", ln.Addr().String(), "ca", CertPath(cfg.CADir)}
+	if cfg.Log != nil {
+		attrs = append(attrs, "access_log", cfg.Log.Path)
+	}
+	s.log().Info("listening; agents must trust the CA", attrs...)
 	return Serve(ctx, ln, s)
 }
 

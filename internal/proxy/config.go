@@ -22,6 +22,25 @@ type Config struct {
 	// entry is an IP address and port ("127.0.0.1:5432") or a CIDR prefix
 	// ("10.1.2.0/24", any port). Every other internal destination is refused.
 	AllowInternal []string `yaml:"allow_internal"`
+	// Log configures the access log. Without it, nothing is logged.
+	Log *LogConfig `yaml:"log"`
+}
+
+// LogConfig configures the access log (ADR-018).
+type LogConfig struct {
+	// Path is the JSON Lines file. A relative path is relative to the config file.
+	Path string `yaml:"path"`
+	// MaxBodyBytes is how much of each request and response body is kept.
+	// 0 keeps no bodies; omitted, DefaultMaxBodyBytes.
+	MaxBodyBytes *int `yaml:"max_body_bytes"`
+}
+
+// maxBodyBytes is MaxBodyBytes with its default.
+func (l *LogConfig) maxBodyBytes() int {
+	if l.MaxBodyBytes == nil {
+		return DefaultMaxBodyBytes
+	}
+	return *l.MaxBodyBytes
 }
 
 // LoadConfig reads and checks a proxy.yaml file.
@@ -34,12 +53,15 @@ func LoadConfig(path string) (Config, error) {
 	if err := yaml.NewDecoder(bytes.NewReader(b), yaml.DisallowUnknownField()).Decode(&c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
-	if c.CADir != "" && !filepath.IsAbs(c.CADir) {
-		abs, err := filepath.Abs(filepath.Join(filepath.Dir(path), c.CADir))
+	for _, p := range []*string{&c.CADir, logPath(&c)} {
+		if p == nil || *p == "" || filepath.IsAbs(*p) {
+			continue
+		}
+		abs, err := filepath.Abs(filepath.Join(filepath.Dir(path), *p))
 		if err != nil {
 			return c, err
 		}
-		c.CADir = abs
+		*p = abs
 	}
 	if err := c.Validate(); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
@@ -65,7 +87,22 @@ func (c Config) Validate() error {
 	if _, err := parseAllowInternal(c.AllowInternal); err != nil {
 		errs = append(errs, err)
 	}
+	if c.Log != nil {
+		if c.Log.Path == "" {
+			errs = append(errs, errors.New("log.path is required when log is set"))
+		}
+		if c.Log.MaxBodyBytes != nil && *c.Log.MaxBodyBytes < 0 {
+			errs = append(errs, errors.New("log.max_body_bytes must not be negative"))
+		}
+	}
 	return errors.Join(errs...)
+}
+
+func logPath(c *Config) *string {
+	if c.Log == nil {
+		return nil
+	}
+	return &c.Log.Path
 }
 
 // internalAllowlist is the parsed allow_internal.
