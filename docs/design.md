@@ -222,7 +222,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 - エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012-agents-get-only-what-cage-provides.md)）。
   - 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する（ADR-026）。
   - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。
-  - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は cage の隣にあり、エージェントの `PATH` の先頭に置く。
+  - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
 - 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。

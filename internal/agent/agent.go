@@ -154,8 +154,10 @@ type Launch struct {
 	// Hook is the reference-transaction hook git-remote-cage needs
 	// (ADR-013), written to Dir/hooks.
 	Hook []byte
-	// HelperDir holds git-remote-cage: it comes first in the agent's PATH.
-	HelperDir string
+	// Cage is cage's own executable, as started (a Homebrew link survives
+	// upgrades). Dir/bin/git-remote-cage links to it, and Dir/bin comes
+	// first in the agent's PATH: no directory of the user's is opened.
+	Cage string
 	// Claude, Args and Env start the agent: Env is all of its
 	// environment.
 	Claude string
@@ -171,6 +173,7 @@ const (
 	gitConfigFile = "gitconfig"
 	ghDir         = "gh"
 	hooksDir      = "hooks"
+	binDir        = "bin"
 )
 
 // Plan makes the launch of role with tmpDir as its temp directory. It
@@ -210,8 +213,13 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	if err != nil {
 		return Launch{}, err
 	}
-	helperDir := filepath.Dir(realPath(exe))
-	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, helperDir, caCert, tmpDir)
+	bin := filepath.Join(dir, binDir)
+	if strings.ContainsRune(bin, ':') {
+		return Launch{}, fmt.Errorf("%s has a colon, which PATH cannot hold", bin)
+	}
+	// The executable itself, as started and as resolved: nothing else of
+	// where it is installed.
+	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, bin, exe, realPath(exe), caCert, tmpDir)
 	allowRead = append(allowRead, c.AllowRead...)
 	allowWrite := []string{c.Worktree, gh, tmpDir}
 	sandboxEnv := map[string]string{
@@ -313,7 +321,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"HOME":                home,
 		"USER":                u.Username,
 		"LOGNAME":             u.Username,
-		"PATH":                helperDir + ":" + fixedPath,
+		"PATH":                bin + ":" + fixedPath,
 		"HTTPS_PROXY":         "http://127.0.0.1:" + portText,
 		"NODE_EXTRA_CA_CERTS": caCert,
 		"CLAUDE_CODE_TMPDIR":  tmpDir,
@@ -325,7 +333,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	return Launch{
 		Role: role, Dir: dir, TmpDir: tmpDir, Settings: append(sj, '\n'), GitConfig: []byte(gc),
-		Hook: []byte(remotehelper.HookScript), HelperDir: helperDir,
+		Hook: []byte(remotehelper.HookScript), Cage: exe,
 		Claude: claude, Args: args, Env: sortedEnv(env), Worktree: c.Worktree,
 	}, nil
 }
