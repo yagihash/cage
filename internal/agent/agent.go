@@ -152,6 +152,29 @@ var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/
 	// Symlinks only: /bin/sh picks its shell through /private/var/select/sh.
 	"/private/var/select"}
 
+// What the agent may not write in the worktree's .git: whatever makes git
+// run a command, or read its config, hooks or objects from elsewhere, when
+// someone runs git there outside the sandbox. git writes the rest
+// (objects, refs, index, HEAD, logs), and Claude Code turns Edit's deny
+// rules into the sandbox's, so denying all of .git stops every fetch and
+// commit (cage 0.1.3).
+var (
+	gitDirsDenied = []string{
+		".git/hooks",
+		".git/modules",      // submodules' git dirs, with their own config and hooks
+		".git/worktrees",    // linked worktrees' git dirs
+		".git/rebase-merge", // a todo with exec lines, run by rebase --continue
+		".git/rebase-apply", // the same for git am and the apply backend
+		".git/sequencer",    // cherry-pick and revert in progress
+	}
+	gitFilesDenied = []string{
+		".git/config",
+		".git/config.worktree",
+		".git/commondir", // config, hooks and objects from another directory
+		".git/info/attributes",
+	}
+)
+
 // fixedPath is the agent's PATH. Homebrew first: /usr/bin/git goes through
 // xcrun, which wants to write in the user's temp directory.
 const fixedPath = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -266,6 +289,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"GH_CONFIG_DIR":       gh,
 		"GIT_CONFIG_GLOBAL":   gitConfig,
 		"GIT_CONFIG_NOSYSTEM": "1",
+		// Above the repository's own config too: a new branch sets no
+		// upstream, which would go into .git/config, which the sandbox
+		// keeps from being written.
+		"GIT_CONFIG_COUNT":    "1",
+		"GIT_CONFIG_KEY_0":    "branch.autoSetupMerge",
+		"GIT_CONFIG_VALUE_0":  "false",
 		"GIT_TERMINAL_PROMPT": "0",
 		"GOPATH":              filepath.Join(cache, "go"),
 		"GOMODCACHE":          filepath.Join(cache, "go", "pkg", "mod"),
@@ -317,13 +346,10 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// the settings of Claude Code and editors. Claude Code refuses these
 	// itself even under an allow rule (checked for real); this does not
 	// rely on that.
-	for _, d := range []string{".git/hooks", ".claude", ".vscode", ".idea"} {
+	for _, d := range append([]string{".claude", ".vscode", ".idea"}, gitDirsDenied...) {
 		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, d)+"/**)")
 	}
-	// Of .git, only what acts when git runs: git itself writes the rest
-	// (objects, refs, index, HEAD), and Claude Code turns Edit's deny rules
-	// into the sandbox's, so denying all of .git stops every commit.
-	for _, f := range []string{".git/config", ".git/config.worktree"} {
+	for _, f := range gitFilesDenied {
 		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, f)+")")
 	}
 	deny = append(deny, "WebFetch", "WebSearch")
@@ -517,6 +543,11 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 		return err
 	case !fi.IsDir():
 		return fmt.Errorf("%s is not a directory (a git worktree or a submodule?): the sandbox cannot reach its common dir; make the worktree with git clone --shared (ADR-028)", gitDir)
+	}
+	// A common dir elsewhere would bring its own config, hooks and
+	// alternates, which this check does not see.
+	if _, err := os.Lstat(filepath.Join(gitDir, "commondir")); err == nil {
+		return fmt.Errorf("%s has a commondir: git would take its config, hooks and objects from elsewhere; make the worktree with git clone --shared (ADR-028)", gitDir)
 	}
 	open := append([]string{worktree}, allowRead...)
 	var missing, closed []string
