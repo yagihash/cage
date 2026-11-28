@@ -51,8 +51,9 @@
 
 ## Phase 4: Verified コミット
 
-- `git-remote-cage` を作る。push するコミットを `createCommitOnBranch` などで作り直し、手元のブランチを付け替える。
-- `pushInsteadOf` の設定を、`cage agent-config` に含める。
+- `git-remote-cage` を作る。push するコミットを Git Data API で作り直し、手元のブランチを付け替える（ADR-013）。
+- 追跡ブランチを向け直す `reference-transaction` hook と、`pushInsteadOf` の設定を、エージェント用の git の設定に含める。
+- マージコミットに対応する。
 - 素の `git-receive-pack` を、proxy の組み込みの決まりで拒否する。
 
 完了条件: エージェントが `git push` と `gh pr create` を実行すると、developer の App 名義で、Verified のコミットを含む PR ができる。

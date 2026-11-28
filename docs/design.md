@@ -175,10 +175,14 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 
 ## コミット
 
-- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API（GraphQL の `createCommitOnBranch` など）でコミットを作り直して、GitHub に署名させる。
-- 方式の案: git の remote helper（`git-remote-cage`）を作り、`url."cage::https://github.com/".pushInsteadOf` で push だけを差し替える。
-  - エージェントは普段どおり `git push` する。
-  - remote helper は、作り直したコミットに手元のブランチを付け替える。
+- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API でコミットを作り直して、GitHub に署名させる（[ADR-008](./adr/008-commits-are-verified-by-github.md)、[ADR-013](./adr/013-the-remote-helper-replays-commits-as-the-app.md)）。
+- git の remote helper（`git-remote-cage`）を作り、`url."cage::https://github.com/".pushInsteadOf` で push だけを差し替える。fetch は通常の HTTPS のまま。
+  - エージェントは普段どおり `git push` する（新しいブランチ、追加の push、force push、stacked PR を試作で確かめた）。
+  - remote helper は、REST の Git Data API（blob、tree、commit）で、作者を指定せずにコミットを作り直す。作者を指定すると署名されない。
+  - 作り直した tree の SHA が、手元の tree の SHA と一致することを確かめる。
+  - 作り直したコミットを fetch して、手元のブランチを付け替える。
+  - git が push のあとに古い SHA で更新する追跡ブランチは、cage が用意する `reference-transaction` hook で向け直す。
+  - 古い SHA と作り直した SHA の対応を `git rev-parse --git-common-dir` の下に残し、stacked PR の子を push するときに親を作り直さない。
   - 通常の `git-receive-pack` は、proxy で拒否する。
 
 ## gate とマージ
@@ -244,7 +248,7 @@ yagihash/.github（gh-infra）で管理するもの:
 
 - reviewer がレビューする観点（`prompts/` で定義する。B を作るときに決める）。
 - planner と auditor の App の割り当て。
-- remote helper による Verified 化と stacked PR の組み合わせ（SHA を付け替えたときの子ブランチの扱い）。
+- remote helper でのマージコミットとサブモジュールの扱い。
 - 実機で確かめること:
   - 画面のロック中に Secure Enclave で署名できるか
   - Claude Code の sandbox の中から Secure Enclave に届くか（ホームの読み取りを禁止すれば、鍵の blob は読めない）
