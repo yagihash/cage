@@ -16,10 +16,10 @@ cage は、ローカルマシン上で AI エージェントに自律的にソ�
 
 | 役割 | 担うこと | 実行主体 | GitHub App |
 |---|---|---|---|
-| planner | ゴールの文書から issue を切り出す。issue 間の依存関係を登録する | LLM エージェント | （未定。reviewer 共用を想定） |
-| dev | issue を実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
+| planner | ゴールの文書からタスクを切り出す。タスク間の依存関係を登録する | LLM エージェント | （未定。reviewer 共用を想定） |
+| dev | タスクを実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
 | review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
-| auditor | main に入ったコードや、main 全体をレビューして issue を作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
+| auditor | main に入ったコードや、main 全体をレビューしてタスクを作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
 | gate | マージしてよいかを判定して、check run を出す | cage 本体（LLM ではない） | `yagihash-cage-gate` |
 | D（監視） | main の健全さとゴールからのズレを監視する。日報を作る。必要ならマージを止める | cage 本体 + LLM | — |
 
@@ -46,7 +46,7 @@ yagihash/cages/                   (git 管理)
   ca/ logs/ state/                # エージェントに見せない
   agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）
   repos/<owner>/<repo>/           # base clone
-  worktrees/issue-N/              # エージェントごとの worktree
+  worktrees/task-N/               # エージェントごとの worktree
 ~/.local/share/cage/keys/         # Secure Enclave の鍵 blob
 ```
 
@@ -211,14 +211,15 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 
 ## 自律ループ
 
-- **A（dispatch）**: issue の assignee に `yagihash-cage-developer` が指定されたら着手する。
-  - App を assign できない場合は、ラベル（`cage:ready`）に切り替える（要検証）。
-  - 着手するのは、ユーザーか auditor / planner が作り、ユーザーか auditor / planner が assign した issue だけにする（issue のイベントで確かめる）。
-  - 「blocked by」の関係や `Depends-On` を見て、着手の順番を決める。
+- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
+  - タスクを作れるのは、ユーザーと planner / auditor だけ。GitHub の issue からは着手しない。
+  - エージェントはデータベースに直接触れず、cage が用意する口を通して読み書きする。
+- **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。
+  - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
-  - 同時に動くエージェントの数、1 日に作る issue の数、1 日に着手する issue の数に上限を設ける。上限に達したら TUI に表示する。
-- **planner**: `goals.md` を読み取り専用で受け取って、issue を切り出す。
-- **auditor**: main をレビューして issue を作る。作った issue は、すべて自動で着手の対象にする。
+  - 同時に動くエージェントの数、1 日に作るタスクの数、1 日に着手するタスクの数に上限を設ける。上限に達したら TUI に表示する。
+- **planner**: `goals.md` を読み取り専用で受け取って、タスクを切り出し、依存関係を登録する。
+- **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。
   - 指標の集め方と止めるルールは、`cage.yaml` とプロジェクトのポリシーで追加できる。
@@ -253,5 +254,7 @@ yagihash/.github（gh-infra）で管理するもの:
 - remote helper でのマージコミットとサブモジュールの扱い。
 - 実機で確かめること:
   - 画面を長時間ロックしたときに Secure Enclave で署名できるか（約 1 分のロックでは署名できた）
-  - GitHub App を issue の assignee にできるか
-  - ruleset の必須 check で、出してよい App を指定できるか（gh-infra を含む）
+- 確かめ終わったこと（2026-11-28）:
+  - ruleset の必須 check で、出してよい App を指定できる。gate の App が出した `cage/gate` だけが認められ、同じ名前の status をリポジトリの管理者が出してもマージは拒否された（「was not set by the expected GitHub app」）。既存の `Required checks` の ruleset も、同じ仕組み（`integration_id`）で gh-infra から管理している。
+  - GitHub App は issue の assignee にできない（ADR-014）。
+- タスクのデータベースの形式と、エージェントがタスクを読み書きする口の具体的な形（ADR-014）。
