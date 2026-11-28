@@ -22,6 +22,7 @@
 - JSON Lines のアクセスログを出力する（ボディは上限サイズまで残し、秘密情報は伏せ字にする）。
 - 役割ごとの接続（ポートまたは Proxy-Authorization）を受け付ける。
 - `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。
+- エージェント用のディレクトリ（git の設定と hooks、`cages/<project>/mise.toml` から入れるツールチェーン、キャッシュ、PATH）を用意する（ADR-012）。
 
 完了条件: sandbox の中の Claude Code の通信が、全部 cage を通ってログに残る。強制モードでは、ポリシーで拒否した通信が止まる。
 

@@ -43,7 +43,8 @@ yagihash/cages/                   (git 管理)
     goals.md                      # ゴールと方針（planner が読む。ユーザーだけが書き換える）
 
 ~/.local/share/cage/rivus/        (git 管理外)
-  ca/ logs/ state/
+  ca/ logs/ state/                # エージェントに見せない
+  agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）
   repos/<owner>/<repo>/           # base clone
   worktrees/issue-N/              # エージェントごとの worktree
 ~/.local/share/cage/keys/         # Secure Enclave の鍵 blob
@@ -159,12 +160,16 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 ## 閉じ込め
 
 - エージェントは Claude Code を headless（`claude -p --output-format stream-json`）で子プロセスとして起動する。sandbox を有効にする。
-- 通信は全部 cage の proxy を通す。cage は、そのための settings.json と環境変数を生成する（`cage agent-config`）。
-- 次のファイルは読み取りを禁止する。
-  - ユーザーの認証情報（`~/.config/gh`、`~/.ssh`、Keychain）
-  - cage の実行時データ（`~/.local/share/cage/**`）
-  - cages リポジトリ
-- 書き込みは、担当の worktree の中だけに許可する。
+- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json と環境変数を生成する（`cage agent-config`）。
+- エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012-agents-get-only-what-cage-provides.md)）。
+  - 読み取りは、ホーム全体を禁止し（`sandbox.filesystem.denyRead: ["~/"]`）、worktree とエージェント用のディレクトリだけを許可する。
+  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。
+  - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。
+  - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
+- 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
+- 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
+- ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
+- ユーザーの環境から写して渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。
 
 ## コミット
 
@@ -238,10 +243,10 @@ yagihash/.github（gh-infra）で管理するもの:
 - reviewer がレビューする観点（`prompts/` で定義する。B を作るときに決める）。
 - planner と auditor の App の割り当て。
 - remote helper による Verified 化と stacked PR の組み合わせ（SHA を付け替えたときの子ブランチの扱い）。
+- ユーザーの skills（PR の作り方など）をエージェントに渡すかどうかと、その渡し方。
 - 実機で確かめること:
   - 画面のロック中に Secure Enclave で署名できるか
-  - Claude Code の sandbox の中から Secure Enclave に届くか
+  - Claude Code の sandbox の中から Secure Enclave に届くか（ホームの読み取りを禁止すれば、鍵の blob は読めない）
   - blob を別のプロセスから使えるか
   - GitHub App を issue の assignee にできるか
   - ruleset の必須 check で、出してよい App を指定できるか（gh-infra を含む）
-- Claude Code の sandbox の設定項目（proxy のポート指定など）を、公式ドキュメントで確認すること。

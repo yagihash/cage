@@ -3,6 +3,9 @@
 ## Status
 
 Accepted
+Partly replaced by ADR-012
+
+Decision の「次の場所は、エージェントに読ませない」という決まりは、ADR-012 の「ホーム全体の読み取りを禁止し、必要な場所だけを許可する」に置き換えた。
 
 ## Context
 
