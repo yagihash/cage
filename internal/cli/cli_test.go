@@ -55,6 +55,60 @@ func TestNotImplemented(t *testing.T) {
 	}
 }
 
+// TestEveryCommandHasHelp keeps a new command from coming without a summary
+// or a --help that shows it.
+func TestEveryCommandHasHelp(t *testing.T) {
+	for name, cmd := range commands {
+		if strings.TrimSpace(cmd.summary) == "" {
+			t.Errorf("%s has no summary", name)
+		}
+		for _, flagName := range []string{"--help", "-h"} {
+			env, out, errb := testEnv(t.TempDir())
+			code := Main(context.Background(), []string{"cage", name, flagName}, env)
+			if code != 0 || out.Len() != 0 {
+				t.Errorf("cage %s %s: code %d, stdout %q, stderr %q", name, flagName, code, out.String(), errb.String())
+			}
+			first, _, _ := strings.Cut(errb.String(), "\n")
+			if !strings.HasPrefix(first, "cage "+name) || !strings.HasSuffix(first, ": "+cmd.summary) {
+				t.Errorf("cage %s %s: first line %q, want the summary %q", name, flagName, first, cmd.summary)
+			}
+		}
+	}
+}
+
+func TestHelpShowsTheFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"proxy", "--help"}, []string{"-config"}},
+		{[]string{"agent", "run", "--help"}, []string{"-config", "-role", "-dry-run"}},
+		{[]string{"agent", "--help"}, []string{"-role"}},
+		{[]string{"key", "show", "--help"}, []string{"-blob"}},
+		{[]string{"token", "--help"}, []string{"-issuer", "-policy", "-endpoint"}},
+		{[]string{"token", "id", "--help"}, []string{"-issuer", "-repo"}},
+		{[]string{"jwks", "export", "--help"}, []string{"-issuer", "-out"}},
+	} {
+		env, _, errb := testEnv(t.TempDir())
+		if code := Main(context.Background(), append([]string{"cage"}, tc.args...), env); code != 0 {
+			t.Errorf("%v: code %d", tc.args, code)
+		}
+		if !strings.Contains(errb.String(), "\nflags:\n") {
+			t.Errorf("%v: no flags in %q", tc.args, errb.String())
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(errb.String(), "  "+w) {
+				t.Errorf("%v: %s missing from %q", tc.args, w, errb.String())
+			}
+		}
+	}
+	env, _, errb := testEnv(t.TempDir())
+	Main(context.Background(), []string{"cage", "token", "id", "--help"}, env)
+	if strings.Contains(errb.String(), "-policy") {
+		t.Errorf("token id --help shows mint's flags: %q", errb.String())
+	}
+}
+
 func TestRunsAsRemoteHelperByName(t *testing.T) {
 	env, _, errb := testEnv(t.TempDir())
 	// A URL that is not GitHub's shows the helper, not cage's usage, answered.

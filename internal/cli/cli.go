@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,21 +132,59 @@ type command struct {
 
 var errNotImplemented = errors.New("not implemented yet")
 
-func notYet(phase string) func(context.Context, Env, []string) error {
-	return func(context.Context, Env, []string) error {
+func notYet(name, phase string) func(context.Context, Env, []string) error {
+	return func(_ context.Context, env Env, args []string) error {
+		if err := newFlagSet(env, "cage "+name).Parse(args); err != nil {
+			return err
+		}
 		return fmt.Errorf("%w (%s)", errNotImplemented, phase)
 	}
 }
 
-var commands = map[string]command{
-	"up":      {"run the harness for the project in the current directory", runUp},
-	"setup":   {"set up a new project in a cages repository", notYet("Phase 9")},
-	"proxy":   {"run the MITM proxy on its own", runProxy},
-	"agent":   {"run Claude Code for a role in its sandbox (agent run)", runAgent},
-	"key":     {"create or show the machine's Secure Enclave key for ID tokens", runKey},
-	"token":   {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
-	"jwks":    {"export the JWKS and the OIDC discovery document", runJWKS},
-	"version": {"print the version", runVersion},
+// commands is set in init, because the commands' help (newFlagSet) reads it.
+var commands map[string]command
+
+func init() {
+	commands = map[string]command{
+		"up":      {"run the harness for the project in the current directory", runUp},
+		"setup":   {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
+		"proxy":   {"run the MITM proxy on its own", runProxy},
+		"agent":   {"run Claude Code for a role in its sandbox (agent run)", runAgent},
+		"key":     {"create or show the machine's Secure Enclave key for ID tokens", runKey},
+		"token":   {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
+		"jwks":    {"export the JWKS and the OIDC discovery document", runJWKS},
+		"version": {"print the version", runVersion},
+	}
+}
+
+// newFlagSet returns the flag set of a command named "cage NAME [SUB]". Its
+// help is the command's summary, as cage alone shows it, and its flags.
+func newFlagSet(env Env, name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(env.Stderr, "%s: %s\n", name, commands[strings.Fields(name)[1]].summary)
+		n := 0
+		fs.VisitAll(func(*flag.Flag) { n++ })
+		if n > 0 {
+			fmt.Fprintln(env.Stderr, "\nflags:")
+			fs.PrintDefaults()
+		}
+	}
+	return fs
+}
+
+// subcommand splits args into a subcommand, one of subs, and the rest. A
+// help flag in place of the subcommand asks for the flags of them all.
+func subcommand(args []string, subs ...string) (sub string, rest []string, ok bool) {
+	if len(args) == 0 {
+		return "", nil, false
+	}
+	switch args[0] {
+	case "-h", "-help", "--help":
+		return strings.Join(subs, "|"), args, true
+	}
+	return args[0], args[1:], slices.Contains(subs, args[0])
 }
 
 // Main runs cage with os-style arguments: args[0] is the program name. When
@@ -195,7 +234,10 @@ func usage(w io.Writer) {
 	}
 }
 
-func runVersion(_ context.Context, env Env, _ []string) error {
+func runVersion(_ context.Context, env Env, args []string) error {
+	if err := newFlagSet(env, "cage version").Parse(args); err != nil {
+		return err
+	}
 	fmt.Fprintln(env.Stdout, "cage", Version)
 	return nil
 }
@@ -203,8 +245,7 @@ func runVersion(_ context.Context, env Env, _ []string) error {
 // runUp loads the project in the current directory, prepares its runtime
 // data directory and runs until ctx is done (Ctrl-C).
 func runUp(ctx context.Context, env Env, args []string) error {
-	fs := flag.NewFlagSet("cage up", flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
+	fs := newFlagSet(env, "cage up")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -245,15 +286,15 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) 
 // runAgent runs Claude Code for a role inside its sandbox (ADR-026).
 func runAgent(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--dry-run] [-- claude arguments]"
-	if len(args) == 0 || args[0] != "run" {
+	_, rest, ok := subcommand(args, "run")
+	if !ok {
 		return errors.New(usageLine)
 	}
-	fs := flag.NewFlagSet("cage agent run", flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
+	fs := newFlagSet(env, "cage agent run")
 	configPath := fs.String("config", "agent.yaml", "the agent configuration file")
 	role := fs.String("role", "", "the role, as in proxy.yaml (required)")
 	dryRun := fs.Bool("dry-run", false, "write the settings and show how the agent would start, without starting it")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if *role == "" {
@@ -324,8 +365,7 @@ func shellQuote(s string) string {
 
 // runProxy runs the proxy on its own with proxy.yaml (ADR-015).
 func runProxy(ctx context.Context, env Env, args []string) error {
-	fs := flag.NewFlagSet("cage proxy", flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
+	fs := newFlagSet(env, "cage proxy")
 	configPath := fs.String("config", "proxy.yaml", "the proxy configuration file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -482,17 +522,16 @@ func openKey(ctx context.Context, blob string) (*identity.Signer, identity.JWK, 
 // public JWK, whose kid is the RFC 7638 thumbprint (ADR-004).
 func runKey(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage key create|show [--blob path]"
-	if len(args) == 0 {
+	sub, rest, ok := subcommand(args, "create", "show")
+	if sub == "" {
 		return errors.New(usageLine)
 	}
-	sub := args[0]
-	if sub != "create" && sub != "show" {
+	if !ok {
 		return fmt.Errorf("unknown subcommand %q\n%s", sub, usageLine)
 	}
-	fs := flag.NewFlagSet("cage key "+sub, flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
+	fs := newFlagSet(env, "cage key "+sub)
 	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
@@ -553,12 +592,11 @@ const defaultAudience = "sts.yagihash.dev"
 func runToken(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage token id|mint --issuer URL [--aud AUDIENCE] --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]\n" +
 		"       cage token mint ... --policy NAME [--endpoint URL]"
-	if len(args) == 0 || (args[0] != "id" && args[0] != "mint") {
+	sub, rest, ok := subcommand(args, "id", "mint")
+	if !ok {
 		return errors.New(usageLine)
 	}
-	sub := args[0]
-	fs := flag.NewFlagSet("cage token "+sub, flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
+	fs := newFlagSet(env, "cage token "+sub)
 	issuer := fs.String("issuer", "", "the issuer URL, where the JWKS is published (required)")
 	aud := fs.String("aud", defaultAudience, "the audience: ghmint's host name")
 	role := fs.String("role", "", "the role the token is for, such as dev (required)")
@@ -567,11 +605,11 @@ func runToken(ctx context.Context, env Env, args []string) error {
 	ownerID := fs.String("owner-id", "", "the owner ID (looked up on GitHub when empty)")
 	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
 	var policy, endpoint *string
-	if sub == "mint" {
+	if sub != "id" {
 		policy = fs.String("policy", "", "the ghmint policy in the repository, such as cage-developer (required)")
 		endpoint = fs.String("endpoint", "", "ghmint's token endpoint (default: https://<aud>/token)")
 	}
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
@@ -684,15 +722,15 @@ func lookupRepository(ctx context.Context, env Env, repo string) (name, repoID, 
 // keeps its keys: the machine's key is added, never replacing another.
 func runJWKS(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage jwks export --issuer URL [--out dir] [--blob path]"
-	if len(args) == 0 || args[0] != "export" {
+	_, rest, ok := subcommand(args, "export")
+	if !ok {
 		return errors.New(usageLine)
 	}
-	fs := flag.NewFlagSet("cage jwks export", flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
+	fs := newFlagSet(env, "cage jwks export")
 	issuer := fs.String("issuer", "", "the issuer URL, where the files are served (required)")
 	out := fs.String("out", ".", "the directory to write jwks.json and .well-known/openid-configuration into")
 	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
