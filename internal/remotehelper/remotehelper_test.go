@@ -1,0 +1,377 @@
+package remotehelper
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// The test binary doubles as git-remote-cage: git runs it through a
+// symlink, and the fake GitHub's address comes in the environment (only
+// here, never in the real binary).
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == Name {
+		apiBase = os.Getenv("CAGE_TEST_API")
+		bare := os.Getenv("CAGE_TEST_BARE")
+		gitURL = func(string) string { return bare }
+		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// fakeGitHub is GitHub's Git Data API over a bare repository, made with
+// git's own plumbing, so the SHAs come out as GitHub's would (minus the
+// signature).
+type fakeGitHub struct {
+	t    *testing.T
+	bare string
+	mu   sync.Mutex
+	// commits records the bodies of POST /git/commits, to check that no
+	// author is given.
+	commits []map[string]any
+}
+
+func (f *fakeGitHub) git(stdin string, env []string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"--git-dir", f.bare}, args...)...)
+	cmd.Env = append(os.Environ(), env...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		err = fmt.Errorf("%v: %s", err, out)
+	}
+	return strings.TrimSpace(string(out)), err
+}
+
+func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	path := strings.TrimPrefix(r.URL.Path, "/repos/o/r")
+	var in map[string]any
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&in)
+	}
+	reply := func(code int, sha string, err error) {
+		if err != nil {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			fmt.Fprintf(w, `{"message":%q}`, err.Error())
+			return
+		}
+		w.WriteHeader(code)
+		fmt.Fprintf(w, `{"sha":%q}`, sha)
+	}
+	switch {
+	case r.Method == "POST" && path == "/git/blobs":
+		b, _ := base64.StdEncoding.DecodeString(in["content"].(string))
+		cmd := exec.Command("git", "--git-dir", f.bare, "hash-object", "-w", "--stdin")
+		cmd.Stdin = strings.NewReader(string(b))
+		out, err := cmd.Output()
+		reply(201, strings.TrimSpace(string(out)), err)
+	case r.Method == "POST" && path == "/git/trees":
+		index := filepath.Join(f.t.TempDir(), "index")
+		env := []string{"GIT_INDEX_FILE=" + index}
+		if _, err := f.git("", env, "read-tree", in["base_tree"].(string)); err != nil {
+			reply(0, "", err)
+			return
+		}
+		// --index-info works without a worktree; mode 0 removes a path.
+		var info strings.Builder
+		for _, e := range in["tree"].([]any) {
+			e := e.(map[string]any)
+			if e["sha"] == nil {
+				fmt.Fprintf(&info, "0 %s\t%s\n", strings.Repeat("0", 40), e["path"])
+			} else {
+				fmt.Fprintf(&info, "%s %s\t%s\n", e["mode"], e["sha"], e["path"])
+			}
+		}
+		if _, err := f.git(info.String(), env, "update-index", "--index-info"); err != nil {
+			reply(0, "", err)
+			return
+		}
+		sha, err := f.git("", env, "write-tree")
+		reply(201, sha, err)
+	case r.Method == "POST" && path == "/git/commits":
+		f.commits = append(f.commits, in)
+		args := []string{"commit-tree", in["tree"].(string)}
+		for _, p := range in["parents"].([]any) {
+			args = append(args, "-p", p.(string))
+		}
+		args = append(args, "-F", "-")
+		sha, err := f.git(in["message"].(string), []string{"GIT_AUTHOR_NAME=bot[bot]", "GIT_AUTHOR_EMAIL=bot@x", "GIT_COMMITTER_NAME=GitHub", "GIT_COMMITTER_EMAIL=noreply@github.com"}, args...)
+		reply(201, sha, err)
+	case r.Method == "POST" && path == "/git/refs":
+		if _, err := f.git("", nil, "rev-parse", "--verify", in["ref"].(string)); err == nil {
+			reply(0, "", fmt.Errorf("Reference already exists"))
+			return
+		}
+		_, err := f.git("", nil, "update-ref", in["ref"].(string), in["sha"].(string))
+		reply(201, in["sha"].(string), err)
+	case r.Method == "PATCH" && strings.HasPrefix(path, "/git/refs/"):
+		ref := strings.TrimPrefix(path, "/git/")
+		sha := in["sha"].(string)
+		if force, _ := in["force"].(bool); !force {
+			if _, err := f.git("", nil, "merge-base", "--is-ancestor", ref, sha); err != nil {
+				reply(0, "", fmt.Errorf("Update is not a fast forward"))
+				return
+			}
+		}
+		_, err := f.git("", nil, "update-ref", ref, sha)
+		reply(200, sha, err)
+	case r.Method == "DELETE" && strings.HasPrefix(path, "/git/refs/"):
+		_, err := f.git("", nil, "update-ref", "-d", strings.TrimPrefix(path, "/git/"))
+		if err != nil {
+			reply(0, "", err)
+			return
+		}
+		w.WriteHeader(204)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+type fixture struct {
+	t    *testing.T
+	fake *fakeGitHub
+	work string
+	env  []string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	bare := filepath.Join(dir, "origin.git")
+	run(t, dir, nil, "git", "init", "-q", "--bare", "-b", "main", bare)
+	seed := filepath.Join(dir, "seed")
+	run(t, dir, nil, "git", "init", "-q", "-b", "main", seed)
+	os.WriteFile(filepath.Join(seed, "README"), []byte("hello\n"), 0o644)
+	run(t, seed, nil, "git", "add", "-A")
+	run(t, seed, []string{"GIT_AUTHOR_NAME=u", "GIT_AUTHOR_EMAIL=u@x", "GIT_COMMITTER_NAME=u", "GIT_COMMITTER_EMAIL=u@x"}, "git", "commit", "-q", "-m", "first")
+	run(t, seed, nil, "git", "push", "-q", bare, "main")
+
+	fake := &fakeGitHub{t: t, bare: bare}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+
+	// git finds git-remote-cage in PATH: the test binary, by that name.
+	bin := filepath.Join(dir, "bin")
+	os.Mkdir(bin, 0o755)
+	exe, _ := os.Executable()
+	os.Symlink(exe, filepath.Join(bin, Name))
+	hooks := filepath.Join(dir, "hooks")
+	os.Mkdir(hooks, 0o755)
+	os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte(HookScript), 0o755)
+	gitconfig := filepath.Join(dir, "gitconfig")
+	os.WriteFile(gitconfig, []byte(fmt.Sprintf(`[user]
+	name = agent
+	email = agent@x
+[core]
+	hooksPath = %s
+[url "cage::https://github.com/"]
+	pushInsteadOf = https://github.com/
+[url "%s"]
+	insteadOf = https://github.com/o/r
+`, hooks, bare)), 0o644)
+	env := []string{
+		"PATH=" + bin + ":" + os.Getenv("PATH"),
+		"GIT_CONFIG_GLOBAL=" + gitconfig, "GIT_CONFIG_NOSYSTEM=1",
+		"CAGE_TEST_API=" + srv.URL, "CAGE_TEST_BARE=" + bare,
+	}
+	work := filepath.Join(dir, "work")
+	run(t, dir, env, "git", "clone", "-q", "https://github.com/o/r", work)
+	return &fixture{t: t, fake: fake, work: work, env: env}
+}
+
+func run(t *testing.T, dir string, env []string, name string, args ...string) string {
+	t.Helper()
+	out, err := tryRun(dir, env, name, args...)
+	if err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func tryRun(dir string, env []string, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func (f *fixture) git(args ...string) string {
+	f.t.Helper()
+	return run(f.t, f.work, f.env, "git", args...)
+}
+
+func (f *fixture) write(path, content string, mode os.FileMode) {
+	f.t.Helper()
+	p := filepath.Join(f.work, path)
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		f.t.Fatal(err)
+	}
+	os.Chmod(p, mode)
+}
+
+func (f *fixture) commit(msg string) string {
+	f.t.Helper()
+	f.git("add", "-A")
+	f.git("commit", "-q", "-m", msg)
+	return f.git("rev-parse", "HEAD")
+}
+
+func (f *fixture) remote(ref string) string {
+	out, _ := f.fake.git("", nil, "rev-parse", "--verify", "-q", ref)
+	return out
+}
+
+// inSync checks that the local branch, GitHub's and the tracking branch
+// are the same commit, and that it is a replayed one (made by the bot).
+func (f *fixture) inSync(branch string) string {
+	f.t.Helper()
+	local := f.git("rev-parse", branch)
+	remote := f.remote("refs/heads/" + branch)
+	tracking := f.git("rev-parse", "origin/"+branch)
+	if local != remote || local != tracking {
+		f.t.Errorf("%s: local %s, GitHub %s, tracking %s", branch, local, remote, tracking)
+	}
+	if author := f.git("log", "-1", "--format=%an", local); author != "bot[bot]" {
+		f.t.Errorf("%s: the head commit is by %q, not replayed", branch, author)
+	}
+	return local
+}
+
+func TestPushReplaysCommits(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "one\n", 0o644)
+	f.commit("add a")
+	f.write("dir/b.txt", "two\n", 0o644)
+	before := f.commit("add b\n\nwith a body\n")
+	f.git("push", "-q", "-u", "origin", "feat")
+	head := f.inSync("feat")
+	if head == before {
+		t.Fatal("the commit was pushed as it was")
+	}
+	if got := f.git("log", "-1", "--format=%B", head); got != "add b\n\nwith a body" {
+		t.Errorf("message = %q", got)
+	}
+	if f.git("rev-parse", head+"^{tree}") != f.git("rev-parse", before+"^{tree}") {
+		t.Error("the tree changed")
+	}
+	if n := f.git("rev-list", "--count", "origin/main..feat"); n != "2" {
+		t.Errorf("%s commits on the branch, want 2", n)
+	}
+	for _, c := range f.fake.commits {
+		if _, ok := c["author"]; ok {
+			t.Errorf("a commit was made with an author: %v", c)
+		}
+	}
+	if s := f.git("status", "--porcelain"); s != "" {
+		t.Errorf("the worktree is not clean:\n%s", s)
+	}
+
+	// Modify, delete, executable, symlink.
+	f.write("a.txt", "changed\n", 0o644)
+	os.Remove(filepath.Join(f.work, "dir/b.txt"))
+	f.write("run.sh", "#!/bin/sh\necho hi\n", 0o755)
+	os.Symlink("a.txt", filepath.Join(f.work, "link"))
+	local := f.commit("modify, delete, exec, symlink")
+	f.git("push", "-q")
+	head = f.inSync("feat")
+	if f.git("rev-parse", head+"^{tree}") != f.git("rev-parse", local+"^{tree}") {
+		t.Error("modes, deletions or symlinks were lost")
+	}
+
+	// Amend and force push.
+	f.write("a.txt", "amended\n", 0o644)
+	f.git("add", "-A")
+	f.git("commit", "-q", "--amend", "-m", "amended")
+	f.git("push", "-q", "--force")
+	f.inSync("feat")
+}
+
+func TestStackedBranchesAreNotReplayedTwice(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "parent")
+	f.write("p.txt", "p\n", 0o644)
+	f.commit("parent")
+	f.git("switch", "-q", "-c", "child")
+	f.write("c.txt", "c\n", 0o644)
+	f.commit("child")
+	f.git("switch", "-q", "parent")
+	f.git("push", "-q", "-u", "origin", "parent")
+	parent := f.inSync("parent")
+	n := len(f.fake.commits)
+	f.git("switch", "-q", "child")
+	f.git("push", "-q", "-u", "origin", "child")
+	f.inSync("child")
+	if len(f.fake.commits) != n+1 {
+		t.Errorf("%d commits made for the child, want 1 (the parent is already replayed)", len(f.fake.commits)-n)
+	}
+	if got := f.remote("refs/heads/child^"); got != parent {
+		t.Errorf("the child sits on %s, not the replayed parent %s", got, parent)
+	}
+}
+
+func TestMergeCommits(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("f.txt", "f\n", 0o644)
+	f.commit("feature")
+	f.git("push", "-q", "-u", "origin", "feat")
+	// main moves on GitHub; the branch merges it.
+	f.git("switch", "-q", "main")
+	f.write("m.txt", "m\n", 0o644)
+	f.commit("main moves")
+	f.git("push", "-q", "origin", "main")
+	f.git("switch", "-q", "feat")
+	f.git("pull", "-q", "--no-rebase", "--no-edit", "origin", "main")
+	f.git("push", "-q")
+	head := f.inSync("feat")
+	if parents := strings.Fields(f.git("rev-list", "--parents", "-n1", head)); len(parents) != 3 {
+		t.Errorf("the merge has parents %v", parents[1:])
+	}
+}
+
+func TestPushRefusals(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "a\n", 0o644)
+	f.commit("a")
+	f.git("push", "-q", "-u", "origin", "feat")
+	f.inSync("feat")
+
+	// A rewrite without --force is refused, and nothing moves.
+	f.git("reset", "-q", "--hard", "HEAD^")
+	f.write("b.txt", "b\n", 0o644)
+	f.commit("b")
+	before := f.remote("refs/heads/feat")
+	if out, err := tryRun(f.work, f.env, "git", "push"); err == nil {
+		t.Errorf("a non-fast-forward push was accepted:\n%s", out)
+	}
+	if f.remote("refs/heads/feat") != before {
+		t.Error("GitHub's branch moved")
+	}
+
+	// Tags are not pushed.
+	f.git("tag", "v1")
+	if out, err := tryRun(f.work, f.env, "git", "push", "origin", "v1"); err == nil || !strings.Contains(out, "only branches") {
+		t.Errorf("a tag push: %v\n%s", err, out)
+	}
+
+	// Branches can be deleted.
+	f.git("push", "-q", "origin", "--delete", "feat")
+	if f.remote("refs/heads/feat") != "" {
+		t.Error("the branch is still on GitHub")
+	}
+}

@@ -87,9 +87,9 @@
 
 ## Phase 4: Verified コミット
 
-- `git-remote-cage` を作る。push するコミットを Git Data API で作り直し、手元のブランチを付け替える（ADR-013）。
+- `git-remote-cage` を作る。push するコミットを Git Data API で作り直し、手元のブランチを付け替える（ADR-013）。済み（4-1）。
 - 追跡ブランチを向け直す `reference-transaction` hook と、`pushInsteadOf` の設定を、エージェント用の git の設定に含める。
-- マージコミットに対応する。
+- マージコミットに対応する。済み（4-1）。
 - 素の `git-receive-pack` は、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する（ADR-019）。
 
 完了条件: エージェントが `git push` と `gh pr create` を実行すると、developer の App 名義で、Verified のコミットを含む PR ができる。
