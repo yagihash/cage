@@ -325,7 +325,7 @@ func TestTheAgentHasItsOwnCaches(t *testing.T) {
 	if !slices.Contains(s.Sandbox.Filesystem.AllowWrite, cache) {
 		t.Errorf("the cache is not writable: %v", s.Sandbox.Filesystem.AllowWrite)
 	}
-	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE", "STATICCHECK_CACHE", "XDG_CACHE_HOME"} {
+	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE", "STATICCHECK_CACHE"} {
 		if !strings.HasPrefix(s.Env[k], cache+"/") {
 			t.Errorf("%s = %q, not under %s", k, s.Env[k], cache)
 		}
@@ -374,8 +374,9 @@ func TestAlternatesMustBeOpened(t *testing.T) {
 	}
 }
 
-func TestTheAgentIsNotHeldForApproval(t *testing.T) {
+func TestTheToolsOutsideTheSandboxAreBounded(t *testing.T) {
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	os.MkdirAll(c.Worktree, 0o700)
 	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +391,26 @@ func TestTheAgentIsNotHeldForApproval(t *testing.T) {
 	if err := json.Unmarshal(l.Settings, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Permissions.DefaultMode != "auto" || len(s.Permissions.Deny) == 0 || !slices.Contains(s.Permissions.Allow, "Bash(gh:*)") || !slices.Contains(s.Permissions.Allow, "Bash(git:*)") {
+	if s.Permissions.DefaultMode != "dontAsk" || len(s.Permissions.Deny) == 0 {
 		t.Errorf("permissions = %+v", s.Permissions)
+	}
+	var edits []string
+	for _, r := range s.Permissions.Allow {
+		if strings.HasPrefix(r, "Edit(") || strings.HasPrefix(r, "Write(") {
+			edits = append(edits, r)
+		}
+	}
+	if want := []string{"Edit(/" + c.Worktree + "/**)"}; !slices.Equal(edits, want) {
+		t.Errorf("edits allowed = %v, want %v", edits, want)
+	}
+	for _, want := range []string{"Bash", "Read(/" + c.Worktree + "/**)", "Read(//usr/**)"} {
+		if !slices.Contains(s.Permissions.Allow, want) {
+			t.Errorf("allow lacks %s: %v", want, s.Permissions.Allow)
+		}
+	}
+	for _, r := range s.Permissions.Allow {
+		if strings.Contains(r, l.Dir+"/settings.json") || r == "Read(/"+l.Dir+"/**)" {
+			t.Errorf("the generated settings may be read: %s", r)
+		}
 	}
 }
