@@ -1,0 +1,66 @@
+package layout
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestForUsesXDGDataHome(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	l, err := For("rivus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(data, "cage", "rivus"); l.Base != want {
+		t.Errorf("Base = %s, want %s", l.Base, want)
+	}
+}
+
+func TestForFallsBackToHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", "relative/path") // not absolute: ignored, as the XDG spec says
+	l, err := For("rivus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".local", "share", "cage", "rivus"); l.Base != want {
+		t.Errorf("Base = %s, want %s", l.Base, want)
+	}
+}
+
+func TestEnsure(t *testing.T) {
+	l := Layout{Base: filepath.Join(t.TempDir(), "cage", "rivus")}
+	if err := l.Ensure(); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	for _, d := range l.dirs() {
+		fi, err := os.Stat(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm != 0o700 {
+			t.Errorf("%s has mode %v, want 0700", d, perm)
+		}
+	}
+	if err := l.Ensure(); err != nil {
+		t.Errorf("second Ensure: %v", err)
+	}
+}
+
+func TestEnsureRefusesLooseDirectory(t *testing.T) {
+	l := Layout{Base: filepath.Join(t.TempDir(), "rivus")}
+	if err := os.MkdirAll(l.Logs(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(l.Logs(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := l.Ensure()
+	if err == nil || !strings.Contains(err.Error(), "accessible only by its owner") {
+		t.Errorf("Ensure error = %v, want a refusal of the loose directory", err)
+	}
+}

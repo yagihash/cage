@@ -1,0 +1,138 @@
+// Package cli dispatches the cage command line to the parts and the harness.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/remotehelper"
+)
+
+// Version is set at build time.
+var Version = "dev"
+
+// Env is what a command runs with.
+type Env struct {
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	Getwd          func() (string, error)
+}
+
+type command struct {
+	summary string
+	run     func(ctx context.Context, env Env, args []string) error
+}
+
+var errNotImplemented = errors.New("not implemented yet")
+
+func notYet(phase string) func(context.Context, Env, []string) error {
+	return func(context.Context, Env, []string) error {
+		return fmt.Errorf("%w (%s)", errNotImplemented, phase)
+	}
+}
+
+var commands = map[string]command{
+	"up":           {"run the harness for the project in the current directory", runUp},
+	"setup":        {"set up a new project in a cages repository", notYet("Phase 9")},
+	"proxy":        {"run the MITM proxy on its own", notYet("Phase 1")},
+	"agent-config": {"generate the settings and environment for an agent", notYet("Phase 1")},
+	"token":        {"mint a token through ghmint with an ID token", notYet("Phase 3")},
+	"jwks":         {"export the JWKS and the OIDC discovery document", notYet("Phase 2")},
+	"version":      {"print the version", runVersion},
+}
+
+// Main runs cage with os-style arguments: args[0] is the program name. When
+// it is git-remote-cage, cage acts as the remote helper (ADR-016).
+func Main(ctx context.Context, args []string, env Env) int {
+	if len(args) > 0 && filepath.Base(args[0]) == remotehelper.Name {
+		return remotehelper.Main(args[1:], env.Stdin, env.Stdout, env.Stderr)
+	}
+	if len(args) < 2 || args[1] == "help" || args[1] == "-h" || args[1] == "--help" {
+		usage(env.Stderr)
+		if len(args) < 2 {
+			return 2
+		}
+		return 0
+	}
+	name := args[1]
+	cmd, ok := commands[name]
+	if !ok {
+		fmt.Fprintf(env.Stderr, "cage: unknown command %q\n\n", name)
+		usage(env.Stderr)
+		return 2
+	}
+	if err := cmd.run(ctx, env, args[2:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		fmt.Fprintf(env.Stderr, "cage %s: %v\n", name, err)
+		return 1
+	}
+	return 0
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, "usage: cage <command> [arguments]")
+	fmt.Fprintln(w)
+	names := make([]string, 0, len(commands))
+	for n := range commands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(w, "  %-14s %s\n", n, commands[n].summary)
+	}
+}
+
+func runVersion(_ context.Context, env Env, _ []string) error {
+	fmt.Fprintln(env.Stdout, "cage", Version)
+	return nil
+}
+
+// runUp loads the project in the current directory, prepares its runtime
+// data directory and runs until ctx is done (Ctrl-C).
+func runUp(ctx context.Context, env Env, args []string) error {
+	fs := flag.NewFlagSet("cage up", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	dir, err := env.Getwd()
+	if err != nil {
+		return err
+	}
+	w, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	l, err := layout.For(w.Project.Name)
+	if err != nil {
+		return err
+	}
+	if err := l.Ensure(); err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "cage: project %s (%s)\n", w.Project.Name, strings.Join(w.Project.Repositories, ", "))
+	fmt.Fprintf(env.Stdout, "cage: runtime data in %s\n", l.Base)
+	fmt.Fprintln(env.Stdout, "cage: running; press Ctrl-C to stop")
+	<-ctx.Done()
+	fmt.Fprintln(env.Stdout, "cage: stopped")
+	return nil
+}
+
+// DefaultEnv is the environment of the running process.
+func DefaultEnv() Env {
+	return Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getwd: os.Getwd}
+}
