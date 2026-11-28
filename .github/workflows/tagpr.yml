@@ -12,18 +12,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # リリース PR を作る・更新する。マージされたら、タグと GitHub Release を作る。
-  # CHANGELOG.md は、tagpr がリリース PR の中で更新する（.tagpr の changelog = true）。
+  # Makes and updates the release pull request. When it is merged, makes the tag and the GitHub Release (a draft: .tagpr has
+  # release = draft). tagpr updates CHANGELOG.md in the release pull request (.tagpr has changelog = true).
   #
-  # すべての実行で、GITHUB_TOKEN ではなく ghmint のトークン（.github/ghmint/tagpr.rego）を使う。
-  #   - GITHUB_TOKEN で作った・更新した PR は CI が動かないので、リリース PR が必須のチェックを通せない。
-  #   - v* の tag と tagpr-* ブランチは、ruleset（Restrict release tag / tagpr branch）で、ghmint の App だけが作れる。
+  # Every run uses a ghmint token (.github/ghmint/tagpr.rego), not GITHUB_TOKEN:
+  #   - A pull request made or updated with GITHUB_TOKEN runs no CI, so the release pull request could not pass the required check.
+  #   - The ruleset lets only the ghmint App make v* tags (Restrict release tag) and tagpr-* branches (tagpr branch).
+  # This file is managed in yagihash/.github (repos/fileset-tagpr-ghmint.yaml) with reconcile: create_only: it is made when the
+  # repository is, and the jobs below are cage's own.
   tagpr:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       id-token: write # ghmint
+    outputs:
+      tag: ${{ steps.tagpr.outputs.tag }}
 
     steps:
       - id: token
@@ -37,6 +41,178 @@ jobs:
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
 
-      - uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
+      - id: tagpr
+        uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+
+  # Only when a tag was made: builds the archives (scripts/build-release-archives.sh; on pull requests ci.yml's release-build runs
+  # the same script), puts them on the draft Release that tagpr made, and publishes it.
+  # It runs on macOS: cage is macOS only, and cage-se (Swift, CryptoKit) builds only there.
+  #
+  # Releases are immutable: once published, no asset can be added or replaced. So every asset goes on the draft first, and the
+  # Release is published once, at the end. When a step fails, the Release stays a draft: fix it and use "Re-run failed jobs" in
+  # the Actions page (this job runs again with the tag from the earlier run's tagpr job). A run on a Release that is already
+  # published (only the check of the release attestation failed) builds and attests nothing, since the published assets cannot
+  # change, and only checks again. A run by workflow_dispatch after publishing stops in tagpr, which refuses an existing Release
+  # (draft=false) that differs from its setting (release = draft).
+  #
+  # Two things can be verified:
+  #   - Build provenance (actions/attest-build-provenance): this workflow of this repository built the file from this commit.
+  #       gh attestation verify cage_X.Y.Z_darwin_arm64.tar.gz --repo yagihash/cage --signer-workflow yagihash/cage/.github/workflows/tagpr.yml
+  #   - The release attestation (made by immutable releases when the Release is published): the file is the asset of that Release.
+  #       gh release verify-asset vX.Y.Z cage_X.Y.Z_darwin_arm64.tar.gz --repo yagihash/cage
+  # The source tarball (cage_X.Y.Z_source.tar.gz, which the tap's formula uses) is verified the same two ways.
+  #
+  # cicd-sensor-action runs only on Linux runners, so this job goes without it.
+  release-binaries:
+    needs: tagpr
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: write # upload to the draft Release and publish it
+      id-token: write # sign the build provenance (Sigstore)
+      attestations: write # store the build provenance
+    steps:
+      - id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)" >> "$GITHUB_OUTPUT"
+
+      - if: steps.state.outputs.draft == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.tagpr.outputs.tag }}
+          persist-credentials: false
+
+      # No cache: a shared Actions cache can be poisoned.
+      - if: steps.state.outputs.draft == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build
+        if: steps.state.outputs.draft == 'true'
+        env:
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: scripts/build-release-archives.sh "${TAG#v}" "refs/tags/${TAG}"
+
+      - name: Attest build provenance
+        if: steps.state.outputs.draft == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*_checksums.txt
+
+      # --clobber is for running a failed run again while the Release is still a draft.
+      - name: Upload to the draft and publish
+        if: steps.state.outputs.draft == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/*.tar.gz dist/*_checksums.txt --clobber
+          gh release edit "$TAG" --draft=false
+
+      # The release attestation is made on publishing and may not show at once, so this waits a little. It also checks that the
+      # assets are all there (2 tarballs: the darwin/arm64 archive and the source, and the checksums), for a run on a published
+      # Release.
+      - name: Verify the release attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          n=$(gh release view "$TAG" --json assets --jq '[.assets[].name | select(endswith(".tar.gz") or endswith("_checksums.txt"))] | length')
+          if [ "$n" -ne 3 ]; then
+            echo "the Release of ${TAG} has ${n} of the 3 expected assets (the darwin/arm64 archive, the source tarball and the checksums)" >&2
+            exit 1
+          fi
+          for _ in 1 2 3 4 5 6; do
+            if gh release verify "$TAG"; then exit 0; fi
+            sleep 10
+          done
+          echo "the release attestation of ${TAG} could not be verified (the Release is already published; use 'Re-run failed jobs' to retry only this check: a run by workflow_dispatch stops in tagpr)" >&2
+          exit 1
+
+  # Only when a tag was made, after release-binaries published the Release: rewrites the url and sha256 of the tap's formula. The
+  # url is the source tarball of the Release (GitHub's archive/refs/tags/ tarball is not guaranteed to keep its sha256).
+  # The token can write only to homebrew-tap (ghmint: homebrew-tap/.github/ghmint/bump-from-cage.rego, which accepts only the
+  # release environment of this workflow on main). The Contents API makes the commit, so it is Verified.
+  # Until the tap has Formula/cage.rb (it is added by hand with the first Release), this job warns and changes nothing.
+  bump-tap:
+    needs: [tagpr, release-binaries]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      id-token: write # ghmint
+      contents: read # check out scripts/rewrite-formula.sh
+      attestations: read # gh attestation verify
+    steps:
+      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.tagpr.outputs.tag }}
+          persist-credentials: false
+
+      # Verifies the tarball before the formula points at it (users' machines do not verify it: brew builds without a gh login).
+      #   - build provenance: made by this repository's tagpr.yml
+      #   - release attestation: the asset of that tag's Release
+      # When either fails, the formula is not changed. The sha256 comes from the file that was verified.
+      - name: Verify the source tarball
+        id: tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          name="cage_${TAG#v}_source.tar.gz"
+          mkdir -p "$RUNNER_TEMP/source"
+          gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/source"
+          gh attestation verify "$RUNNER_TEMP/source/$name" --repo "$GH_REPO" \
+            --signer-workflow "${GH_REPO}/.github/workflows/tagpr.yml"
+          gh release verify-asset "$TAG" "$RUNNER_TEMP/source/$name" --repo "$GH_REPO"
+          echo "path=$RUNNER_TEMP/source/$name" >> "$GITHUB_OUTPUT"
+
+      - id: token
+        uses: yagihash/ghmint-action@be57533eef7f69550d06f0c93eede5589158281a # v1.0.0
+        with:
+          scope: yagihash/homebrew-tap
+          policy: bump-from-cage
+
+      - name: Update the formula
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+          TARBALL: ${{ steps.tarball.outputs.path }}
+        run: |
+          set -euo pipefail
+          repo=yagihash/homebrew-tap
+          path=Formula/cage.rb
+          if ! blob=$(gh api "repos/${repo}/contents/${path}" --jq .sha 2>/dev/null); then
+            echo "::warning::${repo} has no ${path} yet; add it by hand with the url and sha256 of ${TAG}"
+            exit 0
+          fi
+          url="https://github.com/yagihash/cage/releases/download/${TAG}/cage_${TAG#v}_source.tar.gz"
+          sha=$(sha256sum "$TARBALL" | cut -d' ' -f1)
+          gh api "repos/${repo}/contents/${path}" --jq .content | base64 -d | scripts/rewrite-formula.sh "$url" "$sha" > cage.rb
+          gh api -X PUT "repos/${repo}/contents/${path}" \
+            -f message="cage ${TAG#v}" \
+            -f content="$(base64 -w0 cage.rb)" \
+            -f sha="$blob"
