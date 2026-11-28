@@ -147,7 +147,7 @@ jobs:
 
   # Only when a tag was made, after release-binaries published the Release: rewrites the url and sha256 of the tap's formula. The
   # url is the source tarball of the Release (GitHub's archive/refs/tags/ tarball is not guaranteed to keep its sha256).
-  # The token can write only to homebrew-tap (ghmint: homebrew-tap/.github/ghmint/bump-from-cage.rego, which accepts only the
+  # The token can write only to homebrew-tap (ghmint: homebrew-tap/.github/ghmint/bump-tap.rego, which accepts only the
   # release environment of this workflow on main). The Contents API makes the commit, so it is Verified.
   # Until the tap has Formula/cage.rb (it is added by hand with the first Release), this job warns and changes nothing.
   bump-tap:
@@ -194,7 +194,7 @@ jobs:
         uses: yagihash/ghmint-action@be57533eef7f69550d06f0c93eede5589158281a # v1.0.0
         with:
           scope: yagihash/homebrew-tap
-          policy: bump-from-cage
+          policy: bump-tap
 
       - name: Update the formula
         env:
