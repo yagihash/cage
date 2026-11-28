@@ -80,7 +80,7 @@ func TestPlan(t *testing.T) {
 		t.Errorf("allowRead = %v", fs.AllowRead)
 	case slices.Contains(fs.AllowRead, filepath.Join(filepath.Dir(c.Proxy), "agent", "dev", "settings.json")):
 		t.Errorf("the agent can read its own settings: %v", fs.AllowRead)
-	case !slices.Equal(fs.AllowWrite, []string{c.Worktree, filepath.Join(l.Dir, "gh"), "/private/tmp/cage.1", filepath.Join(l.Dir, "cache")}):
+	case !slices.Equal(fs.AllowWrite, []string{c.Worktree, filepath.Join(l.Dir, "gh"), "/private/tmp/cage.1", l.Cache}):
 		t.Errorf("allowWrite = %v", fs.AllowWrite)
 	case s.Env["GH_TOKEN"] != "dummy" || s.Env["GIT_CONFIG_GLOBAL"] != filepath.Join(l.Dir, "gitconfig") || s.Env["SSL_CERT_FILE"] != ca:
 		t.Errorf("sandbox env = %v", s.Env)
@@ -318,7 +318,10 @@ func TestTheAgentHasItsOwnCaches(t *testing.T) {
 	if err := json.Unmarshal(l.Settings, &s); err != nil {
 		t.Fatal(err)
 	}
-	cache := filepath.Join(l.Dir, "cache")
+	cache := l.Cache
+	if filepath.Dir(cache) != filepath.Join(l.Dir, "cache") || !strings.HasPrefix(filepath.Base(cache), "work-") {
+		t.Errorf("cache = %s, not one per worktree", cache)
+	}
 	if !slices.Contains(s.Sandbox.Filesystem.AllowWrite, cache) {
 		t.Errorf("the cache is not writable: %v", s.Sandbox.Filesystem.AllowWrite)
 	}
@@ -336,20 +339,37 @@ func TestTheAgentHasItsOwnCaches(t *testing.T) {
 }
 
 func TestAlternatesMustBeOpened(t *testing.T) {
-	base := t.TempDir()
-	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	base, mirror := t.TempDir(), t.TempDir()
+	c, _ := setup(t, "proxy: proxy.yaml\nworktree: work\n")
 	info := filepath.Join(c.Worktree, ".git", "objects", "info")
 	os.MkdirAll(info, 0o700)
-	os.WriteFile(filepath.Join(info, "alternates"), []byte(base+"/.git/objects\n"), 0o600)
-	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "add it to allow_read") {
-		t.Errorf("alternates outside allow_read: %v", err)
+	alt := func(dir, to string) {
+		os.MkdirAll(filepath.Join(dir, "info"), 0o700)
+		os.WriteFile(filepath.Join(dir, "info", "alternates"), []byte(to+"\n"), 0o600)
 	}
-	// (Plan would refuse a temp dir in allow_read: check the alternates alone.)
-	if err := checkAlternates(c.Worktree, []string{base}); err != nil {
+	baseObjects := filepath.Join(base, ".git", "objects")
+	alt(filepath.Join(c.Worktree, ".git", "objects"), baseObjects)
+	// (Plan would refuse a temp dir in allow_read: the check is called alone.)
+	if err := checkAlternates(c.Worktree, []string{base}, nil); err != nil {
 		t.Errorf("alternates inside allow_read: %v", err)
 	}
-	os.WriteFile(filepath.Join(info, "alternates"), []byte("../../../../elsewhere/objects\n"), 0o600)
-	if err := checkAlternates(c.Worktree, []string{base}); err == nil {
-		t.Error("a relative alternate outside allow_read was let through")
+	if err := checkAlternates(c.Worktree, nil, nil); err == nil || !strings.Contains(err.Error(), "cannot open") {
+		t.Errorf("alternates in a temp dir: %v", err) // t.TempDir() is a temp dir, which can never be opened
+	}
+	// The base's own alternates are followed.
+	alt(baseObjects, filepath.Join(mirror, "objects"))
+	if err := checkAlternates(c.Worktree, []string{base}, nil); err == nil || !strings.Contains(err.Error(), mirror) {
+		t.Errorf("the base's alternates were not followed: %v", err)
+	}
+	// Inside the worktree is fine.
+	alt(filepath.Join(c.Worktree, ".git", "objects"), filepath.Join(c.Worktree, "more-objects"))
+	if err := checkAlternates(c.Worktree, nil, nil); err != nil {
+		t.Errorf("alternates inside the worktree: %v", err)
+	}
+	// A .git file (git worktree add) is refused.
+	os.RemoveAll(filepath.Join(c.Worktree, ".git"))
+	os.WriteFile(filepath.Join(c.Worktree, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
+	if err := checkAlternates(c.Worktree, nil, nil); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("a .git file: %v", err)
 	}
 }

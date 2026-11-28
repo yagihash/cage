@@ -5,9 +5,12 @@ package agent
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/user"
@@ -159,6 +162,8 @@ type Launch struct {
 	// Dir is <data_dir>/agent/<role>/ (data_dir defaults to agent.yaml's
 	// directory): the generated files.
 	Dir string
+	// Cache is the worktree's cache directory, which the agent may write.
+	Cache string
 	// DataDir is agent.yaml's data_dir, when set: it must be private.
 	DataDir string
 	// Owner is the agent.yaml the files in Dir belong to: another
@@ -243,8 +248,10 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// The executable itself, as started and as resolved: nothing else of
 	// where it is installed.
 	// Caches the agent's tools may write, kept between runs and apart from
-	// the user's (their homes' caches are not writable in the sandbox).
-	cache := filepath.Join(dir, cacheDir)
+	// the user's (their homes' caches are not writable in the sandbox). One
+	// per worktree, that is per task (ADR-028): a task's agent must not
+	// change what another task builds through a shared module cache.
+	cache := filepath.Join(dir, cacheDir, cacheKey(c.Worktree))
 	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, bin, exe, realPath(exe), caCert, tmpDir, cache)
 	allowRead = append(allowRead, c.AllowRead...)
 	allowWrite := []string{c.Worktree, gh, tmpDir, cache}
@@ -278,7 +285,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 			return Launch{}, fmt.Errorf("%s (the generated settings) is inside %s, which the agent can reach: keep data_dir (agent.yaml's directory when it is not set) out of the worktree and allow_read", dir, a)
 		}
 	}
-	if err := checkAlternates(c.Worktree, c.AllowRead); err != nil {
+	if err := checkAlternates(c.Worktree, c.AllowRead, fences); err != nil {
 		return Launch{}, err
 	}
 	for _, a := range c.AllowRead {
@@ -366,7 +373,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	return Launch{
 		Role: role, Dir: dir, TmpDir: tmpDir, Settings: append(sj, '\n'), GitConfig: []byte(gc),
-		Hook: []byte(remotehelper.HookScript), Cage: exe, DataDir: dataDir, Owner: c.path,
+		Hook: []byte(remotehelper.HookScript), Cage: exe, DataDir: dataDir, Owner: c.path, Cache: cache,
 		Claude: claude, Args: args, Env: sortedEnv(env), Worktree: c.Worktree,
 	}, nil
 }
@@ -431,37 +438,85 @@ func checkAllowRead(a string, fences []string) error {
 	return nil
 }
 
-// within reports whether path is dir or under it.
-// checkAlternates refuses a worktree whose git objects come from somewhere
-// allow_read does not open (a git clone --shared, ADR-028): git would fail
-// in the sandbox. The alternates are only checked, never opened: the agent
-// can write that file.
-func checkAlternates(worktree string, allowRead []string) error {
-	objects := filepath.Join(worktree, ".git", "objects")
-	b, err := os.ReadFile(filepath.Join(objects, "info", "alternates"))
-	if err != nil {
-		return nil // none, or no .git directory here
-	}
-	var missing []string
-	for _, l := range strings.Split(string(b), "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "#") {
-			continue
-		}
-		if !filepath.IsAbs(l) {
-			l = filepath.Join(objects, l)
-		}
-		l = realPath(filepath.Clean(l))
-		if !slices.ContainsFunc(allowRead, func(a string) bool { return within(l, realPath(a)) }) {
-			missing = append(missing, l)
-		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("the worktree's git objects come from %s, which allow_read does not open: add it to allow_read (read only)", strings.Join(missing, ", "))
-	}
-	return nil
+// cacheKey names a worktree's cache: its base name, and a hash of its path
+// so that two worktrees with one name do not share.
+func cacheKey(worktree string) string {
+	h := sha256.Sum256([]byte(worktree))
+	return filepath.Base(worktree) + "-" + hex.EncodeToString(h[:4])
 }
 
+// maxAlternatesDepth is how deep git follows alternates.
+const maxAlternatesDepth = 5
+
+// checkAlternates refuses a worktree whose git objects come from somewhere
+// the sandbox does not open (a git clone --shared, ADR-028): git would
+// fail there. It follows alternates as git does. It only checks them and
+// never opens what they name: the agent can write these files.
+func checkAlternates(worktree string, allowRead, fences []string) error {
+	gitDir := filepath.Join(worktree, ".git")
+	fi, err := os.Lstat(gitDir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil // not a git repository
+	case err != nil:
+		return err
+	case !fi.IsDir():
+		return fmt.Errorf("%s is not a directory (a git worktree or a submodule?): the sandbox cannot reach its common dir; make the worktree with git clone --shared (ADR-028)", gitDir)
+	}
+	open := append([]string{worktree}, allowRead...)
+	var missing, closed []string
+	seen := map[string]bool{}
+	var walk func(objects string, depth int) error
+	walk = func(objects string, depth int) error {
+		b, err := os.ReadFile(filepath.Join(objects, "info", "alternates"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			l = strings.TrimSpace(l)
+			if l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			if !filepath.IsAbs(l) {
+				l = filepath.Join(objects, l)
+			}
+			l = realPath(filepath.Clean(l))
+			if seen[l] {
+				continue
+			}
+			seen[l] = true
+			switch {
+			case slices.ContainsFunc(open, func(a string) bool { return within(l, realPath(a)) }):
+			case checkAllowRead(l, fences) != nil:
+				closed = append(closed, l)
+			default:
+				missing = append(missing, l)
+			}
+			if depth+1 < maxAlternatesDepth {
+				if err := walk(l, depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := walk(filepath.Join(gitDir, "objects"), 0); err != nil {
+		return err
+	}
+	var errs []error
+	if len(closed) > 0 {
+		errs = append(errs, fmt.Errorf("the worktree's git objects come from %s, which the sandbox cannot open (a temp dir, the home itself or a fenced place): keep the base clone elsewhere", strings.Join(closed, ", ")))
+	}
+	if len(missing) > 0 {
+		errs = append(errs, fmt.Errorf("the worktree's git objects come from %s, which allow_read does not open: add it to allow_read (read only)", strings.Join(missing, ", ")))
+	}
+	return errors.Join(errs...)
+}
+
+// within reports whether path is dir or under it.
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
