@@ -152,9 +152,11 @@ var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/
 	// Symlinks only: /bin/sh picks its shell through /private/var/select/sh.
 	"/private/var/select"}
 
-// What the agent may not write in the worktree's .git: whatever makes git
-// run a command, or read its config, hooks or objects from elsewhere, when
-// someone runs git there outside the sandbox. git writes the rest
+// What the agent may not write in the worktree's .git: the plainest ways to
+// make git run a command, or read its config or hooks from elsewhere, when
+// someone runs git there outside the sandbox. They are not all the ways (a
+// broken HEAD sends git to the top of the worktree): gitcheck finds the
+// rest, at launch, after each Bash command and at exit (ADR-030). git writes the rest
 // (objects, refs, index, HEAD, logs), and Claude Code turns Edit's deny
 // rules into the sandbox's, so denying all of .git stops every fetch and
 // commit (cage 0.1.3).
@@ -174,6 +176,14 @@ var (
 		".git/info/attributes",
 	}
 )
+
+// CheckCommand is the hook's command: cage agent check on worktree.
+func CheckCommand(exe, worktree string) string {
+	return quote(exe) + " agent check --hook --worktree " + quote(worktree)
+}
+
+// quote quotes s for the shell that runs hooks.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // fixedPath is the agent's PATH. Homebrew first: /usr/bin/git goes through
 // xcrun, which wants to write in the user's temp directory.
@@ -372,6 +382,16 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// Bash is bounded by the sandbox, so all of it is allowed.
 		"permissions": map[string]any{"deny": deny, "allow": toolRules(allowRead, readFiles, c.Worktree), "defaultMode": "dontAsk"},
 		"env":         sandboxEnv,
+		// After every Bash command, cage checks that the worktree is still a
+		// plain clone (ADR-030). The hook runs outside the sandbox, so it is
+		// cage itself, which only reads files; exit code 2 shows the agent
+		// what is wrong.
+		"hooks": map[string]any{
+			"PostToolUse": []any{map[string]any{
+				"matcher": "Bash",
+				"hooks":   []any{map[string]any{"type": "command", "command": CheckCommand(exe, c.Worktree)}},
+			}},
+		},
 	}
 	sj, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

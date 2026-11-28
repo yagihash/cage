@@ -477,7 +477,9 @@ func TestPlanRefusesACommonDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(c.Worktree, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(c.Worktree, ".git", "commondir"), []byte("x\n"), 0o600)
+	if err := os.WriteFile(filepath.Join(c.Worktree, ".git", "commondir"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "commondir") {
 		t.Errorf("err = %v", err)
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/review"
 	"github.com/yagihash/cage/internal/token"
 )
@@ -111,9 +112,16 @@ func checkOut(ctx context.Context, worktree string, t review.Target, token func(
 	if !commitPattern.MatchString(t.Head) || !repoPattern.MatchString(t.Repo) || t.N <= 0 {
 		return fmt.Errorf("%s: not a pull request's head to check out", t)
 	}
+	// The worktree must still be a plain clone (ADR-030): a broken .git
+	// would send git to the top of the worktree, or to a repository above.
+	if err := gitcheck.Check(worktree); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
+	// And git is told where the repository is, and looks nowhere else.
+	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+		"GIT_DIR=" + filepath.Join(worktree, ".git"), "GIT_WORK_TREE=" + worktree, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(worktree)}
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {
 			env = append(env, kv)
@@ -122,7 +130,7 @@ func checkOut(ctx context.Context, worktree string, t review.Target, token func(
 	safe := []string{"-C", worktree,
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false",
 		"-c", "core.attributesFile=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=",
-		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "safe.bareRepository=explicit",
 		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}
 	git := func(extraEnv []string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append(append([]string{}, safe...), args...)...)
@@ -145,7 +153,7 @@ func checkOut(ctx context.Context, worktree string, t review.Target, token func(
 		if scope == "command" || key == "" {
 			continue
 		}
-		if !plainCloneKey(strings.ToLower(key)) {
+		if !gitcheck.PlainCloneKey(key) {
 			return fmt.Errorf("the reviewer's worktree config sets %s (%s): refused (ADR-028)", key, scope)
 		}
 	}
@@ -178,24 +186,6 @@ var (
 	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 )
-
-// plainCloneKey reports whether key (lower case) is one that git clone
-// writes, and nothing that runs a command or points elsewhere.
-func plainCloneKey(key string) bool {
-	switch key {
-	case "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
-		"core.ignorecase", "core.precomposeunicode", "remote.origin.url", "remote.origin.fetch":
-		return true
-	}
-	if rest, ok := strings.CutPrefix(key, "branch."); ok {
-		for _, end := range []string{".remote", ".merge", ".rebase"} {
-			if strings.HasSuffix(rest, end) {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // launchReviewer runs cage agent run for the reviewer's role, as a child
 // process, and keeps its result in the log directory. It ends the agent

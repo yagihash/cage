@@ -22,6 +22,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/proxy"
@@ -295,8 +296,11 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) 
 
 // runAgent runs Claude Code for a role inside its sandbox (ADR-026).
 func runAgent(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--dry-run] [-- claude arguments]"
+	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--dry-run] [-- claude arguments] | cage agent check --worktree DIR"
 	sub, rest := subcommand(args)
+	if sub == "check" {
+		return runAgentCheck(env, rest)
+	}
 	if sub != "" && sub != "run" {
 		return errors.New(usageLine)
 	}
@@ -355,7 +359,18 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintln(env.Stdout)
 		return nil
 	}
+	// The worktree must be a plain clone before and after the agent
+	// (ADR-030): git run there outside the sandbox must not act on what the
+	// agent left.
+	if err := gitcheck.Check(l.Worktree); err != nil {
+		os.RemoveAll(l.TmpDir)
+		return err
+	}
 	code, err := agent.Run(ctx, l, env.Stdin, env.Stdout, env.Stderr)
+	if cerr := gitcheck.Check(l.Worktree); cerr != nil {
+		fmt.Fprintf(env.Stderr, "cage: the agent left its worktree changed; do not run git there outside the sandbox:\n%v\n", cerr)
+		return errors.Join(err, cerr)
+	}
 	if err != nil {
 		return err
 	}
@@ -862,4 +877,25 @@ func writeFile(path string, b []byte) error {
 // DefaultEnv is the environment of the running process.
 func DefaultEnv() Env {
 	return Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getwd: os.Getwd}
+}
+
+// runAgentCheck is cage agent check: is the worktree still a plain clone
+// (ADR-030)? With --hook, it is the agent's PostToolUse hook: exit code 2
+// shows the agent what is wrong.
+func runAgentCheck(env Env, args []string) error {
+	fs := newFlagSet(env, "agent", "cage agent check", "usage: cage agent check [--hook] --worktree DIR")
+	worktree := fs.String("worktree", "", "the agent's worktree (required)")
+	hook := fs.Bool("hook", false, "run as Claude Code's hook: exit code 2 on a finding")
+	if err := parseAll(fs, args); err != nil {
+		return err
+	}
+	if *worktree == "" {
+		return errors.New("usage: cage agent check [--hook] --worktree DIR")
+	}
+	err := gitcheck.Check(*worktree)
+	if err != nil && *hook {
+		fmt.Fprintf(env.Stderr, "%v\nUndo this: cage refuses to start an agent on a worktree that is not a plain clone, and nothing in .git but what git itself writes may change.\n", err)
+		return exitCode(2)
+	}
+	return err
 }

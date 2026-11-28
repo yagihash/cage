@@ -26,7 +26,7 @@ func TestCheckOutRefusesAWorktreeThatNamesDrivers(t *testing.T) {
 			}
 		}
 		err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
-		if err == nil || !strings.Contains(err.Error(), "refused") {
+		if err == nil || !(strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "not a plain clone")) {
 			t.Errorf("%s: err = %v", key, err)
 		}
 	}
@@ -66,7 +66,7 @@ func TestCheckOutReadsTheWorktreesOwnConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
-	if err == nil || !strings.Contains(err.Error(), "refused") {
+	if err == nil || !(strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "not a plain clone")) {
 		t.Errorf("err = %v", err)
 	}
 }
