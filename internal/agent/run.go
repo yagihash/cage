@@ -29,6 +29,17 @@ func NewTempDir() (string, error) {
 // Write writes the generated files of l, replacing what an earlier run
 // left: the settings are made afresh every time.
 func Write(l Launch) error {
+	if l.DataDir != "" {
+		// Someone else who could write there could swap agent/ for their own.
+		if err := ensurePrivateDir(l.DataDir); err != nil {
+			return fmt.Errorf("data_dir: %w", err)
+		}
+	}
+	owner := filepath.Join(l.Dir, ownerFile)
+	if b, err := os.ReadFile(owner); err == nil && string(b) != l.Owner {
+		// Rewriting them would change a running agent's settings.
+		return fmt.Errorf("%s holds the files of %s, not of %s: give each agent.yaml its own data_dir", l.Dir, b, l.Owner)
+	}
 	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir), filepath.Join(l.Dir, hooksDir), filepath.Join(l.Dir, binDir)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -37,7 +48,7 @@ func Write(l Launch) error {
 			return err
 		}
 	}
-	for name, b := range map[string][]byte{settingsFile: l.Settings, gitConfigFile: l.GitConfig} {
+	for name, b := range map[string][]byte{settingsFile: l.Settings, gitConfigFile: l.GitConfig, ownerFile: []byte(l.Owner)} {
 		if err := writeFile(filepath.Join(l.Dir, name), b, 0o600); err != nil {
 			return err
 		}
@@ -48,6 +59,32 @@ func Write(l Launch) error {
 	}
 	return replaceSymlink(l.Cage, filepath.Join(l.Dir, binDir, remotehelper.Name))
 }
+
+// ensurePrivateDir makes dir, or refuses it unless the user owns it and
+// others can neither read nor write it (as layout.EnsurePrivateDir, which a
+// part may not import).
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s is owned by uid %d, not by you", dir, st.Uid)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("%s has mode %v; it must be accessible only by its owner (chmod 700)", dir, perm)
+	}
+	return nil
+}
+
+// ownerFile names the agent.yaml the generated files belong to.
+const ownerFile = "agent.yaml.path"
 
 // replaceSymlink points link at target, replacing what is there at once.
 func replaceSymlink(target, link string) error {

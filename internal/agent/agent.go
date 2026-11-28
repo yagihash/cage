@@ -48,7 +48,14 @@ type Config struct {
 		Email string `yaml:"email"`
 	} `yaml:"git"`
 
-	dir string // where agent.yaml is; generated files go under it
+	// DataDir is where the generated files go (DataDir/agent/<role>/), out
+	// of git when agent.yaml is kept in the cages repository: for example
+	// ~/.local/share/cage/projects/<project>. Empty means agent.yaml's
+	// directory.
+	DataDir string `yaml:"data_dir"`
+
+	dir  string // where agent.yaml is
+	path string // agent.yaml itself
 }
 
 // LoadConfig reads agent.yaml. Relative paths are relative to it, and a
@@ -67,7 +74,8 @@ func LoadConfig(path string) (Config, error) {
 		return c, err
 	}
 	c.dir = realPath(filepath.Dir(abs))
-	paths := []*string{&c.Proxy, &c.Worktree}
+	c.path = filepath.Join(c.dir, filepath.Base(abs))
+	paths := []*string{&c.Proxy, &c.Worktree, &c.DataDir}
 	if c.Claude != "" && strings.ContainsRune(c.Claude, '/') {
 		paths = append(paths, &c.Claude)
 	}
@@ -107,6 +115,8 @@ func (c Config) resolve(p string) (string, error) {
 			return "", err
 		}
 		p = filepath.Join(home, rest)
+	} else if strings.HasPrefix(p, "~") {
+		return "", fmt.Errorf("%q: only ~/ is expanded (write the home directory as ~/ or in full)", p)
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(c.dir, p)
@@ -145,8 +155,14 @@ const fixedPath = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 // Launch is everything needed to start an agent.
 type Launch struct {
 	Role string
-	// Dir is agent/<role>/ next to agent.yaml: the generated files.
+	// Dir is <data_dir>/agent/<role>/ (data_dir defaults to agent.yaml's
+	// directory): the generated files.
 	Dir string
+	// DataDir is agent.yaml's data_dir, when set: it must be private.
+	DataDir string
+	// Owner is the agent.yaml the files in Dir belong to: another
+	// agent.yaml with the same data_dir and role is refused.
+	Owner string
 	// TmpDir is the agent's temp directory (CLAUDE_CODE_TMPDIR).
 	TmpDir    string
 	Settings  []byte
@@ -203,7 +219,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	caDir := realPath(p.CADir)
 	caCert := proxy.CertPath(caDir)
-	dir := filepath.Join(c.dir, "agent", role)
+	data, dataDir := c.dir, ""
+	if c.DataDir != "" {
+		data = realPath(c.DataDir)
+		dataDir = data
+	}
+	dir := filepath.Join(data, "agent", role)
 	p.CADir = caDir
 	gh := filepath.Join(dir, ghDir)
 	gitConfig := filepath.Join(dir, gitConfigFile)
@@ -245,7 +266,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// open what is fenced.
 	for _, a := range append(append([]string{}, c.AllowRead...), c.Worktree) {
 		if within(dir, a) {
-			return Launch{}, fmt.Errorf("%s (the generated settings) is inside %s, which the agent can reach: keep agent.yaml out of the worktree and allow_read", dir, a)
+			return Launch{}, fmt.Errorf("%s (the generated settings) is inside %s, which the agent can reach: keep data_dir (agent.yaml's directory when it is not set) out of the worktree and allow_read", dir, a)
 		}
 	}
 	for _, a := range c.AllowRead {
@@ -333,7 +354,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	return Launch{
 		Role: role, Dir: dir, TmpDir: tmpDir, Settings: append(sj, '\n'), GitConfig: []byte(gc),
-		Hook: []byte(remotehelper.HookScript), Cage: exe,
+		Hook: []byte(remotehelper.HookScript), Cage: exe, DataDir: dataDir, Owner: c.path,
 		Claude: claude, Args: args, Env: sortedEnv(env), Worktree: c.Worktree,
 	}, nil
 }

@@ -25,7 +25,8 @@ type Config struct {
 	// request can change it. That an agent cannot reach another role's port
 	// rests on its sandbox, which is still to be confirmed (ADR-023).
 	Roles map[string]RoleConfig `yaml:"roles"`
-	// CADir holds the local CA. A relative path is relative to the config file.
+	// CADir holds the local CA. A relative path is relative to the config file,
+	// and a leading ~/ is the home directory (so are the other paths).
 	CADir string `yaml:"ca_dir"`
 	// AllowInternal lists the internal destinations (loopback, link-local,
 	// private and similar addresses) the proxy may still connect to. Each
@@ -84,7 +85,19 @@ func LoadConfig(path string) (Config, error) {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	for _, p := range []*string{&c.CADir, logPath(&c), keyBlobPath(&c)} {
-		if p == nil || *p == "" || filepath.IsAbs(*p) {
+		if p == nil || *p == "" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(*p, "~/"); ok {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return c, err
+			}
+			*p = filepath.Join(home, rest)
+		} else if strings.HasPrefix(*p, "~") {
+			return c, fmt.Errorf("%s: %q: only ~/ is expanded (write the home directory as ~/ or in full)", path, *p)
+		}
+		if filepath.IsAbs(*p) {
 			continue
 		}
 		abs, err := filepath.Abs(filepath.Join(filepath.Dir(path), *p))
