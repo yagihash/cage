@@ -143,7 +143,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Plain http never gets a token; from an agent with a role, it does not
 	// carry the agent's own credentials to GitHub either (ADR-025).
-	if host, _, err := net.SplitHostPort(target); err == nil && s.GitHub != nil && RoleFrom(r.Context()) != "" && isGitHubHost(host) {
+	if host, _, err := net.SplitHostPort(target); err == nil && s.GitHub != nil && RoleFrom(r.Context()) != "" && isGitHubHost(strings.TrimSuffix(host, ".")) {
 		r.Header.Del("Authorization")
 	}
 	s.reverseProxy("http", target).ServeHTTP(w, r)
@@ -196,7 +196,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		NextProtos: []string{"http/1.1"},
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			// The host the policy sees (CONNECT) and the host the client talks to (SNI) must be the same.
-			if hello.ServerName != "" && !strings.EqualFold(hello.ServerName, host) {
+			if hello.ServerName != "" && !sameHost(hello.ServerName, host) {
 				sniMismatch = fmt.Errorf("SNI %q does not match the CONNECT host %q", hello.ServerName, host)
 				return nil, sniMismatch
 			}
@@ -236,7 +236,7 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Domain fronting: the Host header must name the host and port the tunnel was opened to.
 		if r.Host != "" {
-			if got, err := normalizeHostPort(r.Host, "443"); err != nil || got != target {
+			if got, err := normalizeHostPort(r.Host, "443"); err != nil || !sameHostPort(got, target) {
 				s.log().Warn("refused a request", "target", target, "reason", "the Host header does not match", "host_header", r.Host)
 				s.logRefused(r, "https", target, http.StatusMisdirectedRequest, fmt.Sprintf("Host %q does not match the CONNECT host", r.Host))
 				http.Error(w, "cage proxy: the Host header does not match the CONNECT host", http.StatusMisdirectedRequest)
@@ -306,6 +306,21 @@ func normalizeHostPort(hostport, defaultPort string) (string, error) {
 		return "", fmt.Errorf("%q needs a host and a port", hostport)
 	}
 	return net.JoinHostPort(host, port), nil
+}
+
+// sameHost reports whether a and b name the same host, ignoring case and a
+// trailing dot (clients drop it from SNI). It only guards against a request
+// naming another host than its tunnel; the tunnel's target, dot and all,
+// still decides where the request goes and whether it gets a token.
+func sameHost(a, b string) bool {
+	return strings.EqualFold(strings.TrimSuffix(a, "."), strings.TrimSuffix(b, "."))
+}
+
+// sameHostPort is sameHost for host:port, with the ports equal as written.
+func sameHostPort(a, b string) bool {
+	ah, ap, err1 := net.SplitHostPort(a)
+	bh, bp, err2 := net.SplitHostPort(b)
+	return err1 == nil && err2 == nil && ap == bp && sameHost(ah, bh)
 }
 
 // hostHeader is the Host header for target, without the scheme's default port.

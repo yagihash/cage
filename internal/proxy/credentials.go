@@ -60,15 +60,14 @@ func (g *GitHub) addCredentials(r *http.Request, target, role string) error {
 	if err != nil {
 		return nil
 	}
-	if port != "443" {
-		// Only 443 written plainly. 0443 dials 443 too, but gets no token:
-		// one spelling, so that no check can read it differently.
-		if isGitHubHost(host) {
+	// Tokens go only to GitHub's hosts written exactly: "api.github.com."
+	// and port 0443 reach GitHub too, but get none (one spelling, so that no
+	// check can read it differently). Such requests still lose the agent's
+	// own credentials.
+	if port != "443" || !isGitHubHost(host) {
+		if isGitHubHost(strings.TrimSuffix(host, ".")) {
 			r.Header.Del("Authorization")
 		}
-		return nil
-	}
-	if !isGitHubHost(host) {
 		return nil
 	}
 	var repo string
