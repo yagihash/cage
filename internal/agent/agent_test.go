@@ -1,0 +1,240 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/proxy"
+)
+
+func setup(t *testing.T, agentYAML string) (Config, proxy.Config) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "proxy.yaml"), []byte("ca_dir: ca\nroles:\n  dev: {listen: 127.0.0.1:18091}\n  v6: {listen: '[::1]:18093'}\n  lo2: {listen: 127.0.0.2:18094}\nlog: {path: logs/access.jsonl}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte(agentYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(filepath.Join(dir, "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := proxy.LoadConfig(c.Proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, p
+}
+
+func TestPlan(t *testing.T) {
+	for _, k := range []string{"LANG", "COLORTERM"} {
+		if v, ok := os.LookupEnv(k); ok {
+			t.Cleanup(func() { os.Setenv(k, v) })
+		}
+	}
+	t.Setenv("TERM", "xterm-256color")
+	os.Unsetenv("LANG") // restored below; the test wants a known set
+	os.Unsetenv("COLORTERM")
+	t.Setenv("GITHUB_TOKEN", "from-the-shell") // must not reach the agent
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nmodel: m\nallow_read: [~/go/pkg/mod]\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", []string{"-p", "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Sandbox struct {
+			Enabled                  bool `json:"enabled"`
+			AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
+			Network                  struct {
+				HTTPProxyPort int `json:"httpProxyPort"`
+			} `json:"network"`
+			Filesystem struct {
+				DenyRead, AllowRead, AllowWrite []string
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+		Permissions struct{ Deny []string } `json:"permissions"`
+		Env         map[string]string       `json:"env"`
+	}
+	if err := json.Unmarshal(l.Settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	fs := s.Sandbox.Filesystem
+	home, _ := os.UserHomeDir()
+	ca := filepath.Join(filepath.Dir(c.Proxy), "ca", "ca.pem")
+	switch {
+	case !s.Sandbox.Enabled || s.Sandbox.AllowUnsandboxedCommands:
+		t.Errorf("sandbox = %+v", s.Sandbox)
+	case s.Sandbox.Network.HTTPProxyPort != 18091:
+		t.Errorf("port = %d", s.Sandbox.Network.HTTPProxyPort)
+	case !slices.Equal(fs.DenyRead, []string{"/"}):
+		t.Errorf("denyRead = %v", fs.DenyRead)
+	case !slices.Contains(fs.AllowRead, c.Worktree) || !slices.Contains(fs.AllowRead, ca) || !slices.Contains(fs.AllowRead, filepath.Join(home, "go/pkg/mod")) || !slices.Contains(fs.AllowRead, "/private/tmp/cage.1"):
+		t.Errorf("allowRead = %v", fs.AllowRead)
+	case slices.Contains(fs.AllowRead, filepath.Join(filepath.Dir(c.Proxy), "agent", "dev", "settings.json")):
+		t.Errorf("the agent can read its own settings: %v", fs.AllowRead)
+	case !slices.Equal(fs.AllowWrite, []string{c.Worktree, filepath.Join(l.Dir, "gh"), "/private/tmp/cage.1"}):
+		t.Errorf("allowWrite = %v", fs.AllowWrite)
+	case s.Env["GH_TOKEN"] != "dummy" || s.Env["GIT_CONFIG_GLOBAL"] != filepath.Join(l.Dir, "gitconfig") || s.Env["SSL_CERT_FILE"] != ca:
+		t.Errorf("sandbox env = %v", s.Env)
+	}
+	realHome := realPath(home)
+	for _, want := range []string{"Read(/" + filepath.Join(realHome, ".ssh") + "/**)", "Read(/" + filepath.Join(realHome, ".local/share/cage/keys") + "/**)", "Read(/" + filepath.Join(filepath.Dir(c.Proxy), "ca") + "/**)", "Read(/" + filepath.Join(filepath.Dir(c.Proxy), "logs") + "/**)", "Read(~/.netrc)", "WebFetch"} {
+		if !slices.Contains(s.Permissions.Deny, want) {
+			t.Errorf("deny lacks %s: %v", want, s.Permissions.Deny)
+		}
+	}
+	if slices.Contains(s.Permissions.Deny, "Read(~/**)") {
+		t.Error("the whole home is denied, the worktree with it")
+	}
+
+	env := map[string]string{}
+	for _, kv := range l.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	want := []string{"CLAUDE_CODE_TMPDIR", "HOME", "HTTPS_PROXY", "LOGNAME", "NODE_EXTRA_CA_CERTS", "PATH", "TERM", "USER"}
+	var got []string
+	for k := range env {
+		got = append(got, k)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("env names = %v, want %v", got, want)
+	}
+	if env["HTTPS_PROXY"] != "http://127.0.0.1:18091" || env["CLAUDE_CODE_TMPDIR"] != "/private/tmp/cage.1" || env["PATH"] != fixedPath {
+		t.Errorf("env = %v", env)
+	}
+	wantArgs := []string{"--settings", filepath.Join(l.Dir, "settings.json"), "--setting-sources", "", "--strict-mcp-config", "--model", "m", "-p", "hi"}
+	if !slices.Equal(l.Args, wantArgs) {
+		t.Errorf("args = %q", l.Args)
+	}
+	if !strings.Contains(string(l.GitConfig), `name = "cage dev"`) || !strings.Contains(string(l.GitConfig), "helper =\n") {
+		t.Errorf("gitconfig = %s", l.GitConfig)
+	}
+}
+
+func TestPlanRefuses(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	for role, want := range map[string]string{"nope": "no role", "Dev": "lowercase", "v6": "must be 127.0.0.1", "lo2": "must be 127.0.0.1"} {
+		if _, err := Plan(c, p, role, "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", role, err, want)
+		}
+	}
+	dir := t.TempDir()
+	for name, y := range map[string]string{
+		"no proxy":    "worktree: w\n",
+		"no worktree": "proxy: p.yaml\n",
+		"allow /":     "proxy: p.yaml\nworktree: w\nallow_read: [/]\n",
+		"unknown":     "proxy: p.yaml\nworktree: w\nextra: 1\n",
+	} {
+		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".yaml")
+		os.WriteFile(path, []byte(y), 0o600)
+		if _, err := LoadConfig(path); err == nil {
+			t.Errorf("%s: LoadConfig accepted it", name)
+		}
+	}
+}
+
+func TestRunGivesTheAgentOnlyItsEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip()
+	}
+	t.Setenv("GITHUB_TOKEN", "from-the-shell")
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "claude")
+	out := filepath.Join(dir, "out")
+	os.WriteFile(fake, []byte("#!/bin/sh\n/usr/bin/env > "+out+"\npwd >> "+out+"\necho \"$@\" >> "+out+"\nexit 3\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	tmp, err := os.MkdirTemp(t.TempDir(), "cage.")
+	if err == nil {
+		tmp, err = filepath.EvalSymlinks(tmp)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := Plan(c, p, "dev", tmp, []string{"-p", "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(l); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"settings.json", "gitconfig"} {
+		if fi, err := os.Stat(filepath.Join(l.Dir, f)); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", f, fi.Mode(), err)
+		}
+	}
+	code, err := Run(context.Background(), l, strings.NewReader(""), os.Stdout, os.Stderr)
+	if err != nil || code != 3 {
+		t.Fatalf("Run = %d, %v", code, err)
+	}
+	b, _ := os.ReadFile(out)
+	got := string(b)
+	if strings.Contains(got, "GITHUB_TOKEN") {
+		t.Error("the shell's environment reached the agent")
+	}
+	if !strings.Contains(got, "HTTPS_PROXY=http://127.0.0.1:18091") || !strings.Contains(got, "\n"+c.Worktree+"\n") || !strings.Contains(got, "--strict-mcp-config") {
+		t.Errorf("the agent saw:\n%s", got)
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Error("the temp directory was left behind")
+	}
+}
+
+func TestPlanKeepsTheSettingsAndTheFencesClosed(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for name, c := range map[string]struct{ yaml, want string }{
+		"worktree holds the settings": {"proxy: proxy.yaml\nworktree: .\n", "keep agent.yaml out"},
+		"allow_read holds them":       {"proxy: proxy.yaml\nworktree: work\nallow_read: [.]\n", "keep agent.yaml out"},
+		"the home":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [~/]\n", "would open"},
+		"above the home":              {"proxy: proxy.yaml\nworktree: work\nallow_read: [" + filepath.Dir(home) + "]\n", "would open"},
+		"/private":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private]\n", ""}, // refused one way or another, by where the test runs
+		"in the temp dir":             {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private/tmp/x]\n", "would open"},
+		"ssh":                         {"proxy: proxy.yaml\nworktree: work\nallow_read: [~/.ssh/config]\n", "would open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c2, p := setup(t, c.yaml)
+			if _, err := Plan(c2, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+	t.Run("the keys under XDG_DATA_HOME", func(t *testing.T) {
+		data := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", data)
+		c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+		l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		real := realPath(data)
+		if !strings.Contains(string(l.Settings), "Read(/"+filepath.Join(real, "cage", "keys")+"/**)") {
+			t.Errorf("the keys under XDG_DATA_HOME are not fenced:\n%s", l.Settings)
+		}
+	})
+}
+
+func TestRunReportsASignal(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\nkill -TERM $$\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errb strings.Builder
+	code, err := Run(context.Background(), l, strings.NewReader(""), io.Discard, &errb)
+	if err != nil || code != 128+15 || !strings.Contains(errb.String(), "terminated") {
+		t.Errorf("Run = %d, %v, stderr %q", code, err, errb.String())
+	}
+}

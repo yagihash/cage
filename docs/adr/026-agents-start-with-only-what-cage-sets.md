@@ -1,0 +1,44 @@
+# ADR-026: エージェントは、cage が決めた設定と環境変数だけで起動し、読めるのは許した場所だけにする
+
+## Status
+
+Accepted
+
+## Context
+
+[ADR-012](./012-agents-get-only-what-cage-provides.md) では、ホーム全体の読み取りを禁止し、cage が用意したものだけをエージェントに使わせるとした。Phase 3 の確かめ（sandbox の中の Claude Code）で、次のことが分かった。
+
+- sandbox は、Claude Code を起動したシェルの環境変数を、そのまま引き継いだ。ssh-agent、cmux、Claude Code のメッセージの Unix ソケットは、パスが見えても接続を拒否された。
+- ホームの外にある、利用者の一時ディレクトリ（`/var/folders/<…>/`）と `/private/tmp` は読めた。そこに、cmux の computer use の認証ファイルがあった。
+- `/` 全体の読み取りを禁止して、システムのディレクトリだけを許可しても、gh と git は動いた。
+- sandbox の中のコマンドの `TMPDIR` は、Claude Code の `CLAUDE_CODE_TMPDIR` の下になる。ただし、パスが長いと（59 文字で起きた。20 文字では起きなかった）、利用者のすべての Claude Code のセッションが共有する `/tmp/claude-<uid>` に戻る。Claude Code はこの下に Unix ソケットを作るので、パスの長さの制限があると考えられる。
+- settings.json の `env` は、Claude Code 本体にも効く。`HOME` を変えると、Claude Code のログインが壊れた。
+- `/usr/bin/git` などの macOS の版は `xcrun` を通り、利用者の一時ディレクトリにキャッシュを書こうとする。
+- Read と Edit のツールは sandbox の対象外である。worktree の外のファイルは、許可を求める（headless では拒否される）。`permissions` では禁止が許可より強いので、ホーム全体を禁止すると、ホームの下の worktree まで読めなくなる。
+
+## Decision
+
+- エージェントは `cage agent run --config agent.yaml --role <role>` で起動する。設定は、cage の側の設定（`agent.yaml` と `proxy.yaml`）から、起動のたびに作り直す。生成したものを手で編集しても残らない。変えたいことは、cage の側の設定に足す。設定を作るだけのコマンドは作らない。中身は `--dry-run` で確かめる。
+- Claude Code には、cage が決めた環境変数だけを渡す（`HOME`、`USER`、`LOGNAME`、`TERM`、`LANG`、`COLORTERM`、固定の `PATH`、役割のポートを指す `HTTPS_PROXY`、`NODE_EXTRA_CA_CERTS`、`CLAUDE_CODE_TMPDIR`）。起動したシェルの環境変数は引き継がない。`HOME` は変えない。
+- sandbox の読み取りは、`/` 全体を禁止し、許した場所だけにする。許すのは、システムのディレクトリ（`/usr`、`/bin`、`/sbin`、`/System`、`/Library`、`/opt/homebrew`、`/etc`、`/private/etc`、`/dev`）、worktree、エージェント用の git の設定と gh の設定、CA の証明書、一時ディレクトリ、`agent.yaml` の `allow_read` である。書き込みは、worktree、gh の設定、一時ディレクトリだけにする。
+- 一時ディレクトリは、起動のたびに `/private/tmp/cage.XXXX` を作り（0700）、`CLAUDE_CODE_TMPDIR` にし、終わったら消す。cage のデータの置き場所はパスが長すぎるので使わない。
+- `PATH` は Homebrew を先にする（`xcrun` を通らない git を使う）。
+- Read と Edit のツールには、worktree の外で許可を求めさせ、とくに大事な場所（`~/.ssh`、`~/.config`、`~/.aws`、`~/.gnupg`、`~/Library`、`~/.claude`、鍵の置き場所、CA とログの置き場所、`~/.netrc`、`~/.git-credentials`）は、`permissions.deny` で拒否する。対話の画面で worktree の外を読む許可を求められても、許可しない。
+
+## Alternatives
+
+- 設定を作るだけのコマンド（`cage agent-config`）を別に作る案。起動まで含めないと、環境変数の持ち込みを防げない。中身を見る用事は `--dry-run` で足りる。今は作らない。
+- 読み取りを、ホーム、利用者の一時ディレクトリ、`/private/tmp` を挙げて禁止する案。挙げていない場所（`/Volumes` や `/opt` の下の設定など）は読める。ADR-012 で退けた「挙げて禁止する」形に近い。採用しない。
+- sandbox の中の `HOME` をエージェント用の場所に変える案。Claude Code 本体のログインが壊れる。採用しない。
+- Read と Edit のツールで、ホーム全体を禁止する案。ホームの下の worktree まで読めなくなる。採用しない。
+
+## Consequences
+
+- 生成する設定はエージェントから読めない（`agent/<role>/settings.json` は許した場所に入らない）。
+- ツールが新しい場所を読む必要が出たら、`allow_read` に足す。足さない限り読めない。
+- Go などのツールが、ホームの下の設定を読もうとして警告を出すことがある（Go のテレメトリ）。ツールチェーンを mise で入れ直すときに片づける。
+- Read と Edit のツールの守りは、許可を求める仕組みと、挙げた場所の拒否に頼る。対話の画面では、利用者が許可を与えれば読める。
+- `cage agent run` が対話の画面を開いているあいだ、Ctrl-C は Claude Code が受け取る。cage は、SIGTERM と SIGHUP を Claude Code に渡し、終わるのを待ってから一時ディレクトリを消す。
+- 対話の画面で人が `!` を付けて打つコマンドは、sandbox の外で、利用者の権限で動く（試しのセッションで、ホームの下のファイルが読めた）。閉じ込めの対象は、エージェントがツールで実行するものである。
+- 生成する設定の置き場所が、worktree や `allow_read` の下に入るときは起動しない（エージェントが自分の設定を書き換えられるため）。`allow_read` に、ホームやその上、一時ディレクトリ、守る場所と重なるものは書けない。役割のポートは `127.0.0.1` に限る。
+- 実装は [internal/agent](../../internal/agent/) にある。

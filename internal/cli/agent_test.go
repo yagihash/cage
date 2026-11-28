@@ -1,0 +1,55 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/agent"
+)
+
+func agentFixture(t *testing.T, claude string) string {
+	t.Helper()
+	old := agent.TempRoot
+	agent.TempRoot = t.TempDir()
+	t.Cleanup(func() { agent.TempRoot = old })
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "work"), 0o755)
+	os.WriteFile(filepath.Join(dir, "proxy.yaml"), []byte("ca_dir: ca\nroles:\n  dev: {listen: 127.0.0.1:18091}\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte("proxy: proxy.yaml\nworktree: work\nclaude: "+claude+"\n"), 0o600)
+	return dir
+}
+
+func TestAgentRunDryRun(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	env, out, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "agent", "run", "--role", "dev", "--dry-run", "--", "-p", "it's"}, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	got := out.String()
+	for _, want := range []string{"env -i", "HTTPS_PROXY=http://127.0.0.1:18091", "/nonexistent/claude", "--strict-mcp-config", `'it'\''s'`, "settings: "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("dry run lacks %q:\n%s", want, got)
+		}
+	}
+	real, _ := filepath.EvalSymlinks(dir)
+	if _, err := os.Stat(filepath.Join(real, "agent", "dev", "settings.json")); err != nil {
+		t.Errorf("settings not written: %v", err)
+	}
+}
+
+func TestAgentRunPassesTheExitCode(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\nexit 7\n"), 0o755)
+	dir := agentFixture(t, fake)
+	env, _, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "agent", "run", "--role", "dev"}, env); code != 7 {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+	env, _, errb = testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "agent", "run", "--role", "nope"}, env); code != 1 || !strings.Contains(errb.String(), "no role") {
+		t.Errorf("unknown role: code %d, stderr %q", code, errb.String())
+	}
+}

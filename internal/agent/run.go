@@ -1,0 +1,123 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// TempRoot is where agents' temp directories go. It must be short: Claude
+// Code makes Unix sockets under CLAUDE_CODE_TMPDIR, and falls back to the
+// shared /tmp/claude-<uid> when the path is too long for them.
+var TempRoot = "/private/tmp" // a variable for tests
+
+// NewTempDir makes a temp directory for one agent, readable by the user
+// only.
+func NewTempDir() (string, error) {
+	return os.MkdirTemp(TempRoot, "cage.")
+}
+
+// Write writes the generated files of l, replacing what an earlier run
+// left: the settings are made afresh every time.
+func Write(l Launch) error {
+	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir)} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+		if err := os.Chmod(d, 0o700); err != nil {
+			return err
+		}
+	}
+	for name, b := range map[string][]byte{settingsFile: l.Settings, gitConfigFile: l.GitConfig} {
+		if err := writeFile(filepath.Join(l.Dir, name), b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeFile(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	// CreateTemp makes it 0600, which the rename keeps.
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Executable finds l.Claude: as given when it is a path, else in the PATH
+// of whoever runs cage (the agent's own PATH is fixed and may not have it).
+func Executable(l Launch) (string, error) {
+	if strings.ContainsRune(l.Claude, '/') {
+		return l.Claude, nil
+	}
+	p, err := exec.LookPath(l.Claude)
+	if err != nil {
+		return "", fmt.Errorf("find %s: %w (set claude in agent.yaml)", l.Claude, err)
+	}
+	return p, nil
+}
+
+// Run starts the agent in the foreground with l.Env as its whole
+// environment, waits for it, and removes its temp directory. The terminal
+// sends Ctrl-C to the agent as well; cage ignores it and lets the agent
+// decide. SIGTERM and SIGHUP are passed on, and cage still waits and cleans
+// up. It returns the agent's exit code, 128+n when signal n ended it.
+func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	defer os.RemoveAll(l.TmpDir)
+	exe, err := Executable(l)
+	if err != nil {
+		return 0, err
+	}
+	// Not CommandContext: cancelling would SIGKILL the agent, and the
+	// context ends on Ctrl-C.
+	cmd := exec.Command(exe, l.Args...)
+	cmd.Env = l.Env
+	cmd.Dir = l.Worktree
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sig)
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-sig:
+				if s == syscall.SIGTERM || s == syscall.SIGHUP {
+					_ = cmd.Process.Signal(s)
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	err = cmd.Wait()
+	close(done)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			fmt.Fprintf(stderr, "cage: the agent was ended by %v\n", ws.Signal())
+			return 128 + int(ws.Signal()), nil
+		}
+		return exit.ExitCode(), nil
+	}
+	return 0, err
+}
