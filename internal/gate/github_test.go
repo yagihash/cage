@@ -62,6 +62,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/repos/o/r/pulls/7/reviews":
 		emptyAfterFirst([]map[string]any{
 			{"id": 3, "user": map[string]any{"login": user}, "state": "PENDING", "commit_id": head},
+			{"id": 4, "user": map[string]any{"login": reviewer}, "state": "COMMENTED", "commit_id": head, "body": AuditMarker + "\nScope: ..."},
 			{"id": 1, "user": map[string]any{"login": reviewer}, "state": "APPROVED", "commit_id": head},
 			{"id": 2, "user": map[string]any{"login": user}, "state": "DISMISSED", "commit_id": "old"},
 		})
@@ -134,7 +135,7 @@ func TestReadAPullRequest(t *testing.T) {
 	if want := []string{"a.go", ".github/new.yml", "docs/old.yml"}; !slices.Equal(pr.Files, want) {
 		t.Errorf("files = %v, want %v (a rename counts both paths)", pr.Files, want)
 	}
-	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
+	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || len(pr.Reviews) != 3 || pr.Reviews[0].ID != 4 || !pr.Reviews[0].Audit || pr.Reviews[1].Audit || pr.Reviews[2].ID != 2 {
 		t.Errorf("requests %v, dismissals %v, reviews %v", pr.Requests, pr.Dismissals, pr.Reviews)
 	}
 	if merged, err := pr.Merged(5); err != nil || !merged {

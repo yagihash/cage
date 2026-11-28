@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,9 +48,16 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	prompt, err := os.ReadFile(cfg.Prompt)
-	if err != nil {
-		return err
+	// The prompts are read at each launch, so a change takes effect without
+	// starting cage review again; reading them once here finds a bad path
+	// at start.
+	for _, p := range []string{cfg.Prompt, cfg.AuditorPrompt} {
+		if p == "" {
+			continue
+		}
+		if _, err := os.ReadFile(p); err != nil {
+			return err
+		}
 	}
 	var tok func(context.Context, string) (string, error)
 	if *dryRun {
@@ -80,11 +88,20 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		},
 		Repositories: cfg.GitHub.Repositories,
 		Reviewer:     cfg.Reviewer,
+		AuditAfter:   auditAfter(cfg),
 		Interval:     cfg.IntervalDuration(),
 		Log:          log,
 		DryRun:       *dryRun,
 		Out:          env.Stdout,
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
+			path := cfg.Prompt
+			if t.Audit {
+				path = cfg.AuditorPrompt
+			}
+			prompt, err := os.ReadFile(path)
+			if err != nil {
+				return false, err
+			}
 			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
 				return false, err
 			}
@@ -231,4 +248,12 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt 
 		return err
 	}
 	return nil
+}
+
+// auditAfter is the watcher's AuditAfter: no auditor without its prompt.
+func auditAfter(cfg review.Config) int {
+	if cfg.AuditorPrompt == "" {
+		return math.MaxInt
+	}
+	return 0 // the default
 }

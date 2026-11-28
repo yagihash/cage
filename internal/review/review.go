@@ -19,14 +19,22 @@ type Reader interface {
 	PullRequest(ctx context.Context, repo string, n int) (gate.PullRequest, error)
 }
 
-// Target is one review to make: pull request N of Repo at Head.
+// Target is one review to make: pull request N of Repo at Head. Audit
+// says the auditor is to decide instead (ADR-031).
 type Target struct {
-	Repo string
-	N    int
-	Head string
+	Repo  string
+	N     int
+	Head  string
+	Audit bool
 }
 
-func (t Target) String() string { return fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N, t.Head) }
+func (t Target) String() string {
+	s := fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N, t.Head)
+	if t.Audit {
+		s += " (audit)"
+	}
+	return s
+}
 
 // Watcher finds pull requests that wait for the reviewer and starts it on
 // them, one at a time.
@@ -42,8 +50,12 @@ type Watcher struct {
 	// Attempts is how many times the reviewer is started on one head
 	// commit that it leaves without a review. 0 means 2.
 	Attempts int
-	Interval time.Duration
-	Log      *slog.Logger
+	// AuditAfter is how many head commits in a row the reviewer may
+	// request changes on, since the last audit, before the auditor is
+	// started instead (ADR-031). 0 means 3.
+	AuditAfter int
+	Interval   time.Duration
+	Log        *slog.Logger
 	// DryRun prints what would be reviewed and starts nothing.
 	DryRun bool
 	Out    io.Writer
@@ -111,11 +123,16 @@ func (w *Watcher) Round(ctx context.Context) error {
 				w.Log.Warn("cannot read", "repo", repo, "pr", n, "err", err)
 				continue
 			}
-			t := Target{Repo: repo, N: n, Head: pr.HeadSHA}
-			current[t] = true
 			if !Waits(pr, w.Reviewer) {
+				current[Target{Repo: repo, N: n, Head: pr.HeadSHA}] = true
 				continue
 			}
+			after := w.AuditAfter
+			if after == 0 {
+				after = 3
+			}
+			t := Target{Repo: repo, N: n, Head: pr.HeadSHA, Audit: Rounds(pr, w.Reviewer) >= after}
+			current[t] = true
 			if w.DryRun {
 				fmt.Fprintf(w.Out, "%s waits for the reviewer\n", t)
 				continue
@@ -142,6 +159,25 @@ func (w *Watcher) Round(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Rounds counts the head commits the reviewer requested changes on since
+// its last audit (a review marked as one): how long the review has gone
+// back and forth (ADR-031).
+func Rounds(pr gate.PullRequest, reviewer string) int {
+	heads := map[string]bool{}
+	for _, r := range pr.Reviews {
+		if r.Login != reviewer {
+			continue
+		}
+		switch {
+		case r.Audit:
+			heads = map[string]bool{}
+		case r.State == "CHANGES_REQUESTED":
+			heads[r.CommitID] = true
+		}
+	}
+	return len(heads)
 }
 
 // Waits reports whether pr waits for the reviewer: not a draft, CI passed

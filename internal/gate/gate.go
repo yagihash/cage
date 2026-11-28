@@ -38,7 +38,13 @@ type Review struct {
 	CommitID string
 	// ID is GitHub's review ID, which a dismissal names.
 	ID int64
+	// Audit says the review is an auditor's decision: a comment whose
+	// body starts with AuditMarker (ADR-031). The gate does not count it.
+	Audit bool
 }
+
+// AuditMarker starts the body of an auditor's decision (ADR-031).
+const AuditMarker = "<!-- cage:audit -->"
 
 // ReviewRequest is a review_requested event in the pull request's timeline.
 type ReviewRequest struct {

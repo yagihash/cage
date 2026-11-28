@@ -259,6 +259,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		User     ghUser `json:"user"`
 		State    string `json:"state"`
 		CommitID string `json:"commit_id"`
+		Body     string `json:"body"`
 	}](ctx, g, repo, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews")
 	if err != nil {
 		return PullRequest{}, err
@@ -267,7 +268,8 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		if r.State == "PENDING" {
 			continue // a draft review, which only its author sees
 		}
-		pr.Reviews = append(pr.Reviews, Review{Login: r.User.Login, State: r.State, CommitID: r.CommitID, ID: r.ID})
+		audit := r.State == "COMMENTED" && strings.HasPrefix(strings.TrimSpace(r.Body), AuditMarker)
+		pr.Reviews = append(pr.Reviews, Review{Login: r.User.Login, State: r.State, CommitID: r.CommitID, ID: r.ID, Audit: audit})
 	}
 	events, err := list[struct {
 		Event             string `json:"event"`

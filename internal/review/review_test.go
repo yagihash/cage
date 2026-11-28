@@ -189,3 +189,48 @@ func TestTriesSurviveAFailedRead(t *testing.T) {
 		t.Errorf("%d launches on one head: a failed read forgot the tries", calls)
 	}
 }
+
+func TestRounds(t *testing.T) {
+	cr := func(head string) gate.Review {
+		return gate.Review{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head}
+	}
+	for name, c := range map[string]struct {
+		reviews []gate.Review
+		want    int
+	}{
+		"none":                        {nil, 0},
+		"three heads":                 {[]gate.Review{cr("a"), cr("b"), cr("c")}, 3},
+		"twice on one head":           {[]gate.Review{cr("a"), cr("a"), cr("b")}, 2},
+		"since the last audit":        {[]gate.Review{cr("a"), cr("b"), cr("c"), {Login: reviewer, State: "COMMENTED", CommitID: "c", Audit: true}, cr("d")}, 1},
+		"someone else's":              {[]gate.Review{cr("a"), {Login: "yagihash", State: "CHANGES_REQUESTED", CommitID: "b"}}, 1},
+		"a plain comment is no reset": {[]gate.Review{cr("a"), {Login: reviewer, State: "COMMENTED", CommitID: "a"}, cr("b")}, 2},
+	} {
+		if got := Rounds(gate.PullRequest{Reviews: c.reviews}, reviewer); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+func TestTheAuditorAfterThreeRounds(t *testing.T) {
+	cr := func(head string) gate.Review {
+		return gate.Review{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head}
+	}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{
+		1: {HeadSHA: "d", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b"), cr("c")}},
+		2: {HeadSHA: "c", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b")}},
+	}}
+	var got []Target
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(_ context.Context, t Target) (bool, error) { got = append(got, t); return true, nil }}
+	w.Round(context.Background())
+	if len(got) != 2 || !got[0].Audit || got[1].Audit {
+		t.Errorf("launched %v", got)
+	}
+	// Once the auditor has decided, the reviewer reviews the head.
+	f.pulls[1] = gate.PullRequest{HeadSHA: "d", CIOK: true, Reviews: []gate.Review{cr("a"), cr("b"), cr("c"), {Login: reviewer, State: "COMMENTED", CommitID: "d", Audit: true}}}
+	got = nil
+	w.Round(context.Background())
+	if len(got) != 2 || got[0].Audit || got[0].N != 1 {
+		t.Errorf("after the audit: %v", got)
+	}
+}

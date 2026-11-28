@@ -34,7 +34,12 @@ type Config struct {
 	// cage-reviewer.
 	TokenPolicy string `yaml:"token_policy"`
 	// Prompt is the reviewer's instructions, appended to its system prompt.
+	// It is read again at each launch.
 	Prompt string `yaml:"prompt"`
+	// AuditorPrompt is the auditor's, which is started instead of the
+	// reviewer once a review goes back and forth too long (ADR-031). Empty
+	// means no auditor.
+	AuditorPrompt string `yaml:"auditor_prompt"`
 	// LogDir keeps each review's result (claude's JSON output).
 	LogDir string `yaml:"log_dir"`
 	// Timeout is how long one review may take. Empty means 30m.
@@ -62,7 +67,7 @@ func LoadConfig(path string) (Config, error) {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	dir := filepath.Dir(path)
-	for _, p := range []*string{&c.Agent, &c.Prompt, &c.LogDir, &c.GitHub.KeyBlob} {
+	for _, p := range []*string{&c.Agent, &c.Prompt, &c.AuditorPrompt, &c.LogDir, &c.GitHub.KeyBlob} {
 		if *p == "" {
 			continue
 		}
@@ -131,8 +136,12 @@ func (c Config) TimeoutDuration() time.Duration { return c.timeout }
 // IntervalDuration is Interval, parsed.
 func (c Config) IntervalDuration() time.Duration { return c.interval }
 
-// Task is the message that starts the reviewer on t.
+// Task is the message that starts the reviewer, or the auditor, on t.
 func (c Config) Task(t Target) string {
+	if t.Audit {
+		return fmt.Sprintf("Audit pull request %d of %s (https://github.com/%s/pull/%d): the reviewer has requested changes on several head commits in a row. Its head commit, %s, is checked out in the working directory. The user's login is %s.",
+			t.N, t.Repo, t.Repo, t.N, t.Head, c.User)
+	}
 	return fmt.Sprintf("Review pull request %d of %s (https://github.com/%s/pull/%d). Its head commit, %s, is checked out in the working directory. The user's login is %s.",
 		t.N, t.Repo, t.Repo, t.N, t.Head, c.User)
 }

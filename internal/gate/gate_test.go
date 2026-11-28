@@ -60,15 +60,17 @@ func TestDecide(t *testing.T) {
 		pass    bool
 		missing string // a part of one of the reasons
 	}{
-		"ready":                    {func(*PullRequest) {}, true, ""},
-		"draft":                    {func(p *PullRequest) { p.Draft = true }, false, "draft"},
-		"base is a parent branch":  {func(p *PullRequest) { p.Base = "feat/parent" }, false, "not the default branch"},
-		"ci not passed":            {func(p *PullRequest) { p.CIOK = false }, false, "ci-ok"},
-		"no review":                {func(p *PullRequest) { p.Reviews = nil }, false, "reviewer has not approved"},
-		"review of an old commit":  {func(p *PullRequest) { p.Reviews[0].CommitID = "old" }, false, "reviewer has not approved"},
-		"changes requested after":  {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "CHANGES_REQUESTED", head, 0}) }, false, "reviewer has not approved"},
-		"a comment after approval": {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "COMMENTED", head, 0}) }, true, ""},
-		"another app approves":     {func(p *PullRequest) { p.Reviews = []Review{{"someone[bot]", "APPROVED", head, 0}} }, false, "reviewer has not approved"},
+		"ready":                   {func(*PullRequest) {}, true, ""},
+		"draft":                   {func(p *PullRequest) { p.Draft = true }, false, "draft"},
+		"base is a parent branch": {func(p *PullRequest) { p.Base = "feat/parent" }, false, "not the default branch"},
+		"ci not passed":           {func(p *PullRequest) { p.CIOK = false }, false, "ci-ok"},
+		"no review":               {func(p *PullRequest) { p.Reviews = nil }, false, "reviewer has not approved"},
+		"review of an old commit": {func(p *PullRequest) { p.Reviews[0].CommitID = "old" }, false, "reviewer has not approved"},
+		"changes requested after": {func(p *PullRequest) {
+			p.Reviews = append(p.Reviews, Review{reviewer, "CHANGES_REQUESTED", head, 0, false})
+		}, false, "reviewer has not approved"},
+		"a comment after approval": {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "COMMENTED", head, 0, false}) }, true, ""},
+		"another app approves":     {func(p *PullRequest) { p.Reviews = []Review{{"someone[bot]", "APPROVED", head, 0, false}} }, false, "reviewer has not approved"},
 		"built-in key place":       {func(p *PullRequest) { p.Files = []string{".github/ghmint/cage-developer.rego"} }, false, "user has not approved"},
 		"workflow":                 {func(p *PullRequest) { p.Files = []string{"README.md", ".github/workflows/ci.yml"} }, false, "user has not approved"},
 		"project key place":        {func(p *PullRequest) { p.Files = []string{"docs/adr/030-x.md"} }, false, "user has not approved"},
@@ -76,7 +78,7 @@ func TestDecide(t *testing.T) {
 		"key place, user approved": {func(p *PullRequest) { p.Files = []string{".github/x"}; p.Reviews = append(p.Reviews, userApproves) }, true, ""},
 		"key place, user approved an old commit": {func(p *PullRequest) {
 			p.Files = []string{".github/x"}
-			p.Reviews = append(p.Reviews, Review{user, "APPROVED", "old", 0})
+			p.Reviews = append(p.Reviews, Review{user, "APPROVED", "old", 0, false})
 		}, false, "user has not approved"},
 		"key place, user only": {func(p *PullRequest) {
 			p.Files = []string{".github/x"}
@@ -186,12 +188,12 @@ func TestApprovedOn(t *testing.T) {
 		reviews []Review
 		want    bool
 	}{
-		"approved":                {[]Review{{reviewer, "APPROVED", head, 0}}, true},
-		"case of the login":       {[]Review{{"Yagihash-Cage-Reviewer[bot]", "APPROVED", head, 0}}, true},
-		"dismissed":               {[]Review{{reviewer, "APPROVED", head, 0}, {reviewer, "DISMISSED", head, 0}}, false},
-		"approved again":          {[]Review{{reviewer, "CHANGES_REQUESTED", head, 0}, {reviewer, "APPROVED", head, 0}}, true},
-		"only comments":           {[]Review{{reviewer, "COMMENTED", head, 0}}, false},
-		"approval of a later one": {[]Review{{reviewer, "APPROVED", head, 0}, {reviewer, "APPROVED", "newer", 0}}, false},
+		"approved":                {[]Review{{reviewer, "APPROVED", head, 0, false}}, true},
+		"case of the login":       {[]Review{{"Yagihash-Cage-Reviewer[bot]", "APPROVED", head, 0, false}}, true},
+		"dismissed":               {[]Review{{reviewer, "APPROVED", head, 0, false}, {reviewer, "DISMISSED", head, 0, false}}, false},
+		"approved again":          {[]Review{{reviewer, "CHANGES_REQUESTED", head, 0, false}, {reviewer, "APPROVED", head, 0, false}}, true},
+		"only comments":           {[]Review{{reviewer, "COMMENTED", head, 0, false}}, false},
+		"approval of a later one": {[]Review{{reviewer, "APPROVED", head, 0, false}, {reviewer, "APPROVED", "newer", 0, false}}, false},
 	} {
 		if got := ApprovedOn(c.reviews, reviewer, head); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
@@ -246,7 +248,7 @@ func TestDismissalsByOthersDoNotLiftTheUsersRequest(t *testing.T) {
 		"dismissed by the user":      {[]Dismissal{{Actor: user, ReviewID: 41}}, true},
 	} {
 		pr := ready()
-		pr.Reviews = append(pr.Reviews, Review{user, "DISMISSED", "old", 41})
+		pr.Reviews = append(pr.Reviews, Review{user, "DISMISSED", "old", 41, false})
 		pr.Dismissals = c.dismissals
 		d := decide(t, g, pr)
 		if d.Pass != c.pass {
