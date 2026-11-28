@@ -114,3 +114,42 @@ func TestGitHubInTheConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradesAreRefused(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("an upgrade reached upstream: %s %s", r.Method, r.URL)
+	}))
+	defer upstream.Close()
+	plain := httptest.NewServer(upstream.Config.Handler)
+	defer plain.Close()
+	path := filepath.Join(t.TempDir(), "logs", "access.jsonl")
+	f := startProxyWith(t, upstream, Config{
+		AllowInternal: []string{upstream.Listener.Addr().String(), plain.Listener.Addr().String()},
+		Log:           &LogConfig{Path: path},
+	})
+	for _, c := range []struct{ url, upgrade, connection string }{
+		{upstream.URL + "/ws", "websocket", "Upgrade"},
+		{plain.URL + "/ws", "websocket", "Upgrade"},
+		{upstream.URL + "/h2c", "h2c", "Upgrade, HTTP2-Settings"},
+		{upstream.URL + "/only-connection", "", "keep-alive, upgrade"},
+	} {
+		req, _ := http.NewRequest("GET", c.url, nil)
+		if c.upgrade != "" {
+			req.Header.Set("Upgrade", c.upgrade)
+		}
+		req.Header.Set("Connection", c.connection)
+		resp, err := f.client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: status %d, want 403", c.url, resp.StatusCode)
+		}
+	}
+	for _, e := range readEntries(t, path, 4) {
+		if e.Outcome != OutcomeRefused || !strings.Contains(e.Reason, "upgrade") {
+			t.Errorf("entry = %+v", e)
+		}
+	}
+}

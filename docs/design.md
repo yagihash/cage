@@ -197,6 +197,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ## proxy
 
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
+- WebSocket などの Upgrade は通さない。内側のアドレスは、IANA の特殊用途の範囲、IPv4 を埋め込んだ IPv6、この Mac のアドレスとリンクのプレフィックスまで含めて判定する（[ADR-027](./adr/027-the-proxy-refuses-upgrades-and-reads-internal-widely.md)）。
 - proxy は、宛先の許可と拒否のポリシーを持たない（[ADR-020](./adr/020-the-proxy-has-no-destination-policy-for-now.md)。試作は見送った）。止めるのは、内側のアドレスへの接続（ADR-017）と、宛先のすり替え（SNI と Host の食い違い）だけである。
 - エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する（[ADR-019](./adr/019-github-operations-are-guarded-on-github.md)）。
 - アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。

@@ -141,6 +141,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cage proxy: bad host", http.StatusBadRequest)
 		return
 	}
+	if s.refuseUpgrade(w, r, "http", target) {
+		return
+	}
 	// Plain http never gets a token; from an agent with a role, it does not
 	// carry the agent's own credentials to GitHub either (ADR-025).
 	if host, _, err := net.SplitHostPort(target); err == nil && s.GitHub != nil && RoleFrom(r.Context()) != "" && isGitHubHost(strings.TrimSuffix(host, ".")) {
@@ -243,6 +246,9 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 				return
 			}
 		}
+		if s.refuseUpgrade(w, r, "https", target) {
+			return
+		}
 		if err := s.GitHub.addCredentials(r, target, RoleFrom(r.Context())); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return
@@ -254,6 +260,32 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+// refuseUpgrade refuses a protocol upgrade (WebSocket, h2c and the like):
+// after 101 the proxy could only pass bytes it cannot read (ADR-017,
+// ADR-027). It reports whether it did.
+func (s *Server) refuseUpgrade(w http.ResponseWriter, r *http.Request, scheme, target string) bool {
+	if r.Header.Get("Upgrade") == "" && !headerHasToken(r.Header, "Connection", "upgrade") {
+		return false
+	}
+	reason := "a protocol upgrade (" + r.Header.Get("Upgrade") + ")"
+	s.log().Warn("refused a request", "role", RoleFrom(r.Context()), "target", target, "reason", reason)
+	s.logRefused(r, scheme, target, http.StatusForbidden, reason)
+	http.Error(w, "cage proxy: protocol upgrades (WebSocket and the like) are not relayed", http.StatusForbidden)
+	return true
+}
+
+// headerHasToken reports whether a comma-separated header holds token.
+func headerHasToken(h http.Header, name, token string) bool {
+	for _, v := range h.Values(name) {
+		for _, t := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(t), token) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // reverseProxy relays to target (a normalized host:port). The Host header

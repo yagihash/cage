@@ -78,9 +78,9 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	e.Status, e.Outcome = resp.StatusCode, OutcomeOK
 	if resp.Body == nil || resp.Body == http.NoBody || resp.StatusCode == http.StatusSwitchingProtocols {
-		// Nothing to read (HEAD, 204, 304, an empty body), or an upgraded
-		// connection (WebSocket and the like), whose body ReverseProxy needs
-		// writable and which is not a request and response any more: log now.
+		// Nothing to read (HEAD, 204, 304, an empty body), or a 101 that
+		// slipped through (upgrades are refused before they get here,
+		// ADR-027), whose body ReverseProxy needs writable: log now.
 		t.finish(e, start, reqBody, nil)
 		return resp, nil
 	}

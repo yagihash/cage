@@ -23,6 +23,7 @@ proxy は、トークンを差し込み、通信の中身を復号する。既�
 - proxy は、ループバックのアドレスでしか待ち受けない。
 - CA は proxy ごとに 1 つ作って保存し、所有者しか読めないようにする。宛先ごとの証明書は、CA で署名してメモリの中で使い回す。
 - ストリーミングの応答は、届いたそばから流す。
+- Upgrade の扱いと、内側とみなすアドレスの範囲は、[ADR-027](./027-the-proxy-refuses-upgrades-and-reads-internal-widely.md) で補う。
 - これらの決まりは、[proxy のテスト](../../internal/proxy/proxy_test.go)、[内側のアドレスのテスト](../../internal/proxy/internal_test.go)、[設定のテスト](../../internal/proxy/config_test.go)で守る。
 
 ## Alternatives
