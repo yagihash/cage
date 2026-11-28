@@ -48,7 +48,9 @@ var (
 		"HEAD": true, "config": true, "description": true, "index": true, "packed-refs": true,
 		"FETCH_HEAD": true, "ORIG_HEAD": true, "COMMIT_EDITMSG": true, "MERGE_HEAD": true, "MERGE_MSG": true,
 		"MERGE_MODE": true, "AUTO_MERGE": true, "CHERRY_PICK_HEAD": true, "REVERT_HEAD": true, "shallow": true,
-		"gc.log":        true,
+		"gc.log": true, "gc.pid": true, "SQUASH_MSG": true, "BISECT_START": true, "BISECT_LOG": true,
+		"BISECT_TERMS": true, "BISECT_NAMES": true, "BISECT_EXPECTED_REV": true, "BISECT_ANCESTORS_OK": true,
+		"BISECT_RUN": true, "BISECT_FIRST_PARENT": true, "BISECT_HEAD": true,
 		"cage-replayed": true, // git-remote-cage's record (ADR-013)
 	}
 	// Directories git fills with refs, logs and objects.
@@ -71,6 +73,8 @@ func checkGitDir(gitDir string, bad func(string, ...any)) {
 		switch {
 		case e.Type()&fs.ModeSymlink != 0:
 			bad(".git/%s is a symbolic link", name)
+		case name == "fsmonitor--daemon.ipc" && e.Type()&fs.ModeSocket != 0:
+			// The user's own fsmonitor daemon, if any: a socket, not a file git reads.
 		case gitFiles[name] || strings.HasSuffix(name, ".lock") || strings.HasPrefix(name, "sharedindex."):
 			if !e.Type().IsRegular() {
 				bad(".git/%s is not a file", name)
@@ -78,18 +82,18 @@ func checkGitDir(gitDir string, bad func(string, ...any)) {
 		case gitDataDirs[name] && e.IsDir():
 			noLinks(p, ".git/"+name, bad)
 		case gitEmptyDirs[name] && e.IsDir():
-			if inside, _ := os.ReadDir(p); len(inside) > 0 {
+			if inside, err := readDir(p, bad); err == nil && len(inside) > 0 {
 				bad(".git/%s is not empty", name)
 			}
 		case name == "hooks" && e.IsDir():
-			inside, _ := os.ReadDir(p)
+			inside, _ := readDir(p, bad)
 			for _, h := range inside {
 				if !h.Type().IsRegular() || !strings.HasSuffix(h.Name(), ".sample") {
 					bad(".git/hooks/%s is a hook", h.Name())
 				}
 			}
 		case name == "info" && e.IsDir():
-			inside, _ := os.ReadDir(p)
+			inside, _ := readDir(p, bad)
 			for _, f := range inside {
 				if !f.Type().IsRegular() || (f.Name() != "exclude" && f.Name() != "refs") {
 					bad(".git/info/%s is not what a clone has", f.Name())
@@ -102,7 +106,7 @@ func checkGitDir(gitDir string, bad func(string, ...any)) {
 	if b, err := os.ReadFile(filepath.Join(gitDir, "HEAD")); err != nil || !headPattern.Match(b) {
 		bad(".git/HEAD is not a branch or a commit")
 	}
-	if info, err := os.ReadDir(filepath.Join(gitDir, "objects", "info")); err == nil {
+	if info, err := readDir(filepath.Join(gitDir, "objects", "info"), bad); err == nil {
 		for _, f := range info {
 			if !objectsInfoOK[f.Name()] {
 				bad(".git/objects/info/%s is not what a clone has", f.Name())
@@ -124,6 +128,7 @@ func checkGitDir(gitDir string, bad func(string, ...any)) {
 func noLinks(dir, shown string, bad func(string, ...any)) {
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			bad("%s cannot be read: %v", shown, err)
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
@@ -137,43 +142,77 @@ func noLinks(dir, shown string, bad func(string, ...any)) {
 // checkTree reports anything below the worktree that git would take for a
 // repository of its own: a .git in a subdirectory, in any case, or the
 // layout of a bare repository (HEAD, objects, refs), which git finds when
-// .git is broken.
+// .git is broken, through symbolic links too. What cannot be read is a
+// finding: git may still reach it by its path.
 func checkTree(worktree string, bad func(string, ...any)) {
-	filepath.WalkDir(worktree, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() && d.Type()&fs.ModeSymlink == 0 {
-			if err == nil && strings.EqualFold(d.Name(), ".git") && filepath.Dir(p) != worktree {
-				bad("%s is a repository's .git", rel(worktree, p))
+	// A HEAD at the top alone is enough for git to try the worktree as a
+	// bare repository; the agent may not write one there.
+	if entries, err := readDir(worktree, bad); err == nil {
+		for _, e := range entries {
+			if strings.EqualFold(e.Name(), "HEAD") {
+				bad("%s is at the top of the worktree", e.Name())
 			}
+		}
+	}
+	filepath.WalkDir(worktree, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			bad("%s cannot be read: %v", rel(worktree, p), err)
 			return nil
 		}
 		if p == filepath.Join(worktree, ".git") {
 			return fs.SkipDir
 		}
-		if strings.EqualFold(d.Name(), ".git") && p != worktree {
+		if p != worktree && strings.EqualFold(d.Name(), ".git") {
 			bad("%s is a repository's .git", rel(worktree, p))
-			return fs.SkipDir
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
-		if d.IsDir() && looksBare(p) {
+		isLink := d.Type()&fs.ModeSymlink != 0
+		if !d.IsDir() && !isLink {
+			return nil
+		}
+		// A link is not followed by the walk, but git follows it.
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() && looksBare(p) {
 			bad("%s has the layout of a bare repository", rel(worktree, p))
 		}
 		return nil
 	})
 }
 
+// looksBare reports whether dir has what git looks for in a bare
+// repository, following links as git does.
 func looksBare(dir string) bool {
-	has := func(name string, wantDir bool) bool {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return false
-		}
-		for _, e := range entries {
-			if strings.EqualFold(e.Name(), name) && e.IsDir() == wantDir {
-				return true
-			}
-		}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
 		return false
 	}
-	return has("HEAD", false) && has("objects", true) && has("refs", true)
+	var head, objects, refs bool
+	for _, e := range entries {
+		fi, err := os.Stat(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		switch {
+		case strings.EqualFold(e.Name(), "HEAD") && !fi.IsDir():
+			head = true
+		case strings.EqualFold(e.Name(), "objects") && fi.IsDir():
+			objects = true
+		case strings.EqualFold(e.Name(), "refs") && fi.IsDir():
+			refs = true
+		}
+	}
+	return head && objects && refs
+}
+
+// readDir is os.ReadDir, reporting a directory it cannot read.
+func readDir(dir string, bad func(string, ...any)) ([]fs.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		bad("%s cannot be read: %v", dir, err)
+	}
+	return entries, err
 }
 
 func rel(base, p string) string {

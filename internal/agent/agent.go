@@ -174,6 +174,9 @@ var (
 		".git/config.worktree",
 		".git/commondir", // config, hooks and objects from another directory
 		".git/info/attributes",
+		// Outside .git: with no HEAD at the top, the worktree itself can
+		// never pass for a bare repository when .git is broken (ADR-030).
+		"HEAD",
 	}
 )
 
@@ -382,13 +385,13 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// Bash is bounded by the sandbox, so all of it is allowed.
 		"permissions": map[string]any{"deny": deny, "allow": toolRules(allowRead, readFiles, c.Worktree), "defaultMode": "dontAsk"},
 		"env":         sandboxEnv,
-		// After every Bash command, cage checks that the worktree is still a
+		// After every command and edit, cage checks that the worktree is still a
 		// plain clone (ADR-030). The hook runs outside the sandbox, so it is
 		// cage itself, which only reads files; exit code 2 shows the agent
 		// what is wrong.
 		"hooks": map[string]any{
 			"PostToolUse": []any{map[string]any{
-				"matcher": "Bash",
+				"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
 				"hooks":   []any{map[string]any{"type": "command", "command": CheckCommand(exe, c.Worktree)}},
 			}},
 		},
@@ -563,6 +566,11 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 		return err
 	case !fi.IsDir():
 		return fmt.Errorf("%s is not a directory (a git worktree or a submodule?): the sandbox cannot reach its common dir; make the worktree with git clone --shared (ADR-028)", gitDir)
+	}
+	// A HEAD at the top makes the worktree a bare repository to git, should
+	// .git break.
+	if _, err := os.Lstat(filepath.Join(worktree, "HEAD")); err == nil {
+		return fmt.Errorf("%s has a HEAD at its top: git could take the worktree itself for a bare repository (ADR-030)", worktree)
 	}
 	// A common dir elsewhere would bring its own config, hooks and
 	// alternates, which this check does not see.

@@ -416,7 +416,7 @@ func TestTheToolsOutsideTheSandboxAreBounded(t *testing.T) {
 			t.Errorf("deny lacks %s", want)
 		}
 	}
-	for _, f := range []string{".git/config", ".git/config.worktree", ".git/commondir", ".git/info/attributes"} {
+	for _, f := range []string{".git/config", ".git/config.worktree", ".git/commondir", ".git/info/attributes", "HEAD"} {
 		if want := "Edit(/" + filepath.Join(c.Worktree, f) + ")"; !slices.Contains(s.Permissions.Deny, want) {
 			t.Errorf("deny lacks %s", want)
 		}
@@ -481,6 +481,19 @@ func TestPlanRefusesACommonDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "commondir") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPlanRefusesAHeadAtTheTop(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	if err := os.MkdirAll(filepath.Join(c.Worktree, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.Worktree, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "HEAD") {
 		t.Errorf("err = %v", err)
 	}
 }

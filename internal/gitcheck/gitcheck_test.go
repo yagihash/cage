@@ -91,6 +91,26 @@ func TestWhatGitWouldActOnIsRefused(t *testing.T) {
 			os.Mkdir(filepath.Join(w, "objects"), 0o700)
 			os.Mkdir(filepath.Join(w, "refs"), 0o700)
 		}, "bare repository"},
+		"a HEAD at the top": {func(t *testing.T, w string) { write(t, filepath.Join(w, "HEAD"), "ref: refs/heads/main\n") }, "top of the worktree"},
+		"a bare repository through links": {func(t *testing.T, w string) {
+			write(t, filepath.Join(w, "sub", "HEAD"), "ref: refs/heads/main\n")
+			os.MkdirAll(filepath.Join(w, "a"), 0o700)
+			os.MkdirAll(filepath.Join(w, "b"), 0o700)
+			os.Symlink("../a", filepath.Join(w, "sub", "objects"))
+			os.Symlink("../b", filepath.Join(w, "sub", "refs"))
+		}, "sub has the layout of a bare repository"},
+		"a link to a bare repository": {func(t *testing.T, w string) {
+			bare := t.TempDir()
+			write(t, filepath.Join(bare, "HEAD"), "ref: refs/heads/main\n")
+			os.Mkdir(filepath.Join(bare, "objects"), 0o700)
+			os.Mkdir(filepath.Join(bare, "refs"), 0o700)
+			os.Symlink(bare, filepath.Join(w, "elsewhere"))
+		}, "elsewhere has the layout of a bare repository"},
+		"a directory that cannot be read": {func(t *testing.T, w string) {
+			write(t, filepath.Join(w, "sub", "x", ".git", "config"), "")
+			os.Chmod(filepath.Join(w, "sub"), 0o111)
+			t.Cleanup(func() { os.Chmod(filepath.Join(w, "sub"), 0o700) })
+		}, "cannot be read"},
 		"a nested repository":      {func(t *testing.T, w string) { write(t, filepath.Join(w, "vendor", "x", ".git", "config"), "") }, "vendor/x/.git"},
 		"a nested gitfile":         {func(t *testing.T, w string) { write(t, filepath.Join(w, "sub", ".git"), "gitdir: ../evil\n") }, "sub/.git"},
 		"a nested one in any case": {func(t *testing.T, w string) { write(t, filepath.Join(w, "sub", ".GIT", "config"), "") }, "sub/.GIT"},
@@ -129,5 +149,15 @@ func TestConfigKeys(t *testing.T) {
 	write(t, p, "x = 1\n")
 	if _, err := configKeys(p); err == nil {
 		t.Error("a key before any section was taken")
+	}
+}
+
+func TestWhatGitItselfLeavesIsTaken(t *testing.T) {
+	w := clone(t)
+	for _, f := range []string{"BISECT_LOG", "BISECT_START", "SQUASH_MSG", "gc.pid", "MERGE_MSG", "index.lock"} {
+		write(t, filepath.Join(w, ".git", f), "x\n")
+	}
+	if err := Check(w); err != nil {
+		t.Error(err)
 	}
 }

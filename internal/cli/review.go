@@ -97,6 +97,21 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	return w.Run(ctx)
 }
 
+// plainScopes checks git config --list --show-scope --name-only: every key
+// git reads, but for the command line's -c, is a plain clone's.
+func plainScopes(list string) error {
+	for _, line := range strings.Split(list, "\n") {
+		scope, key, _ := strings.Cut(line, "\t")
+		if scope == "command" || key == "" {
+			continue
+		}
+		if !gitcheck.PlainCloneKey(key) {
+			return fmt.Errorf("the reviewer's worktree config sets %s (%s): refused (ADR-028)", key, scope)
+		}
+	}
+	return nil
+}
+
 // checkOut puts the reviewer's worktree at t's head, fetched from GitHub
 // (pull/N/head), checked out detached, with nothing left of an earlier
 // review. The agent can write the worktree, so git runs as ADR-028 says:
@@ -148,14 +163,8 @@ func checkOut(ctx context.Context, worktree string, t review.Target, token func(
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(list, "\n") {
-		scope, key, _ := strings.Cut(line, "\t")
-		if scope == "command" || key == "" {
-			continue
-		}
-		if !gitcheck.PlainCloneKey(key) {
-			return fmt.Errorf("the reviewer's worktree config sets %s (%s): refused (ADR-028)", key, scope)
-		}
+	if err := plainScopes(list); err != nil {
+		return err
 	}
 	tok, err := token(ctx, t.Repo)
 	if err != nil {

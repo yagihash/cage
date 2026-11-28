@@ -21,16 +21,16 @@ Accepted
 
 ## Decision
 
-- ADR-026 の「worktree の中でも、開いた人の手元で動く設定（`.git/` の config と hooks、…）への Edit は、deny の規則で断る」を、次のように置き換える。`.git/` の全体は断らない。git が objects、refs、index、`HEAD` を書けるようにするためである。`.git/` の中で deny の規則で断るのは、git にコマンドを動かさせる場所や、ほかの場所の config や hooks を読ませる場所のうち、分かりやすいもの（`config`、`hooks/`、`commondir` など。一覧は [internal/agent](../../internal/agent/) にある）だけにする。`.git` そのものは deny の規則に書かない（`.git` の下の全体を断ることになる）。守りの本体は、次の確かめである。
+- ADR-026 の「worktree の中でも、開いた人の手元で動く設定（`.git/` の config と hooks、…）への Edit は、deny の規則で断る」を、次のように置き換える。`.git/` の全体は断らない。git が objects、refs、index、`HEAD` を書けるようにするためである。`.git/` の中で deny の規則で断るのは、git にコマンドを動かさせる場所や、ほかの場所の config や hooks を読ませる場所のうち、分かりやすいもの（`config`、`hooks/`、`commondir` など。一覧は [internal/agent](../../internal/agent/) にある）だけにする。`.git` そのものは deny の規則に書かない（`.git` の下の全体を断ることになる）。作業場所のいちばん上の `HEAD` への Edit も断り、起動のときにそれがあれば断る。git は `HEAD` のないディレクトリをリポジトリと見なさないので、`.git` が壊れても、作業場所そのものが bare リポジトリにならない。守りの本体は、次の確かめである。
 - cage は、作業場所が「ふつうの clone のまま」であることを、決まった規則で確かめる（[internal/gitcheck](../../internal/gitcheck/)、`cage agent check`）。確かめは、ファイルを読むだけで、git を含めて何も実行しない。作業場所は細工されているかもしれないからである。確かめは、許すものを並べる形にする（断るものを並べる形にしない）。
   - `.git` が、シンボリックリンクでもファイルでもない、ディレクトリである。
   - `.git` の下にあるのは、clone が持つ名前だけで、シンボリックリンクがない。名前は大文字と小文字を区別して比べる。
   - `HEAD` が、ブランチかコミットを指している。
   - `.git/config` には、`git clone` が書く設定だけがある。include も断る。
-  - 作業場所の下に、ほかの `.git`（大文字と小文字によらない）も、bare リポジトリの形のディレクトリもない。
+  - 作業場所の下に、ほかの `.git`（大文字と小文字によらない）も、bare リポジトリの形のディレクトリ（シンボリックリンクの先も含む）もない。読めないディレクトリがあれば、それも断る（git は、名前を知っていれば読めなくてもたどれる）。
 - 確かめるのは、次のときである。
   - エージェントを起動する前（`cage agent run`）。通らなければ起動しない。
-  - エージェントが Bash を実行するたび（Claude Code の PostToolUse の hook）。通らなければ、終了コード 2 で、エージェントに何がおかしいかと、元に戻すように伝える。hook は sandbox の外で動くので、hook が実行するのは cage 自身の `cage agent check` だけにする。
+  - エージェントが Bash や編集のツールを使うたび（Claude Code の PostToolUse の hook）。通らなければ、終了コード 2 で、エージェントに何がおかしいかと、元に戻すように伝える。hook は sandbox の外で動くので、hook が実行するのは cage 自身の `cage agent check` だけにする。
   - エージェントが終わったとき。通らなければ、そこで sandbox の外の git を実行しないように知らせ、`cage agent run` は失敗で終わる。
   - `cage review` が reviewer の作業場所を checkout する前。通らなければ checkout しない。
 - cage が sandbox の外で作業場所に git を実行するときは、git の場所を決めて渡す（`GIT_DIR`、`GIT_WORK_TREE`、`GIT_CEILING_DIRECTORIES`、`safe.bareRepository=explicit`）。確かめをすり抜けたものがあっても、上のディレクトリのリポジトリや、作業場所のいちばん上の bare リポジトリで git が動かないようにするためである。

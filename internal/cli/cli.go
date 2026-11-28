@@ -368,8 +368,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	}
 	code, err := agent.Run(ctx, l, env.Stdin, env.Stdout, env.Stderr)
 	if cerr := gitcheck.Check(l.Worktree); cerr != nil {
-		fmt.Fprintf(env.Stderr, "cage: the agent left its worktree changed; do not run git there outside the sandbox:\n%v\n", cerr)
-		return errors.Join(err, cerr)
+		return errors.Join(err, fmt.Errorf("the agent left its worktree changed; do not run git there outside the sandbox: %w", cerr))
 	}
 	if err != nil {
 		return err
