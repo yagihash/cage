@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
@@ -48,8 +49,13 @@ type PolicyInput struct {
 	// NormalizedPath is Path decoded, with dot-segments and repeated slashes
 	// resolved. Rules can match either or both: the proxy cannot know how
 	// upstream reads a path.
-	NormalizedPath string              `json:"normalized_path"`
-	Query          map[string][]string `json:"query"`
+	NormalizedPath string `json:"normalized_path"`
+	// Query is the query parsed into names and values. Parsing is lossy:
+	// pairs that do not parse (a ";" separator, a bad escape) are left out.
+	Query map[string][]string `json:"query"`
+	// RawQuery is the query as sent: what upstream receives. A rule that
+	// denies by the query should match it too.
+	RawQuery string `json:"raw_query"`
 }
 
 // Decision is what the policy decided about a request.
@@ -130,6 +136,13 @@ func LoadPolicy(ctx context.Context, cfg PolicyConfig) (*Policy, error) {
 // whatever allows it; otherwise allow lets it through; otherwise the
 // configured default applies. An evaluation error refuses the request.
 func (p *Policy) Decide(ctx context.Context, in PolicyInput) Decision {
+	d := p.decide(ctx, in)
+	// Every reason goes to the logs, and OPA's errors quote the operands they failed on.
+	d.Reason = sanitizeReason(d.Reason, in)
+	return d
+}
+
+func (p *Policy) decide(ctx context.Context, in PolicyInput) Decision {
 	rs, err := p.query.Eval(ctx, rego.EvalInput(in))
 	if err != nil {
 		return Decision{Reason: "the policy failed: " + err.Error()}
@@ -143,7 +156,7 @@ func (p *Policy) Decide(ctx context.Context, in PolicyInput) Decision {
 		return Decision{Reason: "the policy failed: " + err.Error()}
 	}
 	if len(reasons) > 0 {
-		return Decision{Reason: "denied by the policy: " + sanitizeReason(strings.Join(reasons, "; "), in)}
+		return Decision{Reason: "denied by the policy: " + strings.Join(reasons, "; ")}
 	}
 	switch allow := result["allow"].(type) {
 	case nil:
@@ -195,10 +208,18 @@ func denyReasons(v any) ([]string, error) {
 // maxReasonLength caps a reason written by the policy, which goes into the logs.
 const maxReasonLength = 256
 
-// sanitizeReason keeps a reason written by the policy from carrying the
-// query, which the logs never keep (ADR-018): the values of the query are
-// redacted, and the reason is cut to a bounded length.
+// sanitizeReason keeps a reason from carrying the query, which the logs
+// never keep (ADR-018): the raw query and the values in it are redacted, and
+// so are well-known credential formats. Only then is the reason cut to a
+// bounded length, on a character boundary, so that a credential is never
+// cut short of the length its pattern needs.
 func sanitizeReason(reason string, in PolicyInput) string {
+	if reason == "" {
+		return ""
+	}
+	if len(in.RawQuery) >= 4 {
+		reason = strings.ReplaceAll(reason, in.RawQuery, redacted)
+	}
 	for _, values := range in.Query {
 		for _, v := range values {
 			if len(v) >= 4 {
@@ -206,8 +227,13 @@ func sanitizeReason(reason string, in PolicyInput) string {
 			}
 		}
 	}
+	reason = (&Redactor{}).String(reason)
 	if len(reason) > maxReasonLength {
-		reason = reason[:maxReasonLength] + "..."
+		cut := maxReasonLength
+		for cut > 0 && !utf8.RuneStart(reason[cut]) {
+			cut--
+		}
+		reason = reason[:cut] + "..."
 	}
 	return reason
 }
@@ -248,6 +274,6 @@ func newPolicyInput(r *http.Request, scheme, target string) (PolicyInput, error)
 	escaped := r.URL.EscapedPath() // what ReverseProxy sends upstream
 	return PolicyInput{
 		Scheme: scheme, Host: host, Port: n, Method: r.Method,
-		Path: escaped, NormalizedPath: normalizePath(escaped), Query: query,
+		Path: escaped, NormalizedPath: normalizePath(escaped), Query: query, RawQuery: r.URL.RawQuery,
 	}, nil
 }

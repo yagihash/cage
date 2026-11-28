@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 )
@@ -457,5 +458,62 @@ deny contains sprintf("no %s", [input.method]) if input.method == "DELETE"
 	p := loadTestPolicy(t, PolicyConfig{Dir: dir})
 	if d := p.Decide(context.Background(), PolicyInput{Scheme: "https", Host: "api.github.com", Port: 443, Method: "GET", Path: "/repos/o/r", NormalizedPath: "/repos/o/r", Query: map[string][]string{}}); !d.Allowed {
 		t.Errorf("a policy using allowed built-ins refused: %+v", d)
+	}
+}
+
+func TestPolicyErrorsDoNotCarryTheQuery(t *testing.T) {
+	dir := writePolicy(t, map[string]string{"p.rego": `package cage.proxy
+allow if true
+deny contains "bad" if to_number(input.query.id[0]) > 5
+`})
+	p := loadTestPolicy(t, PolicyConfig{Dir: dir})
+	d := p.Decide(context.Background(), PolicyInput{Scheme: "https", Host: "h", Port: 443, Method: "GET", Path: "/", NormalizedPath: "/",
+		Query: map[string][]string{"id": {"plainsecretvalue123"}}, RawQuery: "id=plainsecretvalue123"})
+	if d.Allowed || !strings.Contains(d.Reason, "the policy failed") || strings.Contains(d.Reason, "plainsecretvalue123") {
+		t.Errorf("reason = %q", d.Reason)
+	}
+}
+
+func TestPolicySeesTheRawQuery(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "https://example.com/x?x=1;admin=1", nil)
+	in, err := newPolicyInput(r, "https", "example.com:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := in.Query["admin"]; ok {
+		t.Fatal("the parsed query kept a pair with a ';' separator; the test no longer shows the loss")
+	}
+	if in.RawQuery != "x=1;admin=1" {
+		t.Errorf("raw_query = %q", in.RawQuery)
+	}
+	dir := writePolicy(t, map[string]string{"p.rego": `package cage.proxy
+allow if true
+deny contains "no admin" if input.query.admin
+deny contains "no admin" if regex.match("(^|[;&])admin=", input.raw_query)
+`})
+	if d := loadTestPolicy(t, PolicyConfig{Dir: dir}).Decide(context.Background(), in); d.Allowed {
+		t.Error("a deny rule on the raw query did not refuse ?x=1;admin=1")
+	}
+}
+
+func TestSanitizeReasonRedactsBeforeCutting(t *testing.T) {
+	token := "ghp_" + strings.Repeat("Z9", 18)
+	reason := strings.Repeat("あ", 80) + token // the token starts near the cut
+	got := sanitizeReason(reason, PolicyInput{})
+	if strings.Contains(got, "ghp_") {
+		t.Errorf("a credential cut by the length limit was kept: %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Errorf("the cut split a character: %q", got)
+	}
+	if len(got) > maxReasonLength+len("...") {
+		t.Errorf("reason is %d bytes", len(got))
+	}
+}
+
+func TestPolicyCannotReadTheClock(t *testing.T) {
+	dir := writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallow if time.clock(time.now_ns())[0] < 18\n"})
+	if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: dir}); err == nil {
+		t.Error("a policy reading the clock was loaded")
 	}
 }

@@ -6,8 +6,9 @@ import "github.com/open-policy-agent/opa/v1/ast"
 // side-effect-free ones only (ADR-019). A built-in OPA adds later stays
 // unavailable until it is listed here. Taken from the allowlist of
 // yagihash/ghmint (internal/regocaps), with to_number, net.cidr_contains,
-// net.cidr_intersects and urlquery.* added for deciding on destinations, and
-// names this OPA does not have (difference, object.values, unify) left out.
+// net.cidr_intersects and urlquery.* added for deciding on destinations,
+// time.now_ns removed, and names this OPA does not have (difference,
+// object.values, unify) left out.
 var allowedBuiltins = map[string]bool{
 	// Comparison
 	"eq": true, "neq": true, "lt": true, "gt": true, "lte": true, "gte": true,
@@ -48,8 +49,9 @@ var allowedBuiltins = map[string]bool{
 	"is_number": true, "is_string": true, "is_boolean": true,
 	"is_array": true, "is_set": true, "is_object": true, "is_null": true,
 	"type_name": true,
-	// Time (read-only)
-	"time.now_ns": true, "time.parse_rfc3339_ns": true, "time.parse_ns": true,
+	// Time: parsing and arithmetic only. time.now_ns is left out, so that the
+	// same request always gets the same decision (ADR-019).
+	"time.parse_rfc3339_ns": true, "time.parse_ns": true,
 	"time.format": true, "time.date": true, "time.clock": true,
 	"time.weekday": true, "time.add_date": true, "time.diff": true,
 	// OPA internals required for evaluation

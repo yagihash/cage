@@ -4,12 +4,15 @@
 #   - otherwise allow lets it through
 #   - otherwise policy.default in proxy.yaml applies
 # input holds metadata only: role, scheme, host, port, method, path,
-# normalized_path and query.
+# normalized_path, query and raw_query.
 #   - path is the path as sent, still percent-encoded: what upstream receives.
 #   - normalized_path is that path decoded, with "." and ".." resolved and
 #     repeated slashes collapsed.
-# The proxy cannot know how upstream reads a path. A rule that allows by path
-# should match both forms; a rule that denies by path should match either.
+#   - raw_query is the query as sent; query is it parsed into names and
+#     values, leaving out pairs that do not parse (such as ";" separators).
+# The proxy cannot know how upstream reads a path or a query. A rule that
+# allows by path should match both forms; a rule that denies by path or
+# query should match either.
 package cage.proxy
 
 # Claude Code itself: the API, and its downloads.
