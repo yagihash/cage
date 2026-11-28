@@ -411,10 +411,20 @@ func TestTheToolsOutsideTheSandboxAreBounded(t *testing.T) {
 	if !slices.Contains(s.Permissions.Allow, "Read(/"+filepath.Join(l.Dir, "gitconfig")+")") {
 		t.Errorf("gitconfig is not allowed as a file before it is written: %v", s.Permissions.Allow)
 	}
-	for _, d := range []string{".git", ".claude", ".vscode", ".idea"} {
+	for _, d := range []string{".git/hooks", ".git/modules", ".git/worktrees", ".git/rebase-merge", ".git/rebase-apply", ".git/sequencer", ".claude", ".vscode", ".idea"} {
 		if want := "Edit(/" + filepath.Join(c.Worktree, d) + "/**)"; !slices.Contains(s.Permissions.Deny, want) {
 			t.Errorf("deny lacks %s", want)
 		}
+	}
+	for _, f := range []string{".git/config", ".git/config.worktree", ".git/commondir", ".git/info/attributes", "HEAD"} {
+		if want := "Edit(/" + filepath.Join(c.Worktree, f) + ")"; !slices.Contains(s.Permissions.Deny, want) {
+			t.Errorf("deny lacks %s", want)
+		}
+	}
+	// git writes the rest of .git: a deny on all of it stops every commit
+	// (Claude Code turns Edit's deny rules into the sandbox's).
+	if bad := "Edit(/" + filepath.Join(c.Worktree, ".git") + "/**)"; slices.Contains(s.Permissions.Deny, bad) {
+		t.Errorf("all of .git is denied: %s", bad)
 	}
 	for _, r := range s.Permissions.Allow {
 		if strings.Contains(r, l.Dir+"/settings.json") || r == "Read(/"+l.Dir+"/**)" {
@@ -427,5 +437,63 @@ func TestPatternCharactersInPathsAreRefused(t *testing.T) {
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: 'app[1]'\n")
 	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "pattern") {
 		t.Errorf("a worktree named app[1]: %v", err)
+	}
+}
+
+func TestGitConfigSetsNoUpstream(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sandbox keeps .git/config from being written; a branch made from
+	// a remote one must not try to set its upstream there.
+	if !strings.Contains(string(l.GitConfig), "[branch]\n\tautoSetupMerge = false\n") {
+		t.Errorf("gitconfig:\n%s", l.GitConfig)
+	}
+}
+
+func TestGitConfigAboveTheRepositorys(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The settings' env, which Claude Code gives the sandbox's commands,
+	// as it does GIT_CONFIG_GLOBAL.
+	var st struct{ Env map[string]string }
+	if err := json.Unmarshal(l.Settings, &st); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "branch.autoSetupMerge", "GIT_CONFIG_VALUE_0": "false"} {
+		if st.Env[k] != v {
+			t.Errorf("env %s = %q, want %q", k, st.Env[k], v)
+		}
+	}
+}
+
+func TestPlanRefusesACommonDir(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	if err := os.MkdirAll(filepath.Join(c.Worktree, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.Worktree, ".git", "commondir"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "commondir") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPlanRefusesAHeadAtTheTop(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	if err := os.MkdirAll(filepath.Join(c.Worktree, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.Worktree, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "HEAD") {
+		t.Errorf("err = %v", err)
 	}
 }

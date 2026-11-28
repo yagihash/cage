@@ -152,6 +152,42 @@ var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/
 	// Symlinks only: /bin/sh picks its shell through /private/var/select/sh.
 	"/private/var/select"}
 
+// What the agent may not write in the worktree's .git: the plainest ways to
+// make git run a command, or read its config or hooks from elsewhere, when
+// someone runs git there outside the sandbox. They are not all the ways (a
+// broken HEAD sends git to the top of the worktree): gitcheck finds the
+// rest, at launch, after each Bash command and at exit (ADR-030). git writes the rest
+// (objects, refs, index, HEAD, logs), and Claude Code turns Edit's deny
+// rules into the sandbox's, so denying all of .git stops every fetch and
+// commit (cage 0.1.3).
+var (
+	gitDirsDenied = []string{
+		".git/hooks",
+		".git/modules",      // submodules' git dirs, with their own config and hooks
+		".git/worktrees",    // linked worktrees' git dirs
+		".git/rebase-merge", // a todo with exec lines, run by rebase --continue
+		".git/rebase-apply", // the same for git am and the apply backend
+		".git/sequencer",    // cherry-pick and revert in progress
+	}
+	gitFilesDenied = []string{
+		".git/config",
+		".git/config.worktree",
+		".git/commondir", // config, hooks and objects from another directory
+		".git/info/attributes",
+		// Outside .git: with no HEAD at the top, the worktree itself can
+		// never pass for a bare repository when .git is broken (ADR-030).
+		"HEAD",
+	}
+)
+
+// CheckCommand is the hook's command: cage agent check on worktree.
+func CheckCommand(exe, worktree string) string {
+	return quote(exe) + " agent check --hook --worktree " + quote(worktree)
+}
+
+// quote quotes s for the shell that runs hooks.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 // fixedPath is the agent's PATH. Homebrew first: /usr/bin/git goes through
 // xcrun, which wants to write in the user's temp directory.
 const fixedPath = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -266,6 +302,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"GH_CONFIG_DIR":       gh,
 		"GIT_CONFIG_GLOBAL":   gitConfig,
 		"GIT_CONFIG_NOSYSTEM": "1",
+		// Above the repository's own config too: a new branch sets no
+		// upstream, which would go into .git/config, which the sandbox
+		// keeps from being written.
+		"GIT_CONFIG_COUNT":    "1",
+		"GIT_CONFIG_KEY_0":    "branch.autoSetupMerge",
+		"GIT_CONFIG_VALUE_0":  "false",
 		"GIT_TERMINAL_PROMPT": "0",
 		"GOPATH":              filepath.Join(cache, "go"),
 		"GOMODCACHE":          filepath.Join(cache, "go", "pkg", "mod"),
@@ -317,8 +359,11 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// the settings of Claude Code and editors. Claude Code refuses these
 	// itself even under an allow rule (checked for real); this does not
 	// rely on that.
-	for _, d := range []string{".git", ".claude", ".vscode", ".idea"} {
+	for _, d := range append([]string{".claude", ".vscode", ".idea"}, gitDirsDenied...) {
 		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, d)+"/**)")
+	}
+	for _, f := range gitFilesDenied {
+		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, f)+")")
 	}
 	deny = append(deny, "WebFetch", "WebSearch")
 	settings := map[string]any{
@@ -340,6 +385,16 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// Bash is bounded by the sandbox, so all of it is allowed.
 		"permissions": map[string]any{"deny": deny, "allow": toolRules(allowRead, readFiles, c.Worktree), "defaultMode": "dontAsk"},
 		"env":         sandboxEnv,
+		// After every command and edit, cage checks that the worktree is still a
+		// plain clone (ADR-030). The hook runs outside the sandbox, so it is
+		// cage itself, which only reads files; exit code 2 shows the agent
+		// what is wrong.
+		"hooks": map[string]any{
+			"PostToolUse": []any{map[string]any{
+				"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+				"hooks":   []any{map[string]any{"type": "command", "command": CheckCommand(exe, c.Worktree)}},
+			}},
+		},
 	}
 	sj, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
@@ -359,8 +414,11 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// Verified commits (ADR-013); fetches stay plain HTTPS. Its hook keeps
 	// the remote-tracking branches on the replayed commits. A branch is
 	// pushed to its own name with no upstream set: the sandbox keeps
-	// .git/config from being written.
-	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n\thooksPath = %s\n[url \"cage::https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n[push]\n\tdefault = current\n[init]\n\tdefaultBranch = main\n",
+	// .git/config from being written. For the same reason a branch made
+	// from a remote one sets no upstream (branch.autoSetupMerge): git switch
+	// -c x origin/main would make the branch and the index, fail on the
+	// config, and leave HEAD behind.
+	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n\thooksPath = %s\n[url \"cage::https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n[push]\n\tdefault = current\n[init]\n\tdefaultBranch = main\n[branch]\n\tautoSetupMerge = false\n",
 		gitValue(name), gitValue(email), gitValue(hooks))
 
 	claude := c.Claude
@@ -508,6 +566,16 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 		return err
 	case !fi.IsDir():
 		return fmt.Errorf("%s is not a directory (a git worktree or a submodule?): the sandbox cannot reach its common dir; make the worktree with git clone --shared (ADR-028)", gitDir)
+	}
+	// A HEAD at the top makes the worktree a bare repository to git, should
+	// .git break.
+	if _, err := os.Lstat(filepath.Join(worktree, "HEAD")); err == nil {
+		return fmt.Errorf("%s has a HEAD at its top: git could take the worktree itself for a bare repository (ADR-030)", worktree)
+	}
+	// A common dir elsewhere would bring its own config, hooks and
+	// alternates, which this check does not see.
+	if _, err := os.Lstat(filepath.Join(gitDir, "commondir")); err == nil {
+		return fmt.Errorf("%s has a commondir: git would take its config, hooks and objects from elsewhere; make the worktree with git clone --shared (ADR-028)", gitDir)
 	}
 	open := append([]string{worktree}, allowRead...)
 	var missing, closed []string

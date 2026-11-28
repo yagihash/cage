@@ -26,7 +26,7 @@ func TestCheckOutRefusesAWorktreeThatNamesDrivers(t *testing.T) {
 			}
 		}
 		err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
-		if err == nil || !strings.Contains(err.Error(), "refused") {
+		if err == nil || !(strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "not a plain clone")) {
 			t.Errorf("%s: err = %v", key, err)
 		}
 	}
@@ -66,7 +66,7 @@ func TestCheckOutReadsTheWorktreesOwnConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
-	if err == nil || !strings.Contains(err.Error(), "refused") {
+	if err == nil || !(strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "not a plain clone")) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -81,5 +81,16 @@ func TestAPlainCloneIsTaken(t *testing.T) {
 	err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
 	if err == nil || !strings.Contains(err.Error(), "not wanted") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPlainScopes(t *testing.T) {
+	if err := plainScopes("command\tcore.fsmonitor\nlocal\tcore.bare\nlocal\tremote.origin.url\n"); err != nil {
+		t.Errorf("a plain clone: %v", err)
+	}
+	for _, list := range []string{"worktree\tfilter.x.smudge\n", "local\tcore.worktree\n", "local\tinclude.path\n"} {
+		if err := plainScopes(list); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Errorf("%q: err = %v", list, err)
+		}
 	}
 }
