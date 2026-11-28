@@ -121,8 +121,7 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 
 進み具合:
 - 判定（`internal/gate`、`internal/policy`）: 済み（#54）。
-- `cage gate`（PR を見回り、`cage/gate` の check を出す。`--once`、`--dry-run`）と、gate の App の ghmint のポリシー（`.github/ghmint/cage-gate.rego`）。
-- `cage gate` の見回りと check（#55）、auto-merge のワークフロー（#56）: 済み。
+- `cage gate`（PR を見回り、`cage/gate` の check を出す。`--once`、`--dry-run`）と、gate の App の ghmint のポリシー（#55）、auto-merge のワークフロー（#56）: 済み。
 - `cage review`（reviewer を sandbox の中で起動する）と、reviewer の App の ghmint のポリシー（`.github/ghmint/cage-reviewer.rego`）。
 - 残り: ruleset を `cage/gate` に切り替えること、止める信号の出どころ（Mac のテスト、scheduled workflow）、`gh event listen` で見回りを早めること。
 

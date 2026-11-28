@@ -173,3 +173,19 @@ func TestOldHeadsAreForgotten(t *testing.T) {
 		t.Errorf("tried = %v", w.tried)
 	}
 }
+
+func TestTriesSurviveAFailedRead(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "a", CIOK: true}}, err: map[int]error{}}
+	calls := 0
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(context.Context, Target) (bool, error) { calls++; return true, nil }}
+	w.Round(context.Background())
+	w.Round(context.Background())
+	f.err[1] = errors.New("502")
+	w.Round(context.Background())
+	delete(f.err, 1)
+	w.Round(context.Background())
+	if calls != 2 {
+		t.Errorf("%d launches on one head: a failed read forgot the tries", calls)
+	}
+}

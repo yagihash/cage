@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -82,7 +83,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		DryRun:       *dryRun,
 		Out:          env.Stdout,
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
-			if err := checkOut(ctx, ac.Worktree, t); err != nil {
+			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
 				return false, err
 			}
 			return true, launchReviewer(ctx, self, cfg, string(prompt), t, env)
@@ -98,8 +99,13 @@ func runReview(ctx context.Context, env Env, args []string) error {
 // (pull/N/head), checked out detached, with nothing left of an earlier
 // review. The agent can write the worktree, so git runs as ADR-028 says:
 // without the user's or the system's config, with no hooks, fsmonitor or
-// ssh command, and refusing a worktree config that names drivers.
-func checkOut(ctx context.Context, worktree string, t review.Target) error {
+// ssh command, and only when every config key git reads (the worktree's
+// config.worktree too) is one a plain clone has. token reads the
+// repository, for a private one; it reaches git through the environment,
+// not the command line.
+func checkOut(ctx context.Context, worktree string, t review.Target, token func(context.Context, string) (string, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
 	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {
@@ -109,32 +115,44 @@ func checkOut(ctx context.Context, worktree string, t review.Target) error {
 	safe := []string{"-C", worktree,
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false",
 		"-c", "core.attributesFile=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=",
-		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always"}
-	git := func(args ...string) (string, error) {
+		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}
+	git := func(extraEnv []string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append(append([]string{}, safe...), args...)...)
-		cmd.Env = env
+		cmd.Env = append(append([]string{}, env...), extraEnv...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	keys, err := git("config", "--local", "--name-only", "--list")
+	// Every key git reads here, with --show-scope: the -c above are
+	// "command", the repository's (config and config.worktree) "local" and
+	// "worktree".
+	list, err := git(nil, "config", "--list", "--show-scope", "--name-only")
 	if err != nil {
 		return err
 	}
-	for _, k := range strings.Fields(keys) {
-		for _, bad := range []string{"filter.", "diff.", "merge.", "include.", "includeif."} {
-			if strings.HasPrefix(strings.ToLower(k), bad) {
-				return fmt.Errorf("the reviewer's worktree config sets %s: refused (ADR-028)", k)
-			}
+	for _, line := range strings.Split(list, "\n") {
+		scope, key, _ := strings.Cut(line, "\t")
+		if scope == "command" || key == "" {
+			continue
+		}
+		if !plainCloneKey(strings.ToLower(key)) {
+			return fmt.Errorf("the reviewer's worktree config sets %s (%s): refused (ADR-028)", key, scope)
 		}
 	}
-	url := "https://github.com/" + t.Repo + ".git"
-	if _, err := git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, fmt.Sprintf("+refs/pull/%d/head:refs/cage/review", t.N)); err != nil {
+	tok, err := token(ctx, t.Repo)
+	if err != nil {
 		return err
 	}
-	got, err := git("rev-parse", "--verify", "refs/cage/review^{commit}")
+	auth := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+tok))
+	authEnv := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0=" + auth}
+	url := "https://github.com/" + t.Repo + ".git"
+	if _, err := git(authEnv, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, fmt.Sprintf("+refs/pull/%d/head:refs/cage/review", t.N)); err != nil {
+		return err
+	}
+	got, err := git(nil, "rev-parse", "--verify", "refs/cage/review^{commit}")
 	if err != nil {
 		return err
 	}
@@ -142,11 +160,29 @@ func checkOut(ctx context.Context, worktree string, t review.Target) error {
 		return fmt.Errorf("%s moved to %.12s: reviewed next round", t, got)
 	}
 	for _, args := range [][]string{{"reset", "--quiet", "--hard"}, {"clean", "-q", "-f", "-d", "-x"}, {"checkout", "--quiet", "--detach", t.Head}} {
-		if _, err := git(args...); err != nil {
+		if _, err := git(nil, args...); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// plainCloneKey reports whether key (lower case) is one that git clone
+// writes, and nothing that runs a command or points elsewhere.
+func plainCloneKey(key string) bool {
+	switch key {
+	case "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
+		"core.ignorecase", "core.precomposeunicode", "remote.origin.url", "remote.origin.fetch":
+		return true
+	}
+	if rest, ok := strings.CutPrefix(key, "branch."); ok {
+		for _, end := range []string{".remote", ".merge", ".rebase"} {
+			if strings.HasSuffix(rest, end) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // launchReviewer runs cage agent run for the reviewer's role, as a child

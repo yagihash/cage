@@ -89,6 +89,7 @@ func (w *Watcher) Round(ctx context.Context) error {
 		max = 2
 	}
 	current := map[Target]bool{}
+	unread := map[string]bool{} // repo#n whose pull request could not be read: keep its tries
 	var errs []error
 	for _, repo := range w.Repositories {
 		pulls, err := w.GitHub.OpenPulls(ctx, repo)
@@ -106,6 +107,7 @@ func (w *Watcher) Round(ctx context.Context) error {
 				return err
 			}
 			if err != nil {
+				unread[fmt.Sprintf("%s#%d", repo, n)] = true
 				w.Log.Warn("cannot read", "repo", repo, "pr", n, "err", err)
 				continue
 			}
@@ -134,7 +136,7 @@ func (w *Watcher) Round(ctx context.Context) error {
 	// Forget the heads that are no longer any open pull request's.
 	if len(errs) == 0 {
 		for t := range w.tried {
-			if !current[t] {
+			if !current[t] && !unread[fmt.Sprintf("%s#%d", t.Repo, t.N)] {
 				delete(w.tried, t)
 			}
 		}
