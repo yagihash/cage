@@ -241,4 +241,7 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
           filter-job: changes
-          filter-outputs: workflows go adr
+          filter-outputs: |
+            workflows
+            go
+            adr
