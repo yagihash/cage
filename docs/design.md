@@ -170,6 +170,8 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
 - ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
 - ユーザーの環境から写して渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。
+- ユーザーの skills は渡さない。エージェント向けに作り直した skills を、`cages/<project>/` か、全プロジェクト共通の `_shared/` に置く。
+- ユーザーの permissions の拒否（`npx` などのパッケージマネージャー）は持ち込まない。sandbox と proxy のポリシーで制御する。
 
 ## コミット
 
@@ -243,7 +245,6 @@ yagihash/.github（gh-infra）で管理するもの:
 - reviewer がレビューする観点（`prompts/` で定義する。B を作るときに決める）。
 - planner と auditor の App の割り当て。
 - remote helper による Verified 化と stacked PR の組み合わせ（SHA を付け替えたときの子ブランチの扱い）。
-- ユーザーの skills（PR の作り方など）をエージェントに渡すかどうかと、その渡し方。
 - 実機で確かめること:
   - 画面のロック中に Secure Enclave で署名できるか
   - Claude Code の sandbox の中から Secure Enclave に届くか（ホームの読み取りを禁止すれば、鍵の blob は読めない）
