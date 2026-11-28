@@ -80,7 +80,7 @@ func TestPlan(t *testing.T) {
 		t.Errorf("allowRead = %v", fs.AllowRead)
 	case slices.Contains(fs.AllowRead, filepath.Join(filepath.Dir(c.Proxy), "agent", "dev", "settings.json")):
 		t.Errorf("the agent can read its own settings: %v", fs.AllowRead)
-	case !slices.Equal(fs.AllowWrite, []string{c.Worktree, filepath.Join(l.Dir, "gh"), "/private/tmp/cage.1"}):
+	case !slices.Equal(fs.AllowWrite, []string{c.Worktree, filepath.Join(l.Dir, "gh"), "/private/tmp/cage.1", filepath.Join(l.Dir, "cache")}):
 		t.Errorf("allowWrite = %v", fs.AllowWrite)
 	case s.Env["GH_TOKEN"] != "dummy" || s.Env["GIT_CONFIG_GLOBAL"] != filepath.Join(l.Dir, "gitconfig") || s.Env["SSL_CERT_FILE"] != ca:
 		t.Errorf("sandbox env = %v", s.Env)
@@ -300,5 +300,56 @@ func TestOnlyTildeSlashIsExpanded(t *testing.T) {
 	os.WriteFile(path, []byte("proxy: proxy.yaml\nworktree: work\ndata_dir: ~root/x\n"), 0o600)
 	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "only ~/") {
 		t.Errorf("data_dir: ~root/x was taken: %v", err)
+	}
+}
+
+func TestTheAgentHasItsOwnCaches(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Env     map[string]string `json:"env"`
+		Sandbox struct {
+			Filesystem struct{ AllowWrite []string } `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(l.Settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(l.Dir, "cache")
+	if !slices.Contains(s.Sandbox.Filesystem.AllowWrite, cache) {
+		t.Errorf("the cache is not writable: %v", s.Sandbox.Filesystem.AllowWrite)
+	}
+	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE"} {
+		if !strings.HasPrefix(s.Env[k], cache+"/") {
+			t.Errorf("%s = %q, not under %s", k, s.Env[k], cache)
+		}
+	}
+	if err := Write(l); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(cache); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("cache: %v %v", fi, err)
+	}
+}
+
+func TestAlternatesMustBeOpened(t *testing.T) {
+	base := t.TempDir()
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	info := filepath.Join(c.Worktree, ".git", "objects", "info")
+	os.MkdirAll(info, 0o700)
+	os.WriteFile(filepath.Join(info, "alternates"), []byte(base+"/.git/objects\n"), 0o600)
+	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "add it to allow_read") {
+		t.Errorf("alternates outside allow_read: %v", err)
+	}
+	// (Plan would refuse a temp dir in allow_read: check the alternates alone.)
+	if err := checkAlternates(c.Worktree, []string{base}); err != nil {
+		t.Errorf("alternates inside allow_read: %v", err)
+	}
+	os.WriteFile(filepath.Join(info, "alternates"), []byte("../../../../elsewhere/objects\n"), 0o600)
+	if err := checkAlternates(c.Worktree, []string{base}); err == nil {
+		t.Error("a relative alternate outside allow_read was let through")
 	}
 }

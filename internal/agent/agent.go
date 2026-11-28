@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -189,6 +190,7 @@ const (
 	gitConfigFile = "gitconfig"
 	ghDir         = "gh"
 	hooksDir      = "hooks"
+	cacheDir      = "cache"
 	binDir        = "bin"
 )
 
@@ -240,9 +242,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	// The executable itself, as started and as resolved: nothing else of
 	// where it is installed.
-	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, bin, exe, realPath(exe), caCert, tmpDir)
+	// Caches the agent's tools may write, kept between runs and apart from
+	// the user's (their homes' caches are not writable in the sandbox).
+	cache := filepath.Join(dir, cacheDir)
+	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, bin, exe, realPath(exe), caCert, tmpDir, cache)
 	allowRead = append(allowRead, c.AllowRead...)
-	allowWrite := []string{c.Worktree, gh, tmpDir}
+	allowWrite := []string{c.Worktree, gh, tmpDir, cache}
 	sandboxEnv := map[string]string{
 		"SSL_CERT_FILE":       caCert,
 		"CURL_CA_BUNDLE":      caCert,
@@ -252,6 +257,10 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"GIT_CONFIG_GLOBAL":   gitConfig,
 		"GIT_CONFIG_NOSYSTEM": "1",
 		"GIT_TERMINAL_PROMPT": "0",
+		"GOPATH":              filepath.Join(cache, "go"),
+		"GOMODCACHE":          filepath.Join(cache, "go", "pkg", "mod"),
+		"GOCACHE":             filepath.Join(cache, "go-build"),
+		"GOFLAGS":             "-modcacherw", // so that the cache can be removed
 	}
 	// The Read and Edit tools are not sandboxed. Outside the worktree they
 	// ask first (and are refused when nobody can answer); the places that
@@ -268,6 +277,9 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		if within(dir, a) {
 			return Launch{}, fmt.Errorf("%s (the generated settings) is inside %s, which the agent can reach: keep data_dir (agent.yaml's directory when it is not set) out of the worktree and allow_read", dir, a)
 		}
+	}
+	if err := checkAlternates(c.Worktree, c.AllowRead); err != nil {
+		return Launch{}, err
 	}
 	for _, a := range c.AllowRead {
 		if err := checkAllowRead(a, fences); err != nil {
@@ -420,6 +432,36 @@ func checkAllowRead(a string, fences []string) error {
 }
 
 // within reports whether path is dir or under it.
+// checkAlternates refuses a worktree whose git objects come from somewhere
+// allow_read does not open (a git clone --shared, ADR-028): git would fail
+// in the sandbox. The alternates are only checked, never opened: the agent
+// can write that file.
+func checkAlternates(worktree string, allowRead []string) error {
+	objects := filepath.Join(worktree, ".git", "objects")
+	b, err := os.ReadFile(filepath.Join(objects, "info", "alternates"))
+	if err != nil {
+		return nil // none, or no .git directory here
+	}
+	var missing []string
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if !filepath.IsAbs(l) {
+			l = filepath.Join(objects, l)
+		}
+		l = realPath(filepath.Clean(l))
+		if !slices.ContainsFunc(allowRead, func(a string) bool { return within(l, realPath(a)) }) {
+			missing = append(missing, l)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the worktree's git objects come from %s, which allow_read does not open: add it to allow_read (read only)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)

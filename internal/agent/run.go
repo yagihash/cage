@@ -40,7 +40,7 @@ func Write(l Launch) error {
 		// Rewriting them would change a running agent's settings.
 		return fmt.Errorf("%s holds the files of %s, not of %s: give each agent.yaml its own data_dir", l.Dir, b, l.Owner)
 	}
-	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir), filepath.Join(l.Dir, hooksDir), filepath.Join(l.Dir, binDir)} {
+	for _, d := range []string{filepath.Dir(l.Dir), l.Dir, filepath.Join(l.Dir, ghDir), filepath.Join(l.Dir, hooksDir), filepath.Join(l.Dir, binDir), filepath.Join(l.Dir, cacheDir)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
