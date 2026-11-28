@@ -40,7 +40,7 @@ proxy でこれらを止めるには、通信の中身まで見る必要があ�
 
 ## Consequences
 
-- yagihash/cage は、gate ができるまで（Phase 6）、この条件を満たさない（2026-11-28 時点）。main の ruleset が求めるのは、PR、署名つきコミット、`ci-ok` だけで、承認は 0 件でよく、`cage/gate` は必須でない。署名つきコミットの必須も、main にしかかかっていない。そのため、developer の App のトークンを持つエージェントは、自分の PR をマージできる。ghmint は既定のブランチからポリシーを読むので、`.github/ghmint/` を書き換える PR をマージすれば、次に取り直すトークンの権限（App の選択も）を広げられる。広げられるのは、そのリポジトリの中だけである。それまでは、トークンを持つエージェントは試しのセッションでしか動かさず、実際の作業はさせない。
+- yagihash/cage は、gate ができるまで（Phase 6）、`cage/gate` を必須にできない。その間は、main の ruleset で承認を 1 件必須にして、エージェントの App が自分の PR をマージできないようにする（2026-11-29。yagihash/.github #130）。App は自分の PR を承認できない。承認のあとの push は承認を消す（`dismiss_stale_reviews_on_push`、`require_last_push_approval`）。利用者（admin）は、PR を通したマージに限って bypass する（自分の PR を承認できないため）。これで、developer の App のトークンを持つエージェントに実際の作業をさせてよい。ghmint は既定のブランチからポリシーを読むので、`.github/ghmint/` を書き換える PR は、利用者がマージする前に必ず読む。署名つきコミットの必須は、まだ main にしかかかっていない。
 
 - GitHub の側の設定がずれると、制限が外れる。`cage up` の起動のときの確認が、守りの一部になる。
 - エージェントが禁じられた操作を試すと、proxy ではなく GitHub がエラーを返す。
