@@ -18,7 +18,10 @@ jobs:
       go: ${{ steps.filter.outputs.go }}
       adr: ${{ steps.filter.outputs.adr }}
       swift: ${{ steps.filter.outputs.swift }}
-      release: ${{ steps.filter.outputs.release }}
+      # The release pull request (tagpr-*) always builds the release archives, whatever it changes: a release cannot be
+      # remade once published, and what cage links (and so its licenses) changes with any Go code.
+      release: ${{ steps.filter.outputs.release == 'true' || startsWith(github.head_ref, 'tagpr-') }}
+      licenses: ${{ steps.filter.outputs.licenses }}
     steps:
       - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
 
@@ -59,16 +62,21 @@ jobs:
             swift:
               - 'se/**'
               - '.github/workflows/ci.yml'
-            # release-build: what the release archives are built from, and the scripts and workflows that build them.
+            # release-build: how the release archives are built (the scripts, the Swift helper, the workflows), besides the
+            # release pull request. A change to Go code runs only the licenses job.
             release:
-              - '**/*.go'
-              - 'go.mod'
-              - 'go.sum'
               - 'se/**'
               - 'scripts/**'
               - 'LICENSE'
               - '.github/workflows/ci.yml'
               - '.github/workflows/tagpr.yml'
+            # licenses: what cage links, which any Go code can change.
+            licenses:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'scripts/third-party-licenses.sh'
+              - '.github/workflows/ci.yml'
             # regomark: ADR とその検査のルール、CI 自身。ADR のリンク先が消えたり名前が変わったりしても ADR は壊れるので、どこかのファイルが消えたか名前が変わったときにも走らせる。
             adr:
               - 'docs/adr/**'
@@ -258,6 +266,31 @@ jobs:
   # Runs scripts/build-release-archives.sh, which tagpr.yml's release-binaries runs for a release, so that a release does not
   # fail on what a pull request could have shown: a module without a license file, a copyleft license, a build that breaks.
   # It runs on macOS, as the release does (cage-se needs swiftc). cicd-sensor-action runs only on Linux runners.
+  # The license check of the release archives alone: no build, on Linux (what darwin/arm64 links is the same anywhere).
+  licenses:
+    needs: changes
+    if: needs.changes.outputs.licenses == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cache: a shared Actions cache can be poisoned.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check the licenses of what cage links
+        run: scripts/third-party-licenses.sh "$RUNNER_TEMP/licenses"
+
   release-build:
     needs: changes
     if: needs.changes.outputs.release == 'true'
@@ -296,7 +329,7 @@ jobs:
   # when they passed or were skipped (no workflow changed). A job added above has to be added here.
   ci-ok:
     if: always()
-    needs: [changes, check-actions-security, regomark, go-lint, go-test, cage-se, release-build]
+    needs: [changes, check-actions-security, regomark, go-lint, go-test, cage-se, licenses, release-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -310,4 +343,5 @@ jobs:
             go
             adr
             swift
+            licenses
             release
