@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,7 +17,7 @@ import (
 func setup(t *testing.T, agentYAML string) (Config, proxy.Config) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "proxy.yaml"), []byte("ca_dir: ca\nroles:\n  dev: {listen: 127.0.0.1:18091}\n  v6: {listen: '[::1]:18093'}\nlog: {path: logs/access.jsonl}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "proxy.yaml"), []byte("ca_dir: ca\nroles:\n  dev: {listen: 127.0.0.1:18091}\n  v6: {listen: '[::1]:18093'}\n  lo2: {listen: 127.0.0.2:18094}\nlog: {path: logs/access.jsonl}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte(agentYAML), 0o600); err != nil {
@@ -84,7 +85,8 @@ func TestPlan(t *testing.T) {
 	case s.Env["GH_TOKEN"] != "dummy" || s.Env["GIT_CONFIG_GLOBAL"] != filepath.Join(l.Dir, "gitconfig") || s.Env["SSL_CERT_FILE"] != ca:
 		t.Errorf("sandbox env = %v", s.Env)
 	}
-	for _, want := range []string{"Read(~/.ssh/**)", "Read(~/.local/share/cage/keys/**)", "Read(/" + filepath.Join(filepath.Dir(c.Proxy), "ca") + "/**)", "Read(/" + filepath.Join(filepath.Dir(c.Proxy), "logs") + "/**)", "Read(~/.netrc)", "WebFetch"} {
+	realHome := realPath(home)
+	for _, want := range []string{"Read(/" + filepath.Join(realHome, ".ssh") + "/**)", "Read(/" + filepath.Join(realHome, ".local/share/cage/keys") + "/**)", "Read(/" + filepath.Join(filepath.Dir(c.Proxy), "ca") + "/**)", "Read(/" + filepath.Join(filepath.Dir(c.Proxy), "logs") + "/**)", "Read(~/.netrc)", "WebFetch"} {
 		if !slices.Contains(s.Permissions.Deny, want) {
 			t.Errorf("deny lacks %s: %v", want, s.Permissions.Deny)
 		}
@@ -121,7 +123,7 @@ func TestPlan(t *testing.T) {
 
 func TestPlanRefuses(t *testing.T) {
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
-	for role, want := range map[string]string{"nope": "no role", "Dev": "lowercase", "v6": "IPv4 loopback"} {
+	for role, want := range map[string]string{"nope": "no role", "Dev": "lowercase", "v6": "must be 127.0.0.1", "lo2": "must be 127.0.0.1"} {
 		if _, err := Plan(c, p, role, "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", role, err, want)
 		}
@@ -185,5 +187,54 @@ func TestRunGivesTheAgentOnlyItsEnvironment(t *testing.T) {
 	}
 	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
 		t.Error("the temp directory was left behind")
+	}
+}
+
+func TestPlanKeepsTheSettingsAndTheFencesClosed(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for name, c := range map[string]struct{ yaml, want string }{
+		"worktree holds the settings": {"proxy: proxy.yaml\nworktree: .\n", "keep agent.yaml out"},
+		"allow_read holds them":       {"proxy: proxy.yaml\nworktree: work\nallow_read: [.]\n", "keep agent.yaml out"},
+		"the home":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [~/]\n", "would open"},
+		"above the home":              {"proxy: proxy.yaml\nworktree: work\nallow_read: [" + filepath.Dir(home) + "]\n", "would open"},
+		"/private":                    {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private]\n", "agent can reach"},
+		"in the temp dir":             {"proxy: proxy.yaml\nworktree: work\nallow_read: [/private/tmp/x]\n", "would open"},
+		"ssh":                         {"proxy: proxy.yaml\nworktree: work\nallow_read: [~/.ssh/config]\n", "would open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c2, p := setup(t, c.yaml)
+			if _, err := Plan(c2, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+	t.Run("the keys under XDG_DATA_HOME", func(t *testing.T) {
+		data := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", data)
+		c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+		l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		real := realPath(data)
+		if !strings.Contains(string(l.Settings), "Read(/"+filepath.Join(real, "cage", "keys")+"/**)") {
+			t.Errorf("the keys under XDG_DATA_HOME are not fenced:\n%s", l.Settings)
+		}
+	})
+}
+
+func TestRunReportsASignal(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\nkill -TERM $$\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errb strings.Builder
+	code, err := Run(context.Background(), l, strings.NewReader(""), io.Discard, &errb)
+	if err != nil || code != 128+15 || !strings.Contains(errb.String(), "terminated") {
+		t.Errorf("Run = %d, %v, stderr %q", code, err, errb.String())
 	}
 }

@@ -74,29 +74,50 @@ func Executable(l Launch) (string, error) {
 }
 
 // Run starts the agent in the foreground with l.Env as its whole
-// environment, waits for it, and removes its temp directory. Ctrl-C goes
-// to the agent, not to cage. It returns the agent's exit code.
-func Run(ctx context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+// environment, waits for it, and removes its temp directory. The terminal
+// sends Ctrl-C to the agent as well; cage ignores it and lets the agent
+// decide. SIGTERM and SIGHUP are passed on, and cage still waits and cleans
+// up. It returns the agent's exit code, 128+n when signal n ended it.
+func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	defer os.RemoveAll(l.TmpDir)
 	exe, err := Executable(l)
 	if err != nil {
 		return 0, err
 	}
-	cmd := exec.CommandContext(ctx, exe, l.Args...)
+	// Not CommandContext: cancelling would SIGKILL the agent, and the
+	// context ends on Ctrl-C.
+	cmd := exec.Command(exe, l.Args...)
 	cmd.Env = l.Env
 	cmd.Dir = l.Worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	// The terminal sends Ctrl-C to both; the agent decides what it means.
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT)
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sig)
-	err = cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return exit.ExitCode(), nil
-	}
-	if err != nil {
+	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
-	return 0, nil
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-sig:
+				if s == syscall.SIGTERM || s == syscall.SIGHUP {
+					_ = cmd.Process.Signal(s)
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	err = cmd.Wait()
+	close(done)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			fmt.Fprintf(stderr, "cage: the agent was ended by %v\n", ws.Signal())
+			return 128 + int(ws.Signal()), nil
+		}
+		return exit.ExitCode(), nil
+	}
+	return 0, err
 }

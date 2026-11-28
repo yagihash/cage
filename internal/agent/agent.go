@@ -61,10 +61,7 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	c.dir = filepath.Dir(abs)
-	if real, err := filepath.EvalSymlinks(c.dir); err == nil {
-		c.dir = real
-	}
+	c.dir = realPath(filepath.Dir(abs))
 	paths := []*string{&c.Proxy, &c.Worktree}
 	if c.Claude != "" && strings.ContainsRune(c.Claude, '/') {
 		paths = append(paths, &c.Claude)
@@ -109,12 +106,23 @@ func (c Config) resolve(p string) (string, error) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(c.dir, p)
 	}
-	p = filepath.Clean(p)
-	// The sandbox matches real paths: /var/... is /private/var/... on macOS.
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		p = real
+	return realPath(filepath.Clean(p)), nil
+}
+
+// realPath resolves the symlinks in p, as far as p exists: the sandbox
+// matches real paths (/var/... is /private/var/... on macOS), also for
+// places made later.
+func realPath(p string) string {
+	rest := ""
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
 	}
-	return p, nil
 }
 
 var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
@@ -170,19 +178,17 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	if err != nil || port <= 0 {
 		return Launch{}, fmt.Errorf("roles.%s.listen %q needs a port", role, rc.Listen)
 	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || ip.To4() == nil {
-		// The sandbox takes a port on localhost only.
-		return Launch{}, fmt.Errorf("roles.%s.listen %q must be an IPv4 loopback address for the sandbox", role, rc.Listen)
+	if ip := net.ParseIP(host); ip == nil || !ip.Equal(net.IPv4(127, 0, 0, 1)) {
+		// The sandbox and HTTPS_PROXY reach the proxy at 127.0.0.1 only.
+		return Launch{}, fmt.Errorf("roles.%s.listen %q must be 127.0.0.1 for the sandbox", role, rc.Listen)
 	}
 	if p.CADir == "" {
 		return Launch{}, fmt.Errorf("%s has no ca_dir", c.Proxy)
 	}
-	caDir := p.CADir
-	if real, err := filepath.EvalSymlinks(caDir); err == nil {
-		caDir = real
-	}
-	caCert := proxy.CACertPath(caDir)
+	caDir := realPath(p.CADir)
+	caCert := proxy.CertPath(caDir)
 	dir := filepath.Join(c.dir, "agent", role)
+	p.CADir = caDir
 	gh := filepath.Join(dir, ghDir)
 	gitConfig := filepath.Join(dir, gitConfigFile)
 
@@ -204,20 +210,25 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// matter most are refused even then. Deny rules win over allow rules,
 	// so the home directory as a whole cannot be denied: the worktree is
 	// often under it.
-	fences := []string{"~/.ssh", "~/.config", "~/.aws", "~/.gnupg", "~/Library", "~/.claude", "~/.local/share/cage/keys", caDir}
-	if p.Log != nil && p.Log.Path != "" {
-		logs := filepath.Dir(p.Log.Path)
-		if real, err := filepath.EvalSymlinks(logs); err == nil {
-			logs = real
+	fences, err := fencedDirs(p)
+	if err != nil {
+		return Launch{}, err
+	}
+	// Nothing the agent can read or write may hold its own settings, nor
+	// open what is fenced.
+	for _, a := range append(append([]string{}, c.AllowRead...), c.Worktree) {
+		if within(dir, a) {
+			return Launch{}, fmt.Errorf("%s (the generated settings) is inside %s, which the agent can reach: keep agent.yaml out of the worktree and allow_read", dir, a)
 		}
-		fences = append(fences, logs)
+	}
+	for _, a := range c.AllowRead {
+		if err := checkAllowRead(a, fences); err != nil {
+			return Launch{}, err
+		}
 	}
 	var deny []string
 	for _, f := range fences {
-		if !strings.HasPrefix(f, "~/") {
-			f = "/" + f // an absolute path is written //path
-		}
-		deny = append(deny, "Read("+f+"/**)", "Edit("+f+"/**)")
+		deny = append(deny, "Read(/"+f+"/**)", "Edit(/"+f+"/**)") // an absolute path is written //path
 	}
 	for _, f := range []string{"~/.netrc", "~/.git-credentials"} {
 		deny = append(deny, "Read("+f+")", "Edit("+f+")")
@@ -306,4 +317,55 @@ func sortedEnv(m map[string]string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// fencedDirs are the places the Read and Edit tools may never reach: the
+// user's credentials, cage's keys, and the proxy's CA and logs.
+func fencedDirs(p proxy.Config) ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" || !filepath.IsAbs(data) {
+		data = filepath.Join(home, ".local", "share")
+	}
+	dirs := []string{filepath.Join(data, "cage", "keys"), p.CADir}
+	for _, d := range []string{".ssh", ".config", ".aws", ".gnupg", "Library", ".claude"} {
+		dirs = append(dirs, filepath.Join(home, d))
+	}
+	if p.Log != nil && p.Log.Path != "" {
+		dirs = append(dirs, filepath.Dir(p.Log.Path))
+	}
+	if p.GitHub != nil && p.GitHub.KeyBlob != "" {
+		dirs = append(dirs, filepath.Dir(p.GitHub.KeyBlob))
+	}
+	for i, d := range dirs {
+		dirs[i] = realPath(d)
+	}
+	return dirs, nil
+}
+
+// checkAllowRead refuses an allow_read entry that would reopen what the
+// sandbox closes: the home directory or a directory above it, the
+// per-user and shared temp directories, or a fenced place.
+func checkAllowRead(a string, fences []string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	home = realPath(home)
+	closed := append([]string{home, "/private/tmp", "/private/var/folders", "/tmp", "/var/folders"}, fences...)
+	for _, c := range closed {
+		if within(c, a) || (c != home && within(a, c)) {
+			return fmt.Errorf("allow_read %q would open %s", a, c)
+		}
+	}
+	return nil
+}
+
+// within reports whether path is dir or under it.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
 }
