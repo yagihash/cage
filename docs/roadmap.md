@@ -36,12 +36,14 @@
 - `cage-se`（Swift と CryptoKit）を作る。鍵の生成、公開鍵の出力、署名を担う。`cage key create` / `cage key show` で使う（2-1）。
 - Go 側に `crypto.Signer` を実装して、ID Token（ES256）を発行する（`cage token id`、2-2）。
 - `cage jwks export` で JWKS と OIDC discovery を出力する（2-2）。cages リポジトリの Pages で公開する（2-3）。
-- 実機で検証する:
-  - 画面のロック中に署名できるか
-  - sandbox の中から Secure Enclave に届くか
-  - blob を別のプロセスから使えるか
+- 実機で検証する（Phase 0 の試作で確かめた。design.md の「Secure Enclave」）:
+  - 画面のロック中に署名できるか（約 1 分のロックでは署名できた。長時間のロックは未確認）
+  - sandbox の中から Secure Enclave に届くか（届かない。blob を読めても署名できない）
+  - blob を別のプロセスから使えるか（使える。そのため blob の置き場所を sandbox で読ませない）
 
 完了条件: 発行した ID Token を、公開した JWKS で外部から検証できる。
+
+済み（2026-11-28）: cages の Pages（`https://yagihash.github.io/cages`）に JWKS と discovery の文書を公開し、本番の鍵で発行した ID Token を go-oidc（ghmint と同じ）で検証できた。`aud` の違うトークンと、署名を書き換えたトークンは拒否された。
 
 ## Phase 3: GitHub App Token の差し込み
 
