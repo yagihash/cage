@@ -224,6 +224,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    env:
+      # renovate: datasource=go depName=github.com/babarot/regomark
+      REGOMARK_VERSION: v0.5.0
 
     steps:
       - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
@@ -232,13 +235,29 @@ jobs:
         with:
           persist-credentials: false
 
-      # regomark publishes no attestations; go install checks the module against the Go checksum database instead.
+      # regomark publishes no attestations, so it is built with go install, which checks the module against the Go
+      # checksum database. The built binary is cached by version. Only runs on main save the cache, and pull requests only
+      # restore it: a pull request cannot put a binary of its own into what main runs.
+      - name: Restore regomark
+        id: regomark-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/regomark-bin
+          key: regomark-${{ runner.os }}-${{ runner.arch }}-${{ env.REGOMARK_VERSION }}
+
       - name: Install regomark
-        run: |
-          # renovate: datasource=go depName=github.com/babarot/regomark
-          version=v0.5.0
-          GOBIN="${RUNNER_TEMP}/bin" go install "github.com/babarot/regomark@${version}"
-          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+        if: steps.regomark-cache.outputs.cache-hit != 'true'
+        run: GOBIN="${RUNNER_TEMP}/regomark-bin" go install "github.com/babarot/regomark@${REGOMARK_VERSION}"
+
+      - name: Save regomark
+        if: steps.regomark-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/regomark-bin
+          key: regomark-${{ runner.os }}-${{ runner.arch }}-${{ env.REGOMARK_VERSION }}
+
+      - name: Add regomark to PATH
+        run: echo "${RUNNER_TEMP}/regomark-bin" >> "$GITHUB_PATH"
 
       - name: Check the ADRs
         run: regomark check --format github
