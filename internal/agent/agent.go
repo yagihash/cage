@@ -317,8 +317,14 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// the settings of Claude Code and editors. Claude Code refuses these
 	// itself even under an allow rule (checked for real); this does not
 	// rely on that.
-	for _, d := range []string{".git", ".claude", ".vscode", ".idea"} {
+	for _, d := range []string{".git/hooks", ".claude", ".vscode", ".idea"} {
 		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, d)+"/**)")
+	}
+	// Of .git, only what acts when git runs: git itself writes the rest
+	// (objects, refs, index, HEAD), and Claude Code turns Edit's deny rules
+	// into the sandbox's, so denying all of .git stops every commit.
+	for _, f := range []string{".git/config", ".git/config.worktree"} {
+		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, f)+")")
 	}
 	deny = append(deny, "WebFetch", "WebSearch")
 	settings := map[string]any{
@@ -359,8 +365,11 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// Verified commits (ADR-013); fetches stay plain HTTPS. Its hook keeps
 	// the remote-tracking branches on the replayed commits. A branch is
 	// pushed to its own name with no upstream set: the sandbox keeps
-	// .git/config from being written.
-	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n\thooksPath = %s\n[url \"cage::https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n[push]\n\tdefault = current\n[init]\n\tdefaultBranch = main\n",
+	// .git/config from being written. For the same reason a branch made
+	// from a remote one sets no upstream (branch.autoSetupMerge): git switch
+	// -c x origin/main would make the branch and the index, fail on the
+	// config, and leave HEAD behind.
+	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n\thooksPath = %s\n[url \"cage::https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n[push]\n\tdefault = current\n[init]\n\tdefaultBranch = main\n[branch]\n\tautoSetupMerge = false\n",
 		gitValue(name), gitValue(email), gitValue(hooks))
 
 	claude := c.Claude
