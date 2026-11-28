@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -53,7 +54,7 @@ func TestIssueAndVerify(t *testing.T) {
 		t.Errorf("verified claims %+v, issued %+v", c, issued)
 	}
 	want := Claims{
-		Issuer: "https://example.github.io/cages", Subject: "cage:role:dev:repo:yagihash/rivus",
+		Issuer: "https://example.github.io/cages", Subject: kid,
 		Audience: "https://ghmint.example.com", IssuedAt: now.Unix(), NotBefore: now.Unix(),
 		Expiry: now.Add(TokenLifetime).Unix(), ID: c.ID, Repository: "yagihash/rivus", RepositoryID: "1360015006",
 		RepositoryOwner: "yagihash", RepositoryOwnerID: "1553908", Role: "dev", Host: "mac",
@@ -131,6 +132,13 @@ func TestIssueRefusesBadRequests(t *testing.T) {
 		"repo with colon": func(r *TokenRequest) { r.Repository = "a:b/c" },
 		"no repo id":      func(r *TokenRequest) { r.RepositoryID = "" },
 		"bad owner id":    func(r *TokenRequest) { r.RepositoryOwnerID = "-1" },
+		"padded id":       func(r *TokenRequest) { r.RepositoryID = "01360015006" },
+		"plus id":         func(r *TokenRequest) { r.RepositoryID = "+7" },
+		"repo with query": func(r *TokenRequest) { r.Repository = "yagihash/rivus?x" },
+		"dot dot repo":    func(r *TokenRequest) { r.Repository = "yagihash/.." },
+		"slash issuer":    func(r *TokenRequest) { r.Issuer = "https://example.github.io/cages/" },
+		"query issuer":    func(r *TokenRequest) { r.Issuer = "https://example.github.io/cages?x" },
+		"upper role":      func(r *TokenRequest) { r.Role = "Dev" },
 		"no host":         func(r *TokenRequest) { r.Host = "" },
 	} {
 		req := testRequest()
@@ -227,9 +235,43 @@ func TestNewDiscovery(t *testing.T) {
 	if d.JWKSURI != "https://example.github.io/cages/jwks.json" || d.IDTokenSigningAlgValuesSupported[0] != "ES256" {
 		t.Errorf("discovery = %+v", d)
 	}
-	for _, bad := range []string{"http://example.com", "https://example.com/", "https://example.com?x=1", "https://u@example.com", "example.com"} {
+	for _, bad := range []string{"http://example.com", "https://example.com/", "https://example.com?x=1", "https://example.com?", "https://example.com#f", "https://u@example.com", "example.com", "https://"} {
 		if _, err := NewDiscovery(bad); err == nil {
 			t.Errorf("NewDiscovery(%q) accepted it", bad)
 		}
+	}
+}
+
+func TestVerifyRefusesASubjectThatIsNotTheKid(t *testing.T) {
+	k, kid := testKey(t)
+	now := time.Unix(1_800_000_000, 0)
+	enc := base64.RawURLEncoding
+	header, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": kid, "typ": "JWT"})
+	payload, _ := json.Marshal(Claims{Subject: "another-machine", IssuedAt: now.Unix(), NotBefore: now.Unix(), Expiry: now.Add(time.Minute).Unix()})
+	input := enc.EncodeToString(header) + "." + enc.EncodeToString(payload)
+	digest := sha256.Sum256([]byte(input))
+	der, err := k.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := jwsSignature(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(input+"."+enc.EncodeToString(raw), &k.PublicKey, kid, now, 0); err == nil || !strings.Contains(err.Error(), "not the kid") {
+		t.Errorf("Verify error = %v, want a refusal of the sub", err)
+	}
+}
+
+func TestParseJWKSRefusesUnknownMembers(t *testing.T) {
+	a, _ := testKey(t)
+	k, _ := PublicJWK(&a.PublicKey)
+	b, _ := json.Marshal(JWKS{Keys: []JWK{k}})
+	withOps := strings.Replace(string(b), `"use":"sig"`, `"use":"sig","key_ops":["verify"]`, 1)
+	if _, err := ParseJWKS([]byte(withOps)); err == nil {
+		t.Error("ParseJWKS dropped key_ops instead of refusing it")
+	}
+	if _, err := ParseJWKS([]byte(strings.Replace(string(b), `{"keys"`, `{"note":"x","keys"`, 1))); err == nil {
+		t.Error("ParseJWKS dropped a top-level member instead of refusing it")
 	}
 }

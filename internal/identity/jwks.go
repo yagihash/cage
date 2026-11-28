@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"encoding/base64"
@@ -28,12 +29,20 @@ func (s JWKS) Add(k JWK) JWKS {
 	return JWKS{Keys: append(append([]JWK(nil), s.Keys...), k)}
 }
 
-// ParseJWKS reads a set and refuses keys cage cannot have made: only
-// ES256 P-256 signing keys with a kid that is their thumbprint.
+// ParseJWKS reads a set and refuses what cage cannot write back as it is:
+// members it does not know, and keys it cannot have made (only ES256 P-256
+// signing keys with a kid that is their thumbprint).
 func ParseJWKS(b []byte) (JWKS, error) {
+	// Unknown members are refused rather than dropped: the set is written
+	// back, and it must not lose what someone put there by hand.
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
 	var s JWKS
-	if err := json.Unmarshal(b, &s); err != nil {
+	if err := dec.Decode(&s); err != nil {
 		return JWKS{}, err
+	}
+	if dec.More() {
+		return JWKS{}, errors.New("trailing data after the set")
 	}
 	seen := map[string]bool{}
 	for i, k := range s.Keys {
@@ -72,15 +81,23 @@ type Discovery struct {
 	ClaimsSupported                  []string `json:"claims_supported"`
 }
 
+// checkIssuer refuses an issuer that verifiers would not match exactly with
+// the iss of a token: it must be a lowercase https URL with a host and
+// without user info, a query, a fragment or a trailing slash.
+func checkIssuer(issuer string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || !strings.HasPrefix(issuer, "https://") || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.HasSuffix(issuer, "/") || strings.ContainsAny(issuer, "#?") {
+		return fmt.Errorf("the issuer %q must be an https URL without user info, a query, a fragment or a trailing slash", issuer)
+	}
+	return nil
+}
+
 // NewDiscovery returns the discovery document of issuer, an https URL
 // without a query, a fragment or a trailing slash (iss must equal it).
 func NewDiscovery(issuer string) (Discovery, error) {
-	u, err := url.Parse(issuer)
-	if err != nil {
+	if err := checkIssuer(issuer); err != nil {
 		return Discovery{}, err
-	}
-	if u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || strings.HasSuffix(issuer, "/") {
-		return Discovery{}, errors.New("the issuer must be an https URL without a query, a fragment, user info or a trailing slash")
 	}
 	return Discovery{
 		Issuer:                           issuer,

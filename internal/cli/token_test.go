@@ -51,14 +51,19 @@ func publicKey(t *testing.T, k identity.JWK) *ecdsa.PublicKey {
 func fakeGitHub(t *testing.T) *http.Client {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET api.github.com/repos/yagihash/rivus", func(w http.ResponseWriter, r *http.Request) {
+	rivus := func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil {
 			t.Error("the lookup did not use https")
 		}
 		if r.Header.Get("Authorization") != "" {
 			t.Error("the lookup sent credentials")
 		}
-		w.Write([]byte(`{"id":1360015006,"owner":{"id":1553908}}`))
+		w.Write([]byte(`{"id":1360015006,"full_name":"yagihash/rivus","owner":{"id":1553908}}`))
+	}
+	mux.HandleFunc("GET api.github.com/repos/yagihash/rivus", rivus)
+	mux.HandleFunc("GET api.github.com/repos/YAGIHASH/Rivus", rivus) // GitHub ignores case
+	mux.HandleFunc("GET api.github.com/repos/o/limited", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
 	})
 	return httptest.NewTestServer(t, mux).Client()
 }
@@ -75,7 +80,7 @@ func TestTokenID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
-	if c.RepositoryID != "1360015006" || c.RepositoryOwnerID != "1553908" || c.Subject != "cage:role:dev:repo:yagihash/rivus" || c.Audience != "https://ghmint.example.com" {
+	if c.RepositoryID != "1360015006" || c.RepositoryOwnerID != "1553908" || c.Subject != jwk.Kid || c.Audience != "https://ghmint.example.com" {
 		t.Errorf("claims = %+v", c)
 	}
 }
@@ -101,7 +106,9 @@ func TestTokenIDRefuses(t *testing.T) {
 		args []string
 		want string
 	}{
-		"private repo":  {append(base, "--repo", "o/private"), "--repo-id and --owner-id"},
+		"private repo":  {append(base, "--repo", "o/private"), "not found (a private repository"},
+		"rate limit":    {append(base, "--repo", "o/limited"), "rate limit"},
+		"bad name":      {append(base, "--repo", "o/r?x"), "characters GitHub allows"},
 		"one id":        {append(base, "--repo", "yagihash/rivus", "--repo-id", "1"), "both --repo-id and --owner-id"},
 		"no repo":       {base, "usage"},
 		"no subcommand": {[]string{"cage", "token"}, "Phase 3"},
@@ -178,5 +185,40 @@ func TestTokenIDHasADefaultAudience(t *testing.T) {
 	c, err := identity.Verify(strings.TrimSpace(out.String()), publicKey(t, jwk), jwk.Kid, time.Now(), time.Minute)
 	if err != nil || c.Audience != "https://sts.yagihash.dev" {
 		t.Errorf("aud = %q, %v", c.Audience, err)
+	}
+}
+
+func TestTokenIDUsesGitHubsName(t *testing.T) {
+	jwk := withKey(t)
+	env, out, errb := testEnv(t.TempDir())
+	env.HTTPClient = fakeGitHub(t)
+	args := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--role", "dev", "--repo", "YAGIHASH/Rivus"}
+	if code := Main(context.Background(), args, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	c, err := identity.Verify(strings.TrimSpace(out.String()), publicKey(t, jwk), jwk.Kid, time.Now(), time.Minute)
+	if err != nil || c.Repository != "yagihash/rivus" || c.RepositoryOwner != "yagihash" {
+		t.Errorf("claims = %+v, %v", c, err)
+	}
+	if !strings.Contains(errb.String(), "GitHub names YAGIHASH/Rivus yagihash/rivus") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+}
+
+func TestJWKSExportKeepsToOneIssuer(t *testing.T) {
+	withKey(t)
+	out := t.TempDir()
+	run := func(issuer string) (int, string) {
+		env, _, errb := testEnv(t.TempDir())
+		return Main(context.Background(), []string{"cage", "jwks", "export", "--issuer", issuer, "--out", out}, env), errb.String()
+	}
+	if code, errs := run("https://example.github.io/cages"); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(out, ".nojekyll")); err != nil {
+		t.Errorf("no .nojekyll: %v", err)
+	}
+	if code, errs := run("https://example.github.io/cage"); code != 1 || !strings.Contains(errs, "check --issuer and --out") {
+		t.Errorf("another issuer: code %d, stderr %q", code, errs)
 	}
 }

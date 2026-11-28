@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -52,11 +53,6 @@ type TokenRequest struct {
 	Host              string
 }
 
-// Subject returns the sub claim for role acting on repository (owner/name).
-func Subject(role, repository string) string {
-	return "cage:role:" + role + ":repo:" + repository
-}
-
 // Issue signs an ES256 ID token for req with signer, whose public JWK must
 // have the kid kid. now is the time of issue.
 func Issue(signer crypto.Signer, kid string, req TokenRequest, now time.Time) (string, Claims, error) {
@@ -73,7 +69,7 @@ func Issue(signer crypto.Signer, kid string, req TokenRequest, now time.Time) (s
 	owner, _, _ := strings.Cut(req.Repository, "/")
 	c := Claims{
 		Issuer:            req.Issuer,
-		Subject:           Subject(req.Role, req.Repository),
+		Subject:           kid,
 		Audience:          req.Audience,
 		IssuedAt:          now.Unix(),
 		NotBefore:         now.Unix(),
@@ -112,22 +108,39 @@ func Issue(signer crypto.Signer, kid string, req TokenRequest, now time.Time) (s
 	return input + "." + enc.EncodeToString(raw), c, nil
 }
 
+var (
+	rolePattern  = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	ownerPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
+	namePattern  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+// CheckRepository refuses a repository that is not owner/name in the
+// characters GitHub allows, so that it can go into a URL path and a claim
+// as it is.
+func CheckRepository(repo string) error {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || !ownerPattern.MatchString(owner) || !namePattern.MatchString(name) || name == "." || name == ".." {
+		return fmt.Errorf("the repository %q must be owner/name, in the characters GitHub allows", repo)
+	}
+	return nil
+}
+
 func (r TokenRequest) validate() error {
 	var errs []error
-	if !strings.HasPrefix(r.Issuer, "https://") {
-		errs = append(errs, fmt.Errorf("the issuer %q must be an https URL", r.Issuer))
+	if err := checkIssuer(r.Issuer); err != nil {
+		errs = append(errs, err)
 	}
 	if r.Audience == "" {
 		errs = append(errs, errors.New("the audience is empty"))
 	}
-	if r.Role == "" || strings.Contains(r.Role, ":") {
-		errs = append(errs, fmt.Errorf("the role %q must be non-empty and without ':'", r.Role))
+	if !rolePattern.MatchString(r.Role) {
+		errs = append(errs, fmt.Errorf("the role %q must be lowercase letters, digits and hyphens", r.Role))
 	}
-	if owner, name, ok := strings.Cut(r.Repository, "/"); !ok || owner == "" || name == "" || strings.ContainsAny(name, "/:") || strings.Contains(owner, ":") {
-		errs = append(errs, fmt.Errorf("the repository %q must be owner/name", r.Repository))
+	if err := CheckRepository(r.Repository); err != nil {
+		errs = append(errs, err)
 	}
 	for name, id := range map[string]string{"repository": r.RepositoryID, "owner": r.RepositoryOwnerID} {
-		if n, ok := new(big.Int).SetString(id, 10); !ok || n.Sign() <= 0 {
+		if n, ok := new(big.Int).SetString(id, 10); !ok || n.Sign() <= 0 || n.String() != id {
 			errs = append(errs, fmt.Errorf("the %s ID %q must be a positive number", name, id))
 		}
 	}
@@ -158,8 +171,9 @@ func jwsSignature(der []byte) ([]byte, error) {
 }
 
 // Verify checks an ES256 token against pub and returns its claims. It checks
-// the signature, the header and the times (with leeway either way), not who
-// the token is for: that is the verifier's (ghmint's) policy. cage uses it to
+// the signature, the header, that sub is the kid of the signing key, and the
+// times (with leeway either way), not who the token is for: that is the
+// verifier's (ghmint's) policy. cage uses it to
 // check what it issued, and in tests.
 func Verify(token string, pub *ecdsa.PublicKey, kid string, now time.Time, leeway time.Duration) (Claims, error) {
 	parts := strings.Split(token, ".")
@@ -197,6 +211,9 @@ func Verify(token string, pub *ecdsa.PublicKey, kid string, now time.Time, leewa
 	var c Claims
 	if err := json.Unmarshal(pb, &c); err != nil {
 		return Claims{}, fmt.Errorf("identity: payload: %w", err)
+	}
+	if c.Subject != kid {
+		return Claims{}, fmt.Errorf("identity: sub %q is not the kid of the signing key", c.Subject)
 	}
 	t := now.Unix()
 	if t+int64(leeway.Seconds()) < c.NotBefore || t-int64(leeway.Seconds()) >= c.Expiry {

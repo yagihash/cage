@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -321,10 +322,14 @@ func runToken(ctx context.Context, env Env, args []string) error {
 		return errors.New("give both --repo-id and --owner-id, or neither")
 	}
 	if *repoID == "" {
-		var err error
-		if *repoID, *ownerID, err = lookupRepository(ctx, env.httpClient(), *repo); err != nil {
+		name, rid, oid, err := lookupRepository(ctx, env.httpClient(), *repo)
+		if err != nil {
 			return err
 		}
+		if name != *repo {
+			fmt.Fprintf(env.Stderr, "cage: GitHub names %s %s; the token uses that\n", *repo, name)
+		}
+		*repo, *repoID, *ownerID = name, rid, oid
 	}
 	host, err := os.Hostname()
 	if err != nil {
@@ -352,40 +357,49 @@ func runToken(ctx context.Context, env Env, args []string) error {
 // githubAPI is where lookupRepository asks.
 const githubAPI = "https://api.github.com"
 
-// lookupRepository returns the IDs of a public repository and its owner,
-// without authentication.
-func lookupRepository(ctx context.Context, client *http.Client, repo string) (repoID, ownerID string, err error) {
-	if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-		return "", "", fmt.Errorf("the repository %q must be owner/name", repo)
+// lookupRepository returns GitHub's own name of a public repository (the
+// case and owner GitHub has, after a rename or a transfer) and the IDs of
+// the repository and its owner, without authentication.
+func lookupRepository(ctx context.Context, client *http.Client, repo string) (name, repoID, ownerID string, err error) {
+	if err := identity.CheckRepository(repo); err != nil {
+		return "", "", "", err
 	}
+	owner, rname, _ := strings.Cut(repo, "/")
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPI+"/repos/"+repo, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPI+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(rname), nil)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("look up %s on GitHub: %s (a private repository needs --repo-id and --owner-id)", repo, resp.Status)
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusNotFound:
+		return "", "", "", fmt.Errorf("look up %s on GitHub: not found (a private repository needs --repo-id and --owner-id)", repo)
+	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %s, probably the rate limit for requests without credentials; wait, or pass --repo-id and --owner-id", repo, resp.Status)
+	default:
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %s", repo, resp.Status)
 	}
 	var r struct {
-		ID    int64 `json:"id"`
-		Owner struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+		Owner    struct {
 			ID int64 `json:"id"`
 		} `json:"owner"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
-		return "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
 	}
-	if r.ID <= 0 || r.Owner.ID <= 0 {
-		return "", "", fmt.Errorf("look up %s on GitHub: no IDs in the answer", repo)
+	if r.ID <= 0 || r.Owner.ID <= 0 || identity.CheckRepository(r.FullName) != nil {
+		return "", "", "", fmt.Errorf("look up %s on GitHub: the answer has no name or IDs", repo)
 	}
-	return strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.Owner.ID, 10), nil
+	return r.FullName, strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.Owner.ID, 10), nil
 }
 
 // runJWKS writes the JWKS and the OIDC discovery document for the issuer
@@ -439,12 +453,32 @@ func runJWKS(ctx context.Context, env Env, args []string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// The directory holds one issuer's files: a discovery document for
+	// another issuer is a mistake in --issuer or --out, not something to
+	// replace.
+	discPath := filepath.Join(dir, filepath.FromSlash(identity.DiscoveryPath))
+	if b, err := os.ReadFile(discPath); err == nil {
+		var have identity.Discovery
+		if err := json.Unmarshal(b, &have); err != nil {
+			return fmt.Errorf("%s: %w", discPath, err)
+		}
+		if have.Issuer != disc.Issuer {
+			return fmt.Errorf("%s is for the issuer %s, not %s; check --issuer and --out", discPath, have.Issuer, disc.Issuer)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	before := len(set.Keys)
 	set = set.Add(jwk)
+	if err := writeJSON(discPath, disc); err != nil {
+		return err
+	}
 	if err := writeJSON(jwksPath, set); err != nil {
 		return err
 	}
-	if err := writeJSON(filepath.Join(dir, filepath.FromSlash(identity.DiscoveryPath)), disc); err != nil {
+	// Pages built with Jekyll skip .well-known/; .nojekyll turns Jekyll off
+	// when the directory is published from a branch.
+	if err := writeFile(filepath.Join(dir, ".nojekyll"), nil); err != nil {
 		return err
 	}
 	if len(set.Keys) > before {
@@ -462,10 +496,32 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return writeFile(path, append(b, '\n'))
+}
+
+// writeFile replaces path with b through a temporary file and a rename, so
+// a reader never sees half a file.
+func writeFile(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(0o644); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // DefaultEnv is the environment of the running process.
