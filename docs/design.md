@@ -185,7 +185,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ## proxy
 
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
-- ポリシーは Rego（`package cage.proxy`）で書き、OPA を組み込んで評価する（[ADR-019](./adr/019-the-proxy-policy-decides-destinations-only.md)）。判定に使えるのはメタデータ（役割、scheme、ホスト、ポート、メソッド、パス、クエリ）だけで、ヘッダーとボディは渡さない。`deny` に理由があれば拒否し、なければ `allow` で通し、どちらでもなければ既定（初期値は拒否）に従う。評価に失敗したら拒否する。`package cage.proxy` や `allow` / `deny` のないポリシーは読み込まない。`..` や `//`、エンコードされた区切りを含むパスは、ポリシーに渡さずに `400` で拒否する。ポリシーを設定しなければ、内側のアドレスの拒否のほかは何も止めない（起動のときに警告を出す）。例は [examples/proxy/](../examples/proxy/) にある。
+- ポリシーは Rego（`package cage.proxy`）で書き、OPA を組み込んで評価する（[ADR-019](./adr/019-the-proxy-policy-decides-destinations-only.md)）。判定に使えるのはメタデータ（役割、scheme、ホスト、ポート、メソッド、パス、クエリ）だけで、ヘッダーとボディは渡さない。`deny` に理由があれば拒否し、なければ `allow` で通し、どちらでもなければ既定（初期値は拒否）に従う。評価に失敗したら拒否する。`package cage.proxy` や `allow` / `deny` のないポリシーは読み込まない。パスは、届いたままの形（`input.path`）と、デコードして `.` `..` `//` を解決した形（`input.normalized_path`）の両方を渡す。proxy はパスを書き換えも拒否もしない。上流がパスをどう読むかは分からないので、どちらの形に規則を当てるかはポリシーを書く人が決める。ポリシーを設定しなければ、内側のアドレスの拒否のほかは何も止めない（起動のときに警告を出す）。例は [examples/proxy/](../examples/proxy/) にある。
 - 観測モード（拒否すべき通信も通し、アクセスログに `would_refuse` と `policy_reason` を残す）と強制モード（`403` を返す）を切り替えられる。初期値は強制モード。
 - GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy では止めない。GitHub の ruleset とトークンの権限で守る（ADR-019）。
 - アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。

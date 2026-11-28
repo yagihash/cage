@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -238,62 +237,88 @@ func TestExamplePolicy(t *testing.T) {
 	}
 }
 
-func TestCanonicalPath(t *testing.T) {
-	for raw, ok := range map[string]bool{
-		"/repos/o/r/pulls":           true,
-		"/":                          true,
-		"/dir/":                      true,
-		"/a%20b":                     true,
-		"/allowed/../secret":         false,
-		"/allowed/./x":               false,
-		"/o/r.git//git-receive-pack": false,
-		"/a%2Fb":                     false,
-		"/a%2fb":                     false,
-		"/a%5Cb":                     false,
-		"/allowed/%2e%2e/secret":     false,
-		"/a\\b":                      false,
+func TestNormalizePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/repos/o/r/pulls":           "/repos/o/r/pulls",
+		"":                           "/",
+		"/dir/":                      "/dir/",
+		"/allowed/../secret":         "/secret",
+		"/allowed/./x":               "/allowed/x",
+		"/o/r.git//git-receive-pack": "/o/r.git/git-receive-pack",
+		"/a%2Fb":                     "/a/b",
+		"/allowed/%2e%2e/secret":     "/secret",
+		"/allowed%2F..%2Fsecret":     "/secret",
+		"/@scope%2fname":             "/@scope/name",
+		"/../../etc":                 "/etc",
+		"/bad%zzescape":              "/bad%zzescape",
 	} {
-		u, err := url.Parse("https://example.com" + raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := canonicalPath(u) == nil; got != ok {
-			t.Errorf("canonicalPath(%q) ok = %v, want %v", raw, got, ok)
+		if got := normalizePath(in); got != want {
+			t.Errorf("normalizePath(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
 
-func TestPolicyRefusesNonCanonicalPathsEvenWhenObserving(t *testing.T) {
-	var reached []string
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = append(reached, r.URL.RawPath+r.URL.Path) }))
-	defer upstream.Close()
-	logPath := filepath.Join(t.TempDir(), "access.jsonl")
-	f := startProxyWith(t, upstream, Config{
-		AllowInternal: []string{upstream.Listener.Addr().String()},
-		Policy:        &PolicyConfig{Dir: writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallow if startswith(input.path, \"/allowed\")\n"}), Mode: ModeObserve},
-		Log:           &LogConfig{Path: logPath},
-	})
+// sendRaw sends a GET with path exactly as written through a tunnel to upstream, and returns the status.
+func sendRaw(t *testing.T, f *fixture, upstream *httptest.Server, path string) int {
+	t.Helper()
 	pool := x509.NewCertPool()
 	pool.AddCert(f.ca.Cert)
 	host, _, _ := net.SplitHostPort(upstream.Listener.Addr().String())
-	// Sent raw, so that no client library cleans the path first.
-	for _, path := range []string{"/allowed/../secret", "/allowed%2F..%2Fsecret"} {
-		tc := tls.Client(f.connect(t, upstream.Listener.Addr().String()), &tls.Config{ServerName: host, RootCAs: pool})
-		fmt.Fprintf(tc, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, upstream.Listener.Addr())
-		resp, err := http.ReadResponse(bufio.NewReader(tc), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("%s: status %d, want 400", path, resp.StatusCode)
+	tc := tls.Client(f.connect(t, upstream.Listener.Addr().String()), &tls.Config{ServerName: host, RootCAs: pool})
+	fmt.Fprintf(tc, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, upstream.Listener.Addr())
+	resp, err := http.ReadResponse(bufio.NewReader(tc), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestPolicySeesRawAndNormalizedPaths(t *testing.T) {
+	var reached []string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = append(reached, r.URL.EscapedPath())
+	}))
+	defer upstream.Close()
+	start := func(rule string) *fixture {
+		return startProxyWith(t, upstream, Config{
+			AllowInternal: []string{upstream.Listener.Addr().String()},
+			Policy:        &PolicyConfig{Dir: writePolicy(t, map[string]string{"p.rego": "package cage.proxy\n" + rule})},
+		})
+	}
+
+	// A rule on both forms: the prefix must hold as sent and as upstream may resolve it.
+	both := start(`allow if {
+	startswith(input.path, "/allowed")
+	startswith(input.normalized_path, "/allowed")
+}
+`)
+	for path, want := range map[string]int{
+		"/allowed/x":             http.StatusOK,
+		"/allowed/../secret":     http.StatusForbidden,
+		"/allowed%2F..%2Fsecret": http.StatusForbidden,
+	} {
+		if got := sendRaw(t, both, upstream, path); got != want {
+			t.Errorf("both forms, %s: %d, want %d", path, got, want)
 		}
 	}
-	if len(reached) != 0 {
-		t.Errorf("non-canonical paths reached upstream: %v", reached)
+
+	// A rule on the raw path only: the policy author chose to trust upstream not to resolve it.
+	raw := start(`allow if startswith(input.path, "/allowed")
+`)
+	if got := sendRaw(t, raw, upstream, "/allowed/../secret"); got != http.StatusOK {
+		t.Errorf("raw only, /allowed/../secret: %d, want 200", got)
 	}
-	if e := readEntries(t, logPath, 2)[0]; e.Outcome != OutcomeRefused || !strings.Contains(e.Reason, "dot-segments") {
-		t.Errorf("entry = %+v", e)
+
+	// The proxy relays a path as sent: an encoded slash (npm scoped packages) reaches upstream unchanged.
+	anyPath := start(`allow if true
+`)
+	reached = nil
+	if got := sendRaw(t, anyPath, upstream, "/@scope%2fname"); got != http.StatusOK {
+		t.Errorf("encoded slash: %d, want 200", got)
+	}
+	if len(reached) != 1 || !strings.EqualFold(reached[0], "/@scope%2fname") {
+		t.Errorf("upstream got %v, want the path as sent", reached)
 	}
 }
 

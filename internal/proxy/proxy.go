@@ -85,10 +85,8 @@ func (s *Server) checkPolicy(w http.ResponseWriter, r *http.Request, scheme, tar
 	}
 	in, err := newPolicyInput(r, scheme, target)
 	if err != nil {
-		// Refused in observe mode too: the policy cannot decide on such a path.
-		s.log().Warn("refused a request", "method", r.Method, "scheme", scheme, "target", target, "reason", err.Error())
 		s.logRefused(r, scheme, target, http.StatusBadRequest, err.Error())
-		http.Error(w, "cage proxy: "+err.Error(), http.StatusBadRequest)
+		http.Error(w, "cage proxy: bad target", http.StatusBadRequest)
 		return r, false
 	}
 	d := s.Policy.Decide(r.Context(), in)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -37,13 +38,18 @@ const policyQuery = "data.cage.proxy"
 // PolicyInput is what the policy sees of a request: metadata only, never
 // headers or bodies.
 type PolicyInput struct {
-	Role   string              `json:"role"`
-	Scheme string              `json:"scheme"`
-	Host   string              `json:"host"`
-	Port   int                 `json:"port"`
-	Method string              `json:"method"`
-	Path   string              `json:"path"`
-	Query  map[string][]string `json:"query"`
+	Role   string `json:"role"`
+	Scheme string `json:"scheme"`
+	Host   string `json:"host"`
+	Port   int    `json:"port"`
+	Method string `json:"method"`
+	// Path is the path as sent, still percent-encoded: what upstream receives.
+	Path string `json:"path"`
+	// NormalizedPath is Path decoded, with dot-segments and repeated slashes
+	// resolved. Rules can match either or both: the proxy cannot know how
+	// upstream reads a path.
+	NormalizedPath string              `json:"normalized_path"`
+	Query          map[string][]string `json:"query"`
 }
 
 // Decision is what the policy decided about a request.
@@ -160,40 +166,27 @@ func denyReasons(v any) []string {
 	}
 }
 
-// errNonCanonicalPath refuses a path the policy and upstream could read
-// differently: dot-segments, empty segments, or encoded slashes, backslashes
-// and dots. The policy sees the path as decoded, while the request goes
-// upstream as sent; a server that resolves "/allowed/../secret" or
-// "/a%2Fb" would serve something the policy did not decide on.
-var errNonCanonicalPath = errors.New("the path has dot-segments, empty segments or encoded separators")
-
-func canonicalPath(u *url.URL) error {
-	escaped := strings.ToLower(u.EscapedPath())
-	for _, enc := range []string{"%2f", "%5c", "%2e"} {
-		if strings.Contains(escaped, enc) {
-			return errNonCanonicalPath
-		}
+// normalizePath is the path as a server that decodes and resolves it would
+// read it: percent-decoded (%2F included), dot-segments resolved, repeated
+// slashes collapsed, a trailing slash kept. The proxy relays the path as
+// sent; whether upstream reads it like this is up to upstream (ADR-019).
+func normalizePath(escaped string) string {
+	decoded, err := url.PathUnescape(escaped)
+	if err != nil {
+		decoded = escaped // a malformed escape: normalize what was sent
 	}
-	p := u.Path
-	if p == "" || p == "*" {
-		return nil
+	if decoded == "" {
+		return "/"
 	}
-	if strings.Contains(p, "\\") || strings.Contains(p, "//") {
-		return errNonCanonicalPath
+	cleaned := path.Clean("/" + decoded)
+	if strings.HasSuffix(decoded, "/") && cleaned != "/" {
+		cleaned += "/"
 	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == "." || seg == ".." {
-			return errNonCanonicalPath
-		}
-	}
-	return nil
+	return cleaned
 }
 
 // newPolicyInput builds the policy input of r, relayed to target (a normalized host:port).
 func newPolicyInput(r *http.Request, scheme, target string) (PolicyInput, error) {
-	if err := canonicalPath(r.URL); err != nil {
-		return PolicyInput{}, err
-	}
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {
 		return PolicyInput{}, err
@@ -206,5 +199,9 @@ func newPolicyInput(r *http.Request, scheme, target string) (PolicyInput, error)
 	if query == nil {
 		query = map[string][]string{}
 	}
-	return PolicyInput{Scheme: scheme, Host: host, Port: n, Method: r.Method, Path: r.URL.Path, Query: query}, nil
+	escaped := r.URL.EscapedPath() // what ReverseProxy sends upstream
+	return PolicyInput{
+		Scheme: scheme, Host: host, Port: n, Method: r.Method,
+		Path: escaped, NormalizedPath: normalizePath(escaped), Query: query,
+	}, nil
 }
