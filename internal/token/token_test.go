@@ -81,6 +81,8 @@ func TestMintFailures(t *testing.T) {
 		"no expiry":       {200, `{"access_token":"TOKEN","token_type":"Bearer"}`, "no expires_in"},
 		"negative expiry": {200, `{"access_token":"TOKEN","token_type":"Bearer","expires_in":-1}`, "no expires_in"},
 		"too long":        {200, `{"x":"` + strings.Repeat("a", maxAnswerBytes) + `"}`, "too long"},
+		"short life":      {200, `{"access_token":"TOKEN","token_type":"Bearer","expires_in":30}`, "lives only 30s"},
+		"error only":      {403, `{"error":"invalid_grant"}`, "(invalid_grant)"},
 		"control chars":   {400, `{"error":"x\u001b[31m","error_description":"` + strings.Repeat("d", 500) + `"}`, "x?[31m"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -222,4 +224,109 @@ func TestCacheWaitingCanBeCancelled(t *testing.T) {
 		t.Errorf("err = %v, want the deadline", err)
 	}
 	close(m.gate)
+}
+
+func TestMintCapsTheLifetime(t *testing.T) {
+	client := fakeGhmint(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":10000000000}`, fakeToken)
+	})
+	tok, err := minter(client).Mint(context.Background(), dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Unix(1_800_000_000, 0).Add(time.Hour); !tok.Expiry.Equal(want) {
+		t.Errorf("expiry = %v, want %v", tok.Expiry, want)
+	}
+}
+
+func TestMintFollowsNoRedirect(t *testing.T) {
+	var elsewhere atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST sts.example/token", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://other.example/token", http.StatusPermanentRedirect)
+	})
+	mux.HandleFunc("other.example/", func(w http.ResponseWriter, r *http.Request) { elsewhere.Store(true) })
+	client := httptest.NewTestServer(t, mux).Client()
+	_, err := minter(client).Mint(context.Background(), dev)
+	if err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("err = %v, want a refused redirect", err)
+	}
+	if elsewhere.Load() {
+		t.Error("the ID token was sent to the redirect's target")
+	}
+}
+
+func TestDirectClientIgnoresTheEnvironmentsProxy(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+	tr := DirectClient().Transport.(*http.Transport)
+	if tr.Proxy != nil {
+		req, _ := http.NewRequest("GET", "https://sts.example/token", nil)
+		if u, _ := tr.Proxy(req); u != nil {
+			t.Errorf("DirectClient goes through %v", u)
+		}
+	}
+}
+
+func TestCacheSharesAFailedMint(t *testing.T) {
+	m := &countingMinter{err: errors.New("ghmint is down"), gate: make(chan struct{})}
+	c := &Cache{Minter: m}
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = c.Token(context.Background(), dev)
+		}()
+	}
+	for m.calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // let the others start waiting
+	close(m.gate)
+	wg.Wait()
+	if m.calls.Load() != 1 {
+		t.Errorf("%d mints for one failure, want 1", m.calls.Load())
+	}
+	for _, err := range errs {
+		if err == nil {
+			t.Error("a caller got no error")
+		}
+	}
+}
+
+func TestCacheMintSurvivesTheFirstCallerGivingUp(t *testing.T) {
+	m := &countingMinter{expiry: time.Now().Add(time.Hour), gate: make(chan struct{})}
+	c := &Cache{Minter: m}
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { _, err := c.Token(ctx, dev); first <- err }()
+	for m.calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	second := make(chan string, 1)
+	go func() { v, _ := c.Token(context.Background(), dev); second <- v }()
+	cancel()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("first caller: %v", err)
+	}
+	close(m.gate)
+	if v := <-second; v == "" || m.calls.Load() != 1 {
+		t.Errorf("second caller got %q after %d mints", v, m.calls.Load())
+	}
+}
+
+func TestCacheRefreshesShortTokensHalfwayThrough(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := &countingMinter{expiry: now.Add(5 * time.Minute)}
+	c := &Cache{Minter: m, Now: func() time.Time { return now }}
+	a, _ := c.Token(context.Background(), dev)
+	now = now.Add(2 * time.Minute)
+	if b, _ := c.Token(context.Background(), dev); b != a || m.calls.Load() != 1 {
+		t.Errorf("before half its life: %q, %d mints", b, m.calls.Load())
+	}
+	now = now.Add(time.Minute) // 3 of 5 minutes gone
+	if b, _ := c.Token(context.Background(), dev); b == a || m.calls.Load() != 2 {
+		t.Errorf("after half its life: %q, %d mints", b, m.calls.Load())
+	}
 }

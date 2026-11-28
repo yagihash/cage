@@ -50,8 +50,9 @@ type Minter struct {
 	Endpoint string
 	// IDToken issues the ID token sent with each request.
 	IDToken IDTokenFunc
-	// HTTPClient sends the requests; nil means http.DefaultClient. It must
-	// not go through cage's own proxy.
+	// HTTPClient sends the requests; nil means DirectClient(). It must not
+	// go through cage's own proxy. Redirects are never followed, whatever
+	// the client says.
 	HTTPClient *http.Client
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
@@ -61,7 +62,22 @@ const (
 	mintTimeout    = 30 * time.Second
 	maxAnswerBytes = 64 << 10
 	maxErrorText   = 200
+
+	// A GitHub App installation token lives an hour.
+	maxLifetime        = time.Hour
+	maxLifetimeSeconds = int64(maxLifetime / time.Second)
+	// A token that lives less than this is not worth handing out.
+	minLifetimeSeconds = 60
 )
+
+// DirectClient returns an HTTP client that never goes through a proxy from
+// the environment (HTTPS_PROXY): cage's own requests must not pass through
+// cage's proxy, which may itself be waiting for a token.
+func DirectClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	return &http.Client{Transport: tr}
+}
 
 // Mint gets a new token for r.
 func (m *Minter) Mint(ctx context.Context, r Request) (Token, error) {
@@ -89,10 +105,14 @@ func (m *Minter) Mint(ctx context.Context, r Request) (Token, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	client := m.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
+	client := DirectClient()
+	if m.HTTPClient != nil {
+		c := *m.HTTPClient
+		client = &c
 	}
+	// Never follow a redirect: it would send the assertion (the ID token)
+	// to wherever the Location says, plain http included.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	now := m.now()
 	resp, err := client.Do(req)
 	if err != nil {
@@ -112,11 +132,20 @@ func (m *Minter) Mint(ctx context.Context, r Request) (Token, error) {
 			Description string `json:"error_description"`
 		}
 		_ = json.Unmarshal(body, &e)
-		msg := printable(strings.TrimSpace(e.Error + ": " + e.Description))
-		if e.Error == "" {
-			msg = "no error in the answer"
+		var parts []string
+		for _, p := range []string{e.Error, e.Description} {
+			if p = strings.TrimSpace(p); p != "" {
+				parts = append(parts, p)
+			}
 		}
-		return Token{}, fmt.Errorf("token: ghmint refused %s: %s (%s)", r, resp.Status, msg)
+		msg := "no error in the answer"
+		if len(parts) > 0 {
+			msg = strings.Join(parts, ": ")
+		}
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			msg = "a redirect, which cage does not follow"
+		}
+		return Token{}, fmt.Errorf("token: ghmint refused %s: %s (%s)", r, printable(resp.Status), printable(msg))
 	}
 	var a struct {
 		AccessToken string `json:"access_token"`
@@ -133,10 +162,15 @@ func (m *Minter) Mint(ctx context.Context, r Request) (Token, error) {
 		return Token{}, fmt.Errorf("token: ghmint's answer for %s has token_type %q, not Bearer", r, printable(a.TokenType))
 	case a.ExpiresIn <= 0:
 		return Token{}, fmt.Errorf("token: ghmint's answer for %s has no expires_in", r)
+	case a.ExpiresIn < minLifetimeSeconds:
+		return Token{}, fmt.Errorf("token: ghmint's token for %s lives only %ds", r, a.ExpiresIn)
 	}
+	// No GitHub App token lives longer than an hour: a larger expires_in is
+	// a mistake, and must not keep a dead token cached (or overflow).
+	lifetime := time.Duration(min(a.ExpiresIn, maxLifetimeSeconds)) * time.Second
 	// From when the request was sent: the token may have been made just
 	// before the answer arrived, never after.
-	return Token{Value: a.AccessToken, Expiry: now.Add(time.Duration(a.ExpiresIn) * time.Second)}, nil
+	return Token{Value: a.AccessToken, Expiry: now.Add(lifetime)}, nil
 }
 
 func (m *Minter) now() time.Time {

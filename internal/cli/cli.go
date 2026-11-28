@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,8 +35,8 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Getwd          func() (string, error)
-	// HTTPClient sends cage's own requests (not the proxy's). Nil means
-	// http.DefaultClient.
+	// HTTPClient sends cage's own requests (not the proxy's). Nil means a
+	// client that ignores HTTPS_PROXY (token.DirectClient).
 	HTTPClient *http.Client
 	// MachineUUID returns this Mac's hardware UUID. Nil means
 	// identity.MachineUUID.
@@ -53,7 +54,9 @@ func (e Env) httpClient() *http.Client {
 	if e.HTTPClient != nil {
 		return e.HTTPClient
 	}
-	return http.DefaultClient
+	// Not http.DefaultClient: cage's own requests never go through a proxy
+	// from the environment, which may be cage's own.
+	return token.DirectClient()
 }
 
 type command struct {
@@ -307,6 +310,8 @@ func runKey(ctx context.Context, env Env, args []string) error {
 	return enc.Encode(jwk)
 }
 
+var hostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?$`)
+
 // defaultAudience is the aud of ID tokens when --aud is not given: the ghmint
 // that cage's tokens are exchanged at. ghmint's audience is its plain host
 // name, without a scheme.
@@ -389,6 +394,10 @@ func runToken(ctx context.Context, env Env, args []string) error {
 	}
 	ep := *endpoint
 	if ep == "" {
+		// ghmint's audience is its host name; the endpoint is made from it.
+		if !hostPattern.MatchString(*aud) {
+			return fmt.Errorf("--aud %q is not a host name (ghmint's audience has no scheme or path); give --endpoint, or a host name such as sts.yagihash.dev", *aud)
+		}
 		ep = "https://" + *aud + "/token"
 	}
 	m := &token.Minter{

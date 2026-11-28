@@ -267,6 +267,11 @@ func TestTokenMintShowsOnlyThatItWorked(t *testing.T) {
 		t.Errorf("stdout = %q", out.String())
 	}
 	env, _, errb = testEnv(t.TempDir())
+	withScheme := append(append([]string{}, args...), "--aud", "https://sts.yagihash.dev")
+	if code := Main(context.Background(), withScheme, env); code != 1 || !strings.Contains(errb.String(), "not a host name") {
+		t.Errorf("--aud with a scheme: code %d, stderr %q", code, errb.String())
+	}
+	env, _, errb = testEnv(t.TempDir())
 	if code := Main(context.Background(), args[:len(args)-2], env); code != 1 || !strings.Contains(errb.String(), "usage") {
 		t.Errorf("without --policy: code %d, stderr %q", code, errb.String())
 	}
