@@ -18,6 +18,7 @@ jobs:
       go: ${{ steps.filter.outputs.go }}
       adr: ${{ steps.filter.outputs.adr }}
       swift: ${{ steps.filter.outputs.swift }}
+      release: ${{ steps.filter.outputs.release }}
     steps:
       - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
 
@@ -58,6 +59,16 @@ jobs:
             swift:
               - 'se/**'
               - '.github/workflows/ci.yml'
+            # release-build: what the release archives are built from, and the scripts and workflows that build them.
+            release:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'se/**'
+              - 'scripts/**'
+              - 'LICENSE'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/tagpr.yml'
             # regomark: ADR とその検査のルール、CI 自身。ADR のリンク先が消えたり名前が変わったりしても ADR は壊れるので、どこかのファイルが消えたか名前が変わったときにも走らせる。
             adr:
               - 'docs/adr/**'
@@ -299,11 +310,48 @@ jobs:
           if [ $? -ne 1 ] || ! grep -q '32-byte' err.txt; then echo "a short digest was not refused"; cat err.txt; exit 1; fi
           exit 0
 
+  # Runs scripts/build-release-archives.sh, which tagpr.yml's release-binaries runs for a release, so that a release does not
+  # fail on what a pull request could have shown: a module without a license file, a copyleft license, a build that breaks.
+  # It runs on macOS, as the release does (cage-se needs swiftc). cicd-sensor-action runs only on Linux runners.
+  release-build:
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cache: a shared Actions cache can be poisoned.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the release archives
+        run: scripts/build-release-archives.sh 0.0.0-check HEAD
+
+      - name: Check the formula rewrite
+        run: |
+          set -euo pipefail
+          printf 'class Cage < Formula\n  url "https://example.com/old.tar.gz"\n  sha256 "0"\nend\n' > formula.rb
+          scripts/rewrite-formula.sh "https://example.com/new.tar.gz" "1111" < formula.rb > out.rb
+          grep -qxF '  url "https://example.com/new.tar.gz"' out.rb
+          grep -qxF '  sha256 "1111"' out.rb
+          if printf 'class Cage < Formula\nend\n' | scripts/rewrite-formula.sh "https://example.com/new.tar.gz" "1111" > /dev/null 2>&1; then
+            echo "a formula without url and sha256 was not refused" >&2
+            exit 1
+          fi
+
   # The one check that a ruleset requires. Every job above is in `needs`: it fails when one of them failed or was cancelled, and passes
   # when they passed or were skipped (no workflow changed). A job added above has to be added here.
   ci-ok:
     if: always()
-    needs: [changes, ghalint, actionlint, regomark, go-lint, go-test, cage-se]
+    needs: [changes, ghalint, actionlint, regomark, go-lint, go-test, cage-se, release-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -317,3 +365,4 @@ jobs:
             go
             adr
             swift
+            release
