@@ -42,8 +42,9 @@ type Entry struct {
 	// closed it early, or upstream answered before reading it all.
 	Incomplete bool `json:"incomplete,omitempty"`
 	// WouldRefuse is set when the policy, in observe mode, let through a
-	// request that enforce mode would refuse; Reason says why.
-	WouldRefuse bool `json:"would_refuse,omitempty"`
+	// request that enforce mode would refuse; PolicyReason says why.
+	WouldRefuse  bool   `json:"would_refuse,omitempty"`
+	PolicyReason string `json:"policy_reason,omitempty"`
 }
 
 // AccessLog appends entries to a JSON Lines file, one entry per line.

@@ -1,11 +1,16 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -106,6 +111,19 @@ func TestLoadPolicyErrors(t *testing.T) {
 	if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: broken}); err == nil {
 		t.Error("a policy that does not compile was loaded")
 	}
+	// A typo in the package or rule names must not load as a policy that decides nothing.
+	typoPackage := writePolicy(t, map[string]string{"p.rego": "package cage.proxies\nallow if true\n"})
+	if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: typoPackage}); err == nil || !strings.Contains(err.Error(), "declares package cage.proxy") {
+		t.Errorf("misnamed package: err = %v", err)
+	}
+	typoRules := writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallowed if true\ndenies contains \"x\" if true\n"})
+	if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: typoRules}); err == nil || !strings.Contains(err.Error(), "neither allow nor deny") {
+		t.Errorf("misnamed rules: err = %v", err)
+	}
+	onlyDeny := writePolicy(t, map[string]string{"p.rego": "package cage.proxy\ndeny contains \"x\" if input.method == \"DELETE\"\n"})
+	if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: onlyDeny, Default: DefaultAllow}); err != nil {
+		t.Errorf("a policy with only deny was refused: %v", err)
+	}
 	// Policy tests are not part of the policy.
 	withTest := writePolicy(t, map[string]string{
 		"p.rego":      "package cage.proxy\nallow if true\n",
@@ -158,7 +176,7 @@ allow if {
 					t.Errorf("enforce: status %d, entry %+v", got, other)
 				}
 			case ModeObserve:
-				if got != http.StatusOK || other.Outcome != OutcomeOK || !other.WouldRefuse || !strings.Contains(other.Reason, "no rule allows") {
+				if got != http.StatusOK || other.Outcome != OutcomeOK || !other.WouldRefuse || !strings.Contains(other.PolicyReason, "no rule allows") {
 					t.Errorf("observe: status %d, entry %+v", got, other)
 				}
 			}
@@ -217,5 +235,102 @@ func TestExamplePolicy(t *testing.T) {
 	}
 	if _, err := LoadConfig(filepath.Join("..", "..", "examples", "proxy", "proxy.yaml")); err != nil {
 		t.Errorf("the example proxy.yaml does not load: %v", err)
+	}
+}
+
+func TestCanonicalPath(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"/repos/o/r/pulls":           true,
+		"/":                          true,
+		"/dir/":                      true,
+		"/a%20b":                     true,
+		"/allowed/../secret":         false,
+		"/allowed/./x":               false,
+		"/o/r.git//git-receive-pack": false,
+		"/a%2Fb":                     false,
+		"/a%2fb":                     false,
+		"/a%5Cb":                     false,
+		"/allowed/%2e%2e/secret":     false,
+		"/a\\b":                      false,
+	} {
+		u, err := url.Parse("https://example.com" + raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := canonicalPath(u) == nil; got != ok {
+			t.Errorf("canonicalPath(%q) ok = %v, want %v", raw, got, ok)
+		}
+	}
+}
+
+func TestPolicyRefusesNonCanonicalPathsEvenWhenObserving(t *testing.T) {
+	var reached []string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = append(reached, r.URL.RawPath+r.URL.Path) }))
+	defer upstream.Close()
+	logPath := filepath.Join(t.TempDir(), "access.jsonl")
+	f := startProxyWith(t, upstream, Config{
+		AllowInternal: []string{upstream.Listener.Addr().String()},
+		Policy:        &PolicyConfig{Dir: writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallow if startswith(input.path, \"/allowed\")\n"}), Mode: ModeObserve},
+		Log:           &LogConfig{Path: logPath},
+	})
+	pool := x509.NewCertPool()
+	pool.AddCert(f.ca.Cert)
+	host, _, _ := net.SplitHostPort(upstream.Listener.Addr().String())
+	// Sent raw, so that no client library cleans the path first.
+	for _, path := range []string{"/allowed/../secret", "/allowed%2F..%2Fsecret"} {
+		tc := tls.Client(f.connect(t, upstream.Listener.Addr().String()), &tls.Config{ServerName: host, RootCAs: pool})
+		fmt.Fprintf(tc, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, upstream.Listener.Addr())
+		resp, err := http.ReadResponse(bufio.NewReader(tc), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", path, resp.StatusCode)
+		}
+	}
+	if len(reached) != 0 {
+		t.Errorf("non-canonical paths reached upstream: %v", reached)
+	}
+	if e := readEntries(t, logPath, 2)[0]; e.Outcome != OutcomeRefused || !strings.Contains(e.Reason, "dot-segments") {
+		t.Errorf("entry = %+v", e)
+	}
+}
+
+func TestObserveKeepsThePolicyReasonApartFromErrors(t *testing.T) {
+	// Upstream is loopback and not allowed: the relay fails after the policy let it through.
+	upstream := httptest.NewTLSServer(http.NotFoundHandler())
+	defer upstream.Close()
+	logPath := filepath.Join(t.TempDir(), "access.jsonl")
+	f := startProxyWith(t, upstream, Config{
+		Policy: &PolicyConfig{Dir: writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallow if false\n"}), Mode: ModeObserve},
+		Log:    &LogConfig{Path: logPath},
+	})
+	resp, err := f.client().Get(upstream.URL + "/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	e := readEntries(t, logPath, 1)[0]
+	if !e.WouldRefuse || !strings.Contains(e.PolicyReason, "no rule allows") || !strings.Contains(e.Reason, "internal address") {
+		t.Errorf("entry = %+v: the policy reason and the error must both survive", e)
+	}
+}
+
+func TestPolicyReasonIsRedactedInTheDiagnosticLog(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.NotFoundHandler())
+	defer upstream.Close()
+	f := startProxyWith(t, upstream, Config{
+		AllowInternal: []string{upstream.Listener.Addr().String()},
+		Policy:        &PolicyConfig{Dir: writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallow if false\n"})},
+	})
+	resp, err := f.client().Get(upstream.URL + "/download/" + testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	waitFor(t, func() bool { return f.logs.contains("refused a request") })
+	if f.logs.contains(testToken) {
+		t.Error("the diagnostic log holds the token in the path")
 	}
 }

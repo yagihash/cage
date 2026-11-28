@@ -57,7 +57,7 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		Path:   t.log.Redactor.String(req.URL.Path),
 	}
 	if reason, ok := wouldRefuse(req.Context()); ok {
-		e.WouldRefuse, e.Reason = true, t.log.Redactor.String(reason)
+		e.WouldRefuse, e.PolicyReason = true, t.log.Redactor.String(reason)
 	}
 	reqBody := &countingBody{rc: req.Body}
 	if req.Body != nil && req.Body != http.NoBody {

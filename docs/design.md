@@ -185,8 +185,8 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ## proxy
 
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
-- ポリシーは Rego（`package cage.proxy`）で書き、OPA を組み込んで評価する（[ADR-019](./adr/019-the-proxy-policy-decides-destinations-only.md)）。判定に使えるのはメタデータ（役割、scheme、ホスト、ポート、メソッド、パス、クエリ）だけで、ヘッダーとボディは渡さない。`deny` に理由があれば拒否し、なければ `allow` で通し、どちらでもなければ既定（初期値は拒否）に従う。評価に失敗したら拒否する。例は [examples/proxy/](../examples/proxy/) にある。
-- 観測モード（拒否すべき通信も通し、アクセスログに `would_refuse` と理由を残す）と強制モード（`403` を返す）を切り替えられる。初期値は強制モード。
+- ポリシーは Rego（`package cage.proxy`）で書き、OPA を組み込んで評価する（[ADR-019](./adr/019-the-proxy-policy-decides-destinations-only.md)）。判定に使えるのはメタデータ（役割、scheme、ホスト、ポート、メソッド、パス、クエリ）だけで、ヘッダーとボディは渡さない。`deny` に理由があれば拒否し、なければ `allow` で通し、どちらでもなければ既定（初期値は拒否）に従う。評価に失敗したら拒否する。`package cage.proxy` や `allow` / `deny` のないポリシーは読み込まない。`..` や `//`、エンコードされた区切りを含むパスは、ポリシーに渡さずに `400` で拒否する。ポリシーを設定しなければ、内側のアドレスの拒否のほかは何も止めない（起動のときに警告を出す）。例は [examples/proxy/](../examples/proxy/) にある。
+- 観測モード（拒否すべき通信も通し、アクセスログに `would_refuse` と `policy_reason` を残す）と強制モード（`403` を返す）を切り替えられる。初期値は強制モード。
 - GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy では止めない。GitHub の ruleset とトークンの権限で守る（ADR-019）。
 - アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
 - GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
@@ -199,7 +199,7 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 1. **cage 本体に組み込む決まり**（設定で外せない）
    - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く。ADR-017）。
    - `.github/ghmint/**` を変える PR には、ユーザーの approve を必須にする（gate）。
-   - マージ、check run と status の書き込み、素の git push、cages リポジトリへの書き込みは、本体ではなく GitHub の側で止める（ADR-019）。
+   - マージ、check run と status の書き込み、素の git push、cages リポジトリへのアクセスは、本体ではなく GitHub の側で止める（ADR-019）。
 2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
 
 1 で拒否したものは、2 で許可しても通らない。

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
 )
 
@@ -64,6 +66,7 @@ func LoadPolicy(ctx context.Context, cfg PolicyConfig) (*Policy, error) {
 		return nil, err
 	}
 	var modules []func(*rego.Rego)
+	var hasPackage, hasRule bool
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.rego") {
 			continue
@@ -72,10 +75,34 @@ func LoadPolicy(ctx context.Context, cfg PolicyConfig) (*Policy, error) {
 		if err != nil {
 			return nil, err
 		}
-		modules = append(modules, rego.Module(f, string(b)))
+		m, err := ast.ParseModule(f, string(b))
+		if err != nil {
+			return nil, err
+		}
+		// A typo in the package or rule names would otherwise load fine and
+		// leave every decision to policy.default.
+		if m.Package.Path.String() == policyQuery {
+			hasPackage = true
+			for _, r := range m.Rules {
+				if name := r.Head.Name.String(); name == "allow" || name == "deny" {
+					hasRule = true
+				}
+				if ref := r.Head.Ref(); len(ref) > 0 {
+					if name := ref[0].Value.String(); name == "allow" || name == "deny" {
+						hasRule = true
+					}
+				}
+			}
+		}
+		modules = append(modules, rego.ParsedModule(m))
 	}
-	if len(modules) == 0 {
+	switch {
+	case len(modules) == 0:
 		return nil, fmt.Errorf("%s holds no policy (*.rego)", cfg.Dir)
+	case !hasPackage:
+		return nil, fmt.Errorf("no policy in %s declares package %s", cfg.Dir, strings.TrimPrefix(policyQuery, "data."))
+	case !hasRule:
+		return nil, fmt.Errorf("the policy in %s defines neither allow nor deny in package %s", cfg.Dir, strings.TrimPrefix(policyQuery, "data."))
 	}
 	q, err := rego.New(append(modules, rego.Query(policyQuery))...).PrepareForEval(ctx)
 	if err != nil {
@@ -133,8 +160,40 @@ func denyReasons(v any) []string {
 	}
 }
 
+// errNonCanonicalPath refuses a path the policy and upstream could read
+// differently: dot-segments, empty segments, or encoded slashes, backslashes
+// and dots. The policy sees the path as decoded, while the request goes
+// upstream as sent; a server that resolves "/allowed/../secret" or
+// "/a%2Fb" would serve something the policy did not decide on.
+var errNonCanonicalPath = errors.New("the path has dot-segments, empty segments or encoded separators")
+
+func canonicalPath(u *url.URL) error {
+	escaped := strings.ToLower(u.EscapedPath())
+	for _, enc := range []string{"%2f", "%5c", "%2e"} {
+		if strings.Contains(escaped, enc) {
+			return errNonCanonicalPath
+		}
+	}
+	p := u.Path
+	if p == "" || p == "*" {
+		return nil
+	}
+	if strings.Contains(p, "\\") || strings.Contains(p, "//") {
+		return errNonCanonicalPath
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return errNonCanonicalPath
+		}
+	}
+	return nil
+}
+
 // newPolicyInput builds the policy input of r, relayed to target (a normalized host:port).
 func newPolicyInput(r *http.Request, scheme, target string) (PolicyInput, error) {
+	if err := canonicalPath(r.URL); err != nil {
+		return PolicyInput{}, err
+	}
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {
 		return PolicyInput{}, err
