@@ -148,6 +148,7 @@ func init() {
 		"up":      {"run the harness for the project in the current directory", runUp},
 		"setup":   {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
 		"proxy":   {"run the MITM proxy on its own", runProxy},
+		"gate":    {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
 		"agent":   {"run Claude Code for a role in its sandbox (agent run)", runAgent},
 		"key":     {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":   {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
@@ -403,11 +404,28 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 	return proxy.Run(ctx, cfg, logger, gh)
 }
 
-// newGitHub wires the proxy's token injection: ID tokens signed with the
-// machine's key, exchanged at ghmint, cached in memory (ADR-024). The
-// repositories' IDs are looked up once, at start.
+// newGitHub wires the proxy's token injection (ADR-024, ADR-025).
 func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, error) {
-	g := cfg.GitHub
+	cache, err := newTokenCache(ctx, env, cfg.GitHub)
+	if err != nil {
+		return nil, err
+	}
+	return &proxy.GitHub{
+		Repositories: cfg.GitHub.Repositories,
+		Token: func(ctx context.Context, role, repo string) (string, error) {
+			rc, ok := cfg.Roles[role]
+			if !ok {
+				return "", fmt.Errorf("no role %q", role)
+			}
+			return cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: rc.Policy})
+		},
+	}, nil
+}
+
+// newTokenCache mints GitHub App tokens for g's repositories: ID tokens
+// signed with the machine's key, exchanged at ghmint, cached in memory
+// (ADR-024). The repositories' IDs are looked up once, at start.
+func newTokenCache(ctx context.Context, env Env, g *proxy.GitHubConfig) (*token.Cache, error) {
 	aud := g.Audience
 	if aud == "" {
 		aud = defaultAudience
@@ -462,16 +480,7 @@ func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, e
 			return t, err
 		},
 	}}
-	return &proxy.GitHub{
-		Repositories: g.Repositories,
-		Token: func(ctx context.Context, role, repo string) (string, error) {
-			rc, ok := cfg.Roles[role]
-			if !ok {
-				return "", fmt.Errorf("no role %q", role)
-			}
-			return cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: rc.Policy})
-		},
-	}, nil
+	return cache, nil
 }
 
 // keyFile is the blob of the machine's ID token key in layout.Keys().

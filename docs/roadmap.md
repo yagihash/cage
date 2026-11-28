@@ -119,6 +119,11 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 
 完了条件: 条件を満たした PR だけが auto-merge される。
 
+進み具合:
+- 判定（`internal/gate`、`internal/policy`）: 済み（#54）。
+- `cage gate`（PR を見回り、`cage/gate` の check を出す。`--once`、`--dry-run`）と、gate の App の ghmint のポリシー（`.github/ghmint/cage-gate.rego`）。
+- 残り: auto-merge のワークフロー、`cage review` と reviewer のプロンプト、ruleset を `cage/gate` に切り替えること、止める信号の出どころ（Mac のテスト、scheduled workflow）、`gh event listen` で見回りを早めること。
+
 ## Phase 7: review（B）と auditor
 
 - reviewer エージェントがレビューを投稿し、`needs_human` を gate に渡す。
