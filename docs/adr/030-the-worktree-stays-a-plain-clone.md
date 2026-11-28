@@ -27,13 +27,13 @@ Accepted
   - `.git` の下にあるのは、clone が持つ名前だけで、シンボリックリンクがない。名前は大文字と小文字を区別して比べる。
   - `HEAD` が、ブランチかコミットを指している。
   - `.git/config` には、`git clone` が書く設定だけがある。include も断る。
-  - 作業場所の下に、ほかの `.git`（大文字と小文字によらない）も、bare リポジトリの形のディレクトリ（シンボリックリンクの先も含む）もない。読めないディレクトリがあれば、それも断る（git は、名前を知っていれば読めなくてもたどれる）。
+  - 作業場所の下に、ほかの `.git`（大文字と小文字によらない）も、bare リポジトリの形のディレクトリもない。作業場所の外のディレクトリを指すシンボリックリンクも断る（中を指すものの先は、確かめの中で見ている）。読めないディレクトリがあれば、それも断る（git は、名前を知っていれば読めなくてもたどれる）。
 - 確かめるのは、次のときである。
   - エージェントを起動する前（`cage agent run`）。通らなければ起動しない。
   - エージェントが Bash や編集のツールを使うたび（Claude Code の PostToolUse の hook）。通らなければ、終了コード 2 で、エージェントに何がおかしいかと、元に戻すように伝える。hook は sandbox の外で動くので、hook が実行するのは cage 自身の `cage agent check` だけにする。
   - エージェントが終わったとき。通らなければ、そこで sandbox の外の git を実行しないように知らせ、`cage agent run` は失敗で終わる。
-- 守りになるのは、sandbox の外で git を実行する直前の確かめ（起動の前と、`cage review` の checkout の前）だけである。Bash のたびと終わったときの確かめは、気づくためのものである。エージェントが裏に残したプロセス（`nohup` や `setsid`）は、終わったときの確かめのあとにも作業場所を書き換えられる。
   - `cage review` が reviewer の作業場所を checkout する前。通らなければ checkout しない。
+- 守りになるのは、sandbox の外で git を実行する直前の確かめ（起動の前と、`cage review` の checkout の前）だけである。Bash のたびと終わったときの確かめは、気づくためのものである。エージェントが裏に残したプロセス（`nohup` や `setsid`）は、終わったときの確かめのあとにも作業場所を書き換えられる。
 - cage が sandbox の外で作業場所に git を実行するときは、git の場所を決めて渡す（`GIT_DIR`、`GIT_WORK_TREE`、`GIT_CEILING_DIRECTORIES`、`safe.bareRepository=explicit`）。確かめをすり抜けたものがあっても、上のディレクトリのリポジトリや、作業場所のいちばん上の bare リポジトリで git が動かないようにするためである。
 - エージェントの git は、新しいブランチに上流を設定しない（`branch.autoSetupMerge=false` を、リポジトリの設定より強い形で渡す）。上流は `.git/config` に書かれ、書けないので、ブランチと index だけができて `HEAD` が動かないまま失敗するからである。
 - エージェントは、`.git` の書けない場所を使う git の操作をできない。rebase、`git am`、いくつものコミットの cherry-pick と revert、上流のブランチの設定（`--track`、`git branch -u`、`git push -u`、`gh pr checkout`）である。main を取り込むときは、rebase ではなく merge にする。

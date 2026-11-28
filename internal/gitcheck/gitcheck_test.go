@@ -100,18 +100,26 @@ func TestWhatGitWouldActOnIsRefused(t *testing.T) {
 			os.Symlink("../b", filepath.Join(w, "sub", "refs"))
 		}, "sub has the layout of a bare repository"},
 		"a link to a bare repository": {func(t *testing.T, w string) {
-			bare := t.TempDir()
+			bare := filepath.Join(w, "hidden")
+			os.Mkdir(bare, 0o700)
 			write(t, filepath.Join(bare, "HEAD"), "ref: refs/heads/main\n")
 			os.Mkdir(filepath.Join(bare, "objects"), 0o700)
 			os.Mkdir(filepath.Join(bare, "refs"), 0o700)
 			os.Symlink(bare, filepath.Join(w, "elsewhere"))
-		}, "elsewhere has the layout of a bare repository"},
+		}, "has the layout of a bare repository"},
 		"a directory that cannot be read": {func(t *testing.T, w string) {
 			write(t, filepath.Join(w, "sub", "x", ".git", "config"), "")
 			os.Chmod(filepath.Join(w, "sub"), 0o111)
 			t.Cleanup(func() { os.Chmod(filepath.Join(w, "sub"), 0o700) })
 		}, "cannot be read"},
-		"no refs":                  {func(t *testing.T, w string) { os.RemoveAll(filepath.Join(w, ".git", "refs")) }, ".git/refs is not a directory"},
+		"no refs": {func(t *testing.T, w string) { os.RemoveAll(filepath.Join(w, ".git", "refs")) }, ".git/refs is not a directory"},
+		"a link out of the worktree": {func(t *testing.T, w string) {
+			os.Symlink(t.TempDir(), filepath.Join(w, "out"))
+		}, "out links to a directory outside the worktree"},
+		"a link loop": {func(t *testing.T, w string) {
+			os.Symlink(".", filepath.Join(w, "loop"))
+			write(t, filepath.Join(w, "x", ".git"), "gitdir: y\n")
+		}, "x/.git"},
 		"a nested repository":      {func(t *testing.T, w string) { write(t, filepath.Join(w, "vendor", "x", ".git", "config"), "") }, "vendor/x/.git"},
 		"a nested gitfile":         {func(t *testing.T, w string) { write(t, filepath.Join(w, "sub", ".git"), "gitdir: ../evil\n") }, "sub/.git"},
 		"a nested one in any case": {func(t *testing.T, w string) { write(t, filepath.Join(w, "sub", ".GIT", "config"), "") }, "sub/.GIT"},

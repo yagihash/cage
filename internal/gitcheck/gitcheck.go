@@ -160,28 +160,41 @@ func checkTree(worktree string, bad func(string, ...any)) {
 			}
 		}
 	}
+	// Links are not followed: a link to a directory inside the worktree
+	// leads to what the walk sees anyway, and one to a directory outside is
+	// refused (it may be the whole disk, and the agent's cache and temp
+	// directory are outside too).
+	top := worktree
+	if real, err := filepath.EvalSymlinks(worktree); err == nil {
+		top = real
+	}
 	filepath.WalkDir(worktree, func(p string, d fs.DirEntry, err error) error {
+		name := rel(worktree, p)
 		if err != nil {
-			bad("%s cannot be read: %v", rel(worktree, p), err)
+			bad("%s cannot be read: %v", name, err)
 			return nil
 		}
 		if p == filepath.Join(worktree, ".git") {
 			return fs.SkipDir
 		}
 		if p != worktree && strings.EqualFold(d.Name(), ".git") {
-			bad("%s is a repository's .git", rel(worktree, p))
+			bad("%s is a repository's .git", name)
 			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		isLink := d.Type()&fs.ModeSymlink != 0
-		if !d.IsDir() && !isLink {
+		if d.Type()&fs.ModeSymlink != 0 {
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				target, err := filepath.EvalSymlinks(p)
+				if err != nil || (target != top && !strings.HasPrefix(target, top+string(filepath.Separator))) {
+					bad("%s links to a directory outside the worktree", name)
+				}
+			}
 			return nil
 		}
-		// A link is not followed by the walk, but git follows it.
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() && looksBare(p) {
-			bad("%s has the layout of a bare repository", rel(worktree, p))
+		if d.IsDir() && looksBare(p) {
+			bad("%s has the layout of a bare repository", name)
 		}
 		return nil
 	})
