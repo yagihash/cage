@@ -44,7 +44,7 @@ func TestNoCommandShowsUsage(t *testing.T) {
 
 func TestNotImplemented(t *testing.T) {
 	env, _, errb := testEnv(t.TempDir())
-	if code := Main(context.Background(), []string{"cage", "proxy"}, env); code != 1 {
+	if code := Main(context.Background(), []string{"cage", "token"}, env); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
 	if !strings.Contains(errb.String(), "not implemented yet") {
@@ -95,6 +95,47 @@ func TestUp(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_DATA_HOME"), "cage", "rivus", "state")); err != nil {
 		t.Errorf("runtime data directory was not created: %v", err)
+	}
+}
+
+func TestProxy(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "proxy.yaml")
+	if err := os.WriteFile(cfg, []byte("listen: 127.0.0.1:0\nca_dir: ./ca\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	env, _, errb := testEnv(dir)
+	done := make(chan int)
+	go func() { done <- Main(ctx, []string{"cage", "proxy", "--config", cfg}, env) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "ca", "ca.pem")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the CA was not created; stderr = %q", errb.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, errb.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cage proxy did not stop")
+	}
+}
+
+func TestProxyNeedsConfig(t *testing.T) {
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "proxy", "--config", filepath.Join(t.TempDir(), "none.yaml")}, env); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(errb.String(), "none.yaml") {
+		t.Errorf("stderr = %q", errb.String())
 	}
 }
 

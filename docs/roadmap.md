@@ -25,7 +25,7 @@
 - Rego のポリシーを評価する（本体に組み込む決まりと `<project>/policy/`）。観測モードと強制モードを切り替えられるようにする。
 - JSON Lines のアクセスログを出力する（ボディは上限サイズまで残し、秘密情報は伏せ字にする）。
 - 役割ごとの接続（ポートまたは Proxy-Authorization）を受け付ける。
-- `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。
+- `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。ホームを読めないので、ツールの設定の置き場所（`GH_CONFIG_DIR` など）もエージェント用のディレクトリに向ける。
 - エージェント用のディレクトリ（git の設定と hooks、`cages/<project>/mise.toml` から入れるツールチェーン、キャッシュ、PATH）を用意する（ADR-012）。
 
 完了条件: `cage proxy` を単体で起動し、sandbox の中の Claude Code の通信が全部 proxy を通ってログに残る。強制モードでは、ポリシーで拒否した通信が止まる。
