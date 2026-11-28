@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,32 +49,29 @@ func publicKey(t *testing.T, k identity.JWK) *ecdsa.PublicKey {
 	return pub
 }
 
-// fakeGitHub answers for api.github.com on an in-memory network: the code
-// under test keeps the real URL.
-func fakeGitHub(t *testing.T) *http.Client {
+// fakeGH stands in for gh: it answers `gh api` for a few repositories.
+func fakeGH(t *testing.T) func(context.Context, ...string) ([]byte, error) {
 	t.Helper()
-	mux := http.NewServeMux()
-	rivus := func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil {
-			t.Error("the lookup did not use https")
+	return func(_ context.Context, args ...string) ([]byte, error) {
+		prefix := []string{"api", "--hostname", "github.com", "-H", "Accept: application/vnd.github+json"}
+		if len(args) != len(prefix)+1 || strings.Join(args[:len(prefix)], " ") != strings.Join(prefix, " ") {
+			t.Errorf("gh %q", args)
+			return nil, errors.New("unexpected arguments")
 		}
-		if r.Header.Get("Authorization") != "" {
-			t.Error("the lookup sent credentials")
+		switch args[len(prefix)] {
+		case "repos/yagihash/rivus", "repos/YAGIHASH/Rivus": // GitHub ignores case
+			return []byte(`{"id":1360015006,"full_name":"yagihash/rivus","owner":{"id":1553908}}`), nil
+		case "repos/o/limited":
+			return nil, errors.New("gh: API rate limit exceeded (HTTP 403)")
 		}
-		w.Write([]byte(`{"id":1360015006,"full_name":"yagihash/rivus","owner":{"id":1553908}}`))
+		return nil, errors.New("gh: Not Found (HTTP 404)")
 	}
-	mux.HandleFunc("GET api.github.com/repos/yagihash/rivus", rivus)
-	mux.HandleFunc("GET api.github.com/repos/YAGIHASH/Rivus", rivus) // GitHub ignores case
-	mux.HandleFunc("GET api.github.com/repos/o/limited", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-	})
-	return httptest.NewTestServer(t, mux).Client()
 }
 
 func TestTokenID(t *testing.T) {
 	jwk := withKey(t)
 	env, out, errb := testEnv(t.TempDir())
-	env.HTTPClient = fakeGitHub(t)
+	env.GH = fakeGH(t)
 	args := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--aud", "https://ghmint.example.com", "--role", "dev", "--repo", "yagihash/rivus"}
 	if code := Main(context.Background(), args, env); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
@@ -100,21 +100,21 @@ func TestTokenIDWithGivenIDs(t *testing.T) {
 
 func TestTokenIDRefuses(t *testing.T) {
 	withKey(t)
-	client := fakeGitHub(t)
+	gh := fakeGH(t)
 	base := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--aud", "a", "--role", "dev"}
 	for name, c := range map[string]struct {
 		args []string
 		want string
 	}{
-		"private repo":  {append(base, "--repo", "o/private"), "not found (a private repository"},
-		"rate limit":    {append(base, "--repo", "o/limited"), "rate limit"},
+		"private repo":  {append(base, "--repo", "o/private"), "Not Found (HTTP 404)"},
+		"rate limit":    {append(base, "--repo", "o/limited"), "is gh logged in"},
 		"bad name":      {append(base, "--repo", "o/r?x"), "characters GitHub allows"},
 		"one id":        {append(base, "--repo", "yagihash/rivus", "--repo-id", "1"), "both --repo-id and --owner-id"},
 		"no repo":       {base, "usage"},
-		"no subcommand": {[]string{"cage", "token"}, "Phase 3"},
+		"no subcommand": {[]string{"cage", "token"}, "usage"},
 	} {
 		env, _, errb := testEnv(t.TempDir())
-		env.HTTPClient = client
+		env.GH = gh
 		if code := Main(context.Background(), c.args, env); code != 1 || !strings.Contains(errb.String(), c.want) {
 			t.Errorf("%s: code %d, stderr %q, want %q", name, code, errb.String(), c.want)
 		}
@@ -191,7 +191,7 @@ func TestTokenIDHasADefaultAudience(t *testing.T) {
 func TestTokenIDUsesGitHubsName(t *testing.T) {
 	jwk := withKey(t)
 	env, out, errb := testEnv(t.TempDir())
-	env.HTTPClient = fakeGitHub(t)
+	env.GH = fakeGH(t)
 	args := []string{"cage", "token", "id", "--issuer", "https://example.github.io/cages", "--role", "dev", "--repo", "YAGIHASH/Rivus"}
 	if code := Main(context.Background(), args, env); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
@@ -236,5 +236,41 @@ func TestJWKSExportRefusesUnknownDiscoveryMembers(t *testing.T) {
 	env, _, errb := testEnv(t.TempDir())
 	if code := Main(context.Background(), []string{"cage", "jwks", "export", "--issuer", "https://example.github.io/cages", "--out", out}, env); code != 1 || !strings.Contains(errb.String(), "scopes_supported") {
 		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestTokenMintShowsOnlyThatItWorked(t *testing.T) {
+	withKey(t)
+	secret := "ghs_" + strings.Repeat("y", 36)
+	var got url.Values
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST sts.yagihash.dev/token", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		got = r.PostForm
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3599}`, secret)
+	})
+	env, out, errb := testEnv(t.TempDir())
+	env.HTTPClient = httptest.NewTestServer(t, mux).Client()
+	args := []string{"cage", "token", "mint", "--issuer", "https://example.github.io/cages", "--role", "dev", "--repo", "o/r", "--repo-id", "7", "--owner-id", "8", "--policy", "cage-developer"}
+	if code := Main(context.Background(), args, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	if got.Get("scope") != "o/r:cage-developer" || got.Get("assertion") == "" {
+		t.Errorf("form = %v", got)
+	}
+	if strings.Contains(out.String()+errb.String(), secret) {
+		t.Error("the token reached the terminal")
+	}
+	if !strings.Contains(out.String(), "ghmint gave a token for dev on o/r (cage-developer)") {
+		t.Errorf("stdout = %q", out.String())
+	}
+	env, _, errb = testEnv(t.TempDir())
+	withScheme := append(append([]string{}, args...), "--aud", "https://sts.yagihash.dev")
+	if code := Main(context.Background(), withScheme, env); code != 1 || !strings.Contains(errb.String(), "not a host name") {
+		t.Errorf("--aud with a scheme: code %d, stderr %q", code, errb.String())
+	}
+	env, _, errb = testEnv(t.TempDir())
+	if code := Main(context.Background(), args[:len(args)-2], env); code != 1 || !strings.Contains(errb.String(), "usage") {
+		t.Errorf("without --policy: code %d, stderr %q", code, errb.String())
 	}
 }

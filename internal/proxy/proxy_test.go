@@ -21,6 +21,7 @@ import (
 )
 
 type fixture struct {
+	server   *Server
 	proxyURL *url.URL
 	roleURLs map[string]*url.URL
 	ca       *CA
@@ -60,6 +61,13 @@ func startProxy(t *testing.T, upstream *httptest.Server) *fixture {
 }
 
 func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixture {
+	t.Helper()
+	return startProxySetUp(t, upstream, cfg, nil)
+}
+
+// startProxySetUp is startProxyWith, with setup run on the server before it
+// serves (changing it afterwards would race with its handlers).
+func startProxySetUp(t *testing.T, upstream *httptest.Server, cfg Config, setup func(*Server)) *fixture {
 	t.Helper()
 	ca, err := LoadOrCreateCA(filepath.Join(t.TempDir(), "ca"))
 	if err != nil {
@@ -103,11 +111,14 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 		lns = append(lns, Listener{Listener: rl, Role: role})
 		roleURLs[role] = &url.URL{Scheme: "http", Host: rl.Addr().String()}
 	}
+	if setup != nil {
+		setup(s)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = Serve(ctx, s, lns...); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return &fixture{proxyURL: &url.URL{Scheme: "http", Host: ln.Addr().String()}, roleURLs: roleURLs, ca: ca, logs: logs}
+	return &fixture{server: s, proxyURL: &url.URL{Scheme: "http", Host: ln.Addr().String()}, roleURLs: roleURLs, ca: ca, logs: logs}
 }
 
 // as returns a copy of f whose client and connect go through role's
@@ -403,7 +414,7 @@ func TestUpstreamHostHeaderComesFromTarget(t *testing.T) {
 func TestNormalizeHostPort(t *testing.T) {
 	for in, want := range map[[2]string]string{
 		{"API.GitHub.com:443", ""}:  "api.github.com:443",
-		{"api.github.com.:443", ""}: "api.github.com:443",
+		{"api.github.com.:443", ""}: "api.github.com.:443", // another host to every check
 		{"api.github.com", "443"}:   "api.github.com:443",
 		{"[::1]:8443", ""}:          "[::1]:8443",
 		{"example.com:8443", "443"}: "example.com:8443",

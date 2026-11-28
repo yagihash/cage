@@ -52,11 +52,11 @@
 進め方:
 
 - 3-1: proxy が役割ごとのポートで待ち受け、通信の役割を知る（ADR-023）。済み。
-- 3-2: ID Token を ghmint で GitHub App のトークンに引き換え、キャッシュする（`internal/token`）。
-- 3-3: 宛先のリポジトリを判定して、トークンを差し込む。エージェントが送ったダミーの認証は捨てる。
-- 3-4: sandbox の中の Claude Code で、`gh` と `git fetch` が developer の App で動くことを確かめる。sandbox が、エージェントを自分の役割のポートにしか通信させないことも確かめる（ADR-023）。
+- 3-2: ID Token を ghmint で GitHub App のトークンに引き換え、キャッシュする（`internal/token`、`cage token mint`。ADR-024）。
+- 3-3: 宛先のリポジトリを判定して、トークンを差し込む。エージェントが送ったダミーの認証は捨てる（ADR-025）。
+- 3-4: sandbox の中の Claude Code で、`gh` と `git fetch` が developer の App で動くことを確かめる。sandbox が、エージェントを自分の役割のポートにしか通信させないことも確かめる（ADR-023）。エージェントが、鍵の blob（`~/.local/share/cage/keys/`）と `cage-se` を使えないことも確かめる（使えると、ID Token を自分で署名して、どの役割のトークンも取れてしまう）。確かめは試しのセッションだけで行い、gate ができるまで、トークンを持つエージェントに実際の作業はさせない（ADR-019）。
 
-- ghmint の `TokenSource` を作る。通信ごとに宛先のリポジトリを判定し、リポジトリ単位のトークンを取る。宛先を特定できない通信には、プロジェクト全体のトークンを使う。
+- ghmint の `TokenSource` を作る。通信ごとに宛先のリポジトリを判定し、リポジトリ単位のトークンを取る。宛先を特定できない通信には、`github.repositories` の最初のリポジトリのトークンを使う（ADR-025）。
 - トークンをキャッシュし、期限が切れる前に更新する。
 - `api.github.com` には `Authorization` ヘッダーで、git には Basic 認証で差し込む。エージェントにはダミーのトークンを渡す。
 - ghmint のポリシーの雛形（`cage-developer.rego` など）を作る。最初は手で配置する。

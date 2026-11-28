@@ -10,19 +10,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/remotehelper"
+	"github.com/yagihash/cage/internal/token"
 )
 
 // Version is set at build time.
@@ -33,12 +36,75 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Getwd          func() (string, error)
-	// HTTPClient sends cage's own requests (not the proxy's). Nil means
-	// http.DefaultClient.
+	// HTTPClient sends cage's own requests (not the proxy's). Nil means a
+	// client that ignores HTTPS_PROXY (token.DirectClient).
 	HTTPClient *http.Client
 	// MachineUUID returns this Mac's hardware UUID. Nil means
 	// identity.MachineUUID.
 	MachineUUID func(context.Context) (string, error)
+	// GH runs the gh command with args and returns its standard output.
+	// Nil means the gh in PATH.
+	GH func(ctx context.Context, args ...string) ([]byte, error)
+}
+
+func (e Env) gh(ctx context.Context, args ...string) ([]byte, error) {
+	if e.GH != nil {
+		return e.GH(ctx, args...)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	// Like cage's other requests, never through a proxy from the
+	// environment, which may be cage's own (ADR-024).
+	for _, kv := range os.Environ() {
+		switch k, _, _ := strings.Cut(kv, "="); strings.ToUpper(k) {
+		case "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY":
+		default:
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	var out, errb limitedBuffer
+	out.max, errb.max = 1<<20, 4<<10
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(errb.String()); msg != "" {
+			return nil, fmt.Errorf("%s", printable(msg))
+		}
+		return nil, err
+	}
+	if out.overflow {
+		return nil, errors.New("gh's answer is too long")
+	}
+	return out.Bytes(), nil
+}
+
+// limitedBuffer keeps up to max bytes and notes whether more came.
+type limitedBuffer struct {
+	b        []byte
+	max      int
+	overflow bool
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if room := l.max - len(l.b); len(p) > room {
+		l.b = append(l.b, p[:max(room, 0)]...)
+		l.overflow = true
+		return len(p), nil
+	}
+	l.b = append(l.b, p...)
+	return len(p), nil
+}
+
+func (l *limitedBuffer) Bytes() []byte  { return l.b }
+func (l *limitedBuffer) String() string { return string(l.b) }
+
+// printable replaces control characters, so that what a command printed
+// cannot rewrite the terminal.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, s)
 }
 
 func (e Env) machineUUID(ctx context.Context) (string, error) {
@@ -52,7 +118,9 @@ func (e Env) httpClient() *http.Client {
 	if e.HTTPClient != nil {
 		return e.HTTPClient
 	}
-	return http.DefaultClient
+	// Not http.DefaultClient: cage's own requests never go through a proxy
+	// from the environment, which may be cage's own.
+	return token.DirectClient()
 }
 
 type command struct {
@@ -74,7 +142,7 @@ var commands = map[string]command{
 	"proxy":        {"run the MITM proxy on its own", runProxy},
 	"agent-config": {"generate the settings and environment for an agent", notYet("Phase 1")},
 	"key":          {"create or show the machine's Secure Enclave key for ID tokens", runKey},
-	"token":        {"issue an ID token (token id); minting GitHub tokens comes in Phase 3", runToken},
+	"token":        {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
 	"jwks":         {"export the JWKS and the OIDC discovery document", runJWKS},
 	"version":      {"print the version", runVersion},
 }
@@ -187,7 +255,85 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return proxy.Run(ctx, cfg, newLogger(env.Stderr).With("component", "proxy"))
+	logger := newLogger(env.Stderr).With("component", "proxy")
+	var gh *proxy.GitHub
+	if cfg.GitHub != nil {
+		if gh, err = newGitHub(ctx, env, cfg); err != nil {
+			return err
+		}
+	}
+	return proxy.Run(ctx, cfg, logger, gh)
+}
+
+// newGitHub wires the proxy's token injection: ID tokens signed with the
+// machine's key, exchanged at ghmint, cached in memory (ADR-024). The
+// repositories' IDs are looked up once, at start.
+func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, error) {
+	g := cfg.GitHub
+	aud := g.Audience
+	if aud == "" {
+		aud = defaultAudience
+	}
+	endpoint := g.Endpoint
+	if endpoint == "" {
+		if !hostPattern.MatchString(aud) {
+			return nil, fmt.Errorf("github.audience %q is not a host name; give github.endpoint", aud)
+		}
+		endpoint = "https://" + aud + "/token"
+	}
+	type ids struct{ repo, owner string }
+	known := map[string]ids{}
+	for _, r := range g.Repositories {
+		name, rid, oid, err := lookupRepository(ctx, env, r)
+		if err != nil {
+			return nil, fmt.Errorf("github.repositories: %w", err)
+		}
+		if name != r {
+			return nil, fmt.Errorf("github.repositories: GitHub names %s %s; write that", r, name)
+		}
+		known[r] = ids{rid, oid}
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return nil, err
+	}
+	machine, err := env.machineUUID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	blob, err := keyBlob(env, g.KeyBlob)
+	if err != nil {
+		return nil, err
+	}
+	s, jwk, err := openKey(ctx, blob)
+	if err != nil {
+		return nil, err
+	}
+	cache := &token.Cache{Minter: &token.Minter{
+		Endpoint:   endpoint,
+		HTTPClient: env.httpClient(),
+		IDToken: func(_ context.Context, r token.Request) (string, error) {
+			id, ok := known[r.Repository]
+			if !ok {
+				return "", fmt.Errorf("%s is not in github.repositories", r.Repository)
+			}
+			t, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
+				Issuer: g.Issuer, Audience: aud, Role: r.Role, Repository: r.Repository,
+				RepositoryID: id.repo, RepositoryOwnerID: id.owner, Host: host, MachineUUID: machine,
+			}, time.Now())
+			return t, err
+		},
+	}}
+	return &proxy.GitHub{
+		Repositories: g.Repositories,
+		Token: func(ctx context.Context, role, repo string) (string, error) {
+			rc, ok := cfg.Roles[role]
+			if !ok {
+				return "", fmt.Errorf("no role %q", role)
+			}
+			return cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: rc.Policy})
+		},
+	}, nil
 }
 
 // keyFile is the blob of the machine's ID token key in layout.Keys().
@@ -306,6 +452,8 @@ func runKey(ctx context.Context, env Env, args []string) error {
 	return enc.Encode(jwk)
 }
 
+var hostPattern = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?$`)
+
 // defaultAudience is the aud of ID tokens when --aud is not given: the ghmint
 // that cage's tokens are exchanged at. ghmint's audience is its plain host
 // name, without a scheme.
@@ -313,33 +461,40 @@ const defaultAudience = "sts.yagihash.dev"
 
 // runToken issues an ID token signed by the machine's key (cage token id).
 func runToken(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage token id --issuer URL [--aud AUDIENCE] --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]"
-	if len(args) == 0 || args[0] != "id" {
-		return fmt.Errorf("%s\n(minting GitHub App tokens through ghmint comes in Phase 3: %w)", usageLine, errNotImplemented)
+	const usageLine = "usage: cage token id|mint --issuer URL [--aud AUDIENCE] --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]\n" +
+		"       cage token mint ... --policy NAME [--endpoint URL]"
+	if len(args) == 0 || (args[0] != "id" && args[0] != "mint") {
+		return errors.New(usageLine)
 	}
-	fs := flag.NewFlagSet("cage token id", flag.ContinueOnError)
+	sub := args[0]
+	fs := flag.NewFlagSet("cage token "+sub, flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	issuer := fs.String("issuer", "", "the issuer URL, where the JWKS is published (required)")
-	aud := fs.String("aud", defaultAudience, "the audience, the verifier's URL")
+	aud := fs.String("aud", defaultAudience, "the audience: ghmint's host name")
 	role := fs.String("role", "", "the role the token is for, such as dev (required)")
 	repo := fs.String("repo", "", "the repository, as owner/name (required)")
 	repoID := fs.String("repo-id", "", "the repository ID (looked up on GitHub when empty)")
 	ownerID := fs.String("owner-id", "", "the owner ID (looked up on GitHub when empty)")
 	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
+	var policy, endpoint *string
+	if sub == "mint" {
+		policy = fs.String("policy", "", "the ghmint policy in the repository, such as cage-developer (required)")
+		endpoint = fs.String("endpoint", "", "ghmint's token endpoint (default: https://<aud>/token)")
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	if *issuer == "" || *aud == "" || *role == "" || *repo == "" {
+	if *issuer == "" || *aud == "" || *role == "" || *repo == "" || (sub == "mint" && *policy == "") {
 		return errors.New(usageLine)
 	}
 	if (*repoID == "") != (*ownerID == "") {
 		return errors.New("give both --repo-id and --owner-id, or neither")
 	}
 	if *repoID == "" {
-		name, rid, oid, err := lookupRepository(ctx, env.httpClient(), *repo)
+		name, rid, oid, err := lookupRepository(ctx, env, *repo)
 		if err != nil {
 			return err
 		}
@@ -364,48 +519,59 @@ func runToken(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	token, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
-		Issuer: *issuer, Audience: *aud, Role: *role, Repository: *repo,
-		RepositoryID: *repoID, RepositoryOwnerID: *ownerID, Host: host, MachineUUID: machine,
-	}, time.Now())
+	issue := func(role, repo string) (string, error) {
+		t, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
+			Issuer: *issuer, Audience: *aud, Role: role, Repository: repo,
+			RepositoryID: *repoID, RepositoryOwnerID: *ownerID, Host: host, MachineUUID: machine,
+		}, time.Now())
+		return t, err
+	}
+	if sub == "id" {
+		t, err := issue(*role, *repo)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(env.Stdout, t)
+		return nil
+	}
+	ep := *endpoint
+	if ep == "" {
+		// ghmint's audience is its host name; the endpoint is made from it.
+		if !hostPattern.MatchString(*aud) {
+			return fmt.Errorf("--aud %q is not a host name (ghmint's audience has no scheme or path); give --endpoint, or a host name such as sts.yagihash.dev", *aud)
+		}
+		ep = "https://" + *aud + "/token"
+	}
+	m := &token.Minter{
+		Endpoint:   ep,
+		HTTPClient: env.httpClient(),
+		IDToken:    func(_ context.Context, r token.Request) (string, error) { return issue(r.Role, r.Repository) },
+	}
+	tok, err := m.Mint(ctx, token.Request{Role: *role, Repository: *repo, Policy: *policy})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(env.Stdout, token)
+	// Only that it worked: the token itself never reaches the terminal.
+	fmt.Fprintf(env.Stdout, "cage: ghmint gave a token for %s on %s (%s), valid until %s\n",
+		*role, *repo, *policy, tok.Expiry.Local().Format(time.RFC3339))
 	return nil
 }
-
-// githubAPI is where lookupRepository asks.
-const githubAPI = "https://api.github.com"
 
 // lookupRepository returns GitHub's own name of a public repository (the
 // case and owner GitHub has, after a rename or a transfer) and the IDs of
 // the repository and its owner, without authentication.
-func lookupRepository(ctx context.Context, client *http.Client, repo string) (name, repoID, ownerID string, err error) {
+func lookupRepository(ctx context.Context, env Env, repo string) (name, repoID, ownerID string, err error) {
 	if err := identity.CheckRepository(repo); err != nil {
 		return "", "", "", err
 	}
-	owner, rname, _ := strings.Cut(repo, "/")
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPI+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(rname), nil)
+	// Through gh, with the user's own GitHub login: only to read the IDs,
+	// never for anything an agent does. The name is checked above, so it
+	// is a plain path.
+	out, err := env.gh(ctx, "api", "--hostname", "github.com", "-H", "Accept: application/vnd.github+json", "repos/"+repo)
 	if err != nil {
-		return "", "", "", err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
-	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusOK:
-	case resp.StatusCode == http.StatusNotFound:
-		return "", "", "", fmt.Errorf("look up %s on GitHub: not found (a private repository needs --repo-id and --owner-id)", repo)
-	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %s, probably the rate limit for requests without credentials; wait, or pass --repo-id and --owner-id", repo, resp.Status)
-	default:
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %s", repo, resp.Status)
+		return "", "", "", fmt.Errorf("look up %s on GitHub with gh: %w (is gh logged in, and can its account see the repository?)", repo, err)
 	}
 	var r struct {
 		ID       int64  `json:"id"`
@@ -414,11 +580,11 @@ func lookupRepository(ctx context.Context, client *http.Client, repo string) (na
 			ID int64 `json:"id"`
 		} `json:"owner"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
-		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
+	if err := json.Unmarshal(out, &r); err != nil {
+		return "", "", "", fmt.Errorf("look up %s on GitHub with gh: the answer is not the expected JSON", repo)
 	}
 	if r.ID <= 0 || r.Owner.ID <= 0 || identity.CheckRepository(r.FullName) != nil {
-		return "", "", "", fmt.Errorf("look up %s on GitHub: the answer has no name or IDs", repo)
+		return "", "", "", fmt.Errorf("look up %s on GitHub with gh: the answer has no name or IDs", repo)
 	}
 	return r.FullName, strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.Owner.ID, 10), nil
 }
