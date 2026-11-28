@@ -3,6 +3,9 @@
 ## Status
 
 Accepted
+Partly replaced by ADR-019
+
+Decision の組み込みの決まりのうち、マージの API、check run の書き込み、cages リポジトリへのアクセス、素の git push を止める 4 つは、ADR-019 で GitHub の側（ruleset とトークンの権限）で制限することに置き換えた。`.github/ghmint/**` を変える PR にユーザーの approve を求める決まりは、この ADR のまま残る。
 
 ## Context
 
