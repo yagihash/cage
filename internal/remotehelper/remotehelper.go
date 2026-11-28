@@ -11,6 +11,7 @@ package remotehelper
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -109,7 +110,9 @@ func (h *helper) list(ctx context.Context) error {
 	h.remote = map[string]string{}
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
 		sha, ref, ok := strings.Cut(l, "\t")
-		if !ok {
+		// Branches and tags only, without peeled tags (^{}): pull requests'
+		// refs and the like are not refs git can push to.
+		if !ok || strings.HasSuffix(ref, "^{}") || !(strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/tags/")) {
 			continue
 		}
 		h.remote[ref] = sha
@@ -121,17 +124,27 @@ func (h *helper) list(ctx context.Context) error {
 
 // have is what GitHub's branches point at, as far as this repository has
 // those commits: the replay stops there.
-func (h *helper) have(ctx context.Context) []string {
-	var have []string
+func (h *helper) have(ctx context.Context) ([]string, error) {
+	var shas []string
 	for ref, sha := range h.remote {
-		if !strings.HasPrefix(ref, "refs/heads/") {
-			continue
+		if strings.HasPrefix(ref, "refs/heads/") {
+			shas = append(shas, sha)
 		}
-		if _, err := git(ctx, "cat-file", "-e", sha+"^{commit}"); err == nil {
+	}
+	if len(shas) == 0 {
+		return nil, nil
+	}
+	out, err := gitIn(ctx, []byte(strings.Join(shas, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	var have []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if sha, typ, ok := strings.Cut(l, " "); ok && typ == "commit" {
 			have = append(have, sha)
 		}
 	}
-	return have
+	return have, nil
 }
 
 func (h *helper) push(ctx context.Context, specs []string) error {
@@ -139,25 +152,34 @@ func (h *helper) push(ctx context.Context, specs []string) error {
 	if err != nil {
 		return err
 	}
-	m, err := readMap(path)
+	m, err := readMap(path, h.repo)
+	if err != nil {
+		return err
+	}
+	have, err := h.have(ctx)
 	if err != nil {
 		return err
 	}
 	r := &replayer{api: newAPI(h.repo), mapPath: path, m: m, log: h.logf}
 	for _, spec := range specs {
-		dst, err := h.pushOne(ctx, r, spec)
-		if err != nil {
+		dst, err := h.pushOne(ctx, r, spec, have)
+		switch {
+		case errors.Is(err, errNotFastForward):
+			// The exact word: git then says "rejected (non-fast-forward)"
+			// with its usual hint.
+			fmt.Fprintf(h.out, "error %s non-fast-forward\n", dst)
+		case err != nil:
 			h.logf("%v", err)
 			fmt.Fprintf(h.out, "error %s %s\n", dst, oneLine(err.Error()))
-			continue
+		default:
+			fmt.Fprintf(h.out, "ok %s\n", dst)
 		}
-		fmt.Fprintf(h.out, "ok %s\n", dst)
 	}
 	fmt.Fprintln(h.out)
 	return nil
 }
 
-func (h *helper) pushOne(ctx context.Context, r *replayer, spec string) (string, error) {
+func (h *helper) pushOne(ctx context.Context, r *replayer, spec string, have []string) (string, error) {
 	force := strings.HasPrefix(spec, "+")
 	src, dst, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
 	if !ok || !strings.HasPrefix(dst, "refs/heads/") {
@@ -175,7 +197,7 @@ func (h *helper) pushOne(ctx context.Context, r *replayer, spec string) (string,
 		return dst, err
 	}
 	local = strings.TrimSpace(local)
-	nw, err := r.replay(ctx, local, h.have(ctx))
+	nw, err := r.replay(ctx, local, have)
 	if err != nil {
 		return dst, err
 	}
@@ -190,15 +212,18 @@ func (h *helper) pushOne(ctx context.Context, r *replayer, spec string) (string,
 	if nw == local {
 		return dst, nil
 	}
+	// GitHub's branch has moved: the push succeeded whatever happens here.
 	// The replayed commits are on GitHub only: fetch them (fetch is not
 	// rewritten), then move the local branch onto them. Its tree is the same.
 	if _, err := git(ctx, "fetch", "-q", gitURL(h.repo), nw); err != nil {
-		return dst, err
+		h.logf("pushed, but could not fetch the replayed %s: %v; run git fetch, then git reset --keep %s", short(nw), err, short(nw))
+		return dst, nil
 	}
 	if lref, err := git(ctx, "rev-parse", "--symbolic-full-name", src); err == nil && strings.HasPrefix(strings.TrimSpace(lref), "refs/heads/") {
 		lref = strings.TrimSpace(lref)
 		if _, err := git(ctx, "update-ref", "-m", Name+": replayed as verified commits", lref, nw, local); err != nil {
-			return dst, err
+			h.logf("pushed, but could not move %s to the replayed %s: %v", lref, short(nw), err)
+			return dst, nil
 		}
 		h.logf("moved %s to %s", lref, short(nw))
 	}
@@ -227,17 +252,26 @@ func Hook(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer)
 	if err != nil {
 		return 0
 	}
-	m, err := readMap(path)
-	if err != nil || len(m) == 0 {
-		return 0
-	}
 	type move struct{ ref, from, to string }
 	var moves []move
+	maps := map[string]map[string]string{} // remote name -> its repository's map
 	s := bufio.NewScanner(stdin)
 	for s.Scan() {
 		f := strings.Fields(s.Text())
 		if len(f) != 3 || !strings.HasPrefix(f[2], "refs/remotes/") {
 			continue
+		}
+		remote, _, _ := strings.Cut(strings.TrimPrefix(f[2], "refs/remotes/"), "/")
+		m, ok := maps[remote]
+		if !ok {
+			// Only a remote on GitHub has replayed commits, and only its own.
+			// The URL as configured, before any insteadOf.
+			if u, err := git(ctx, "config", "--get", "remote."+remote+".url"); err == nil {
+				if r := repoURL.FindStringSubmatch(strings.TrimSpace(u)); r != nil {
+					m, _ = readMap(path, r[1])
+				}
+			}
+			maps[remote] = m
 		}
 		if to, ok := m[f[1]]; ok {
 			moves = append(moves, move{f[2], f[1], to})

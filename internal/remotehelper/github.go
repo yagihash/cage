@@ -126,8 +126,8 @@ func (a *api) createRef(ctx context.Context, ref, sha string) error {
 
 func (a *api) updateRef(ctx context.Context, ref, sha string, force bool) error {
 	code, err := a.do(ctx, http.MethodPatch, "/git/"+escapeRef(ref), map[string]any{"sha": sha, "force": force}, nil)
-	if code == http.StatusUnprocessableEntity && !force {
-		return fmt.Errorf("%w: %v", errNotFastForward, err)
+	if code == http.StatusUnprocessableEntity && !force && err != nil && strings.Contains(strings.ToLower(err.Error()), "fast forward") {
+		return errNotFastForward
 	}
 	return err
 }

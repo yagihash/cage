@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // git runs git in the repository git called the helper for, and returns
@@ -53,8 +54,10 @@ func mapPath(ctx context.Context) (string, error) {
 	return filepath.Join(strings.TrimSpace(out), mapFile), nil
 }
 
-// readMap reads the replayed commits. A missing file is an empty map.
-func readMap(path string) (map[string]string, error) {
+// readMap reads the commits replayed for repo. Lines are "repo old new":
+// the same commit replayed for another repository (a fork) is another
+// commit. A missing file is an empty map.
+func readMap(path, repo string) (map[string]string, error) {
 	m := map[string]string{}
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -66,19 +69,19 @@ func readMap(path string) (map[string]string, error) {
 	defer f.Close()
 	s := bufio.NewScanner(f)
 	for s.Scan() {
-		if old, nw, ok := strings.Cut(strings.TrimSpace(s.Text()), " "); ok {
-			m[old] = nw
+		if fs := strings.Fields(s.Text()); len(fs) == 3 && strings.EqualFold(fs[0], repo) {
+			m[fs[1]] = fs[2]
 		}
 	}
 	return m, s.Err()
 }
 
-func appendMap(path, old, nw string) error {
+func appendMap(path, repo, old, nw string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(f, "%s %s\n", old, nw); err != nil {
+	if _, err := fmt.Fprintf(f, "%s %s %s\n", repo, old, nw); err != nil {
 		f.Close()
 		return err
 	}
@@ -94,14 +97,15 @@ type replayer struct {
 }
 
 // replay replays the commits reachable from src that GitHub does not have
-// (have: the SHAs GitHub's branches point at, as far as they exist here),
+// (have: the SHAs GitHub's branches point at, as far as they exist here,
+// besides the remote-tracking refs),
 // oldest first, and returns what src became.
 func (r *replayer) replay(ctx context.Context, src string, have []string) (string, error) {
-	args := []string{"rev-list", "--reverse", "--topo-order", src}
-	if len(have) > 0 {
-		args = append(args, "--not")
-		args = append(args, have...)
-	}
+	// Stop at what GitHub has: its branches, as far as they are here, and
+	// every remote-tracking ref (main may have moved on GitHub since the
+	// last fetch; what was fetched is still GitHub's).
+	args := []string{"rev-list", "--reverse", "--topo-order", src, "--not", "--remotes"}
+	args = append(args, have...)
 	out, err := git(ctx, args...)
 	if err != nil {
 		return "", err
@@ -115,7 +119,7 @@ func (r *replayer) replay(ctx context.Context, src string, have []string) (strin
 			return "", err
 		}
 		r.m[c] = nc
-		if err := appendMap(r.mapPath, c, nc); err != nil {
+		if err := appendMap(r.mapPath, r.api.repo, c, nc); err != nil {
 			return "", err
 		}
 		r.log("replayed %s as %s", short(c), short(nc))
@@ -153,9 +157,11 @@ func (r *replayer) replayOne(ctx context.Context, c string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tree, err := r.api.createTree(ctx, strings.TrimSpace(baseTree), entries)
-	if err != nil {
-		return "", err
+	tree := strings.TrimSpace(baseTree)
+	if len(entries) > 0 { // an empty commit, or a merge that keeps the first parent's tree, reuses it
+		if tree, err = r.api.createTree(ctx, tree, entries); err != nil {
+			return "", err
+		}
 	}
 	want, err := git(ctx, "rev-parse", c+"^{tree}")
 	if err != nil {
@@ -187,13 +193,13 @@ func (r *replayer) changes(ctx context.Context, parent, c string) ([]treeEntry, 
 		if len(meta) != 5 {
 			return nil, fmt.Errorf("unexpected diff-tree line %q", fields[i])
 		}
-		newMode, newSHA, status := meta[1], meta[3], meta[4]
+		oldMode, newMode, newSHA, status := meta[0], meta[1], meta[3], meta[4]
+		if oldMode == "160000" || newMode == "160000" {
+			return nil, fmt.Errorf("%s in %s is a submodule, which cage does not replay", path, short(c))
+		}
 		if status == "D" {
 			entries = append(entries, treeEntry{Path: path, Mode: "100644", Type: "blob"})
 			continue
-		}
-		if newMode == "160000" {
-			return nil, fmt.Errorf("%s in %s is a submodule, which cage does not replay", path, short(c))
 		}
 		content, err := gitBytes(ctx, "cat-file", "blob", newSHA)
 		if err != nil {
@@ -221,6 +227,10 @@ func message(ctx context.Context, c string) (string, error) {
 	_, msg, ok := bytes.Cut(raw, []byte("\n\n"))
 	if !ok {
 		return "", nil
+	}
+	if !utf8.Valid(msg) {
+		// JSON would turn the bytes into U+FFFD: the message would change.
+		return "", fmt.Errorf("the message of %s is not UTF-8, which cage does not replay", short(c))
 	}
 	return string(msg), nil
 }

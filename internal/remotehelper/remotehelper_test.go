@@ -375,3 +375,62 @@ func TestPushRefusals(t *testing.T) {
 		t.Error("the branch is still on GitHub")
 	}
 }
+
+func TestPushAfterMainMovedOnGitHub(t *testing.T) {
+	f := newFixture(t)
+	base := f.git("rev-parse", "HEAD")
+	// Someone else moves main on GitHub; this clone has not fetched it.
+	other := filepath.Join(f.t.TempDir(), "other")
+	run(t, "", f.env, "git", "clone", "-q", "https://github.com/o/r", other)
+	os.WriteFile(filepath.Join(other, "x.txt"), []byte("x\n"), 0o644)
+	run(t, other, f.env, "git", "add", "-A")
+	run(t, other, f.env, "git", "commit", "-q", "-m", "elsewhere")
+	run(t, other, f.env, "git", "push", "-q", "origin", "main")
+	n := len(f.fake.commits)
+
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "a\n", 0o644)
+	f.commit("a")
+	f.git("push", "-q", "origin", "feat")
+	f.inSync("feat")
+	if got := len(f.fake.commits) - n; got != 1 {
+		t.Errorf("%d commits replayed, want 1: main's history was replayed too", got)
+	}
+	if parent := f.remote("refs/heads/feat^"); parent != base {
+		t.Errorf("the branch sits on %s, not on %s", parent, base)
+	}
+}
+
+func TestEmptyCommitsAndMerges(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.git("commit", "-q", "--allow-empty", "-m", "empty")
+	f.git("merge", "-q", "-s", "ours", "--no-edit", "--allow-unrelated-histories", "main")
+	f.git("push", "-q", "origin", "feat")
+	f.inSync("feat")
+}
+
+func TestNonFastForwardIsReportedAsSuch(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "a\n", 0o644)
+	f.commit("a")
+	f.git("push", "-q", "origin", "feat")
+	f.git("reset", "-q", "--hard", "main")
+	f.write("b.txt", "b\n", 0o644)
+	f.commit("b")
+	out, err := tryRun(f.work, f.env, "git", "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "non-fast-forward") || !strings.Contains(out, "rejected") {
+		t.Errorf("git push: %v\n%s", err, out)
+	}
+}
+
+func TestTheMapIsPerRepository(t *testing.T) {
+	path := filepath.Join(t.TempDir(), mapFile)
+	appendMap(path, "o/r", "a", "b")
+	appendMap(path, "me/r", "a", "c")
+	m, err := readMap(path, "O/R")
+	if err != nil || len(m) != 1 || m["a"] != "b" {
+		t.Errorf("map for o/r = %v, %v", m, err)
+	}
+}
