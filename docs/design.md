@@ -75,6 +75,45 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
+### パーツを単体で使う
+
+パーツは、ハーネスの設定なしで動くサブコマンドとしても使える（[ADR-015](./adr/015-parts-run-on-their-own.md)）。ハーネス（`cage up`）は、`cage.yaml` から各パーツの設定を作り、パーツを起動して組み合わせる。
+
+```
+$ cage proxy --config proxy.yaml      # MITM proxy（ポリシー、ログ、トークンの差し込み）
+$ cage token github ...               # ID Token を作り、ghmint から installation token を取る
+$ cage agent-config ...               # エージェント用の settings、git の設定、環境変数を作る
+$ cage jwks export                    # JWKS と OIDC discovery の文書を出す
+git-remote-cage                        # git が push のときに呼ぶ remote helper
+```
+
+## 配布とパッケージ構成
+
+- Go のバイナリは `cage` 1 つにする。`git-remote-cage` は `cage` への symlink で、起動されたときの名前で remote helper として動く。Secure Enclave の補助バイナリ `cage-se`（Swift）は別にする（[ADR-016](./adr/016-one-go-binary-with-a-remote-helper-link.md)）。
+- Homebrew の formula を 1 つにし（yagihash/homebrew-tap）、3 つを一緒に入れる。
+
+```
+cmd/cage/                 # 入口。argv[0] で remote helper に切り替える
+se/                       # cage-se（Swift、CryptoKit）
+internal/
+  # パーツ（単体で動く。ハーネスのパッケージを import しない）
+  proxy/                  # MITM、ローカル CA、役割ごとの接続、アクセスログ
+  policy/                 # OPA の組み込み、本体に組み込む決まり、プロジェクトの Rego
+  identity/               # cage-se を使う crypto.Signer、ID Token、JWKS
+  token/                  # ghmint の TokenSource、キャッシュ、宛先リポジトリの判定
+  remotehelper/           # git-remote-cage
+  agent/                  # Claude Code の起動、settings / git の設定 / mise / PATH の生成
+  # ハーネス（パーツを組み合わせる）
+  config/                 # cages.yaml / cage.yaml の読み込みと検証、パーツの設定の生成
+  layout/                 # 実行時データの置き場所
+  task/                   # タスクのデータベース
+  dispatch/ gate/ review/ audit/ monitor/ planner/
+  tui/
+```
+
+- パーツからハーネスへの import は、テストで禁止する。
+- パッケージの名前と分け方は、実装を始めるときに見直す。上の表は出発点である。
+
 ## GitHub App Token の発行
 
 ### 流れ
