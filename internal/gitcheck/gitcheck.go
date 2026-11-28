@@ -103,6 +103,12 @@ func checkGitDir(gitDir string, bad func(string, ...any)) {
 			bad(".git/%s is not what a clone has", name)
 		}
 	}
+	// Without objects and refs, .git is no git dir, and git looks above.
+	for _, d := range []string{"objects", "refs"} {
+		if fi, err := os.Lstat(filepath.Join(gitDir, d)); err != nil || !fi.IsDir() {
+			bad(".git/%s is not a directory", d)
+		}
+	}
 	if b, err := os.ReadFile(filepath.Join(gitDir, "HEAD")); err != nil || !headPattern.Match(b) {
 		bad(".git/HEAD is not a branch or a commit")
 	}

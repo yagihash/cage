@@ -111,6 +111,7 @@ func TestWhatGitWouldActOnIsRefused(t *testing.T) {
 			os.Chmod(filepath.Join(w, "sub"), 0o111)
 			t.Cleanup(func() { os.Chmod(filepath.Join(w, "sub"), 0o700) })
 		}, "cannot be read"},
+		"no refs":                  {func(t *testing.T, w string) { os.RemoveAll(filepath.Join(w, ".git", "refs")) }, ".git/refs is not a directory"},
 		"a nested repository":      {func(t *testing.T, w string) { write(t, filepath.Join(w, "vendor", "x", ".git", "config"), "") }, "vendor/x/.git"},
 		"a nested gitfile":         {func(t *testing.T, w string) { write(t, filepath.Join(w, "sub", ".git"), "gitdir: ../evil\n") }, "sub/.git"},
 		"a nested one in any case": {func(t *testing.T, w string) { write(t, filepath.Join(w, "sub", ".GIT", "config"), "") }, "sub/.GIT"},
