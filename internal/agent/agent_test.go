@@ -408,9 +408,24 @@ func TestTheToolsOutsideTheSandboxAreBounded(t *testing.T) {
 			t.Errorf("allow lacks %s: %v", want, s.Permissions.Allow)
 		}
 	}
+	if !slices.Contains(s.Permissions.Allow, "Read(/"+filepath.Join(l.Dir, "gitconfig")+")") {
+		t.Errorf("gitconfig is not allowed as a file before it is written: %v", s.Permissions.Allow)
+	}
+	for _, d := range []string{".git", ".claude", ".vscode", ".idea"} {
+		if want := "Edit(/" + filepath.Join(c.Worktree, d) + "/**)"; !slices.Contains(s.Permissions.Deny, want) {
+			t.Errorf("deny lacks %s", want)
+		}
+	}
 	for _, r := range s.Permissions.Allow {
 		if strings.Contains(r, l.Dir+"/settings.json") || r == "Read(/"+l.Dir+"/**)" {
 			t.Errorf("the generated settings may be read: %s", r)
 		}
+	}
+}
+
+func TestPatternCharactersInPathsAreRefused(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: 'app[1]'\n")
+	if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil || !strings.Contains(err.Error(), "pattern") {
+		t.Errorf("a worktree named app[1]: %v", err)
 	}
 }
