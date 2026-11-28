@@ -2,6 +2,8 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -16,8 +18,13 @@ var (
 
 // MachineSubject returns the sub claim for the machine with the hardware
 // UUID uuid (IOPlatformUUID): it says which machine a token comes from
-// (ADR-022).
-func MachineSubject(uuid string) string { return "cage:machine:" + uuid }
+// (ADR-022). The UUID itself is not published: sub carries the SHA-256 of
+// it under a fixed prefix, so that it matches no hash of the bare UUID that
+// another program may publish.
+func MachineSubject(uuid string) string {
+	sum := sha256.Sum256([]byte("cage-machine:" + uuid))
+	return "cage:machine:" + hex.EncodeToString(sum[:])
+}
 
 // MachineUUID reads the hardware UUID of this Mac (IOPlatformUUID) with
 // ioreg, by its absolute path. It is not secret and not tied to the Secure

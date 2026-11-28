@@ -295,6 +295,12 @@ func runKey(ctx context.Context, env Env, args []string) error {
 		}
 		fmt.Fprintf(env.Stderr, "cage: created a key in the Secure Enclave; its blob is %s\n", blob)
 	}
+	// What a ghmint policy matches to accept this machine's tokens.
+	if machine, err := env.machineUUID(ctx); err == nil {
+		fmt.Fprintf(env.Stderr, "cage: ID tokens from this machine have sub %s\n", identity.MachineSubject(machine))
+	} else {
+		fmt.Fprintf(env.Stderr, "cage: cannot tell this machine's sub: %v\n", err)
+	}
 	enc := json.NewEncoder(env.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(jwk)

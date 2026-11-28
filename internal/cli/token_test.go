@@ -80,7 +80,7 @@ func TestTokenID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
-	if c.RepositoryID != "1360015006" || c.RepositoryOwnerID != "1553908" || c.Subject != "cage:machine:8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4" || c.Audience != "https://ghmint.example.com" {
+	if c.RepositoryID != "1360015006" || c.RepositoryOwnerID != "1553908" || c.Subject != identity.MachineSubject("8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4") || c.Audience != "https://ghmint.example.com" {
 		t.Errorf("claims = %+v", c)
 	}
 }

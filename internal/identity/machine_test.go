@@ -2,7 +2,10 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +41,16 @@ func TestMachineUUIDOnThisMac(t *testing.T) {
 	}
 	if !uuidPattern.MatchString(uuid) {
 		t.Errorf("MachineUUID = %q", uuid)
+	}
+}
+
+func TestMachineSubject(t *testing.T) {
+	sub := MachineSubject("8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4")
+	sum := sha256.Sum256([]byte("cage-machine:8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4"))
+	if want := "cage:machine:" + hex.EncodeToString(sum[:]); sub != want {
+		t.Errorf("MachineSubject = %s, want %s", sub, want)
+	}
+	if strings.Contains(sub, "8A13C779") {
+		t.Error("sub carries the UUID")
 	}
 }

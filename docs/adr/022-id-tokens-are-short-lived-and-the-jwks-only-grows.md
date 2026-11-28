@@ -15,7 +15,7 @@ Accepted
 ## Decision
 
 - ID Token の有効期間は短い定数にし、設定にしない。ghmint との 1 回のやりとりのために発行して、使い捨てる。`jti` は毎回ランダムにする。
-- クレームは、GitHub Actions の OIDC と同じ意味のものは同じ名前にする（`repository`、`repository_id`、`repository_owner`、`repository_owner_id`）。cage だけのものは `cage_` で始める。`sub` は `cage:machine:<IOPlatformUUID>`（マシンのハードウェア UUID）にする。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのほかのクレームで判断する。役割は小文字の英数字とハイフン、リポジトリは GitHub が名前に許す文字に限る。リポジトリの名前は、GitHub が返す名前（大文字と小文字、リネームや移管のあとの名前）にそろえる。
+- クレームは、GitHub Actions の OIDC と同じ意味のものは同じ名前にする（`repository`、`repository_id`、`repository_owner`、`repository_owner_id`）。cage だけのものは `cage_` で始める。`sub` は、マシンのハードウェア UUID（IOPlatformUUID）から作る `cage:machine:<SHA-256('cage-machine:' + UUID) の hex>` にする。UUID は長くマシンを識別できる値なので、公開するポリシーにそのまま書かない。ハッシュに固定の接頭辞を付けるのは、ほかのプログラムが公開する素の UUID のハッシュと結び付かないようにするためである。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのほかのクレームで判断する。役割は小文字の英数字とハイフン、リポジトリは GitHub が名前に許す文字に限る。リポジトリの名前は、GitHub が返す名前（大文字と小文字、リネームや移管のあとの名前）にそろえる。
 - issuer は cage に埋め込まず、使う人が渡す。https の URL に限る。`aud` は、cage のトークンを引き換える ghmint（`https://sts.yagihash.dev`）を既定値にし、差し替えられるようにする。issuer と違って、既定値のまま別の ghmint に渡しても、その ghmint が `aud` を確かめて拒否するので、間違ったトークンが通ることはないからである。
 - `cage jwks export` は、すでにある JWKS に鍵を足すだけにし、鍵を置き換えたり消したりしない。鍵を外すのは、JWKS を直接編集する PR で行う。cage が作れない鍵（ES256 の P-256 でないもの、kid が RFC 7638 の thumbprint でないもの、曲線の上にない点）が入った JWKS は、書き出さずに止める。
 - リポジトリの ID を調べるときは、認証なしで GitHub の API を呼ぶ。ユーザーの資格情報を使わない（[ADR-012](./012-agents-get-only-what-cage-provides.md) の考え方と同じく、cage の中に人の資格情報を持ち込まない）。

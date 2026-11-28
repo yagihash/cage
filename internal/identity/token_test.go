@@ -54,7 +54,7 @@ func TestIssueAndVerify(t *testing.T) {
 		t.Errorf("verified claims %+v, issued %+v", c, issued)
 	}
 	want := Claims{
-		Issuer: "https://example.github.io/cages", Subject: "cage:machine:8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4",
+		Issuer: "https://example.github.io/cages", Subject: MachineSubject("8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4"),
 		Audience: "https://ghmint.example.com", IssuedAt: now.Unix(), NotBefore: now.Unix(),
 		Expiry: now.Add(TokenLifetime).Unix(), ID: c.ID, Repository: "yagihash/rivus", RepositoryID: "1360015006",
 		RepositoryOwner: "yagihash", RepositoryOwnerID: "1553908", Role: "dev", Host: "mac",

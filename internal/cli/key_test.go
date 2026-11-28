@@ -58,6 +58,9 @@ func TestKeyCreateAndShow(t *testing.T) {
 	if shown != created {
 		t.Errorf("show = %+v, want %+v", shown, created)
 	}
+	if want := identity.MachineSubject("8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4"); !strings.Contains(errb.String(), "sub "+want) {
+		t.Errorf("show stderr = %q, want the sub %s", errb.String(), want)
+	}
 
 	env, _, errb = testEnv(t.TempDir())
 	if code := Main(ctx, []string{"cage", "key", "create"}, env); code != 1 || !strings.Contains(errb.String(), "never replaces a key") {
