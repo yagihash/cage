@@ -39,6 +39,12 @@ type Config struct {
 	LogDir string `yaml:"log_dir"`
 	// Timeout is how long one review may take. Empty means 30m.
 	Timeout string `yaml:"timeout"`
+	// CI is the check run that must pass before a review, and the App that
+	// reports it, as in gate.yaml.
+	CI struct {
+		Check string `yaml:"check"`
+		App   string `yaml:"app"`
+	} `yaml:"ci"`
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
 
@@ -76,6 +82,12 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if c.TokenPolicy == "" {
 		c.TokenPolicy = "cage-reviewer"
+	}
+	if c.CI.Check == "" {
+		c.CI.Check = "ci-ok"
+	}
+	if c.CI.App == "" {
+		c.CI.App = "github-actions"
 	}
 	if c.Timeout == "" {
 		c.Timeout = "30m"

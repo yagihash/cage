@@ -73,7 +73,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	w := &review.Watcher{
 		GitHub: &gate.GitHub{
 			Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
-			CIApp: "github-actions", CICheck: "ci-ok",
+			CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
 		},
 		Repositories: cfg.GitHub.Repositories,
 		Reviewer:     cfg.Reviewer,
@@ -81,11 +81,11 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		Log:          log,
 		DryRun:       *dryRun,
 		Out:          env.Stdout,
-		Launch: func(ctx context.Context, t review.Target) error {
+		Launch: func(ctx context.Context, t review.Target) (bool, error) {
 			if err := checkOut(ctx, ac.Worktree, t); err != nil {
-				return err
+				return false, err
 			}
-			return launchReviewer(ctx, self, cfg, string(prompt), t, env)
+			return true, launchReviewer(ctx, self, cfg, string(prompt), t, env)
 		},
 	}
 	if *once {
@@ -94,20 +94,44 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	return w.Run(ctx)
 }
 
-// checkOut puts the reviewer's worktree at t's head: fetched from origin
+// checkOut puts the reviewer's worktree at t's head, fetched from GitHub
 // (pull/N/head), checked out detached, with nothing left of an earlier
-// review. It runs outside the sandbox, with the user's git.
+// review. The agent can write the worktree, so git runs as ADR-028 says:
+// without the user's or the system's config, with no hooks, fsmonitor or
+// ssh command, and refusing a worktree config that names drivers.
 func checkOut(ctx context.Context, worktree string, t review.Target) error {
+	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	safe := []string{"-C", worktree,
+		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false",
+		"-c", "core.attributesFile=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=",
+		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always"}
 	git := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", worktree}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		cmd := exec.CommandContext(ctx, "git", append(append([]string{}, safe...), args...)...)
+		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	if _, err := git("fetch", "--quiet", "--no-tags", "origin", fmt.Sprintf("+refs/pull/%d/head:refs/cage/review", t.N)); err != nil {
+	keys, err := git("config", "--local", "--name-only", "--list")
+	if err != nil {
+		return err
+	}
+	for _, k := range strings.Fields(keys) {
+		for _, bad := range []string{"filter.", "diff.", "merge.", "include.", "includeif."} {
+			if strings.HasPrefix(strings.ToLower(k), bad) {
+				return fmt.Errorf("the reviewer's worktree config sets %s: refused (ADR-028)", k)
+			}
+		}
+	}
+	url := "https://github.com/" + t.Repo + ".git"
+	if _, err := git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, fmt.Sprintf("+refs/pull/%d/head:refs/cage/review", t.N)); err != nil {
 		return err
 	}
 	got, err := git("rev-parse", "--verify", "refs/cage/review^{commit}")
@@ -127,8 +151,7 @@ func checkOut(ctx context.Context, worktree string, t review.Target) error {
 
 // launchReviewer runs cage agent run for the reviewer's role, as a child
 // process, and keeps its result in the log directory. It ends the agent
-// (SIGTERM, which cage agent run passes on) when the review takes longer
-// than the timeout.
+// when the review takes longer than the timeout.
 func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt string, t review.Target, env Env) error {
 	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
 		return err
@@ -143,10 +166,18 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--",
 		"--append-system-prompt", prompt, "--output-format", "json", "-p", cfg.Task(t))
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	// Its own process group: on the timeout, SIGTERM goes to claude as well,
+	// and whatever is left of the group after the run is killed, so no
+	// reviewer outlives its launch and two never share the worktree.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = time.Minute
 	cmd.Stdout, cmd.Stderr = out, env.Stderr
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("the review took longer than %s: %w", cfg.TimeoutDuration(), err)
 		}

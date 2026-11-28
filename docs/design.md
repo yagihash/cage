@@ -75,7 +75,7 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 
 - main の ruleset で、gate の App が出す `cage/gate` が必須の check になっている。
 - 全部のブランチで、署名つきコミットが必須になっている。
-- dev、review、auditor の ghmint のポリシーが、`checks` と `statuses` の権限を渡さない。
+- dev、review、auditor の ghmint のポリシーが、`checks` と `statuses` の書き込みの権限を渡さない（読み取りはよい。reviewer は CI の結果を読む）。
 - cages リポジトリに、cage 用の ghmint のポリシーがない。
 - auto-merge が有効で、App がインストールされている。
 

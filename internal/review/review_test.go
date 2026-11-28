@@ -50,7 +50,10 @@ func TestWaits(t *testing.T) {
 		"ready":                    {ready, true},
 		"a draft":                  {gate.PullRequest{HeadSHA: "h", CIOK: true, Draft: true}, false},
 		"CI not passed":            {gate.PullRequest{HeadSHA: "h"}, false},
-		"reviewed":                 {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "COMMENTED", CommitID: "h"}}}, false},
+		"approved":                 {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "h"}}}, false},
+		"changes requested":        {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "h"}}}, false},
+		"only commented":           {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "COMMENTED", CommitID: "h"}}}, true},
+		"dismissed":                {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "DISMISSED", CommitID: "h"}}}, true},
 		"reviewed an older head":   {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}}, true},
 		"reviewed by someone else": {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: "yagihash", State: "APPROVED", CommitID: "h"}}}, true},
 	} {
@@ -71,12 +74,12 @@ func TestRoundReviewsWhatWaitsAndGivesUp(t *testing.T) {
 	}
 	var launched []string
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
-		Launch: func(_ context.Context, t Target) error {
+		Launch: func(_ context.Context, t Target) (bool, error) {
 			launched = append(launched, t.String())
 			if t.N == 3 {
-				return errors.New("the agent failed")
+				return true, errors.New("the agent failed")
 			}
-			return nil
+			return true, nil
 		}}
 	for i := 0; i < 3; i++ {
 		if err := w.Round(context.Background()); err != nil {
@@ -99,7 +102,7 @@ func TestDryRunStartsNothing(t *testing.T) {
 	var out strings.Builder
 	w := &Watcher{GitHub: &fakeReader{pulls: map[int]gate.PullRequest{5: {HeadSHA: "abc", CIOK: true}}}, Repositories: []string{"o/r"},
 		Reviewer: reviewer, Log: quiet(), DryRun: true, Out: &out,
-		Launch: func(context.Context, Target) error { t.Fatal("launched in a dry run"); return nil }}
+		Launch: func(context.Context, Target) (bool, error) { t.Fatal("launched in a dry run"); return false, nil }}
 	if err := w.Round(context.Background()); err != nil || !strings.Contains(out.String(), "o/r#5@abc waits") {
 		t.Errorf("%v, %q", err, out.String())
 	}
@@ -132,5 +135,41 @@ func TestLoadConfig(t *testing.T) {
 		if _, err := LoadConfig(p); err == nil {
 			t.Errorf("%s: taken", name)
 		}
+	}
+}
+
+type failingRepos struct{ fakeReader }
+
+func (f *failingRepos) OpenPulls(ctx context.Context, repo string) ([]int, error) {
+	if repo == "o/broken" {
+		return nil, errors.New("no installation")
+	}
+	return f.fakeReader.OpenPulls(ctx, repo)
+}
+
+func TestSetupFailuresDoNotCountAndABrokenRepoDoesNotStopTheRest(t *testing.T) {
+	f := &failingRepos{fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "a", CIOK: true}}}}
+	calls := 0
+	w := &Watcher{GitHub: f, Repositories: []string{"o/broken", "o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(context.Context, Target) (bool, error) { calls++; return false, errors.New("fetch failed") }}
+	for i := 0; i < 4; i++ {
+		if err := w.Round(context.Background()); err == nil || !strings.Contains(err.Error(), "o/broken") {
+			t.Fatalf("round %d: err = %v", i, err)
+		}
+	}
+	if calls != 4 {
+		t.Errorf("a setup failure counted as a try: %d launches in 4 rounds", calls)
+	}
+}
+
+func TestOldHeadsAreForgotten(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "a", CIOK: true}}}
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(context.Context, Target) (bool, error) { return true, nil }}
+	w.Round(context.Background())
+	f.pulls[1] = gate.PullRequest{HeadSHA: "b", CIOK: true}
+	w.Round(context.Background())
+	if _, ok := w.tried[Target{Repo: "o/r", N: 1, Head: "a"}]; ok || len(w.tried) != 1 {
+		t.Errorf("tried = %v", w.tried)
 	}
 }

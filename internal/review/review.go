@@ -4,6 +4,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -35,7 +36,9 @@ type Watcher struct {
 	// Reviewer is the reviewer App's login.
 	Reviewer string
 	// Launch runs the reviewer on t and returns when it has finished.
-	Launch func(ctx context.Context, t Target) error
+	// started says whether the reviewer itself ran: a failure before it
+	// (a fetch) is tried again next round without counting.
+	Launch func(ctx context.Context, t Target) (started bool, err error)
 	// Attempts is how many times the reviewer is started on one head
 	// commit that it leaves without a review. 0 means 2.
 	Attempts int
@@ -53,8 +56,19 @@ func (w *Watcher) Run(ctx context.Context) error {
 	t := time.NewTicker(w.Interval)
 	defer t.Stop()
 	for {
-		if err := w.Round(ctx); err != nil && ctx.Err() == nil {
+		err := w.Round(ctx)
+		if err != nil && ctx.Err() == nil {
 			w.Log.Warn("a round failed", "err", err)
+		}
+		var limit *gate.RateLimitError
+		if errors.As(err, &limit) {
+			w.Log.Warn("waiting for GitHub's rate limit", "until", limit.Reset)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Until(limit.Reset)):
+			}
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -74,21 +88,29 @@ func (w *Watcher) Round(ctx context.Context) error {
 	if max == 0 {
 		max = 2
 	}
+	current := map[Target]bool{}
+	var errs []error
 	for _, repo := range w.Repositories {
 		pulls, err := w.GitHub.OpenPulls(ctx, repo)
 		if err != nil {
-			return fmt.Errorf("%s: %w", repo, err)
+			errs = append(errs, fmt.Errorf("%s: %w", repo, err))
+			continue
 		}
 		for _, n := range pulls {
 			if ctx.Err() != nil {
 				return nil
 			}
 			pr, err := w.GitHub.PullRequest(ctx, repo, n)
+			var limit *gate.RateLimitError
+			if errors.As(err, &limit) {
+				return err
+			}
 			if err != nil {
 				w.Log.Warn("cannot read", "repo", repo, "pr", n, "err", err)
 				continue
 			}
 			t := Target{Repo: repo, N: n, Head: pr.HeadSHA}
+			current[t] = true
 			if !Waits(pr, w.Reviewer) {
 				continue
 			}
@@ -99,24 +121,37 @@ func (w *Watcher) Round(ctx context.Context) error {
 			if w.tried[t] >= max {
 				continue // left without a review: wait for a new push
 			}
-			w.tried[t]++
-			w.Log.Info("reviewing", "pr", t.String(), "attempt", w.tried[t])
-			if err := w.Launch(ctx, t); err != nil {
-				w.Log.Warn("the reviewer failed", "pr", t.String(), "err", err)
+			w.Log.Info("reviewing", "pr", t.String(), "attempt", w.tried[t]+1)
+			started, err := w.Launch(ctx, t)
+			if started {
+				w.tried[t]++
+			}
+			if err != nil {
+				w.Log.Warn("the review failed", "pr", t.String(), "started", started, "err", err)
 			}
 		}
 	}
-	return nil
+	// Forget the heads that are no longer any open pull request's.
+	if len(errs) == 0 {
+		for t := range w.tried {
+			if !current[t] {
+				delete(w.tried, t)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Waits reports whether pr waits for the reviewer: not a draft, CI passed
-// on its head, and no review of the reviewer's on its head.
+// on its head, and no verdict of the reviewer's (Approve or Request
+// changes) on its head. A comment alone, or a review that was dismissed,
+// is no verdict.
 func Waits(pr gate.PullRequest, reviewer string) bool {
 	if pr.Draft || !pr.CIOK || pr.HeadSHA == "" {
 		return false
 	}
 	for _, r := range pr.Reviews {
-		if r.Login == reviewer && r.CommitID == pr.HeadSHA {
+		if r.Login == reviewer && r.CommitID == pr.HeadSHA && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") {
 			return false
 		}
 	}
