@@ -15,7 +15,7 @@ const module = "github.com/yagihash/cage/internal/"
 // Every package directly under internal/ is either a part or a harness
 // package. A new package must be added to one of these lists.
 var (
-	parts   = []string{"proxy", "policy", "identity", "token", "remotehelper", "agent"}
+	parts   = []string{"proxy", "policy", "identity", "token", "remotehelper", "agent", "gitcheck"}
 	harness = []string{"cli", "config", "layout", "task", "dispatch", "gate", "review", "audit", "monitor", "planner", "tui"}
 	other   = []string{"archtest"}
 )
