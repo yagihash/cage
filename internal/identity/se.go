@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -108,11 +109,34 @@ func Create(ctx context.Context, helper, blob string) (*Signer, error) {
 
 // Open loads the key whose blob is in blob.
 func Open(ctx context.Context, helper, blob string) (*Signer, error) {
+	if err := checkBlob(blob); err != nil {
+		return nil, err
+	}
 	out, err := run(ctx, helper, "public-key", blob, nil)
 	if err != nil {
 		return nil, err
 	}
 	return newSigner(helper, blob, out)
+}
+
+// checkBlob refuses a blob that is not a regular file of the user's that
+// others cannot read or write: whoever can read the blob can sign as this
+// machine (ADR-004).
+func checkBlob(blob string) error {
+	fi, err := os.Lstat(blob)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", blob)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s is owned by uid %d, not by you", blob, st.Uid)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("%s has mode %v; only its owner may read it (chmod 600)", blob, perm)
+	}
+	return nil
 }
 
 func newSigner(helper, blob string, out []byte) (*Signer, error) {

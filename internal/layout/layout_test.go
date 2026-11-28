@@ -143,4 +143,7 @@ func TestEnsureRefusesALooseProjectsDirectory(t *testing.T) {
 	if err := l.Ensure(); err == nil || !strings.Contains(err.Error(), projects) {
 		t.Errorf("Ensure error = %v, want a refusal of %s", err, projects)
 	}
+	if _, err := os.Stat(l.Base); err == nil {
+		t.Errorf("Ensure made %s inside the refused directory", l.Base)
+	}
 }

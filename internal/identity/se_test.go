@@ -124,7 +124,7 @@ func TestSignCatchesAHelperWithAnotherKey(t *testing.T) {
 
 func TestOpenRefusesBadHelpers(t *testing.T) {
 	ctx := context.Background()
-	blob := filepath.Join(t.TempDir(), "k.blob")
+	blob := placeBlob(t)
 	for name, want := range map[string]string{
 		fakeGarbage: "malformed public key",
 		fakeFlood:   "printed more than",
@@ -237,10 +237,11 @@ func TestEveryHelperCallHasATimeLimit(t *testing.T) {
 	helperTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { helperTimeout = old })
 	helper := fake(t, identitytest.Hang)
-	blob := filepath.Join(t.TempDir(), "k.blob")
+	missing := filepath.Join(t.TempDir(), "k.blob")
+	placed := placeBlob(t)
 	for name, call := range map[string]func() error{
-		"create": func() error { _, err := Create(context.Background(), helper, blob); return err },
-		"open":   func() error { _, err := Open(context.Background(), helper, blob); return err },
+		"create": func() error { _, err := Create(context.Background(), helper, missing); return err },
+		"open":   func() error { _, err := Open(context.Background(), helper, placed); return err },
 	} {
 		start := time.Now()
 		if err := call(); err == nil || !strings.Contains(err.Error(), "did not finish") {
@@ -250,4 +251,44 @@ func TestEveryHelperCallHasATimeLimit(t *testing.T) {
 			t.Errorf("%s took %v", name, d)
 		}
 	}
+}
+
+func TestOpenRefusesAnExposedBlob(t *testing.T) {
+	ctx := context.Background()
+	helper := fake(t, fakeGood)
+	dir := t.TempDir()
+	blob := filepath.Join(dir, "k.blob")
+	if _, err := Create(ctx, helper, blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, helper, blob); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+		t.Errorf("0644 blob: error = %v", err)
+	}
+	if err := os.Chmod(blob, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.blob")
+	if err := os.Symlink(blob, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, helper, link); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("linked blob: error = %v", err)
+	}
+	if _, err := Open(ctx, helper, blob); err != nil {
+		t.Errorf("0600 blob: %v", err)
+	}
+}
+
+// placeBlob puts a 0600 file where Open expects a blob, for helpers that do
+// not read it.
+func placeBlob(t *testing.T) string {
+	t.Helper()
+	blob := filepath.Join(t.TempDir(), "k.blob")
+	if err := os.WriteFile(blob, []byte("blob"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return blob
 }

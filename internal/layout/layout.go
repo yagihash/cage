@@ -73,11 +73,14 @@ func (l Layout) dirs() []string {
 // existing directory that others can read or write, rather than loosening or
 // silently tightening what someone set up.
 func (l Layout) Ensure() error {
-	var errs []error
+	// Stop at the first directory refused: nothing is made inside a
+	// directory that is not safe, and the parents come first in dirs().
 	for _, d := range l.dirs() {
-		errs = append(errs, EnsurePrivateDir(d))
+		if err := EnsurePrivateDir(d); err != nil {
+			return err
+		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // EnsurePrivateDir creates dir and its parents with mode 0700, then checks
