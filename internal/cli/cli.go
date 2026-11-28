@@ -14,6 +14,7 @@ import (
 
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/remotehelper"
 )
 
@@ -43,7 +44,7 @@ func notYet(phase string) func(context.Context, Env, []string) error {
 var commands = map[string]command{
 	"up":           {"run the harness for the project in the current directory", runUp},
 	"setup":        {"set up a new project in a cages repository", notYet("Phase 9")},
-	"proxy":        {"run the MITM proxy on its own", notYet("Phase 1")},
+	"proxy":        {"run the MITM proxy on its own", runProxy},
 	"agent-config": {"generate the settings and environment for an agent", notYet("Phase 1")},
 	"token":        {"mint a token through ghmint with an ID token", notYet("Phase 3")},
 	"jwks":         {"export the JWKS and the OIDC discovery document", notYet("Phase 2")},
@@ -130,6 +131,33 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	<-ctx.Done()
 	fmt.Fprintln(env.Stdout, "cage: stopped")
 	return nil
+}
+
+// runProxy runs the proxy on its own with proxy.yaml (ADR-015).
+func runProxy(ctx context.Context, env Env, args []string) error {
+	fs := flag.NewFlagSet("cage proxy", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	configPath := fs.String("config", "proxy.yaml", "the proxy configuration file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	path := *configPath
+	if !filepath.IsAbs(path) {
+		wd, err := env.Getwd()
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(wd, path)
+	}
+	cfg, err := proxy.LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	logf := func(format string, args ...any) { fmt.Fprintf(env.Stderr, "cage proxy: "+format+"\n", args...) }
+	return proxy.Run(ctx, cfg, logf)
 }
 
 // DefaultEnv is the environment of the running process.
