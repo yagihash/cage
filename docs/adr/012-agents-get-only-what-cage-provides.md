@@ -14,6 +14,7 @@ Accepted
 - ユーザーの Claude Code の設定（claude.ai のコネクター、CLAUDE.md、hooks）が、エージェントに読み込まれた。
 - 対象リポジトリの `.claude/settings.json` に書いた hooks は、sandbox の外で動いた。設定の読み込み元から project を外すと動かなかった。
 - ホームの読み取りを禁止すると、ユーザーの mise のツールチェーンと Go のキャッシュが使えず、別のバージョンの Go に切り替わったり、ビルドが失敗したりした。
+- Secure Enclave の鍵の blob は、識別子の違う別のバイナリからでも、別の場所にコピーしても使えた。一方、sandbox の中からは、blob を読める場所に置いても署名できなかった。Secure Enclave を仲介するシステムのサービスへの接続を、sandbox が拒否した。
 
 ## Decision
 
@@ -21,6 +22,7 @@ Accepted
 - Claude Code の設定は、cage が渡すもの（`--settings`）だけにする。ユーザーとプロジェクトの設定、ユーザーの MCP の設定と claude.ai のコネクターは読み込ませない。対象リポジトリの `.claude/settings.json` の hooks が sandbox の外で動くので、プロジェクトの設定も読み込ませない。
 - git の設定は、cage が用意したものだけにする。global と system の設定は読み込ませない。名前とメールアドレスは、役割の App のものにする。
 - Claude Code 本体の通信も、cage の proxy を通す。
+- sandbox の分離を弱める設定（ネットワークの分離を弱める設定や、sandbox の外で動くコマンドの許可など）は有効にしない。Secure Enclave の鍵は、blob を読ませないことと、sandbox がシステムのサービスへの接続を止めることの二重で守る。
 - エージェントが使うもの（git の設定、git の hooks、ツールチェーン、キャッシュ、PATH）は、cage がプロジェクトごとに用意する。実行時のデータのうち、エージェントに見せる場所と見せない場所（CA、ログ、鍵）は分ける。
 - ユーザーの環境のうち、エージェントにも必要なものは、cage が写しを用意して渡す。
   - commit の前に秘密情報を検査する hook

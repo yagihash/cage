@@ -132,7 +132,9 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 再起動後、一度もログインしていない間は署名できない。これは受け入れる（`cage up` し直す運用）。
 - CryptoKit の `rawRepresentation` が、そのまま ES256 の r‖s（64 バイト）になる。
 - Go 側は `crypto.Signer` を境目にして、将来 Keychain 方式に移れるようにする。
-- リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる。そのため、エージェントの sandbox で `~/.local/share/cage/**` の読み取りを禁止する。
+- リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる（識別子の違う別のバイナリや、別の場所にコピーした blob でも署名できることを試作で確かめた）。そのため、エージェントの sandbox で blob の置き場所の読み取りを禁止する。
+- sandbox の中からは、blob を読める場所に置いても署名できなかった（Secure Enclave を仲介する `com.apple.ctkd.token-client` への接続を sandbox が拒否する）。この二重の守りを保つため、sandbox の分離を弱める設定は有効にしない（ADR-012）。
+- 試作では、ad-hoc 署名だけのバイナリで鍵の生成と署名ができ、約 1 分の画面のロック中も署名できた。
 - Apple は、blob をファイルに保存する使い方を「文書化されていない実装の詳細」としている。将来の OS で動かなくなる可能性がある。
 
 ## proxy
@@ -250,8 +252,6 @@ yagihash/.github（gh-infra）で管理するもの:
 - planner と auditor の App の割り当て。
 - remote helper でのマージコミットとサブモジュールの扱い。
 - 実機で確かめること:
-  - 画面のロック中に Secure Enclave で署名できるか
-  - Claude Code の sandbox の中から Secure Enclave に届くか（ホームの読み取りを禁止すれば、鍵の blob は読めない）
-  - blob を別のプロセスから使えるか
+  - 画面を長時間ロックしたときに Secure Enclave で署名できるか（約 1 分のロックでは署名できた）
   - GitHub App を issue の assignee にできるか
   - ruleset の必須 check で、出してよい App を指定できるか（gh-infra を含む）
