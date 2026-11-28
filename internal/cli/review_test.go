@@ -25,9 +25,26 @@ func TestCheckOutRefusesAWorktreeThatNamesDrivers(t *testing.T) {
 				t.Fatalf("git %v: %v %s", args, err, out)
 			}
 		}
-		err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: "abc"}, noToken)
+		err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
 		if err == nil || !strings.Contains(err.Error(), "refused") {
 			t.Errorf("%s: err = %v", key, err)
+		}
+	}
+}
+
+// sha is a well-formed head that no repository has.
+const sha = "0123456789abcdef0123456789abcdef01234567"
+
+func TestCheckOutRefusesWhatLooksLikeAnOption(t *testing.T) {
+	dir := t.TempDir()
+	for _, tg := range []review.Target{
+		{Repo: "o/r", N: 1, Head: "--upload-pack=touch /tmp/pwned"},
+		{Repo: "o/r", N: 1, Head: "abc"},
+		{Repo: "-o/r", N: 1, Head: sha},
+		{Repo: "o/r", N: 0, Head: sha},
+	} {
+		if err := checkOut(context.Background(), dir, tg, noToken); err == nil || !strings.Contains(err.Error(), "not a pull request") {
+			t.Errorf("%v: err = %v", tg, err)
 		}
 	}
 }
@@ -48,7 +65,7 @@ func TestCheckOutReadsTheWorktreesOwnConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".git", "config.worktree"), []byte("[filter \"x\"]\n\tsmudge = touch /tmp/pwned\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: "abc"}, noToken)
+	err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
 	if err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Errorf("err = %v", err)
 	}
@@ -61,7 +78,7 @@ func TestAPlainCloneIsTaken(t *testing.T) {
 	}
 	exec.Command("git", "-C", dir, "remote", "add", "origin", "https://github.com/o/r.git").Run()
 	// It gets past the config check and stops at the token.
-	err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: "abc"}, noToken)
+	err := checkOut(context.Background(), dir, review.Target{Repo: "o/r", N: 1, Head: sha}, noToken)
 	if err == nil || !strings.Contains(err.Error(), "not wanted") {
 		t.Errorf("err = %v", err)
 	}

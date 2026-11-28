@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -104,6 +105,12 @@ func runReview(ctx context.Context, env Env, args []string) error {
 // repository, for a private one; it reaches git through the environment,
 // not the command line.
 func checkOut(ctx context.Context, worktree string, t review.Target, token func(context.Context, string) (string, error)) error {
+	// What goes on git's command line from outside is the repository (the
+	// config), the number and the head (GitHub's answer): none may look
+	// like an option.
+	if !commitPattern.MatchString(t.Head) || !repoPattern.MatchString(t.Repo) || t.N <= 0 {
+		return fmt.Errorf("%s: not a pull request's head to check out", t)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
@@ -166,6 +173,11 @@ func checkOut(ctx context.Context, worktree string, t review.Target, token func(
 	}
 	return nil
 }
+
+var (
+	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+)
 
 // plainCloneKey reports whether key (lower case) is one that git clone
 // writes, and nothing that runs a command or points elsewhere.
