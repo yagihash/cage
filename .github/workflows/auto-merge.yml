@@ -1,0 +1,47 @@
+name: auto-merge
+
+# Turns on auto-merge (merge commit) for every pull request that is not a draft (ADR-009, ADR-029). Turning it on guards
+# nothing: GitHub merges only when the required checks pass, cage/gate among them. A pull request that never passes the gate
+# (the user's own that changes a key place) just waits; the user merges it with the bypass.
+#
+# pull_request_target runs the definition on the default branch, which a pull request cannot change. Nothing of the pull
+# request is checked out or run: only its number goes to gh.
+#
+# The token comes from ghmint (.github/ghmint/auto-merge.rego), not GITHUB_TOKEN: a merge made by GITHUB_TOKEN's auto-merge
+# starts no other workflow, so tagpr would not run on it.
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only main may use this environment; the ghmint policy accepts only its subject.
+    environment:
+      name: auto-merge
+      deployment: false
+    permissions:
+      id-token: write # ghmint
+    steps:
+      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
+
+      - id: token
+        uses: yagihash/ghmint-action@be57533eef7f69550d06f0c93eede5589158281a # v1.0.0
+        with:
+          scope: ${{ github.repository }}
+          policy: auto-merge
+
+      - name: Turn on auto-merge
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr merge "$PR" --repo "$REPO" --auto --merge
