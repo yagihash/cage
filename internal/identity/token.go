@@ -51,6 +51,7 @@ type TokenRequest struct {
 	RepositoryID      string
 	RepositoryOwnerID string
 	Host              string
+	MachineUUID       string // IOPlatformUUID; sub is MachineSubject of it
 }
 
 // Issue signs an ES256 ID token for req with signer, whose public JWK must
@@ -69,7 +70,7 @@ func Issue(signer crypto.Signer, kid string, req TokenRequest, now time.Time) (s
 	owner, _, _ := strings.Cut(req.Repository, "/")
 	c := Claims{
 		Issuer:            req.Issuer,
-		Subject:           kid,
+		Subject:           MachineSubject(req.MachineUUID),
 		Audience:          req.Audience,
 		IssuedAt:          now.Unix(),
 		NotBefore:         now.Unix(),
@@ -147,6 +148,9 @@ func (r TokenRequest) validate() error {
 	if r.Host == "" {
 		errs = append(errs, errors.New("the host is empty"))
 	}
+	if !uuidPattern.MatchString(r.MachineUUID) {
+		errs = append(errs, fmt.Errorf("the machine UUID %q must be an uppercase UUID", r.MachineUUID))
+	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("identity: %w", err)
 	}
@@ -171,9 +175,8 @@ func jwsSignature(der []byte) ([]byte, error) {
 }
 
 // Verify checks an ES256 token against pub and returns its claims. It checks
-// the signature, the header, that sub is the kid of the signing key, and the
-// times (with leeway either way), not who the token is for: that is the
-// verifier's (ghmint's) policy. cage uses it to
+// the signature, the header and the times (with leeway either way), not who
+// the token is for: that is the verifier's (ghmint's) policy. cage uses it to
 // check what it issued, and in tests.
 func Verify(token string, pub *ecdsa.PublicKey, kid string, now time.Time, leeway time.Duration) (Claims, error) {
 	parts := strings.Split(token, ".")
@@ -211,9 +214,6 @@ func Verify(token string, pub *ecdsa.PublicKey, kid string, now time.Time, leewa
 	var c Claims
 	if err := json.Unmarshal(pb, &c); err != nil {
 		return Claims{}, fmt.Errorf("identity: payload: %w", err)
-	}
-	if c.Subject != kid {
-		return Claims{}, fmt.Errorf("identity: sub %q is not the kid of the signing key", c.Subject)
 	}
 	t := now.Unix()
 	if t+int64(leeway.Seconds()) < c.NotBefore || t-int64(leeway.Seconds()) >= c.Expiry {

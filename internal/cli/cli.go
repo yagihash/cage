@@ -36,6 +36,16 @@ type Env struct {
 	// HTTPClient sends cage's own requests (not the proxy's). Nil means
 	// http.DefaultClient.
 	HTTPClient *http.Client
+	// MachineUUID returns this Mac's hardware UUID. Nil means
+	// identity.MachineUUID.
+	MachineUUID func(context.Context) (string, error)
+}
+
+func (e Env) machineUUID(ctx context.Context) (string, error) {
+	if e.MachineUUID != nil {
+		return e.MachineUUID(ctx)
+	}
+	return identity.MachineUUID(ctx)
 }
 
 func (e Env) httpClient() *http.Client {
@@ -335,6 +345,10 @@ func runToken(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	machine, err := env.machineUUID(ctx)
+	if err != nil {
+		return err
+	}
 	blob, err := keyBlob(env, *blobFlag)
 	if err != nil {
 		return err
@@ -345,7 +359,7 @@ func runToken(ctx context.Context, env Env, args []string) error {
 	}
 	token, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
 		Issuer: *issuer, Audience: *aud, Role: *role, Repository: *repo,
-		RepositoryID: *repoID, RepositoryOwnerID: *ownerID, Host: host,
+		RepositoryID: *repoID, RepositoryOwnerID: *ownerID, Host: host, MachineUUID: machine,
 	}, time.Now())
 	if err != nil {
 		return err

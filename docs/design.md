@@ -145,7 +145,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ```json
 {
   "iss": "https://yagihash.github.io/cages",
-  "sub": "<マシンの鍵の kid>",
+  "sub": "cage:machine:<IOPlatformUUID>",
   "aud": "https://sts.yagihash.dev",
   "repository": "yagihash/rivus",
   "repository_id": "…",
@@ -161,7 +161,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 有効期間は 5 分で、`nbf` は `iat` と同じにする。`jti` は毎回ランダムにする。1 回の ghmint とのやりとりのために発行して、使い捨てる。
 - `cage token id` で発行できる（`--issuer`、`--role`、`--repo`）。`aud` の既定値は `https://sts.yagihash.dev`（cage のトークンを引き換える ghmint）で、`--aud` で差し替えられる。issuer は cage に埋め込まず、渡す。公開リポジトリの ID は、認証なしの GitHub の API で調べる。private なリポジトリは `--repo-id` と `--owner-id` で渡す。
 - クレーム名は GitHub Actions の OIDC に合わせる。
-- `sub` は、署名したマシンの鍵の kid（Secure Enclave の公開鍵の RFC 7638 thumbprint）にする。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。検証する側は、`sub` がヘッダーの kid（署名を検証した鍵）と同じかを確かめる。
+- `sub` は `cage:machine:<IOPlatformUUID>`（マシンのハードウェア UUID）にする。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。`sub` は自己申告で、JWKS に複数のマシンの鍵が並ぶと、あるマシンがほかのマシンの UUID を書けてしまう（ADR-022）。
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
 - 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、プロジェクトの対象リポジトリ全体のトークンを使う。このときクレームには `cage_project` と `repositories` の一覧を入れる。GraphQL は、ボディから宛先を特定できればそのリポジトリに絞る。
 

@@ -5,7 +5,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -23,6 +22,7 @@ func testRequest() TokenRequest {
 		RepositoryID:      "1360015006",
 		RepositoryOwnerID: "1553908",
 		Host:              "mac",
+		MachineUUID:       "8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4",
 	}
 }
 
@@ -54,7 +54,7 @@ func TestIssueAndVerify(t *testing.T) {
 		t.Errorf("verified claims %+v, issued %+v", c, issued)
 	}
 	want := Claims{
-		Issuer: "https://example.github.io/cages", Subject: kid,
+		Issuer: "https://example.github.io/cages", Subject: "cage:machine:8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4",
 		Audience: "https://ghmint.example.com", IssuedAt: now.Unix(), NotBefore: now.Unix(),
 		Expiry: now.Add(TokenLifetime).Unix(), ID: c.ID, Repository: "yagihash/rivus", RepositoryID: "1360015006",
 		RepositoryOwner: "yagihash", RepositoryOwnerID: "1553908", Role: "dev", Host: "mac",
@@ -139,6 +139,8 @@ func TestIssueRefusesBadRequests(t *testing.T) {
 		"slash issuer":    func(r *TokenRequest) { r.Issuer = "https://example.github.io/cages/" },
 		"query issuer":    func(r *TokenRequest) { r.Issuer = "https://example.github.io/cages?x" },
 		"upper role":      func(r *TokenRequest) { r.Role = "Dev" },
+		"no machine":      func(r *TokenRequest) { r.MachineUUID = "" },
+		"lower machine":   func(r *TokenRequest) { r.MachineUUID = "8a13c779-4d2f-5c65-a1ef-3d1a5e8a34b4" },
 		"no host":         func(r *TokenRequest) { r.Host = "" },
 	} {
 		req := testRequest()
@@ -239,27 +241,6 @@ func TestNewDiscovery(t *testing.T) {
 		if _, err := NewDiscovery(bad); err == nil {
 			t.Errorf("NewDiscovery(%q) accepted it", bad)
 		}
-	}
-}
-
-func TestVerifyRefusesASubjectThatIsNotTheKid(t *testing.T) {
-	k, kid := testKey(t)
-	now := time.Unix(1_800_000_000, 0)
-	enc := base64.RawURLEncoding
-	header, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": kid, "typ": "JWT"})
-	payload, _ := json.Marshal(Claims{Subject: "another-machine", IssuedAt: now.Unix(), NotBefore: now.Unix(), Expiry: now.Add(time.Minute).Unix()})
-	input := enc.EncodeToString(header) + "." + enc.EncodeToString(payload)
-	digest := sha256.Sum256([]byte(input))
-	der, err := k.Sign(rand.Reader, digest[:], crypto.SHA256)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := jwsSignature(der)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Verify(input+"."+enc.EncodeToString(raw), &k.PublicKey, kid, now, 0); err == nil || !strings.Contains(err.Error(), "not the kid") {
-		t.Errorf("Verify error = %v, want a refusal of the sub", err)
 	}
 }
 
