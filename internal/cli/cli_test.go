@@ -19,6 +19,9 @@ func testEnv(dir string) (Env, *bytes.Buffer, *bytes.Buffer) {
 		Stdout: &out,
 		Stderr: &errb,
 		Getwd:  func() (string, error) { return dir, nil },
+		MachineUUID: func(context.Context) (string, error) {
+			return "8A13C779-4D2F-5C65-A1EF-3D1A5E8A34B4", nil
+		},
 	}, &out, &errb
 }
 

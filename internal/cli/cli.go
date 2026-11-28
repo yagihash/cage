@@ -9,10 +9,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/identity"
@@ -29,6 +33,26 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Getwd          func() (string, error)
+	// HTTPClient sends cage's own requests (not the proxy's). Nil means
+	// http.DefaultClient.
+	HTTPClient *http.Client
+	// MachineUUID returns this Mac's hardware UUID. Nil means
+	// identity.MachineUUID.
+	MachineUUID func(context.Context) (string, error)
+}
+
+func (e Env) machineUUID(ctx context.Context) (string, error) {
+	if e.MachineUUID != nil {
+		return e.MachineUUID(ctx)
+	}
+	return identity.MachineUUID(ctx)
+}
+
+func (e Env) httpClient() *http.Client {
+	if e.HTTPClient != nil {
+		return e.HTTPClient
+	}
+	return http.DefaultClient
 }
 
 type command struct {
@@ -50,8 +74,8 @@ var commands = map[string]command{
 	"proxy":        {"run the MITM proxy on its own", runProxy},
 	"agent-config": {"generate the settings and environment for an agent", notYet("Phase 1")},
 	"key":          {"create or show the machine's Secure Enclave key for ID tokens", runKey},
-	"token":        {"mint a token through ghmint with an ID token", notYet("Phase 3")},
-	"jwks":         {"export the JWKS and the OIDC discovery document", notYet("Phase 2")},
+	"token":        {"issue an ID token (token id); minting GitHub tokens comes in Phase 3", runToken},
+	"jwks":         {"export the JWKS and the OIDC discovery document", runJWKS},
 	"version":      {"print the version", runVersion},
 }
 
@@ -169,6 +193,55 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 // keyFile is the blob of the machine's ID token key in layout.Keys().
 const keyFile = "id-token.blob"
 
+// keyBlob resolves --blob: empty means keyFile in layout.Keys(), and a
+// relative path is relative to the working directory.
+func keyBlob(env Env, blob string) (string, error) {
+	if blob == "" {
+		if err := layout.CheckRoot(); err != nil {
+			return "", err
+		}
+		dir, err := layout.Keys()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, keyFile), nil
+	}
+	if filepath.IsAbs(blob) {
+		return blob, nil
+	}
+	wd, err := env.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(wd, blob), nil
+}
+
+// openKey opens the machine's key in blob and returns it with its JWK.
+func openKey(ctx context.Context, blob string) (*identity.Signer, identity.JWK, error) {
+	if err := layout.CheckPrivateDir(filepath.Dir(blob)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, identity.JWK{}, fmt.Errorf("there is no key at %s yet; create one with cage key create", blob)
+		}
+		return nil, identity.JWK{}, fmt.Errorf("the key blob must be in a private directory: %w", err)
+	}
+	if _, err := os.Lstat(blob); errors.Is(err, os.ErrNotExist) {
+		return nil, identity.JWK{}, fmt.Errorf("there is no key at %s yet; create one with cage key create", blob)
+	}
+	helper, err := identity.FindHelper()
+	if err != nil {
+		return nil, identity.JWK{}, err
+	}
+	s, err := identity.Open(ctx, helper, blob)
+	if err != nil {
+		return nil, identity.JWK{}, err
+	}
+	jwk, err := identity.PublicJWK(s.Public().(*ecdsa.PublicKey))
+	if err != nil {
+		return nil, identity.JWK{}, err
+	}
+	return s, jwk, nil
+}
+
 // runKey creates or shows the machine's Secure Enclave key and prints its
 // public JWK, whose kid is the RFC 7638 thumbprint (ADR-004).
 func runKey(ctx context.Context, env Env, args []string) error {
@@ -189,64 +262,287 @@ func runKey(ctx context.Context, env Env, args []string) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	blob := *blobFlag
-	if blob == "" {
-		if err := layout.CheckRoot(); err != nil {
+	blob, err := keyBlob(env, *blobFlag)
+	if err != nil {
+		return err
+	}
+	var jwk identity.JWK
+	if sub == "show" {
+		if _, jwk, err = openKey(ctx, blob); err != nil {
 			return err
 		}
-		dir, err := layout.Keys()
-		if err != nil {
-			return err
-		}
-		if sub == "create" {
-			if err := layout.EnsurePrivateDir(dir); err != nil {
+	} else {
+		if *blobFlag == "" {
+			if err := layout.EnsurePrivateDir(filepath.Dir(blob)); err != nil {
 				return err
 			}
 		}
-		blob = filepath.Join(dir, keyFile)
-	} else if !filepath.IsAbs(blob) {
-		wd, err := env.Getwd()
+		// The blob signs as this machine: it must sit where only the user
+		// can read or replace it (ADR-021), for --blob as well.
+		if err := layout.CheckPrivateDir(filepath.Dir(blob)); err != nil {
+			return fmt.Errorf("the key blob must be in a private directory: %w", err)
+		}
+		helper, err := identity.FindHelper()
 		if err != nil {
 			return err
 		}
-		blob = filepath.Join(wd, blob)
-	}
-	// The blob signs as this machine: it must sit where only the user can
-	// read or replace it (ADR-021), for --blob as well.
-	if err := layout.CheckPrivateDir(filepath.Dir(blob)); err != nil {
-		if sub == "show" && errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("there is no key at %s yet; create one with cage key create", blob)
+		s, err := identity.Create(ctx, helper, blob)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("the key blob must be in a private directory: %w", err)
-	}
-	if sub == "show" {
-		if _, err := os.Lstat(blob); errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("there is no key at %s yet; create one with cage key create", blob)
+		if jwk, err = identity.PublicJWK(s.Public().(*ecdsa.PublicKey)); err != nil {
+			return err
 		}
-	}
-	helper, err := identity.FindHelper()
-	if err != nil {
-		return err
-	}
-	var s *identity.Signer
-	if sub == "create" {
-		s, err = identity.Create(ctx, helper, blob)
-	} else {
-		s, err = identity.Open(ctx, helper, blob)
-	}
-	if err != nil {
-		return err
-	}
-	jwk, err := identity.PublicJWK(s.Public().(*ecdsa.PublicKey))
-	if err != nil {
-		return err
-	}
-	if sub == "create" {
 		fmt.Fprintf(env.Stderr, "cage: created a key in the Secure Enclave; its blob is %s\n", blob)
+	}
+	// What a ghmint policy matches to accept this machine's tokens.
+	if machine, err := env.machineUUID(ctx); err == nil {
+		fmt.Fprintf(env.Stderr, "cage: ID tokens from this machine have sub %s\n", identity.MachineSubject(machine))
+	} else {
+		fmt.Fprintf(env.Stderr, "cage: cannot tell this machine's sub: %v\n", err)
 	}
 	enc := json.NewEncoder(env.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(jwk)
+}
+
+// defaultAudience is the aud of ID tokens when --aud is not given: the ghmint
+// that cage's tokens are exchanged at. ghmint's audience is its plain host
+// name, without a scheme.
+const defaultAudience = "sts.yagihash.dev"
+
+// runToken issues an ID token signed by the machine's key (cage token id).
+func runToken(ctx context.Context, env Env, args []string) error {
+	const usageLine = "usage: cage token id --issuer URL [--aud AUDIENCE] --role ROLE --repo OWNER/NAME [--repo-id N --owner-id N] [--blob path]"
+	if len(args) == 0 || args[0] != "id" {
+		return fmt.Errorf("%s\n(minting GitHub App tokens through ghmint comes in Phase 3: %w)", usageLine, errNotImplemented)
+	}
+	fs := flag.NewFlagSet("cage token id", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	issuer := fs.String("issuer", "", "the issuer URL, where the JWKS is published (required)")
+	aud := fs.String("aud", defaultAudience, "the audience, the verifier's URL")
+	role := fs.String("role", "", "the role the token is for, such as dev (required)")
+	repo := fs.String("repo", "", "the repository, as owner/name (required)")
+	repoID := fs.String("repo-id", "", "the repository ID (looked up on GitHub when empty)")
+	ownerID := fs.String("owner-id", "", "the owner ID (looked up on GitHub when empty)")
+	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	if *issuer == "" || *aud == "" || *role == "" || *repo == "" {
+		return errors.New(usageLine)
+	}
+	if (*repoID == "") != (*ownerID == "") {
+		return errors.New("give both --repo-id and --owner-id, or neither")
+	}
+	if *repoID == "" {
+		name, rid, oid, err := lookupRepository(ctx, env.httpClient(), *repo)
+		if err != nil {
+			return err
+		}
+		if name != *repo {
+			fmt.Fprintf(env.Stderr, "cage: GitHub names %s %s; the token uses that\n", *repo, name)
+		}
+		*repo, *repoID, *ownerID = name, rid, oid
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	machine, err := env.machineUUID(ctx)
+	if err != nil {
+		return err
+	}
+	blob, err := keyBlob(env, *blobFlag)
+	if err != nil {
+		return err
+	}
+	s, jwk, err := openKey(ctx, blob)
+	if err != nil {
+		return err
+	}
+	token, _, err := identity.Issue(s, jwk.Kid, identity.TokenRequest{
+		Issuer: *issuer, Audience: *aud, Role: *role, Repository: *repo,
+		RepositoryID: *repoID, RepositoryOwnerID: *ownerID, Host: host, MachineUUID: machine,
+	}, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(env.Stdout, token)
+	return nil
+}
+
+// githubAPI is where lookupRepository asks.
+const githubAPI = "https://api.github.com"
+
+// lookupRepository returns GitHub's own name of a public repository (the
+// case and owner GitHub has, after a rename or a transfer) and the IDs of
+// the repository and its owner, without authentication.
+func lookupRepository(ctx context.Context, client *http.Client, repo string) (name, repoID, ownerID string, err error) {
+	if err := identity.CheckRepository(repo); err != nil {
+		return "", "", "", err
+	}
+	owner, rname, _ := strings.Cut(repo, "/")
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPI+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(rname), nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusNotFound:
+		return "", "", "", fmt.Errorf("look up %s on GitHub: not found (a private repository needs --repo-id and --owner-id)", repo)
+	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %s, probably the rate limit for requests without credentials; wait, or pass --repo-id and --owner-id", repo, resp.Status)
+	default:
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %s", repo, resp.Status)
+	}
+	var r struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+		Owner    struct {
+			ID int64 `json:"id"`
+		} `json:"owner"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
+		return "", "", "", fmt.Errorf("look up %s on GitHub: %w", repo, err)
+	}
+	if r.ID <= 0 || r.Owner.ID <= 0 || identity.CheckRepository(r.FullName) != nil {
+		return "", "", "", fmt.Errorf("look up %s on GitHub: the answer has no name or IDs", repo)
+	}
+	return r.FullName, strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.Owner.ID, 10), nil
+}
+
+// runJWKS writes the JWKS and the OIDC discovery document for the issuer
+// into a directory to publish (cage jwks export). An existing jwks.json
+// keeps its keys: the machine's key is added, never replacing another.
+func runJWKS(ctx context.Context, env Env, args []string) error {
+	const usageLine = "usage: cage jwks export --issuer URL [--out dir] [--blob path]"
+	if len(args) == 0 || args[0] != "export" {
+		return errors.New(usageLine)
+	}
+	fs := flag.NewFlagSet("cage jwks export", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	issuer := fs.String("issuer", "", "the issuer URL, where the files are served (required)")
+	out := fs.String("out", ".", "the directory to write jwks.json and .well-known/openid-configuration into")
+	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	if *issuer == "" {
+		return errors.New(usageLine)
+	}
+	disc, err := identity.NewDiscovery(*issuer)
+	if err != nil {
+		return err
+	}
+	dir := *out
+	if !filepath.IsAbs(dir) {
+		wd, err := env.Getwd()
+		if err != nil {
+			return err
+		}
+		dir = filepath.Join(wd, dir)
+	}
+	blob, err := keyBlob(env, *blobFlag)
+	if err != nil {
+		return err
+	}
+	_, jwk, err := openKey(ctx, blob)
+	if err != nil {
+		return err
+	}
+	set := identity.JWKS{Keys: []identity.JWK{}}
+	jwksPath := filepath.Join(dir, identity.JWKSPath)
+	if b, err := os.ReadFile(jwksPath); err == nil {
+		if set, err = identity.ParseJWKS(b); err != nil {
+			return fmt.Errorf("%s: %w", jwksPath, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// The directory holds one issuer's files: a discovery document for
+	// another issuer is a mistake in --issuer or --out, not something to
+	// replace.
+	discPath := filepath.Join(dir, filepath.FromSlash(identity.DiscoveryPath))
+	if b, err := os.ReadFile(discPath); err == nil {
+		have, err := identity.ParseDiscovery(b)
+		if err != nil {
+			return fmt.Errorf("%s: %w", discPath, err)
+		}
+		if have.Issuer != disc.Issuer {
+			return fmt.Errorf("%s is for the issuer %s, not %s; check --issuer and --out", discPath, have.Issuer, disc.Issuer)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	before := len(set.Keys)
+	set = set.Add(jwk)
+	if err := writeJSON(discPath, disc); err != nil {
+		return err
+	}
+	if err := writeJSON(jwksPath, set); err != nil {
+		return err
+	}
+	// Pages built with Jekyll skip .well-known/; .nojekyll turns Jekyll off
+	// when the directory is published from a branch.
+	if err := writeFile(filepath.Join(dir, ".nojekyll"), nil); err != nil {
+		return err
+	}
+	if len(set.Keys) > before {
+		fmt.Fprintf(env.Stderr, "cage: added kid %s to %s (%d keys)\n", jwk.Kid, jwksPath, len(set.Keys))
+	} else {
+		fmt.Fprintf(env.Stderr, "cage: %s already has kid %s (%d keys)\n", jwksPath, jwk.Kid, len(set.Keys))
+	}
+	return nil
+}
+
+// writeJSON writes v as indented JSON. The files are published, so they
+// are readable by everyone.
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(path, append(b, '\n'))
+}
+
+// writeFile replaces path with b through a temporary file and a rename, so
+// a reader never sees half a file.
+func writeFile(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(0o644); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // DefaultEnv is the environment of the running process.

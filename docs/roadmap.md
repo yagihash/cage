@@ -34,8 +34,8 @@
 ## Phase 2: identity（Secure Enclave と ID Token）
 
 - `cage-se`（Swift と CryptoKit）を作る。鍵の生成、公開鍵の出力、署名を担う。`cage key create` / `cage key show` で使う（2-1）。
-- Go 側に `crypto.Signer` を実装して、ID Token（ES256）を発行する。
-- `cage jwks export` で JWKS と OIDC discovery を出力する。cages リポジトリの Pages で公開する。
+- Go 側に `crypto.Signer` を実装して、ID Token（ES256）を発行する（`cage token id`、2-2）。
+- `cage jwks export` で JWKS と OIDC discovery を出力する（2-2）。cages リポジトリの Pages で公開する（2-3）。
 - 実機で検証する:
   - 画面のロック中に署名できるか
   - sandbox の中から Secure Enclave に届くか

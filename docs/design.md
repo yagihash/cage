@@ -145,8 +145,8 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ```json
 {
   "iss": "https://yagihash.github.io/cages",
-  "sub": "cage:role:dev:repo:yagihash/rivus",
-  "aud": "<ghmint host>",
+  "sub": "cage:machine:<SHA-256(\"cage-machine:\" + IOPlatformUUID) の hex>",
+  "aud": "sts.yagihash.dev",
   "repository": "yagihash/rivus",
   "repository_id": "…",
   "repository_owner": "yagihash",
@@ -157,15 +157,19 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 }
 ```
 
-- ヘッダーは `{"alg":"ES256","kid":"<マシンごとの鍵の RFC 7638 thumbprint>"}`。
+- ヘッダーは `{"alg":"ES256","kid":"<マシンごとの鍵の RFC 7638 thumbprint>","typ":"JWT"}`。
+- 有効期間は 5 分で、`nbf` は `iat` と同じにする。`jti` は毎回ランダムにする。1 回の ghmint とのやりとりのために発行して、使い捨てる。
+- `cage token id` で発行できる（`--issuer`、`--role`、`--repo`）。`aud` の既定値は `sts.yagihash.dev`（cage のトークンを引き換える ghmint。ghmint の audience はスキームのないホスト名）で、`--aud` で差し替えられる。issuer は cage に埋め込まず、渡す。公開リポジトリの ID は、認証なしの GitHub の API で調べる。private なリポジトリは `--repo-id` と `--owner-id` で渡す。
 - クレーム名は GitHub Actions の OIDC に合わせる。
+- `sub` は `cage:machine:<hex>` にする。`<hex>` は、マシンのハードウェア UUID（IOPlatformUUID）に `cage-machine:` を前に付けた文字列の SHA-256 である。UUID そのものは公開しない。`cage key show` が、このマシンの `sub` を出力する。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。`sub` は自己申告で、JWKS に複数のマシンの鍵が並ぶと、あるマシンがほかのマシンの UUID を書けてしまう（ADR-022）。
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
 - 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、プロジェクトの対象リポジトリ全体のトークンを使う。このときクレームには `cage_project` と `repositories` の一覧を入れる。GraphQL は、ボディから宛先を特定できればそのリポジトリに絞る。
 
 ### JWKS
 
 - GitHub Pages（cages リポジトリ）に、`/.well-known/openid-configuration` と `jwks.json` を静的ファイルとして置く。
-- 鍵の追加や入れ替えは PR で行う（`cage jwks export`）。
+- 鍵の追加や入れ替えは PR で行う（`cage jwks export --issuer <URL> --out <dir>`）。すでにある `jwks.json` には、このマシンの鍵を足すだけで、ほかの鍵を消さない。鍵を入れ替えている間も、古い鍵で署名した ID Token を検証できるようにするためである。cage が作れない鍵（ES256 の P-256 でないもの、kid が thumbprint でないもの）が入っていれば、書き出さずに止める。
+- PR の前に、足した kid が `cage key show` の kid と同じかを確かめる（すり替えた `cage-se` の鍵を載せないため。ADR-021）。
 
 ### Secure Enclave
 
