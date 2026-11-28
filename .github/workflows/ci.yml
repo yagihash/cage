@@ -118,11 +118,37 @@ jobs:
             -ignore 'unexpected key "background"' \
             -ignore 'step must run script with "run" section or run action with "uses" section'
 
+  # Checks docs/adr against the ADR rules in .regomark/policy. It runs on every pull request, not only on those that touch docs/adr:
+  # renaming or moving a file can break a link in an ADR without touching the ADR.
+  regomark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # regomark publishes no attestations; go install checks the module against the Go checksum database instead.
+      - name: Install regomark
+        run: |
+          # renovate: datasource=go depName=github.com/babarot/regomark
+          version=v0.5.0
+          GOBIN="${RUNNER_TEMP}/bin" go install "github.com/babarot/regomark@${version}"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Check the ADRs
+        run: regomark check --format github
+
   # The one check that a ruleset requires. Every job above is in `needs`: it fails when one of them failed or was cancelled, and passes
   # when they passed or were skipped (no workflow changed). A job added above has to be added here.
   ci-ok:
     if: always()
-    needs: [changes, ghalint, actionlint]
+    needs: [changes, ghalint, actionlint, regomark]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
