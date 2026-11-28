@@ -3,6 +3,9 @@
 ## Status
 
 Accepted
+Partly replaced by ADR-014
+
+GitHub App を issue の assignee にできないことが分かったため、着手の合図と、着手する issue の確かめ方を ADR-014 で置き換えた。
 
 ## Context
 

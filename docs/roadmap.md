@@ -8,10 +8,12 @@
 
 - Go module、CLI の骨組み（`cage setup` / `cage up` / `cage agent-config` などのサブコマンドの入口）、CI（test / lint）を作る。
 - `cages.yaml`（ルートの目印）と `cage.yaml` を読み込み、検証する。実行時データのディレクトリ（`~/.local/share/cage/<project>/`）を用意する。
-- 事前検証:
-  - GitHub App を issue の assignee にできるか
-  - ruleset の必須 check で、出してよい App を指定できるか
-  - Claude Code の sandbox の proxy の設定項目と、読み取り・書き込みの制限の書き方
+- 事前検証（2026-11-28 に完了。結果は ADR-012〜014 と design.md にある）:
+  - GitHub App を issue の assignee にできるか → できない。タスクは cage で管理する（ADR-014）
+  - ruleset の必須 check で、出してよい App を指定できるか → できる
+  - Claude Code の sandbox の proxy の設定項目と、読み取り・書き込みの制限の書き方 → ADR-012
+  - Verified コミットと remote helper → ADR-013
+  - Secure Enclave → ADR-004、ADR-012
 
 完了条件: `cage up` が設定を読み込んで起動し、終了できる。事前検証の結果を design.md に反映している。
 
@@ -22,6 +24,7 @@
 - JSON Lines のアクセスログを出力する（ボディは上限サイズまで残し、秘密情報は伏せ字にする）。
 - 役割ごとの接続（ポートまたは Proxy-Authorization）を受け付ける。
 - `cage agent-config` で、Claude Code 用の settings.json と環境変数（proxy、CA）を生成する。
+- エージェント用のディレクトリ（git の設定と hooks、`cages/<project>/mise.toml` から入れるツールチェーン、キャッシュ、PATH）を用意する（ADR-012）。
 
 完了条件: sandbox の中の Claude Code の通信が、全部 cage を通ってログに残る。強制モードでは、ポリシーで拒否した通信が止まる。
 
@@ -50,8 +53,9 @@
 
 ## Phase 4: Verified コミット
 
-- `git-remote-cage` を作る。push するコミットを `createCommitOnBranch` などで作り直し、手元のブランチを付け替える。
-- `pushInsteadOf` の設定を、`cage agent-config` に含める。
+- `git-remote-cage` を作る。push するコミットを Git Data API で作り直し、手元のブランチを付け替える（ADR-013）。
+- 追跡ブランチを向け直す `reference-transaction` hook と、`pushInsteadOf` の設定を、エージェント用の git の設定に含める。
+- マージコミットに対応する。
 - 素の `git-receive-pack` を、proxy の組み込みの決まりで拒否する。
 
 完了条件: エージェントが `git push` と `gh pr create` を実行すると、developer の App 名義で、Verified のコミットを含む PR ができる。
@@ -61,12 +65,12 @@
 ## Phase 5: 開発ループ（A）
 
 - `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。
-- issue の監視（assignee）、着手する issue の確認（作った人と assign した人）、上限の制御を作る。
-- base clone と、issue ごとの worktree を管理する。
+- タスクのデータベースと、ユーザーとエージェントがタスクを読み書きする口を作る（ADR-014）。上限の制御を作る。
+- base clone と、タスクごとの worktree を管理する。
 - `claude -p` を起動して管理する（stream-json の読み取り、resume）。
 - stacked PR に対応する（`Depends-On`、親 PR がマージされたあとの再起動、コンフリクトへの対応）。
 
-完了条件: developer を assign した issue から、PR が自動でできる。
+完了条件: 着手できる状態にしたタスクから、PR が自動でできる。
 
 ## Phase 6: gate
 
@@ -80,16 +84,16 @@
 ## Phase 7: review（B）と auditor
 
 - reviewer エージェントがレビューを投稿し、`needs_human` を gate に渡す。
-- auditor エージェントが main をレビューし、issue を作って developer を assign する。
+- auditor エージェントが main をレビューし、タスクを作る。
 
-完了条件: issue の作成から、実装、レビュー、マージまでが人の手を介さずに回る。
+完了条件: タスクの作成から、実装、レビュー、マージまでが人の手を介さずに回る。
 
 ## Phase 8: D と planner
 
 - 指標を集める（main の CI、カバレッジ、ベンチマークなど。プロジェクトごとに拡張できる）。止めるルールを Rego で評価する。
 - ゴールからのズレを LLM で判定する。
 - 日報を作る。
-- planner が `goals.md` から issue を切り出し、依存関係を登録する。
+- planner が `goals.md` からタスクを切り出し、依存関係を登録する。
 
 完了条件: ゴールの文書だけを与えれば開発が進み、日報で状況を確認できる。
 

@@ -3,6 +3,9 @@
 ## Status
 
 Accepted
+Partly replaced by ADR-014
+
+auditor の役割の「issue の作成」は、ADR-014 で cage のタスクの作成に置き換えた。
 
 ## Context
 

@@ -25,7 +25,4 @@ Accepted
 
 - push のたびにコミットの SHA が変わる。手元のブランチの付け替えに失敗すると、手元と GitHub が食い違う。
 - 積み重ねた PR（stacked PR）では、親のブランチを付け替えたら、子のブランチも付け直す必要がある。
-
-## Not decided here
-
-- stacked PR で、親を付け替えたときに子のブランチをどう付け直すか。
+- 作り直しの具体的な決まり（作者を指定しないこと、中身の一致の確かめ方、手元の状態の揃え方、stacked PR の扱い）は [ADR-013](./013-the-remote-helper-replays-commits-as-the-app.md) にある。

@@ -16,10 +16,10 @@ cage は、ローカルマシン上で AI エージェントに自律的にソ�
 
 | 役割 | 担うこと | 実行主体 | GitHub App |
 |---|---|---|---|
-| planner | ゴールの文書から issue を切り出す。issue 間の依存関係を登録する | LLM エージェント | （未定。reviewer 共用を想定） |
-| dev | issue を実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
+| planner | ゴールの文書からタスクを切り出す。タスク間の依存関係を登録する | LLM エージェント | （未定。reviewer 共用を想定） |
+| dev | タスクを実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
 | review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
-| auditor | main に入ったコードや、main 全体をレビューして issue を作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
+| auditor | main に入ったコードや、main 全体をレビューしてタスクを作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
 | gate | マージしてよいかを判定して、check run を出す | cage 本体（LLM ではない） | `yagihash-cage-gate` |
 | D（監視） | main の健全さとゴールからのズレを監視する。日報を作る。必要ならマージを止める | cage 本体 + LLM | — |
 
@@ -43,9 +43,10 @@ yagihash/cages/                   (git 管理)
     goals.md                      # ゴールと方針（planner が読む。ユーザーだけが書き換える）
 
 ~/.local/share/cage/rivus/        (git 管理外)
-  ca/ logs/ state/
+  ca/ logs/ state/                # エージェントに見せない
+  agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）
   repos/<owner>/<repo>/           # base clone
-  worktrees/issue-N/              # エージェントごとの worktree
+  worktrees/task-N/               # エージェントごとの worktree
 ~/.local/share/cage/keys/         # Secure Enclave の鍵 blob
 ```
 
@@ -131,7 +132,9 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 再起動後、一度もログインしていない間は署名できない。これは受け入れる（`cage up` し直す運用）。
 - CryptoKit の `rawRepresentation` が、そのまま ES256 の r‖s（64 バイト）になる。
 - Go 側は `crypto.Signer` を境目にして、将来 Keychain 方式に移れるようにする。
-- リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる。そのため、エージェントの sandbox で `~/.local/share/cage/**` の読み取りを禁止する。
+- リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる（識別子の違う別のバイナリや、別の場所にコピーした blob でも署名できることを試作で確かめた）。そのため、エージェントの sandbox で blob の置き場所の読み取りを禁止する。
+- sandbox の中からは、blob を読める場所に置いても署名できなかった（Secure Enclave を仲介する `com.apple.ctkd.token-client` への接続を sandbox が拒否する）。この二重の守りを保つため、sandbox の分離を弱める設定は有効にしない（ADR-012）。
+- 試作では、ad-hoc 署名だけのバイナリで鍵の生成と署名ができ、約 1 分の画面のロック中も署名できた。
 - Apple は、blob をファイルに保存する使い方を「文書化されていない実装の詳細」としている。将来の OS で動かなくなる可能性がある。
 
 ## proxy
@@ -159,19 +162,29 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 ## 閉じ込め
 
 - エージェントは Claude Code を headless（`claude -p --output-format stream-json`）で子プロセスとして起動する。sandbox を有効にする。
-- 通信は全部 cage の proxy を通す。cage は、そのための settings.json と環境変数を生成する（`cage agent-config`）。
-- 次のファイルは読み取りを禁止する。
-  - ユーザーの認証情報（`~/.config/gh`、`~/.ssh`、Keychain）
-  - cage の実行時データ（`~/.local/share/cage/**`）
-  - cages リポジトリ
-- 書き込みは、担当の worktree の中だけに許可する。
+- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json と環境変数を生成する（`cage agent-config`）。
+- エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012-agents-get-only-what-cage-provides.md)）。
+  - 読み取りは、ホーム全体を禁止し（`sandbox.filesystem.denyRead: ["~/"]`）、worktree とエージェント用のディレクトリだけを許可する。
+  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。
+  - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。
+  - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
+- 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
+- 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
+- ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
+- ユーザーの環境から写して渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。
+- ユーザーの skills は渡さない。エージェント向けに作り直した skills を、`cages/<project>/` か、全プロジェクト共通の `_shared/` に置く。
+- ユーザーの permissions の拒否（`npx` などのパッケージマネージャー）は持ち込まない。sandbox と proxy のポリシーで制御する。
 
 ## コミット
 
-- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API（GraphQL の `createCommitOnBranch` など）でコミットを作り直して、GitHub に署名させる。
-- 方式の案: git の remote helper（`git-remote-cage`）を作り、`url."cage::https://github.com/".pushInsteadOf` で push だけを差し替える。
-  - エージェントは普段どおり `git push` する。
-  - remote helper は、作り直したコミットに手元のブランチを付け替える。
+- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API でコミットを作り直して、GitHub に署名させる（[ADR-008](./adr/008-commits-are-verified-by-github.md)、[ADR-013](./adr/013-the-remote-helper-replays-commits-as-the-app.md)）。
+- git の remote helper（`git-remote-cage`）を作り、`url."cage::https://github.com/".pushInsteadOf` で push だけを差し替える。fetch は通常の HTTPS のまま。
+  - エージェントは普段どおり `git push` する（新しいブランチ、追加の push、force push、stacked PR を試作で確かめた）。
+  - remote helper は、REST の Git Data API（blob、tree、commit）で、作者を指定せずにコミットを作り直す。作者を指定すると署名されない。
+  - 作り直した tree の SHA が、手元の tree の SHA と一致することを確かめる。
+  - 作り直したコミットを fetch して、手元のブランチを付け替える。
+  - git が push のあとに古い SHA で更新する追跡ブランチは、cage が用意する `reference-transaction` hook で向け直す。
+  - 古い SHA と作り直した SHA の対応を `git rev-parse --git-common-dir` の下に残し、stacked PR の子を push するときに親を作り直さない。
   - 通常の `git-receive-pack` は、proxy で拒否する。
 
 ## gate とマージ
@@ -198,14 +211,15 @@ cage の中で評価するポリシーには、proxy、gate、dispatch（A）、
 
 ## 自律ループ
 
-- **A（dispatch）**: issue の assignee に `yagihash-cage-developer` が指定されたら着手する。
-  - App を assign できない場合は、ラベル（`cage:ready`）に切り替える（要検証）。
-  - 着手するのは、ユーザーか auditor / planner が作り、ユーザーか auditor / planner が assign した issue だけにする（issue のイベントで確かめる）。
-  - 「blocked by」の関係や `Depends-On` を見て、着手の順番を決める。
+- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
+  - タスクを作れるのは、ユーザーと planner / auditor だけ。GitHub の issue からは着手しない。
+  - エージェントはデータベースに直接触れず、cage が用意する口を通して読み書きする。
+- **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。
+  - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
-  - 同時に動くエージェントの数、1 日に作る issue の数、1 日に着手する issue の数に上限を設ける。上限に達したら TUI に表示する。
-- **planner**: `goals.md` を読み取り専用で受け取って、issue を切り出す。
-- **auditor**: main をレビューして issue を作る。作った issue は、すべて自動で着手の対象にする。
+  - 同時に動くエージェントの数、1 日に作るタスクの数、1 日に着手するタスクの数に上限を設ける。上限に達したら TUI に表示する。
+- **planner**: `goals.md` を読み取り専用で受け取って、タスクを切り出し、依存関係を登録する。
+- **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。
   - 指標の集め方と止めるルールは、`cage.yaml` とプロジェクトのポリシーで追加できる。
@@ -237,11 +251,10 @@ yagihash/.github（gh-infra）で管理するもの:
 
 - reviewer がレビューする観点（`prompts/` で定義する。B を作るときに決める）。
 - planner と auditor の App の割り当て。
-- remote helper による Verified 化と stacked PR の組み合わせ（SHA を付け替えたときの子ブランチの扱い）。
+- remote helper でのマージコミットとサブモジュールの扱い。
 - 実機で確かめること:
-  - 画面のロック中に Secure Enclave で署名できるか
-  - Claude Code の sandbox の中から Secure Enclave に届くか
-  - blob を別のプロセスから使えるか
-  - GitHub App を issue の assignee にできるか
-  - ruleset の必須 check で、出してよい App を指定できるか（gh-infra を含む）
-- Claude Code の sandbox の設定項目（proxy のポート指定など）を、公式ドキュメントで確認すること。
+  - 画面を長時間ロックしたときに Secure Enclave で署名できるか（約 1 分のロックでは署名できた）
+- 確かめ終わったこと（2026-11-28）:
+  - ruleset の必須 check で、出してよい App を指定できる。gate の App が出した `cage/gate` だけが認められ、同じ名前の status をリポジトリの管理者が出してもマージは拒否された（「was not set by the expected GitHub app」）。既存の `Required checks` の ruleset も、同じ仕組み（`integration_id`）で gh-infra から管理している。
+  - GitHub App は issue の assignee にできない（ADR-014）。
+- タスクのデータベースの形式と、エージェントがタスクを読み書きする口の具体的な形（ADR-014）。
