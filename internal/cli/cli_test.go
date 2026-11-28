@@ -57,8 +57,9 @@ func TestNotImplemented(t *testing.T) {
 
 func TestRunsAsRemoteHelperByName(t *testing.T) {
 	env, _, errb := testEnv(t.TempDir())
-	code := Main(context.Background(), []string{"/opt/homebrew/bin/git-remote-cage", "origin", "https://github.com/o/r"}, env)
-	if code != 1 || !strings.Contains(errb.String(), "git-remote-cage: not implemented yet") {
+	// A URL that is not GitHub's shows the helper, not cage's usage, answered.
+	code := Main(context.Background(), []string{"/opt/homebrew/bin/git-remote-cage", "origin", "https://example.com/o/r"}, env)
+	if code != 2 || !strings.Contains(errb.String(), "git-remote-cage: \"https://example.com/o/r\" is not a GitHub repository URL") {
 		t.Errorf("code = %d, stderr = %q", code, errb.String())
 	}
 }
