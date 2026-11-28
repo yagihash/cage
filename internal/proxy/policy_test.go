@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/open-policy-agent/opa/v1/ast"
 )
 
 // writePolicy writes rego files into a new directory and returns it.
@@ -392,6 +394,7 @@ func TestPolicyCannotReachOut(t *testing.T) {
 		`http.send({"method": "get", "url": "http://169.254.169.254/"}).status_code == 200`,
 		`count(net.lookup_ip_addr("example.com")) > 0`,
 		`opa.runtime().env.HOME != ""`,
+		`crypto.x509.parse_and_verify_certificates("x")[0]`, // not side-effectful, but not on the allowlist
 	} {
 		dir := writePolicy(t, map[string]string{"p.rego": "package cage.proxy\nallow if " + call + "\n"})
 		if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: dir}); err == nil {
@@ -426,5 +429,33 @@ func TestLoadPolicyFromADirectoryWithGlobCharacters(t *testing.T) {
 	}
 	if _, err := LoadPolicy(context.Background(), PolicyConfig{Dir: dir}); err != nil {
 		t.Errorf("a directory named with glob characters did not load: %v", err)
+	}
+}
+
+func TestAllowedBuiltinsExist(t *testing.T) {
+	// A name that OPA renamed or dropped would silently shrink the allowlist.
+	known := map[string]bool{}
+	for _, b := range ast.CapabilitiesForThisVersion().Builtins {
+		known[b.Name] = true
+	}
+	for name := range allowedBuiltins {
+		if !known[name] {
+			t.Errorf("allowed built-in %q is not a built-in of this OPA", name)
+		}
+	}
+	// What the example and common rules use must keep working.
+	dir := writePolicy(t, map[string]string{"p.rego": `package cage.proxy
+allow if {
+	input.host in {"api.github.com"}
+	startswith(input.path, "/repos/")
+	net.cidr_contains("10.0.0.0/8", "10.1.2.3")
+	to_number("443") == input.port
+	print("checked", input.host)
+}
+deny contains sprintf("no %s", [input.method]) if input.method == "DELETE"
+`})
+	p := loadTestPolicy(t, PolicyConfig{Dir: dir})
+	if d := p.Decide(context.Background(), PolicyInput{Scheme: "https", Host: "api.github.com", Port: 443, Method: "GET", Path: "/repos/o/r", NormalizedPath: "/repos/o/r", Query: map[string][]string{}}); !d.Allowed {
+		t.Errorf("a policy using allowed built-ins refused: %+v", d)
 	}
 }

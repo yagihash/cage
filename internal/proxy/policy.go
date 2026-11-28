@@ -212,28 +212,6 @@ func sanitizeReason(reason string, in PolicyInput) string {
 	return reason
 }
 
-// Built-ins the policy may not use: it decides on the metadata it is given,
-// and must not reach the network, resolve names, or read the environment
-// (which would also bypass the proxy's refusal of internal addresses).
-var forbiddenBuiltins = map[string]bool{
-	"http.send":          true,
-	"net.lookup_ip_addr": true,
-	"opa.runtime":        true,
-	"trace":              true,
-}
-
-func policyCapabilities() *ast.Capabilities {
-	caps := ast.CapabilitiesForThisVersion()
-	kept := caps.Builtins[:0]
-	for _, b := range caps.Builtins {
-		if !forbiddenBuiltins[b.Name] {
-			kept = append(kept, b)
-		}
-	}
-	caps.Builtins = kept
-	return caps
-}
-
 // normalizePath is the path as a server that decodes and resolves it would
 // read it: percent-decoded (%2F included), dot-segments resolved, repeated
 // slashes collapsed, a trailing slash kept. The proxy relays the path as
