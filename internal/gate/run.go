@@ -32,6 +32,11 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.Interval <= 0 {
 		return errors.New("gate: the interval must be positive")
 	}
+	// A pass reported before this start may no longer hold (the gate may
+	// have stopped mid-round): withdraw every one before deciding again.
+	if err := r.Withdraw(ctx); err != nil {
+		return fmt.Errorf("gate: withdraw the passes reported before: %w", err)
+	}
 	t := time.NewTicker(r.Interval)
 	defer t.Stop()
 	for {
@@ -56,6 +61,38 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+}
+
+// restarted is why a pass is withdrawn at start.
+const restarted = "cage gate started again, and decides afresh"
+
+// Withdraw sets every open pull request's passing gate check back to
+// waiting, once, when the gate starts.
+func (r *Runner) Withdraw(ctx context.Context) error {
+	if r.DryRun {
+		return nil
+	}
+	var errs []error
+	for _, repo := range r.Repositories {
+		pulls, err := r.GitHub.OpenPulls(ctx, repo)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", repo, err))
+			continue
+		}
+		for _, n := range pulls {
+			head, err := r.GitHub.Head(ctx, repo, n)
+			if err == nil {
+				var passed bool
+				if passed, err = r.GitHub.Passed(ctx, repo, head); err == nil && passed {
+					_, err = r.GitHub.Report(ctx, repo, head, Decision{Missing: []string{restarted}})
+				}
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s#%d: %w", repo, n, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Round decides on every open pull request of every repository once.

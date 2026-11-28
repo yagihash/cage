@@ -356,20 +356,36 @@ func (g *GitHub) ciPassed(ctx context.Context, repo, sha string) (bool, error) {
 	return seen, nil
 }
 
+// Passed reports whether the gate's latest check on sha has passed.
+func (g *GitHub) Passed(ctx context.Context, repo, sha string) (bool, error) {
+	mine, err := g.mine(ctx, repo, sha)
+	if err != nil || mine == nil {
+		return false, err
+	}
+	return mine.Status == "completed" && mine.Conclusion == "success", nil
+}
+
+// mine is the gate App's latest check run on sha, or nil.
+func (g *GitHub) mine(ctx context.Context, repo, sha string) (*checkRun, error) {
+	runs, err := g.checkRuns(ctx, repo, sha, CheckName)
+	if err != nil {
+		return nil, err
+	}
+	for i := range runs {
+		if runs[i].App.Slug == g.App {
+			return &runs[i], nil
+		}
+	}
+	return nil, nil
+}
+
 // Report sets the gate's check on sha to d, changing it only when it
 // differs. A check that passed and no longer does is replaced by a new one:
 // GitHub takes the latest check run of a name.
 func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool, error) {
-	runs, err := g.checkRuns(ctx, repo, sha, CheckName)
+	mine, err := g.mine(ctx, repo, sha)
 	if err != nil {
 		return false, err
-	}
-	var mine *checkRun
-	for i := range runs {
-		if runs[i].App.Slug == g.App {
-			mine = &runs[i]
-			break
-		}
 	}
 	title, summary := describe(d)
 	body := map[string]any{"output": map[string]string{"title": title, "summary": summary}}

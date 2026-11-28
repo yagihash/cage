@@ -312,3 +312,21 @@ func TestClipKeepsCharactersWhole(t *testing.T) {
 		t.Errorf("clip = %q (%d bytes)", got, len(got))
 	}
 }
+
+func TestPassesAreWithdrawnAtStart(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	f.runs = []map[string]any{{"id": float64(100), "name": CheckName, "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "yagihash-cage-gate"},
+		"output": map[string]any{"title": "May be merged", "summary": "Every condition is met.\n"}}}
+	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Out: io.Discard}
+	if err := r.Withdraw(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.runs) != 2 || f.runs[1]["status"] != "in_progress" || !strings.Contains(f.runs[1]["output"].(map[string]any)["title"].(string), "started again") {
+		t.Fatalf("runs = %v", f.runs)
+	}
+	// Waiting already: nothing to withdraw.
+	if err := r.Withdraw(ctx); err != nil || len(f.runs) != 2 {
+		t.Errorf("a second withdrawal: %v, runs %d", err, len(f.runs))
+	}
+}
