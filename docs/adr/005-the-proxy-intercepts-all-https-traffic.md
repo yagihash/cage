@@ -3,6 +3,9 @@
 ## Status
 
 Accepted
+Partly replaced by ADR-018
+
+Decision の「アクセスログには、リクエストとレスポンスのボディを上限の大きさまで残す」は、ADR-018 の「既定ではボディを残さず、残す通信はポリシーで選ぶ」に置き換えた。
 
 ## Context
 

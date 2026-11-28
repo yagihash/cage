@@ -156,8 +156,7 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	logf := func(format string, args ...any) { fmt.Fprintf(env.Stderr, "cage proxy: "+format+"\n", args...) }
-	return proxy.Run(ctx, cfg, logf)
+	return proxy.Run(ctx, cfg, newLogger(env.Stderr).With("component", "proxy"))
 }
 
 // DefaultEnv is the environment of the running process.

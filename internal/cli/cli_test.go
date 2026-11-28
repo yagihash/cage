@@ -128,7 +128,7 @@ func TestProxy(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("cage proxy did not stop")
 	}
-	if s := errb.String(); !strings.Contains(s, "listening on 127.0.0.1:") || strings.Contains(s, "listening on 127.0.0.1:0\n") {
+	if s := errb.String(); !strings.Contains(s, "listen=127.0.0.1:") || strings.Contains(s, "listen=127.0.0.1:0 ") {
 		t.Errorf("stderr = %q, want the bound address", s)
 	}
 }

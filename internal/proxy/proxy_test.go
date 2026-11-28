@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,26 +26,24 @@ type fixture struct {
 	logs     *logBuffer
 }
 
+// logBuffer collects what the diagnostic logger writes.
 type logBuffer struct {
-	mu    sync.Mutex
-	lines []string
+	mu  sync.Mutex
+	buf strings.Builder
 }
 
-func (l *logBuffer) logf(format string, args ...any) {
+func (l *logBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	return l.buf.Write(p)
 }
+
+func (l *logBuffer) logger() *slog.Logger { return slog.New(slog.NewTextHandler(l, nil)) }
 
 func (l *logBuffer) contains(s string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, line := range l.lines {
-		if strings.Contains(line, s) {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(l.buf.String(), s)
 }
 
 // startProxy runs the proxy. The upstream test server listens on loopback, so
@@ -66,7 +65,7 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 		t.Fatal(err)
 	}
 	logs := &logBuffer{}
-	s, err := NewServer(ca, cfg, logs.logf)
+	s, err := NewServer(ca, cfg, logs.logger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +79,12 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 		pool.AddCert(upstream.Certificate())
 		tr.TLSClientConfig.RootCAs = pool
 		s.Transport = tr
+	}
+	if cfg.Log != nil {
+		if s.Log, err = OpenAccessLog(cfg.Log.Path, cfg.Log.maxBodyBytes()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Log.Close() })
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
