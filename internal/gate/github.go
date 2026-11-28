@@ -10,7 +10,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // CheckName is the check the gate reports, which main's ruleset requires.
@@ -32,6 +34,26 @@ type GitHub struct {
 	CIApp string
 	// CICheck is the name of that check (ci-ok).
 	CICheck string
+
+	mu    sync.Mutex
+	etags map[string]cached // GET answers by URL, sent again with If-None-Match
+}
+
+// cached is a GET answer kept for a conditional request: GitHub does not
+// count an answer of 304 Not Modified against the rate limit.
+type cached struct {
+	etag string
+	body []byte
+}
+
+// RateLimitError is returned when GitHub refuses for the rate limit.
+type RateLimitError struct {
+	// Reset is when the limit resets.
+	Reset time.Time
+}
+
+func (e *RateLimitError) Error() string {
+	return "GitHub's rate limit is used up until " + e.Reset.Format(time.RFC3339)
 }
 
 const maxPages = 50 // 100 a page: 5000 items, past the files API's 3000
@@ -52,6 +74,16 @@ func (g *GitHub) do(ctx context.Context, repo, method, path string, body, out an
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(g.Base, "/")+path, r)
 	if err != nil {
 		return err
+	}
+	key := method + " " + req.URL.String()
+	var prev cached
+	if method == http.MethodGet {
+		g.mu.Lock()
+		prev = g.etags[key]
+		g.mu.Unlock()
+		if prev.etag != "" {
+			req.Header.Set("If-None-Match", prev.etag)
+		}
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -75,7 +107,32 @@ func (g *GitHub) do(ctx context.Context, repo, method, path string, body, out an
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode/100 != 2 {
+	if resp.StatusCode == http.StatusNotModified && prev.etag != "" {
+		b = prev.body
+	} else if resp.StatusCode/100 == 2 && method == http.MethodGet {
+		if et := resp.Header.Get("ETag"); et != "" {
+			g.mu.Lock()
+			if g.etags == nil {
+				g.etags = map[string]cached{}
+			}
+			g.etags[key] = cached{etag: et, body: b}
+			g.mu.Unlock()
+		}
+	}
+	if (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
+		(resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "") {
+		reset := time.Now().Add(time.Minute)
+		if sec, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 64); err == nil {
+			reset = time.Now().Add(time.Duration(sec) * time.Second)
+		} else if unix, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			reset = time.Unix(unix, 0)
+		}
+		return &RateLimitError{Reset: reset}
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%s %s: %w", method, path, errNotFound)
+	}
+	if resp.StatusCode/100 != 2 && !(resp.StatusCode == http.StatusNotModified && prev.etag != "") {
 		msg := strings.TrimSpace(string(b))
 		if len(msg) > 200 {
 			msg = msg[:200]
@@ -150,11 +207,20 @@ func (g *GitHub) OpenPulls(ctx context.Context, repo string) ([]int, error) {
 	return out, nil
 }
 
+// Head returns pull request n's head commit.
+func (g *GitHub) Head(ctx context.Context, repo string, n int) (string, error) {
+	p, err := g.pull(ctx, repo, n)
+	return p.Head.SHA, err
+}
+
 func (g *GitHub) pull(ctx context.Context, repo string, n int) (ghPull, error) {
 	var p ghPull
 	err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/pulls/"+strconv.Itoa(n), nil, &p)
 	return p, err
 }
+
+// errNotFound is returned for an answer of 404.
+var errNotFound = errors.New("not found")
 
 // errMoved is returned when a pull request's head moved while it was read.
 var errMoved = errors.New("the head commit moved while the pull request was read")
@@ -198,6 +264,9 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		return PullRequest{}, err
 	}
 	for _, r := range reviews {
+		if r.State == "PENDING" {
+			continue // a draft review, which only its author sees
+		}
 		pr.Reviews = append(pr.Reviews, Review{Login: r.User.Login, State: r.State, CommitID: r.CommitID, ID: r.ID})
 	}
 	events, err := list[struct {
@@ -231,6 +300,9 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 	}
 	pr.Merged = func(dep int) (bool, error) {
 		d, err := g.pull(ctx, repo, dep)
+		if errors.Is(err, errNotFound) {
+			return false, nil // no such pull request (an issue's number?): it never merges
+		}
 		if err != nil {
 			return false, err
 		}
@@ -264,18 +336,24 @@ func (g *GitHub) checkRuns(ctx context.Context, repo, sha, name string) ([]check
 	return page.CheckRuns, nil
 }
 
-// ciPassed reports whether the CI App's check passed on sha.
+// ciPassed reports whether the CI App's check passed on sha: there is one,
+// and every latest run of it (one per workflow run) succeeded.
 func (g *GitHub) ciPassed(ctx context.Context, repo, sha string) (bool, error) {
 	runs, err := g.checkRuns(ctx, repo, sha, g.CICheck)
 	if err != nil {
 		return false, err
 	}
+	seen := false
 	for _, r := range runs {
-		if r.App.Slug == g.CIApp && r.Status == "completed" && r.Conclusion == "success" {
-			return true, nil
+		if r.App.Slug != g.CIApp {
+			continue
+		}
+		seen = true
+		if r.Status != "completed" || r.Conclusion != "success" {
+			return false, nil
 		}
 	}
-	return false, nil
+	return seen, nil
 }
 
 // Report sets the gate's check on sha to d, changing it only when it
@@ -303,7 +381,7 @@ func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool
 	}
 	switch {
 	case mine != nil && mine.Output.Title == title && mine.Output.Summary == summary &&
-		(mine.Status == "completed") == d.Pass:
+		(mine.Status == "completed") == d.Pass && (!d.Pass || mine.Conclusion == "success"):
 		return false, nil // as it is
 	case mine != nil && mine.Status != "completed":
 		return true, g.do(ctx, repo, http.MethodPatch, "/repos/"+repo+"/check-runs/"+strconv.FormatInt(mine.ID, 10), body, nil)
@@ -340,9 +418,14 @@ func describe(d Decision) (string, string) {
 	return clip(title, 255), clip(b.String(), 60000) // GitHub's limits
 }
 
+// clip cuts s to n bytes at most, between characters.
 func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n-3] + "..."
+	cut := n - 3
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }

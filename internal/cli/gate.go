@@ -44,13 +44,12 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	if *dryRun {
 		// Only to read, and nothing is reported: the user's own login,
 		// through gh, never the gate App's.
-		tok = func(ctx context.Context, _ string) (string, error) {
-			out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
-			if err != nil {
-				return "", fmt.Errorf("gh auth token: %w", err)
-			}
-			return strings.TrimSpace(string(out)), nil
+		out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
+		if err != nil {
+			return fmt.Errorf("gh auth token: %w", err)
 		}
+		user := strings.TrimSpace(string(out))
+		tok = func(context.Context, string) (string, error) { return user, nil }
 	} else {
 		cache, err := newTokenCache(ctx, env, &cfg.GitHub)
 		if err != nil {
@@ -77,4 +76,3 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	}
 	return r.Run(ctx)
 }
-

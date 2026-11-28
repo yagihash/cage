@@ -24,7 +24,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.App != "yagihash-cage-gate" || c.TokenPolicy != "cage-gate" || c.CI.Check != "ci-ok" || c.CI.App != "github-actions" || c.IntervalDuration() != 30*time.Second {
+	if c.App != "yagihash-cage-gate" || c.TokenPolicy != "cage-gate" || c.CI.Check != "ci-ok" || c.CI.App != "github-actions" || c.IntervalDuration() != time.Minute {
 		t.Errorf("defaults = %+v", c)
 	}
 	if !filepath.IsAbs(c.Policy) || !strings.HasSuffix(c.Policy, "policy/gate.rego") {

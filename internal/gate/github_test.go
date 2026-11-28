@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 const repo = "o/r"
@@ -25,6 +26,8 @@ type fakeGitHub struct {
 	runs    []map[string]any
 	patched []map[string]any
 	auth    []string
+
+	failTimeline bool
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,9 +61,12 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		emptyAfterFirst([]map[string]any{{"filename": "a.go"}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml"}})
 	case path == "/repos/o/r/pulls/7/reviews":
 		emptyAfterFirst([]map[string]any{
+			{"id": 3, "user": map[string]any{"login": user}, "state": "PENDING", "commit_id": head},
 			{"id": 1, "user": map[string]any{"login": reviewer}, "state": "APPROVED", "commit_id": head},
 			{"id": 2, "user": map[string]any{"login": user}, "state": "DISMISSED", "commit_id": "old"},
 		})
+	case path == "/repos/o/r/issues/7/timeline" && f.failTimeline:
+		http.Error(w, "boom", http.StatusInternalServerError)
 	case path == "/repos/o/r/issues/7/timeline":
 		emptyAfterFirst([]map[string]any{
 			{"event": "review_requested", "actor": map[string]any{"login": reviewer}, "requested_reviewer": map[string]any{"login": user}},
@@ -128,7 +134,7 @@ func TestReadAPullRequest(t *testing.T) {
 	if want := []string{"a.go", ".github/new.yml", "docs/old.yml"}; !slices.Equal(pr.Files, want) {
 		t.Errorf("files = %v, want %v (a rename counts both paths)", pr.Files, want)
 	}
-	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || pr.Reviews[1].ID != 2 {
+	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
 		t.Errorf("requests %v, dismissals %v, reviews %v", pr.Requests, pr.Dismissals, pr.Reviews)
 	}
 	if merged, err := pr.Merged(5); err != nil || !merged {
@@ -212,3 +218,97 @@ func TestRoundReportsEachPullRequest(t *testing.T) {
 }
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestEveryCIRunMustPass(t *testing.T) {
+	for name, c := range map[string]struct {
+		runs []map[string]any
+		want bool
+	}{
+		"one passed":            {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}}, true},
+		"one of two failed":     {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}, {"status": "completed", "conclusion": "failure", "app": map[string]any{"slug": "github-actions"}}}, false},
+		"one still running":     {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}, {"status": "in_progress", "app": map[string]any{"slug": "github-actions"}}}, false},
+		"only another App's":    {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "x"}}}, false},
+		"none":                  {nil, false},
+		"another App's failure": {[]map[string]any{{"status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}, {"status": "completed", "conclusion": "failure", "app": map[string]any{"slug": "x"}}}, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{"check_runs": c.runs})
+		}))
+		g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"}
+		got, err := g.ciPassed(context.Background(), repo, head)
+		srv.Close()
+		if err != nil || got != c.want {
+			t.Errorf("%s: %v, %v; want %v", name, got, err, c.want)
+		}
+	}
+}
+
+func TestConditionalRequestsAndTheRateLimit(t *testing.T) {
+	calls, limited := 0, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if limited {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "4102444800")
+			http.Error(w, "rate limit exceeded", http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Write([]byte(`{"head": {"sha": "abc123"}}`))
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	for i := 0; i < 2; i++ {
+		if h, err := g.Head(context.Background(), repo, 7); err != nil || h != head {
+			t.Fatalf("read %d: %q, %v", i, h, err)
+		}
+	}
+	limited = true
+	_, err := g.Head(context.Background(), repo, 7)
+	var rl *RateLimitError
+	if !errors.As(err, &rl) || rl.Reset.Year() != 2100 {
+		t.Errorf("err = %v, want the rate limit until 2100", err)
+	}
+}
+
+func TestAnUndecidablePullRequestDoesNotKeepItsPass(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	f.runs = []map[string]any{{"id": float64(100), "name": CheckName, "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "yagihash-cage-gate"},
+		"output": map[string]any{"title": "May be merged", "summary": "Every condition is met.\n"}}}
+	failing := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Out: io.Discard}
+	failing.GitHub.Token = func(_ context.Context, _ string) (string, error) { return "the-gate-token", nil }
+	// The timeline cannot be read: no decision.
+	f.mu.Lock()
+	f.failTimeline = true
+	f.mu.Unlock()
+	if err := failing.Round(ctx); err == nil {
+		t.Fatal("a round that could not read the timeline passed")
+	}
+	if len(f.runs) != 2 || f.runs[1]["status"] != "in_progress" || !strings.Contains(f.runs[1]["output"].(map[string]any)["title"].(string), "could not decide") {
+		t.Errorf("runs = %v", f.runs)
+	}
+}
+
+func TestAMissingDependencyIsUnmerged(t *testing.T) {
+	_, g := newFake(t, head)
+	pr, err := g.PullRequest(context.Background(), repo, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged, err := pr.Merged(1); err != nil || merged {
+		t.Errorf("#1 (not a pull request): %v, %v", merged, err)
+	}
+}
+
+func TestClipKeepsCharactersWhole(t *testing.T) {
+	s := strings.Repeat("あ", 100) // 300 bytes
+	got := clip(s, 255)
+	if len(got) > 255 || !utf8.ValidString(got) || !strings.HasSuffix(got, "...") {
+		t.Errorf("clip = %q (%d bytes)", got, len(got))
+	}
+}

@@ -35,8 +35,20 @@ func (r *Runner) Run(ctx context.Context) error {
 	t := time.NewTicker(r.Interval)
 	defer t.Stop()
 	for {
-		if err := r.Round(ctx); err != nil && ctx.Err() == nil {
+		err := r.Round(ctx)
+		if err != nil && ctx.Err() == nil {
 			r.Log.Warn("a round failed", "err", err)
+		}
+		var limit *RateLimitError
+		if errors.As(err, &limit) {
+			// Wait for the limit to reset rather than fail round after round.
+			r.Log.Warn("waiting for GitHub's rate limit", "until", limit.Reset)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Until(limit.Reset)):
+			}
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -73,12 +85,18 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop) erro
 	if errors.Is(err, errMoved) {
 		return nil // read again next round
 	}
-	if err != nil {
-		return err
+	var d Decision
+	if err == nil {
+		d, err = r.Gate.Decide(ctx, pr, stops)
 	}
-	d, err := r.Gate.Decide(ctx, pr, stops)
 	if err != nil {
-		return err
+		var limit *RateLimitError
+		if errors.As(err, &limit) {
+			return err
+		}
+		// What cannot be decided does not pass: a pass reported before
+		// must not stand.
+		return errors.Join(err, r.cannotDecide(ctx, repo, n, err))
 	}
 	if r.DryRun {
 		state := "waiting"
@@ -100,6 +118,28 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop) erro
 		r.Log.Info("reported", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "pass", d.Pass, "missing", d.Missing)
 	}
 	return nil
+}
+
+// cannotDecide sets the head commit's check back to waiting.
+func (r *Runner) cannotDecide(ctx context.Context, repo string, n int, why error) error {
+	if r.DryRun {
+		fmt.Fprintf(r.Out, "%s#%d cannot decide: %v\n", repo, n, why)
+		return nil
+	}
+	head, err := r.GitHub.Head(ctx, repo, n)
+	if err != nil || head == "" {
+		return err
+	}
+	_, err = r.GitHub.Report(ctx, repo, head, Decision{Missing: []string{"cage gate could not decide: " + oneLine(why.Error())}})
+	return err
+}
+
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	if len(s) > 200 {
+		s = clip(s, 200)
+	}
+	return s
 }
 
 func short(sha string) string {

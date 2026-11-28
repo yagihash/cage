@@ -38,7 +38,8 @@ type Config struct {
 	// Policy is the project's policy (package cage.project). Empty means
 	// none. A relative path is relative to gate.yaml.
 	Policy string `yaml:"policy"`
-	// Interval is the time between rounds, such as 30s.
+	// Interval is the time between rounds, 60s by default. Reads that have
+	// not changed cost no rate limit (conditional requests).
 	Interval string `yaml:"interval"`
 
 	interval time.Duration
@@ -83,7 +84,7 @@ func LoadConfig(path string) (Config, error) {
 		c.CI.App = "github-actions"
 	}
 	if c.Interval == "" {
-		c.Interval = "30s"
+		c.Interval = "60s"
 	}
 	var errs []error
 	if c.interval, err = time.ParseDuration(c.Interval); err != nil || c.interval < 5*time.Second {
