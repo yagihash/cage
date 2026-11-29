@@ -29,7 +29,7 @@ const developerRole = "dev"
 // a loop over the store and the Actor it is given.
 //
 // Wake resumes the session that Start records, and starts a new one when it
-// is gone (ADR-20261129T113126Z-6db7, which partly replaces ADR-042).
+// is gone (ADR-20261129T120644Z-95d29fca, which partly replaces ADR-042).
 type AgentActor struct {
 	dispatch.LogActor
 	Store *task.Store
@@ -100,7 +100,7 @@ func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
 // started in its place, with the task, the pull request and the same
 // message, and it is the one that is recorded. Any other end of a resume (a
 // crash, a kill, a refusal because the task is busy) is an error, and the
-// recorded session is kept for the next round (ADR-20261129T113126Z-6db7).
+// recorded session is kept for the next round (ADR-20261129T120644Z-95d29fca).
 //
 // A session that is too long is not told from the others yet; when it is,
 // its test goes where sessionGone is called below, and it takes the same way.
