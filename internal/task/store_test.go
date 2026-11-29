@@ -1,0 +1,370 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/yagihash/cage/internal/agent"
+)
+
+var ctx = context.Background()
+
+func open(t *testing.T) (*Store, string, string) {
+	t.Helper()
+	root := t.TempDir()
+	state, claims := filepath.Join(root, "state"), filepath.Join(root, "state", "tasks")
+	s, err := Open(state, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, state, claims
+}
+
+// The helper of TestTwoProcessesAdd: it adds tasks to the store it is told of
+// and prints their names, as another cage task add would.
+func TestMain(m *testing.M) {
+	if dir := os.Getenv("CAGE_TASK_TEST_HELPER"); dir != "" {
+		s, err := Open(filepath.Join(dir, "state"), filepath.Join(dir, "state", "tasks"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		for range 25 {
+			tk, err := s.Add(ctx, "from a process", "")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println(tk.Name)
+		}
+		s.Close()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// ADR-036 (1): the store gives the number and the name, in the form of
+// ADR-035, and numbers run on from 1.
+func TestAddGivesNumbersAndNames(t *testing.T) {
+	s, _, _ := open(t)
+	a, err := s.Add(ctx, "first", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.Add(ctx, "second", "")
+	if a.Number != 1 || b.Number != 2 || a.Name != agent.TaskName(1) || !agent.ValidTaskName(b.Name) || a.State != Waiting {
+		t.Errorf("a %+v, b %+v", a, b)
+	}
+	got, err := s.Get(ctx, a.Name)
+	if err != nil || got != a {
+		t.Errorf("get: %+v, %v (added %+v)", got, err, a)
+	}
+	all, _ := s.List(ctx)
+	if len(all) != 2 || all[0].Name != a.Name || all[1].Name != b.Name {
+		t.Errorf("list %+v", all)
+	}
+	if _, err := s.Get(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a task that is not there: %v", err)
+	}
+}
+
+// ADR-036 (1): the claims made before the store keep their numbers, and the
+// store goes on above the highest one.
+func TestOpenImportsTheClaims(t *testing.T) {
+	root := t.TempDir()
+	state, claims := filepath.Join(root, "state"), filepath.Join(root, "state", "tasks")
+	for _, n := range []int{1, 2, 6} {
+		if err := os.MkdirAll(filepath.Join(claims, agent.TaskName(n)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(claims, "stray-file"), nil, 0o600)
+	os.MkdirAll(filepath.Join(claims, "not-a-task"), 0o700)
+	s, err := Open(state, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := s.List(ctx)
+	if len(all) != 3 || all[2].Name != agent.TaskName(6) || all[2].State != Running {
+		t.Fatalf("imported %+v", all)
+	}
+	tk, _ := s.Add(ctx, "next", "")
+	if tk.Number != 7 {
+		t.Errorf("next number %d, want 7", tk.Number)
+	}
+	s.Close()
+	// Opening again imports nothing again, and a claim made since is not a task.
+	os.MkdirAll(filepath.Join(claims, agent.TaskName(40)), 0o700)
+	s, err = Open(state, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if all, _ := s.List(ctx); len(all) != 4 {
+		t.Errorf("after a second open: %d tasks", len(all))
+	}
+}
+
+// ADR-036 (1): a number is not given again, also when its row is gone.
+func TestANumberIsNeverGivenAgain(t *testing.T) {
+	s, _, _ := open(t)
+	s.Add(ctx, "a", "")
+	b, _ := s.Add(ctx, "b", "")
+	// The store has no delete; this is what a later one, or an edit by hand, would do.
+	if _, err := s.db.Exec("DELETE FROM tasks WHERE number = ?", b.Number); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := s.Add(ctx, "c", "")
+	if c.Number != 3 {
+		t.Errorf("number %d after a deleted 2, want 3", c.Number)
+	}
+}
+
+// The store's checks are in the write (ADR-033).
+func TestAddChecksWhatGoesIn(t *testing.T) {
+	s, _, _ := open(t)
+	for name, tc := range map[string]struct{ title, body string }{
+		"empty title":      {"", ""},
+		"blank title":      {"  \t", ""},
+		"long title":       {strings.Repeat("a", MaxTitle+1), ""},
+		"control in title": {"a\x1b[2Jb", ""},
+		"newline in title": {"a\nb", ""},
+		"bad utf-8 title":  {"a\xffb", ""},
+		"long body":        {"t", strings.Repeat("a", MaxBody+1)},
+		"nul in body":      {"t", "a\x00b"},
+		"bad utf-8 body":   {"t", "a\xffb"},
+	} {
+		if _, err := s.Add(ctx, tc.title, tc.body); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	if all, _ := s.List(ctx); len(all) != 0 {
+		t.Errorf("a refused task was kept: %+v", all)
+	}
+	if _, err := s.Add(ctx, strings.Repeat("あ", MaxTitle), "日本語の本文\n"+strings.Repeat("a", 100)); err != nil {
+		t.Errorf("a title of %d characters and a Japanese body: %v", MaxTitle, err)
+	}
+}
+
+// ADR-036 (3): the moves, and who may not.
+func TestMoves(t *testing.T) {
+	s, _, _ := open(t)
+	mk := func() string { tk, _ := s.Add(ctx, "t", ""); return tk.Name }
+	state := func(name string) State { tk, _ := s.Get(ctx, name); return tk.State }
+
+	w := mk()
+	if err := s.Start(ctx, w); err != nil || state(w) != Running {
+		t.Fatalf("start: %v, %s", err, state(w))
+	}
+	if err := s.Start(ctx, w); err != nil {
+		t.Errorf("a running task started again (the agent comes back): %v", err)
+	}
+	if err := s.Cancel(ctx, w); !errors.Is(err, ErrMove) || state(w) != Running {
+		t.Errorf("a started task was cancelled: %v, %s", err, state(w))
+	}
+	if err := s.End(ctx, w, Merged); err != nil || state(w) != Merged {
+		t.Fatalf("end: %v, %s", err, state(w))
+	}
+	for _, f := range []func() error{
+		func() error { return s.Start(ctx, w) },
+		func() error { return s.Cancel(ctx, w) },
+		func() error { return s.End(ctx, w, Closed) },
+	} {
+		if err := f(); !errors.Is(err, ErrMove) {
+			t.Errorf("a merged task moved: %v", err)
+		}
+	}
+
+	c := mk()
+	if err := s.Cancel(ctx, c); err != nil || state(c) != Cancelled {
+		t.Fatalf("cancel: %v, %s", err, state(c))
+	}
+	if err := s.Start(ctx, c); !errors.Is(err, ErrMove) {
+		t.Errorf("a cancelled task started: %v", err)
+	}
+	// A task that waits has no pull request, so it does not end.
+	if err := s.End(ctx, mk(), Closed); !errors.Is(err, ErrMove) {
+		t.Errorf("a waiting task ended: %v", err)
+	}
+	if err := s.End(ctx, w, Cancelled); err == nil {
+		t.Error("End took cancelled")
+	}
+	if err := s.Cancel(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("cancel of a task that is not there: %v", err)
+	}
+	// The design question (roadmap Phase 5) is a state to add: the store
+	// keeps the state as text, so no other state is taken now.
+	if State("design_question").Valid() || !PROpen.Valid() {
+		t.Error("Valid")
+	}
+	if err := s.move(ctx, mk(), "design_question"); err == nil {
+		t.Error("a state that is not one was taken")
+	}
+}
+
+// ADR-036 (3): of a cancel and a start made at once, one wins, and the task
+// ends in the state of the one that won.
+func TestCancelAndStartRace(t *testing.T) {
+	s, state, claims := open(t)
+	for range 20 {
+		tk, _ := s.Add(ctx, "t", "")
+		other, err := Open(state, claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var errStart, errCancel error
+		wg.Add(2)
+		go func() { defer wg.Done(); errStart = s.Start(ctx, tk.Name) }()
+		go func() { defer wg.Done(); errCancel = other.Cancel(ctx, tk.Name) }()
+		wg.Wait()
+		other.Close()
+		got, _ := s.Get(ctx, tk.Name)
+		switch {
+		case errStart == nil && errCancel == nil:
+			t.Fatalf("both won; state %s", got.State)
+		case errStart == nil && got.State != Running, errCancel == nil && got.State != Cancelled:
+			t.Fatalf("start %v, cancel %v, state %s", errStart, errCancel, got.State)
+		case errStart != nil && errCancel != nil:
+			t.Fatalf("neither won: %v, %v", errStart, errCancel)
+		}
+	}
+}
+
+// ADR-036 (1), ADR-033: many adding at once (each with its own handle, as
+// separate processes have) never get the same number.
+func TestConcurrentAddsAreDistinct(t *testing.T) {
+	_, state, claims := open(t)
+	const workers, each = 8, 10
+	var wg sync.WaitGroup
+	names := make(chan string, workers*each)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := Open(state, claims)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer s.Close()
+			for range each {
+				tk, err := s.Add(ctx, "t", "")
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				names <- tk.Name
+			}
+		}()
+	}
+	wg.Wait()
+	close(names)
+	seen := map[string]bool{}
+	for n := range names {
+		if seen[n] {
+			t.Errorf("%s was given twice", n)
+		}
+		seen[n] = true
+	}
+	if len(seen) != workers*each {
+		t.Errorf("%d names, want %d", len(seen), workers*each)
+	}
+}
+
+// ADR-033: two processes adding at once, each a process of its own.
+func TestTwoProcessesAdd(t *testing.T) {
+	root := t.TempDir()
+	run := func() (*exec.Cmd, *strings.Builder) {
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "CAGE_TASK_TEST_HELPER="+root)
+		var out strings.Builder
+		cmd.Stdout = &out
+		cmd.Stderr = os.Stderr
+		return cmd, &out
+	}
+	var cmds []*exec.Cmd
+	var outs []*strings.Builder
+	for range 4 {
+		c, o := run()
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		cmds, outs = append(cmds, c), append(outs, o)
+	}
+	for i, c := range cmds {
+		if err := c.Wait(); err != nil {
+			t.Fatalf("process %d: %v", i, err)
+		}
+	}
+	seen := map[string]bool{}
+	for _, o := range outs {
+		for _, n := range strings.Fields(o.String()) {
+			if seen[n] {
+				t.Errorf("%s was given to two processes", n)
+			}
+			seen[n] = true
+		}
+	}
+	if len(seen) != 100 {
+		t.Fatalf("%d names, want 100", len(seen))
+	}
+	s, err := Open(filepath.Join(root, "state"), filepath.Join(root, "state", "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	all, _ := s.List(ctx)
+	for i, tk := range all {
+		if tk.Number != i+1 {
+			t.Fatalf("task %d has number %d: numbers must run on without a gap", i, tk.Number)
+		}
+	}
+	if len(all) != 100 {
+		t.Errorf("%d tasks, want 100", len(all))
+	}
+}
+
+// ADR-033: the database is where agents cannot reach, and only its owner can.
+func TestDatabaseIsPrivate(t *testing.T) {
+	s, state, _ := open(t)
+	s.Add(ctx, "t", "")
+	for _, f := range []string{"", "-wal", "-shm"} {
+		fi, err := os.Stat(filepath.Join(state, DBFile+f))
+		if err != nil {
+			continue
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s%s has mode %v", DBFile, f, fi.Mode().Perm())
+		}
+	}
+	if DBFile == "tasks" {
+		t.Error("the database must not take the claims' name")
+	}
+	if err := os.Chmod(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(state, filepath.Join(state, "tasks")); err == nil {
+		t.Error("a state directory others can read was taken")
+	}
+}
+
+// A database of a newer form is not written by this cage.
+func TestNewerFormIsRefused(t *testing.T) {
+	s, state, claims := open(t)
+	if _, err := s.db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := Open(state, claims); err == nil || !strings.Contains(err.Error(), "newer cage") {
+		t.Errorf("err = %v", err)
+	}
+}

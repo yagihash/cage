@@ -73,3 +73,38 @@ func TestPartsDoNotImportHarness(t *testing.T) {
 		}
 	}
 }
+
+// The task store's database is touched through internal/task only (ADR-033,
+// ADR-036): every check of what goes in is there, in the transaction of the
+// write. No other package, tests included, imports the SQL driver or
+// database/sql.
+func TestOnlyTaskImportsTheSQLDriver(t *testing.T) {
+	root := filepath.Dir(internalDir(t))
+	cmd := exec.Command("go", "list", "-f", `{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}`, "./...")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list ./...: %v\n%s", err, out)
+	}
+	sawTask := false
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		pkg := fields[0]
+		for _, imp := range fields[1:] {
+			if imp != "database/sql" && !strings.HasPrefix(imp, "modernc.org/sqlite") && !strings.HasPrefix(imp, "database/sql/") {
+				continue
+			}
+			if pkg == module+"task" {
+				sawTask = true
+				continue
+			}
+			t.Errorf("%s imports %s; only internal/task touches the task database", pkg, imp)
+		}
+	}
+	if !sawTask {
+		t.Error("internal/task does not import the SQL driver: has the store moved? Update this test")
+	}
+}

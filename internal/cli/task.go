@@ -17,6 +17,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/task"
 )
 
 // taskBase is the branch a task's branch is cut from (ADR-035).
@@ -222,12 +223,17 @@ func runAgentClean(ctx context.Context, env Env, args []string) error {
 		return fmt.Errorf("gh auth token: %w", err)
 	}
 	tok := strings.TrimSpace(string(out))
+	store, err := openStore(c)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
 	failed := 0
 	for _, name := range names {
 		if !c.TaskPresent(name) {
 			continue
 		}
-		verdict, err := cleanOne(ctx, env, c, name, tok, *dryRun)
+		verdict, err := cleanOne(ctx, env, c, store, name, tok, *dryRun)
 		if err != nil {
 			fmt.Fprintf(env.Stderr, "cage agent clean: %s: %v\n", name, err)
 			failed++
@@ -243,7 +249,7 @@ func runAgentClean(ctx context.Context, env Env, args []string) error {
 
 // cleanOne removes the task name when its pull request has ended and no
 // agent runs in it, and says what it did.
-func cleanOne(ctx context.Context, env Env, c agent.Config, name, token string, dryRun bool) (string, error) {
+func cleanOne(ctx context.Context, env Env, c agent.Config, store *task.Store, name, token string, dryRun bool) (string, error) {
 	lock, err := c.LockTask(name)
 	if errors.Is(err, agent.ErrTaskBusy) {
 		return "kept: an agent is running", nil
@@ -264,9 +270,9 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, name, token string, 
 	}
 	// Merged and closed alike end the task (ADR-035); the output says which.
 	// With both (a closed one and a merged one), merged is the one said.
-	why := "closed without merging"
+	why, to := "closed without merging", task.Closed
 	if st.merged > 0 {
-		why = "merged"
+		why, to = "merged", task.Merged
 	}
 	if dryRun {
 		return "would remove: " + why, nil
@@ -274,5 +280,23 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, name, token string, 
 	if err := c.RemoveTask(name); err != nil {
 		return "", err
 	}
+	// The pull request's end is what the store is told (ADR-036); the
+	// worktree is already gone, and a later clean tells it again.
+	if err := endTask(ctx, store, name, to); err != nil {
+		return "", fmt.Errorf("removed, but the task store was not told: %w", err)
+	}
 	return "removed: " + why, nil
+}
+
+// endTask moves the task name to merged or closed. A task the store has
+// already ended stays as it is.
+func endTask(ctx context.Context, s *task.Store, name string, to task.State) error {
+	t, err := s.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+	if t.State.Ended() {
+		return nil
+	}
+	return s.End(ctx, name, to)
 }
