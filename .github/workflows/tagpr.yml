@@ -48,13 +48,15 @@ jobs:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
 
   # Only when tagpr made or updated the release pull request: gives the draft ADRs (docs/adr/draft) their numbers on the release
-  # branch, with tools/adrnumber, which rewrites every reference in the repository (ADR-20261129T073402Z-8243). Drafts stay
+  # branch, with tools/adrnumber, which rewrites every reference in the repository (.claude/rules/adr.md). Drafts stay
   # drafts on main until the release merges; numbering them at the release keeps pull requests from taking the same number.
   # regomark checks the result in the release pull request's CI. Renaming and rewriting ADRs that exist is a key place, so
   # a release that numbers drafts needs the user's approval, which is when the user reads them.
   #
   # The commit is made with the Git Data API under the ghmint token, so it is Verified and starts the pull request's CI. tagpr
   # remakes the release branch from main at each run, and this job numbers it again; with no drafts it changes nothing.
+  # The token cannot change workflows (it has no workflows permission, and should not), so no file under .github/workflows may
+  # cite a draft ADR: the job stops and names the file.
   number-adrs:
     needs: tagpr
     if: needs.tagpr.outputs.tag == '' && needs.tagpr.outputs.pull_request != ''
@@ -101,6 +103,12 @@ jobs:
           set -euo pipefail
           go run ./tools/adrnumber | tee "$RUNNER_TEMP/mapping.txt"
           git add -A
+          workflows=$(git diff --cached --name-only HEAD -- .github/workflows)
+          if [ -n "$workflows" ]; then
+            echo "these workflows cite a draft ADR, and the token cannot change workflows; cite .claude/rules/adr.md or the ADR's topic instead:" >&2
+            echo "$workflows" >&2
+            exit 1
+          fi
           if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
