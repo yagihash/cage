@@ -1,4 +1,4 @@
-# octocov (https://github.com/k1LoW/octocov), run by the go-test job in .github/workflows/ci.yml.
+# octocov (https://github.com/k1LoW/octocov), run by the go job in .github/workflows/ci.yml.
 coverage:
   paths:
     - coverage.out
