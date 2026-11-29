@@ -67,10 +67,10 @@ func TestNumbersDrafts(t *testing.T) {
 	if want := idA + " -> 003\n" + idB + " -> 004\n"; out.String() != want {
 		t.Errorf("mapping = %q, want %q", out.String(), want)
 	}
-	if got := read(t, root, "docs/adr/003.md"); got != "# ADR-003: a\n" {
+	if got := read(t, root, "docs/adr/003.md"); got != "# ADR-003: a\n\n## History\n\nDraft ID: "+idA+"\n" {
 		t.Errorf("003 = %q", got)
 	}
-	wantB := "# ADR-004: b\n\nAfter [ADR-003](./003.md), [ADR-002](./002.md), [rule](../../.claude/rules/adr.md).\n"
+	wantB := "# ADR-004: b\n\nAfter [ADR-003](./003.md), [ADR-002](./002.md), [rule](../../.claude/rules/adr.md).\n\n## History\n\nDraft ID: " + idB + "\n"
 	if got := read(t, root, "docs/adr/004.md"); got != wantB {
 		t.Errorf("004 = %q, want %q", got, wantB)
 	}
@@ -149,5 +149,42 @@ func TestRefuses(t *testing.T) {
 				t.Error("002.md created")
 			}
 		})
+	}
+}
+
+func TestDraftIDLine(t *testing.T) {
+	const line = "Draft ID: " + idA
+	cases := map[string]struct{ in, want string }{
+		"no History": {"# T\n\n## Consequences\n\nx\n", "# T\n\n## Consequences\n\nx\n\n## History\n\n" + line + "\n"},
+		"History last": {
+			"# T\n\n## History\n\n- earlier\n",
+			"# T\n\n## History\n\n- earlier\n\n" + line + "\n",
+		},
+		"History in the middle": {
+			"# T\n\n## History\n\nearlier\n\n## Consequences\n\nx\n",
+			"# T\n\n## History\n\nearlier\n\n" + line + "\n\n## Consequences\n\nx\n",
+		},
+		"already there": {"# T\n\n## History\n\n" + line + "\n", "# T\n\n## History\n\n" + line + "\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := withDraftID(c.in, idA); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestDraftIDIsFound(t *testing.T) {
+	root := newRepo(t, map[string]string{
+		"docs/adr/001.md":               "# ADR-001: one\n",
+		"docs/adr/draft/" + idA + ".md": "# ADR-" + idA + ": a\n\n## History\n\nHow it came about.\n\n## Consequences\n\nx\n",
+	})
+	if err := run(root, nil, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("grep", "-rl", idA, filepath.Join(root, "docs/adr")).Output()
+	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "docs/adr/002.md") {
+		t.Errorf("grep = %q, %v", out, err)
 	}
 }

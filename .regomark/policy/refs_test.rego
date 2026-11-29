@@ -116,3 +116,42 @@ test_adr013_reported_on_the_reference if {
 	h := {x | some x in hits(docs); x[0] == "replacement-cycle"}
 	h == {["replacement-cycle", path_of(1), 6], ["replacement-cycle", path_of(2), 6]}
 }
+
+# renumbered-reference
+
+d_old := "20261129T162530Z-a3f9c21e"
+
+# ADR 2 was the draft d_old.
+numbered_from_draft(n, id) := with_status_blocks(n, "Accepted", [
+	heading(7, 2, "History"),
+	block("paragraph", 9, $"Draft ID: {id}"),
+])
+
+test_renumbered_text_reference if {
+	docs := [
+		numbered_from_draft(1, d_old),
+		valid(2, "Accepted"),
+		with_status_blocks(3, "Accepted", [block("paragraph", 7, $"See ADR-{d_old}.")]),
+	]
+	hits(docs) == {["renumbered-reference", path_of(3), 7]}
+	messages_of(docs, "renumbered-reference") == {$"ADR-{d_old} is ADR-001 now"}
+}
+
+test_renumbered_link_reference if {
+	docs := [
+		numbered_from_draft(1, d_old),
+		object.union(valid(2, "Accepted"), {"links": [link(8, $"../draft/{d_old}.md", "", "missing")]}),
+	]
+	["renumbered-reference", path_of(2), 8] in hits(docs)
+	messages_of(docs, "renumbered-reference") == {$"ADR-{d_old} is ADR-001 now"}
+}
+
+test_reference_to_a_live_draft_is_fine if {
+	docs := [numbered_from_draft(1, d_old), draft_doc(d_old, "Accepted"), with_status_blocks(2, "Accepted", [block("paragraph", 7, $"See ADR-{d_old}.")])]
+	not "renumbered-reference" in rules_of(docs)
+}
+
+test_reference_without_a_draft_id_line_is_not_renumbered if {
+	docs := [valid(1, "Accepted"), with_status_blocks(2, "Accepted", [block("paragraph", 7, $"See ADR-{d_old}.")])]
+	not "renumbered-reference" in rules_of(docs)
+}

@@ -71,3 +71,20 @@ deny contains {"rule": "replacement-cycle", "path": doc.path, "line": r.line, "m
 	adrlib.key(d) == r.target
 	doc.path in graph.reachable(replacement_graph, {d.path})
 }
+
+# The number a draft got, by the Draft ID line in the numbered ADR.
+renumbered[id] := sprintf("%03d", [adrlib.number(doc)]) if {
+	some doc in input.documents
+	some id in adrlib.draft_ids_of(doc)
+}
+
+# A reference outside the repository (a pull request, a comment) may still
+# name a draft by its ID after a release numbered it; so may an ADR or a link
+# written before that. The Draft ID line says what the number is now.
+deny contains {"rule": "renumbered-reference", "path": doc.path, "line": r.line, "message": msg} if {
+	some doc in input.documents
+	some r in adrlib.mentioned_ids(doc)
+	not r.id in keys_present
+	number := renumbered[r.id]
+	msg := sprintf("ADR-%s is ADR-%s now", [r.id, number])
+}
