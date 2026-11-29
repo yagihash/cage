@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.1.7](https://github.com/yagihash/cage/compare/v0.1.6...v0.1.7) - 2026-11-29
+
+### Features
+- feat(agent): give each task a name, a worktree and its own files by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/82
+- feat(review): keep the reviewer's follow-ups from its report, and do not review closed pull requests by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/88
+### Bug Fixes
+- fix(agent): a base clone may keep its objects, as ADR-028 asks by @yagihash in https://github.com/yagihash/cage/pull/86
+- fix(gate): a dismissed approval is no change request, and follow-ups from #76 and #82 by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/87
+- fix(archtest): skip dot directories, and restore runReview's doc comment by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/89
+
 ## [v0.1.6](https://github.com/yagihash/cage/compare/v0.1.5...v0.1.6) - 2026-11-29
 
 ### Features
