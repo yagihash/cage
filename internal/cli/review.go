@@ -60,9 +60,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	// Each pull request is reviewed in a worktree of its own, made like a
-	// task's (ADR-036).
+	// task's (ADR-038).
 	if !ac.HasTasks() {
-		return fmt.Errorf("%s has no tasks: section (repository and base), which the reviewer's worktrees are made from (ADR-036)", cfg.Agent)
+		return fmt.Errorf("%s has no tasks: section (repository and base), which the reviewer's worktrees are made from (ADR-038)", cfg.Agent)
 	}
 	// The prompt is read at each launch, so a change takes effect without
 	// starting cage review again; reading it here finds a bad path at start.
@@ -364,7 +364,7 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 }
 
 // reviewTitlePrefix starts the title of every task that reviews a pull
-// request: the title is what ties a pull request to its task (ADR-037).
+// request: the title is what ties a pull request to its task (ADR-038).
 const reviewTitlePrefix = "cage review: "
 
 // reviewTitle is the title of the task that reviews the pull request n of
@@ -376,7 +376,7 @@ func reviewTitle(repo string, n int) string {
 // reviewTask returns the task that reviews t's pull request, and makes its
 // worktree when there is none: the way a developer's task is made (ADR-035),
 // from the base clone, with the same guarded git and checks. The next head
-// of the pull request finds it there (ADR-037). The task is in the task
+// of the pull request finds it there (ADR-038). The task is in the task
 // store (ADR-036), which gives its name, and is started here, so that it
 // does not wait for anyone to start it. The caller makes one at a time, as
 // the base clone is fetched into.
@@ -403,7 +403,7 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 		}
 	}
 	if name == "" {
-		k, err := s.Add(ctx, title, "The review of a pull request, made by cage review (ADR-037). It is not for a developer.")
+		k, err := s.Add(ctx, title, "The review of a pull request, made by cage review (ADR-038). It is not for a developer.")
 		if err != nil {
 			return "", err
 		}
@@ -419,7 +419,7 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 
 // cleanReviews removes the worktree and generated files of each review task
 // of repo whose pull request is merged or closed, and that keep does not
-// name, and tells the task store the pull request's end (ADR-037). It runs
+// name, and tells the task store the pull request's end (ADR-038). It runs
 // no git (ADR-030), and leaves a task an agent runs in. A pull request whose
 // state cannot be read is left.
 func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo string, keep func(int) bool, log interface{ Info(string, ...any) }) error {

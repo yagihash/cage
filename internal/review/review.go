@@ -36,7 +36,7 @@ func (t Target) String() string { return fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N,
 
 // Watcher finds pull requests that wait for the reviewer and starts it on
 // them: up to Parallel at once, and never two on one pull request
-// (ADR-036).
+// (ADR-038).
 type Watcher struct {
 	GitHub       Reader
 	Repositories []string
@@ -66,7 +66,7 @@ type Watcher struct {
 	Parallel func() int
 	// Cleanup is called once for each repository whose open pull requests
 	// were read, to remove what a pull request that is no longer open left
-	// (its worktree, ADR-036). keep says which pull requests it must leave:
+	// (its worktree, ADR-038). keep says which pull requests it must leave:
 	// those that are open, and those a reviewer is running on.
 	Cleanup func(ctx context.Context, repo string, keep func(n int) bool)
 	Log     *slog.Logger
