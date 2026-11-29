@@ -30,9 +30,11 @@ func changesInput(t *testing.T, open bool, timeline []map[string]any) Input {
 			w.Write([]byte(`[]`))
 		case "/repos/o/r/issues/7/timeline":
 			json.NewEncoder(w).Encode(timeline)
-		case "/repos/o/r/pulls/7/reviews/21/comments":
-			w.Write([]byte(`[{"path":"a/b.go","line":12,"body":"wrong"}]`))
 		default:
+			if strings.HasPrefix(r.URL.Path, "/repos/o/r/pulls/7/reviews/") && strings.HasSuffix(r.URL.Path, "/comments") {
+				w.Write([]byte(`[{"path":"a/b.go","line":12,"body":"wrong"}]`))
+				return
+			}
 			t.Errorf("unexpected %s", r.URL)
 		}
 	}))
@@ -62,7 +64,15 @@ func TestChangesRequested(t *testing.T) {
 			[]string{"handed", "user"}},
 		"user answered the hand-over": {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), rv(22, rev, "commented", head, "<!-- cage:ask-user -->"),
 			{"event": "commented", "actor": map[string]any{"login": "yagihash"}, "body": "go on"}}, kindp(Fix), nil},
-		"user requested changes": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, "no")}, kindp(Waiting), []string{"yagihash", "requested changes"}},
+		"user requested changes":         {true, []map[string]any{rv(21, "yagihash", "changes_requested", head, "no")}, kindp(Fix), []string{"The user's review", "pullrequestreview-21", "no", "a/b.go:12", "Fixed in <sha>"}},
+		"user requested on older commit": {true, []map[string]any{rv(23, "yagihash", "changes_requested", "old", "no")}, kindp(Waiting), []string{"yagihash", "will look again"}},
+		"both requested": {true, []map[string]any{rv(21, rev, "changes_requested", head, "r body"), rv(21, "yagihash", "changes_requested", head, "u body")}, kindp(Fix),
+			[]string{"The reviewer's review", "r body", "The user's review", "u body"}},
+		"reviewer on head, user on older": {true, []map[string]any{rv(23, "yagihash", "changes_requested", "old", "no"), rv(21, rev, "changes_requested", head, "r body")}, kindp(Fix),
+			[]string{"The reviewer's review", "will look again"}},
+		"user requested after the hand-over": {true, []map[string]any{rv(20, rev, "changes_requested", head, ""), rv(22, rev, "commented", head, "<!-- cage:ask-user -->"),
+			rv(21, "yagihash", "changes_requested", head, "u body")}, kindp(Fix), []string{"The user's review", "u body"}},
+		"user comment is none": {true, []map[string]any{{"event": "commented", "actor": map[string]any{"login": "yagihash"}, "body": "hm"}}, nil, nil},
 		"user requested, dismissed": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, "no"),
 			{"event": "review_dismissed", "actor": map[string]any{"login": "yagihash"}, "dismissed_review": map[string]any{"review_id": 23}}}, nil, nil},
 		"user requested, then approved": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, ""), rv(24, "yagihash", "approved", head, "")}, nil, nil},
