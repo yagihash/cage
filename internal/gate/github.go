@@ -419,6 +419,7 @@ type checkRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+	DetailsURL string `json:"details_url"`
 	App        struct {
 		Slug string `json:"slug"`
 	} `json:"app"`
