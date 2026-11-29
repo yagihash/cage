@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 func TestRequestsCarryTheirListenersRole(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
 	}))
@@ -116,6 +119,7 @@ func TestGitHubInTheConfig(t *testing.T) {
 }
 
 func TestUpgradesAreRefused(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("an upgrade reached upstream: %s %s", r.Method, r.URL)
 	}))
@@ -155,6 +159,7 @@ func TestUpgradesAreRefused(t *testing.T) {
 }
 
 func TestH2COffersAreDropped(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") != "" || r.Header.Get("HTTP2-Settings") != "" || r.Header.Get("X-Hop") != "" {
 			t.Errorf("upstream got an upgrade offer: %v", r.Header)
@@ -180,6 +185,7 @@ func TestH2COffersAreDropped(t *testing.T) {
 }
 
 func TestUnaskedSwitchIsAnError(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {

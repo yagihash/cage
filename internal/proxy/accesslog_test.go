@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 var testToken = "ghs_" + strings.Repeat("A1b2", 9)
@@ -54,6 +56,7 @@ func readEntries(t *testing.T, path string, n int) []Entry {
 }
 
 func TestAccessLogKeepsOnlyMetadata(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
 		w.Header().Set("Set-Cookie", "session=response-cookie-value")
@@ -96,6 +99,7 @@ func TestAccessLogKeepsOnlyMetadata(t *testing.T) {
 }
 
 func TestAccessLogRedactsPath(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer upstream.Close()
 	f, path := startLoggedProxy(t, upstream)
@@ -110,6 +114,7 @@ func TestAccessLogRedactsPath(t *testing.T) {
 }
 
 func TestAccessLogRecordsRefusals(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.NotFoundHandler())
 	defer upstream.Close()
 	path := filepath.Join(t.TempDir(), "access.jsonl")
@@ -141,6 +146,7 @@ func TestAccessLogRecordsRefusals(t *testing.T) {
 }
 
 func TestAccessLogDoesNotHoldStreamsBack(t *testing.T) {
+	testenv.NeedsPorts(t)
 	release := make(chan struct{})
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
@@ -175,6 +181,7 @@ func TestAccessLogDoesNotHoldStreamsBack(t *testing.T) {
 }
 
 func TestAccessLogMarksTransfersClosedEarly(t *testing.T) {
+	testenv.NeedsPorts(t)
 	release := make(chan struct{})
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
@@ -198,6 +205,7 @@ func TestAccessLogMarksTransfersClosedEarly(t *testing.T) {
 }
 
 func TestAccessLogBodilessResponsesAreOK(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/none" {
 			w.WriteHeader(http.StatusNoContent)

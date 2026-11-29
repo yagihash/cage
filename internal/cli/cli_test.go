@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 func testEnv(dir string) (Env, *bytes.Buffer, *bytes.Buffer) {
@@ -180,6 +181,7 @@ func TestUp(t *testing.T) {
 }
 
 func TestProxy(t *testing.T) {
+	testenv.NeedsPorts(t)
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "proxy.yaml")
 	if err := os.WriteFile(cfg, []byte("listen: 127.0.0.1:0\nca_dir: ./ca\n"), 0o644); err != nil {

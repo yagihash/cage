@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 const repo = "o/r"
@@ -115,6 +117,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newFake(t *testing.T, heads ...string) (*fakeGitHub, *GitHub) {
 	t.Helper()
+	testenv.NeedsPorts(t)
 	f := &fakeGitHub{heads: heads}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -227,6 +230,7 @@ func TestRoundReportsEachPullRequest(t *testing.T) {
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestEveryCIRunMustPass(t *testing.T) {
+	testenv.NeedsPorts(t)
 	for name, c := range map[string]struct {
 		runs []map[string]any
 		want bool
@@ -251,6 +255,7 @@ func TestEveryCIRunMustPass(t *testing.T) {
 }
 
 func TestConditionalRequestsAndTheRateLimit(t *testing.T) {
+	testenv.NeedsPorts(t)
 	calls, limited := 0, false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -339,6 +344,7 @@ func TestPassesAreWithdrawnAtStart(t *testing.T) {
 }
 
 func TestReviewComments(t *testing.T) {
+	testenv.NeedsPorts(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/"+repo+"/pulls/7/reviews/9/comments" {
 			http.NotFound(w, r)
