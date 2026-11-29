@@ -12,6 +12,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/review"
+	"github.com/yagihash/cage/internal/task"
 )
 
 func reviewToken(_ context.Context, repo string) (string, error) { return "tok", nil }
@@ -48,6 +49,19 @@ func TestEachPullRequestHasItsOwnWorktree(t *testing.T) {
 	t2, _ := c.ForTask(two)
 	if t1.Worktree == t2.Worktree {
 		t.Errorf("both use %s", t1.Worktree)
+	}
+	// A pull request whose task ended (closed, then opened again) gets a
+	// new one: an ended task is not started again.
+	store, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.End(ctx, two, task.Closed); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 2, Head: sha}, reviewToken); err != nil || reopened == two {
+		t.Errorf("a reopened pull request got %s, %v; want a new task", reopened, err)
 	}
 	// What the first review left in its worktree stays for the next head,
 	// and is not made again.
@@ -102,6 +116,7 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 		"/repos/o/r/pulls/4": strings.Replace(merged, "%d", "4", 1),
 		// 5 is kept by the caller; 6 cannot be read
 	})}}
+	c.EnsureClaim(names[4])
 	lock, err := c.LockTask(names[4]) // a reviewer runs in 4
 	if err != nil {
 		t.Fatal(err)
@@ -121,9 +136,16 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 	if _, err := os.Lstat(dir + "/PWNED"); err == nil {
 		t.Error("git ran in a worktree that was removed")
 	}
-	// The claim stays, so the name is not used again.
-	if names1, _ := c.TaskNames(); len(names1) != 6 {
-		t.Errorf("claims %v", names1)
+	// The store is told how each ended, and the others go on.
+	store, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for n, want := range map[int]task.State{1: task.Merged, 2: task.Closed, 3: task.Running, 4: task.Running} {
+		if got, err := store.Get(ctx, names[n]); err != nil || got.State != want {
+			t.Errorf("pull request %d: task %+v, err %v; want %s", n, got, err, want)
+		}
 	}
 	// A repository other than the one asked about is left alone.
 	if err := cleanReviews(ctx, c, gh, "o/other", func(int) bool { return false }, log); err != nil {

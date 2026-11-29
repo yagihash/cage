@@ -19,6 +19,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/review"
+	"github.com/yagihash/cage/internal/task"
 	"github.com/yagihash/cage/internal/token"
 )
 
@@ -362,45 +363,84 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 	return nil
 }
 
-// pullKey names a pull request for the task that reviews it.
-func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
+// reviewTitlePrefix starts the title of every task that reviews a pull
+// request: the title is what ties a pull request to its task (ADR-037).
+const reviewTitlePrefix = "cage review: "
+
+// reviewTitle is the title of the task that reviews the pull request n of
+// repo.
+func reviewTitle(repo string, n int) string {
+	return fmt.Sprintf("%s%s#%d", reviewTitlePrefix, repo, n)
+}
 
 // reviewTask returns the task that reviews t's pull request, and makes its
 // worktree when there is none: the way a developer's task is made (ADR-035),
 // from the base clone, with the same guarded git and checks. The next head
-// of the pull request finds it there (ADR-036). The caller makes one at a
-// time, as the base clone is fetched into.
+// of the pull request finds it there (ADR-037). The task is in the task
+// store (ADR-036), which gives its name, and is started here, so that it
+// does not wait for anyone to start it. The caller makes one at a time, as
+// the base clone is fetched into.
 func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(context.Context, string) (string, error)) (string, error) {
 	if !repoPattern.MatchString(t.Repo) || t.N <= 0 {
 		return "", fmt.Errorf("%s: not a pull request to review", t)
 	}
-	name, err := ac.ClaimTaskFor(pullKey(t.Repo, t.N))
+	s, err := openStore(ac)
 	if err != nil {
 		return "", err
 	}
-	if fi, err := os.Lstat(ac.TaskWorktree(name)); err == nil && fi.IsDir() {
-		return name, nil
+	defer s.Close()
+	title := reviewTitle(t.Repo, t.N)
+	tasks, err := s.List(ctx)
+	if err != nil {
+		return "", err
 	}
-	if err := createTask(ctx, ac, name, func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
-		return "", fmt.Errorf("worktree of %s: %w", t.String(), err)
+	var name string
+	for _, k := range tasks {
+		// One that has ended is the pull request's earlier life (it was
+		// closed and is open again): it is not started again.
+		if k.Title == title && !k.State.Ended() {
+			name = k.Name
+		}
 	}
-	return name, nil
+	if name == "" {
+		k, err := s.Add(ctx, title, "The review of a pull request, made by cage review (ADR-037). It is not for a developer.")
+		if err != nil {
+			return "", err
+		}
+		name = k.Name
+	}
+	if fi, err := os.Lstat(ac.TaskWorktree(name)); err != nil || !fi.IsDir() {
+		if err := createTask(ctx, ac, name, func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
+			return "", fmt.Errorf("worktree of %s: %w", t.String(), err)
+		}
+	}
+	return name, s.Start(ctx, name)
 }
 
 // cleanReviews removes the worktree and generated files of each review task
 // of repo whose pull request is merged or closed, and that keep does not
-// name (ADR-036). It runs no git (ADR-030), and leaves a task an agent runs
-// in. A pull request whose state cannot be read is left.
+// name, and tells the task store the pull request's end (ADR-037). It runs
+// no git (ADR-030), and leaves a task an agent runs in. A pull request whose
+// state cannot be read is left.
 func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo string, keep func(int) bool, log interface{ Info(string, ...any) }) error {
-	tasks, err := ac.PullTasks()
+	s, err := openStore(ac)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	tasks, err := s.List(ctx)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for name, pull := range tasks {
+	for _, k := range tasks {
+		pull, ok := strings.CutPrefix(k.Title, reviewTitlePrefix)
+		if !ok || k.State.Ended() {
+			continue
+		}
 		r, num, ok := strings.Cut(pull, "#")
 		n, nerr := strconv.Atoi(num)
-		if !ok || r != repo || nerr != nil || keep(n) || !ac.TaskPresent(name) {
+		if !ok || r != repo || nerr != nil || keep(n) {
 			continue
 		}
 		state, err := gh.State(ctx, repo, n)
@@ -408,10 +448,20 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 			errs = append(errs, err)
 			continue
 		}
-		if state != gate.StateMerged && state != gate.StateClosed {
+		var to task.State
+		switch state {
+		case gate.StateMerged:
+			to = task.Merged
+		case gate.StateClosed:
+			to = task.Closed
+		default:
 			continue
 		}
-		lock, err := ac.LockTask(name)
+		if err := ac.EnsureClaim(k.Name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		lock, err := ac.LockTask(k.Name)
 		if errors.Is(err, agent.ErrTaskBusy) {
 			continue
 		}
@@ -419,13 +469,18 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 			errs = append(errs, err)
 			continue
 		}
-		err = ac.RemoveTask(name)
+		err = ac.RemoveTask(k.Name)
 		lock.Close()
+		if err == nil && k.State == task.Waiting {
+			err = s.Cancel(ctx, k.Name) // never started: nothing to end
+		} else if err == nil {
+			err = endTask(ctx, s, k.Name, to)
+		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		log.Info("removed the worktree of an ended pull request", "pr", pull, "task", name, "state", state)
+		log.Info("removed the worktree of an ended pull request", "pr", pull, "task", k.Name, "state", state)
 	}
 	return errors.Join(errs...)
 }
