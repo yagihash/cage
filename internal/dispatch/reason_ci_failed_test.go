@@ -71,3 +71,17 @@ func TestCIFailedNeedsGitHub(t *testing.T) {
 		t.Error("no GitHub: no error")
 	}
 }
+
+func TestCIFailedNamesEachFailedRun(t *testing.T) {
+	pull := []map[string]any{{"number": 7, "head": map[string]any{"sha": "abc123"}}}
+	two := append(ciOK("completed", "failure"), map[string]any{"name": "ci-ok", "status": "completed", "conclusion": "timed_out", "details_url": "https://github.com/o/r/actions/runs/66/job/9", "app": map[string]any{"slug": "github-actions"}})
+	f, err := CIFailed{}.Check(context.Background(), ciInput(t, pull, two))
+	if err != nil || f == nil {
+		t.Fatalf("got %+v, %v", f, err)
+	}
+	for _, want := range []string{"actions/runs/55", "actions/runs/66"} {
+		if !strings.Contains(f.Message, want) {
+			t.Errorf("message lacks %q: %s", want, f.Message)
+		}
+	}
+}

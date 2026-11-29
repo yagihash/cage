@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +36,8 @@ type GitHub struct {
 	CIApp string
 	// CICheck is the name of that check (ci-ok).
 	CICheck string
+	// Log gets the things worth a line (slog.Default when nil).
+	Log *slog.Logger
 
 	mu    sync.Mutex
 	etags map[string]cached // GET answers by URL, sent again with If-None-Match
@@ -58,7 +62,24 @@ func (e *RateLimitError) Error() string {
 
 const maxPages = 50 // 100 a page: 5000 items, past the files API's 3000
 
+func (g *GitHub) logger() *slog.Logger {
+	if g.Log != nil {
+		return g.Log
+	}
+	return slog.Default()
+}
+
 func (g *GitHub) do(ctx context.Context, repo, method, path string, body, out any) error {
+	return g.send(ctx, repo, method, path, body, out, true)
+}
+
+// doFresh is do for a GET that must not be answered from the ETag cache:
+// it sends no If-None-Match, so GitHub answers with what it knows now.
+func (g *GitHub) doFresh(ctx context.Context, repo, path string, out any) error {
+	return g.send(ctx, repo, http.MethodGet, path, nil, out, false)
+}
+
+func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out any, useCache bool) error {
 	tok, err := g.Token(ctx, repo)
 	if err != nil {
 		return err
@@ -77,7 +98,7 @@ func (g *GitHub) do(ctx context.Context, repo, method, path string, body, out an
 	}
 	key := method + " " + req.URL.String()
 	var prev cached
-	if method == http.MethodGet {
+	if method == http.MethodGet && useCache {
 		g.mu.Lock()
 		prev = g.etags[key]
 		g.mu.Unlock()
@@ -181,6 +202,9 @@ type ghPull struct {
 	Merged   bool   `json:"merged"`
 	Title    string `json:"title"`
 	MergedAt string `json:"merged_at"`
+	// MergeCommitSHA is the commit a merged pull request left on its base
+	// (the merge commit, or the squashed or last rebased commit).
+	MergeCommitSHA string `json:"merge_commit_sha"`
 	// Mergeable is null while GitHub has not computed it yet.
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
@@ -315,6 +339,13 @@ func (g *GitHub) pull(ctx context.Context, repo string, n int) (ghPull, error) {
 	return p, err
 }
 
+// pullFresh is pull without the ETag cache.
+func (g *GitHub) pullFresh(ctx context.Context, repo string, n int) (ghPull, error) {
+	var p ghPull
+	err := g.doFresh(ctx, repo, "/repos/"+repo+"/pulls/"+strconv.Itoa(n), &p)
+	return p, err
+}
+
 // errNotFound is returned for an answer of 404.
 var errNotFound = errors.New("not found")
 
@@ -434,15 +465,29 @@ type checkRun struct {
 	} `json:"output"`
 }
 
+// checkRuns reads every latest check run on sha, page by page: those named
+// name, or all of them when name is empty.
 func (g *GitHub) checkRuns(ctx context.Context, repo, sha, name string) ([]checkRun, error) {
-	var page struct {
-		CheckRuns []checkRun `json:"check_runs"`
+	path := "/repos/" + repo + "/commits/" + sha + "/check-runs?filter=latest"
+	if name != "" {
+		path += "&check_name=" + url.QueryEscape(name)
 	}
-	path := "/repos/" + repo + "/commits/" + sha + "/check-runs?check_name=" + url.QueryEscape(name) + "&filter=latest&per_page=100"
-	if err := g.do(ctx, repo, http.MethodGet, path, nil, &page); err != nil {
-		return nil, err
+	var all []checkRun
+	for page := 1; ; page++ {
+		if page > maxPages {
+			return nil, fmt.Errorf("check runs of %s: more than %d pages", sha, maxPages)
+		}
+		var got struct {
+			CheckRuns []checkRun `json:"check_runs"`
+		}
+		if err := g.do(ctx, repo, http.MethodGet, path+"&per_page=100&page="+strconv.Itoa(page), nil, &got); err != nil {
+			return nil, err
+		}
+		all = append(all, got.CheckRuns...)
+		if len(got.CheckRuns) < 100 {
+			return all, nil
+		}
 	}
-	return page.CheckRuns, nil
 }
 
 // ciPassed reports whether the CI App's check passed on sha: there is one,
@@ -558,13 +603,17 @@ func clip(s string, n int) string {
 // PullMergeable reads whether pull request n of repo merges into its
 // base: nil while GitHub has not computed it (it does so lazily), false
 // for a conflict. state is GitHub's mergeable_state (dirty is a conflict,
-// behind is not).
-func (g *GitHub) PullMergeable(ctx context.Context, repo string, n int) (mergeable *bool, state string, err error) {
-	p, err := g.pull(ctx, repo, n)
+// behind is not), and base is the branch the pull request targets.
+//
+// The read skips the ETag cache: GitHub computes mergeable after the first
+// read, and a cached answer of null would be confirmed by 304 as long as
+// the pull request itself did not change.
+func (g *GitHub) PullMergeable(ctx context.Context, repo string, n int) (mergeable *bool, state, base string, err error) {
+	p, err := g.pullFresh(ctx, repo, n)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
-	return p.Mergeable, p.MergeableState, nil
+	return p.Mergeable, p.MergeableState, p.Base.Ref, nil
 }
 
 // MergedPull is a pull request that was merged.
@@ -575,37 +624,75 @@ type MergedPull struct {
 
 // MergedSinceMergeBase lists the pull requests merged into base after the
 // merge base of base and head (a branch of repo), the latest first, at
-// most limit of them. It reads the comparison and one page of the latest
-// closed pull requests into base.
+// most limit of them.
+//
+// It is exact for the pull requests it looks at: the commits between the
+// merge base and base's head are read from the comparison, and a closed
+// pull request counts when its merge commit is one of them. It looks only
+// at the 100 closed pull requests into base that were updated last, so a
+// pull request that went in long ago, and was not touched since, may be
+// missing from a branch that fell far behind.
 func (g *GitHub) MergedSinceMergeBase(ctx context.Context, repo, base, head string, limit int) ([]MergedPull, error) {
 	var cmp struct {
 		MergeBase struct {
-			Commit struct {
-				Committer struct {
-					Date time.Time `json:"date"`
-				} `json:"committer"`
-			} `json:"commit"`
+			SHA string `json:"sha"`
 		} `json:"merge_base_commit"`
 	}
+	// A branch name may hold a slash. The compare endpoint takes it
+	// percent-encoded (checked against api.github.com, which answers the
+	// same for the encoded and the plain form).
 	if err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/compare/"+url.PathEscape(base)+"..."+url.PathEscape(head)+"?per_page=1", nil, &cmp); err != nil {
 		return nil, err
 	}
-	since := cmp.MergeBase.Commit.Committer.Date
-	if since.IsZero() {
-		return nil, errors.New("the comparison has no merge base date")
+	if cmp.MergeBase.SHA == "" {
+		return nil, errors.New("the comparison has no merge base")
+	}
+	onBase := map[string]bool{}
+	for page := 1; ; page++ {
+		if page > maxPages {
+			return nil, fmt.Errorf("compare of %s: more than %d pages", base, maxPages)
+		}
+		var got struct {
+			AheadBy int `json:"ahead_by"`
+			Commits []struct {
+				SHA string `json:"sha"`
+			} `json:"commits"`
+		}
+		path := "/repos/" + repo + "/compare/" + cmp.MergeBase.SHA + "..." + url.PathEscape(base) + "?per_page=100&page=" + strconv.Itoa(page)
+		if err := g.do(ctx, repo, http.MethodGet, path, nil, &got); err != nil {
+			return nil, err
+		}
+		for _, c := range got.Commits {
+			onBase[c.SHA] = true
+		}
+		if len(got.Commits) == 0 || len(onBase) >= got.AheadBy {
+			break
+		}
 	}
 	var closed []ghPull
 	path := "/repos/" + repo + "/pulls?state=closed&sort=updated&direction=desc&per_page=100&base=" + url.QueryEscape(base)
 	if err := g.do(ctx, repo, http.MethodGet, path, nil, &closed); err != nil {
 		return nil, err
 	}
-	out := []MergedPull{}
+	type merged struct {
+		MergedPull
+		at time.Time
+	}
+	var found []merged
 	for _, p := range closed {
 		at, err := time.Parse(time.RFC3339, p.MergedAt)
-		if err != nil || !at.After(since) || len(out) == limit {
+		if err != nil || !onBase[p.MergeCommitSHA] {
 			continue
 		}
-		out = append(out, MergedPull{Number: p.Number, Title: p.Title})
+		found = append(found, merged{MergedPull{Number: p.Number, Title: p.Title}, at})
+	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].at.After(found[j].at) })
+	out := []MergedPull{}
+	for _, m := range found {
+		if len(out) == limit {
+			break
+		}
+		out = append(out, m.MergedPull)
 	}
 	return out, nil
 }
