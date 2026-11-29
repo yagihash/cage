@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 	"github.com/yagihash/cage/internal/testenv"
 )
@@ -31,7 +32,7 @@ func ciInput(t *testing.T, pulls []map[string]any, ciOK []map[string]any) Input 
 	t.Cleanup(srv.Close)
 	return Input{
 		Task: task.Task{Name: "t"}, Repo: "o/r", Branch: "cage/t",
-		GitHub: &gate.GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"},
+		GitHub: github.New(&gate.GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"}),
 	}
 }
 

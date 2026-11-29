@@ -19,7 +19,7 @@ deny contains {"rule": "status-value", "path": doc.path, "line": adrlib.status_p
 	some doc in input.documents
 	s := adrlib.status(doc)
 	not s in allowed_status
-	not regex.match(`^Superseded by ADR-\d{3}\.?$`, s)
+	not regex.match(concat("", ["^Superseded by ADR-", adrlib.ref_id_pattern, `\.?$`]), s)
 	msg := $"Status \"{s}\" must be Accepted, Rejected, Deprecated or \"Superseded by ADR-NNN\""
 }
 
@@ -27,7 +27,7 @@ deny contains {"rule": "status-lines", "path": doc.path, "line": line, "message"
 	some doc in input.documents
 	some i, l in adrlib.status_lines(doc)
 	i > 0
-	not regex.match(`^Partly replaced by ADR-\d{3}\.?$`, l)
+	not regex.match(concat("", ["^Partly replaced by ADR-", adrlib.ref_id_pattern, `\.?$`]), l)
 	line := adrlib.status_paragraph(doc).line + i
 	msg := $"only \"Partly replaced by ADR-NNN\" lines may follow the status in its paragraph, found \"{l}\""
 }
@@ -40,7 +40,7 @@ deny contains {"rule": "reference-placement", "path": doc.path, "line": b.line +
 	some k, b in blocks
 	not first_status_paragraph(blocks, k)
 	some i, l in split(b.text, "\n")
-	regex.match(`(Superseded by|Partly replaced by) ADR-\d{3}`, l)
+	regex.match(concat("", ["(Superseded by|Partly replaced by) ADR-", adrlib.ref_id_pattern]), l)
 }
 
 first_status_paragraph(blocks, k) if {

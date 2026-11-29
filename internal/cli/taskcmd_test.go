@@ -528,3 +528,20 @@ func TestAgentRunNewTaskCancelledWhenTheWorktreeFails(t *testing.T) {
 		t.Errorf("show %q", out)
 	}
 }
+
+// "--" ends the flags: a title that starts with "-" can be given after it.
+func TestTaskAddAfterDoubleDash(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	out, e, code := cageTask(t, dir, "", "add", "--config", "agent.yaml", "--", "-fix the flag")
+	if code != 0 || out != agent.TaskName(1)+"\n" {
+		t.Fatalf("add: %d %q %q", code, out, e)
+	}
+	// A flag after "--" is part of the title, so two words are two titles.
+	if _, _, code := cageTask(t, dir, "", "add", "--", "a", "--top"); code == 0 {
+		t.Error("add with two positionals after -- succeeded")
+	}
+	out, _, _ = cageTask(t, dir, "", "list")
+	if want := "1\t" + agent.TaskName(1) + "\twaiting\t-fix the flag\n"; out != want {
+		t.Errorf("list %q, want %q", out, want)
+	}
+}

@@ -1,4 +1,4 @@
-package gate
+package github
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/testenv"
 )
 
@@ -18,9 +19,9 @@ func ciRun(name, status, conclusion, app, details string) map[string]any {
 	return map[string]any{"name": name, "status": status, "conclusion": conclusion, "details_url": details, "app": map[string]any{"slug": app}}
 }
 
-func ciGitHub(t *testing.T, srv *httptest.Server) *GitHub {
+func ciGitHub(t *testing.T, srv *httptest.Server) *Client {
 	t.Helper()
-	return &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"}
+	return New(&gate.GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"})
 }
 
 func TestCIFailed(t *testing.T) {
@@ -114,7 +115,7 @@ func TestCheckRunsPaged(t *testing.T) {
 	g := ciGitHub(t, srv)
 	for _, name := range []string{"", "ci-ok"} {
 		pages = nil
-		got, err := g.checkRuns(context.Background(), repo, head, name)
+		got, err := g.CheckRuns(context.Background(), repo, head, name)
 		if err != nil || len(got) != 103 || !reflect.DeepEqual(pages, []string{name + "/1", name + "/2"}) {
 			t.Errorf("name %q: %d runs, %v, pages %v", name, len(got), err, pages)
 		}

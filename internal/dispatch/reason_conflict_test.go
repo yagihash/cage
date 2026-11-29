@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/testenv"
 )
 
@@ -37,9 +38,9 @@ func conflictInput(t *testing.T, list, pull string, compareOK bool) Input {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return Input{Repo: "o/r", Branch: "cage/t", GitHub: &gate.GitHub{
+	return Input{Repo: "o/r", Branch: "cage/t", GitHub: github.New(&gate.GitHub{
 		Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(),
-	}}
+	})}
 }
 
 func TestConflictReason(t *testing.T) {

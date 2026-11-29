@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -16,7 +16,7 @@ type Input struct {
 	Branch string
 	// GitHub reads with the user's gh login. It is nil in a test that
 	// does not need it.
-	GitHub *gate.GitHub
+	GitHub *github.Client
 }
 
 // Kind says what the task waits for.

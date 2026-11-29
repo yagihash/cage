@@ -24,6 +24,7 @@ rule_ids := {
 	"reference-target",
 	"reference-direction",
 	"duplicate-number",
+	"duplicate-id",
 	"number-sequence",
 	"replacement-cycle",
 	"broken-link",
