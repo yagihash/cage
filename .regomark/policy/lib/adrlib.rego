@@ -23,11 +23,40 @@ section(doc, name) := [b |
 	j < end
 ]
 
-# The number in the file name (1 for 001.md).
+# The ID of a draft: YYYYMMDDTHHMMSSZ-xxxx, the UTC time of writing and 4
+# lowercase hex digits. A draft lives in a draft/ directory and is numbered
+# at a release.
+id_pattern := `\d{8}T\d{6}Z-[0-9a-f]{4}`
+
+# What follows "ADR-" in a reference: a number or a draft ID.
+ref_id_pattern := concat("", ["(\\d{3}|", id_pattern, ")"])
+
+draft(doc) if regex.match(`(^|/)draft/`, doc.path)
+
+# The ID in the file name of a draft.
+draft_id(doc) := m[0][1] if {
+	draft(doc)
+	m := regex.find_all_string_submatch_n(concat("", ["^(", id_pattern, ")\\.md$"]), doc.name, 1)
+	count(m) == 1
+}
+
+# The number in the file name (1 for 001.md). A draft has none.
 number(doc) := to_number(m[0][1]) if {
+	not draft(doc)
 	m := regex.find_all_string_submatch_n(`^(\d{3})\.md$`, doc.name, 1)
 	count(m) == 1
 }
+
+# What "ADR-..." names: 001 for 001.md, the ID for a draft.
+key(doc) := sprintf("%03d", [number(doc)])
+
+key(doc) := draft_id(doc)
+
+# Where an ADR comes in the order of the numbers. Drafts are numbered at a
+# release, after every numbered ADR, in the order of their IDs.
+rank(k) := [0, to_number(k)] if regex.match(`^\d{3}$`, k)
+
+rank(k) := [1, k] if not regex.match(`^\d{3}$`, k)
 
 # The first block under Status, when it is a paragraph.
 status_paragraph(doc) := blocks[0] if {
@@ -43,10 +72,10 @@ status(doc) := status_lines(doc)[0]
 
 accepted(doc) if status(doc) == "Accepted"
 
-ref_pattern := `^(Superseded by|Partly replaced by) ADR-(\d{3})\.?$`
+ref_pattern := concat("", ["^(Superseded by|Partly replaced by) ADR-(", ref_id_pattern, ")\\.?$"])
 
 # The references in the first paragraph under Status, each on its own line.
-refs(doc) := {{"kind": m[1], "target": to_number(m[2]), "line": status_paragraph(doc).line + i} |
+refs(doc) := {{"kind": m[1], "target": m[2], "line": status_paragraph(doc).line + i} |
 	some i, l in status_lines(doc)
 	some m in regex.find_all_string_submatch_n(ref_pattern, l, 1)
 }

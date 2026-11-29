@@ -1,4 +1,6 @@
-documents: docs/adr
+documents:
+  - docs/adr/*.md
+  - docs/adr/draft/*.md
 policy: .regomark/policy
 entrypoint: adr
 skip_rules: []

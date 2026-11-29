@@ -93,3 +93,17 @@ messages_of(docs, rule) := {v.message | some v in deny_of(docs); v.rule == rule}
 # number. With NNN.md names the file system forbids this inside docs/adr, so
 # the policy guards the case where a file sits in a subdirectory.
 elsewhere(n, blocks) := object.union(document(sprintf("%03d.md", [n]), blocks, []), {"path": sprintf("docs/adr/other/%03d.md", [n])})
+
+# A draft ADR: docs/adr/draft/<id>.md with the H1 ADR-<id>.
+draft_blocks(id, status) := array.concat(
+	[heading(1, 1, $"ADR-{id}: Title")],
+	array.slice(adr_blocks(1, status), 1, 9),
+)
+
+draft_doc(id, status) := {
+	"path": $"docs/adr/draft/{id}.md",
+	"name": $"{id}.md",
+	"meta": {},
+	"blocks": draft_blocks(id, status),
+	"links": [],
+}
