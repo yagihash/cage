@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/review"
 )
@@ -135,6 +136,12 @@ func TestFollowUpsReadsTheFileNotGitHub(t *testing.T) {
 		if out.String() != want {
 			t.Errorf("--state %s: stdout = %q, want %q", state, out.String(), want)
 		}
+	}
+}
+
+func TestAgentKillsItsGroupBeforeReviewGivesUp(t *testing.T) {
+	if agent.KillAfter >= reviewWaitDelay {
+		t.Errorf("agent.KillAfter = %v must be shorter than cage review's WaitDelay %v (ADR-034)", agent.KillAfter, reviewWaitDelay)
 	}
 }
 

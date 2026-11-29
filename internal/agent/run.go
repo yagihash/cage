@@ -162,7 +162,7 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	cmd.WaitDelay = 5 * time.Second
 	tty, onTTY := stdin.(*os.File)
 	if onTTY {
-		if _, ok := foreground(tty); ok {
+		if pgid, ok := foreground(tty); ok && pgid == syscall.Getpgrp() {
 			cmd.SysProcAttr.Foreground, cmd.SysProcAttr.Ctty = true, int(tty.Fd())
 		} else {
 			onTTY = false
@@ -248,7 +248,9 @@ func stopGroup(pgid int) {
 }
 
 // foreground returns the foreground process group of the terminal f, and
-// whether f is a terminal.
+// whether f is a terminal. cage is the foreground when it is cage's own
+// group: from the background (cage agent run &) the group must not be
+// taken from the shell's job.
 func foreground(f *os.File) (int, bool) {
 	var pgid int32
 	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgid)))
@@ -258,8 +260,11 @@ func foreground(f *os.File) (int, bool) {
 // takeBack makes cage's own group the foreground of the terminal f again.
 // From the background that raises SIGTTOU, which is ignored for the call.
 func takeBack(f *os.File) {
+	wasIgnored := signal.Ignored(syscall.SIGTTOU)
 	signal.Ignore(syscall.SIGTTOU)
-	defer signal.Reset(syscall.SIGTTOU)
+	if !wasIgnored {
+		defer signal.Reset(syscall.SIGTTOU)
+	}
 	pgid := int32(syscall.Getpgrp())
 	syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCSPGRP, uintptr(unsafe.Pointer(&pgid)))
 }

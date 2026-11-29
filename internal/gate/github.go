@@ -365,7 +365,8 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		Actor             ghUser `json:"actor"`
 		RequestedReviewer ghUser `json:"requested_reviewer"`
 		DismissedReview   struct {
-			ReviewID int64 `json:"review_id"`
+			ReviewID int64  `json:"review_id"`
+			State    string `json:"state"`
 		} `json:"dismissed_review"`
 		ID       int64  `json:"id"`
 		User     ghUser `json:"user"` // of a reviewed event
@@ -381,7 +382,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		case "review_requested":
 			pr.Requests = append(pr.Requests, ReviewRequest{Actor: e.Actor.Login, Requested: e.RequestedReviewer.Login})
 		case "review_dismissed":
-			pr.Dismissals = append(pr.Dismissals, Dismissal{Actor: e.Actor.Login, ReviewID: e.DismissedReview.ReviewID})
+			pr.Dismissals = append(pr.Dismissals, Dismissal{Actor: e.Actor.Login, ReviewID: e.DismissedReview.ReviewID, WasState: e.DismissedReview.State})
 		case "reviewed":
 			if !strings.EqualFold(e.State, "pending") {
 				pr.Talk = append(pr.Talk, Talk{Login: e.User.Login, State: strings.ToUpper(e.State), CommitID: e.CommitID, Body: e.Body, ReviewID: e.ID})

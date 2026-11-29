@@ -74,7 +74,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/repos/o/r/issues/7/timeline":
 		emptyAfterFirst([]map[string]any{
 			{"event": "review_requested", "actor": map[string]any{"login": reviewer}, "requested_reviewer": map[string]any{"login": user}},
-			{"event": "review_dismissed", "actor": map[string]any{"login": user}, "dismissed_review": map[string]any{"review_id": 2}},
+			{"event": "review_dismissed", "actor": map[string]any{"login": user}, "dismissed_review": map[string]any{"review_id": 2, "state": "approved"}},
 			{"event": "commented", "actor": map[string]any{"login": dev}, "body": "a note"},
 			{"event": "reviewed", "user": map[string]any{"login": reviewer}, "state": "changes_requested", "commit_id": head, "body": "fix X"},
 			{"event": "reviewed", "user": map[string]any{"login": user}, "state": "pending"},
@@ -141,7 +141,7 @@ func TestReadAPullRequest(t *testing.T) {
 	if want := []string{"a.go", ".github/new.yml", "docs/old.yml"}; !slices.Equal(pr.Files, want) {
 		t.Errorf("files = %v, want %v (a rename counts both paths)", pr.Files, want)
 	}
-	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
+	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || pr.Dismissals[0].WasState != "approved" || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
 		t.Errorf("requests %v, dismissals %v, reviews %v", pr.Requests, pr.Dismissals, pr.Reviews)
 	}
 	if len(pr.Talk) != 2 || pr.Talk[0] != (Talk{Login: dev, Body: "a note"}) || pr.Talk[1] != (Talk{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head, Body: "fix X"}) {
