@@ -128,13 +128,17 @@ func runReview(ctx context.Context, env Env, args []string) error {
 // git reads, but for the command line's -c, is a plain clone's.
 func plainScopes(list string) error { return plainScopesOf(list, "the reviewer's worktree") }
 
-func plainScopesOf(list, what string) error {
+func plainScopesOf(list, what string) error { return scopesOf(list, what, gitcheck.PlainCloneKey) }
+
+// scopesOf refuses a key keyOK does not allow, from any scope but the
+// command line (cage's own -c).
+func scopesOf(list, what string, keyOK func(string) bool) error {
 	for _, line := range strings.Split(list, "\n") {
 		scope, key, _ := strings.Cut(line, "\t")
 		if scope == "command" || key == "" {
 			continue
 		}
-		if !gitcheck.PlainCloneKey(key) {
+		if !keyOK(key) {
 			return fmt.Errorf("%s config sets %s (%s): refused (ADR-028)", what, key, scope)
 		}
 	}

@@ -18,7 +18,26 @@ import (
 )
 
 // Check reports what in worktree is not as a plain clone has it.
-func Check(worktree string) error {
+func Check(worktree string) error { return check(worktree, PlainCloneKey) }
+
+// CheckBase is Check for a base clone (ADR-028), whose config also keeps
+// git from removing the objects the tasks' worktrees borrow (BaseCloneKey).
+// The agent cannot write a base clone; it is checked because everything is
+// cloned from it.
+func CheckBase(base string) error { return check(base, BaseCloneKey) }
+
+// BaseCloneKey reports whether key may be in a base clone's config: a key
+// a plain clone has, or one of the settings ADR-028 asks of a base clone
+// (gc.auto=0, gc.pruneExpire=never), which run nothing.
+func BaseCloneKey(key string) bool {
+	switch strings.ToLower(key) {
+	case "gc.auto", "gc.pruneexpire":
+		return true
+	}
+	return PlainCloneKey(key)
+}
+
+func check(worktree string, keyOK func(string) bool) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	gitDir := filepath.Join(worktree, ".git")
@@ -31,7 +50,7 @@ func Check(worktree string) error {
 	case !fi.IsDir():
 		return fmt.Errorf("gitcheck: %s is not a directory", gitDir)
 	default:
-		checkGitDir(gitDir, bad)
+		checkGitDir(gitDir, keyOK, bad)
 	}
 	checkTree(worktree, bad)
 	if err := errors.Join(errs...); err != nil {
@@ -62,7 +81,7 @@ var (
 	objectsInfoOK = map[string]bool{"alternates": true, "packs": true, "commit-graph": true, "commit-graphs": true}
 )
 
-func checkGitDir(gitDir string, bad func(string, ...any)) {
+func checkGitDir(gitDir string, keyOK func(string) bool, bad func(string, ...any)) {
 	entries, err := os.ReadDir(gitDir)
 	if err != nil {
 		bad("%v", err)
@@ -124,7 +143,7 @@ func checkGitDir(gitDir string, bad func(string, ...any)) {
 		bad(".git/config: %v", err)
 	}
 	for _, k := range keys {
-		if !PlainCloneKey(k) {
+		if !keyOK(k) {
 			bad(".git/config sets %s", k)
 		}
 	}

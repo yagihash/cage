@@ -21,6 +21,8 @@ type safeGit struct {
 	dir  string // the clone; "" for a command that makes one (git clone)
 	env  []string
 	safe []string
+	// keyOK says which config keys the clone may have.
+	keyOK func(string) bool
 }
 
 // newSafeGit prepares git for the clone at dir, which must still be a plain
@@ -28,10 +30,20 @@ type safeGit struct {
 // to a repository above. With dir "", it prepares git for a command that
 // makes a clone, which has no repository yet.
 func newSafeGit(ctx context.Context, dir string) (*safeGit, error) {
-	g := &safeGit{ctx: ctx, dir: dir}
+	return newSafeGitFor(ctx, dir, gitcheck.Check, gitcheck.PlainCloneKey)
+}
+
+// newSafeGitBase is newSafeGit for a base clone, whose config also holds
+// the settings ADR-028 asks of it.
+func newSafeGitBase(ctx context.Context, dir string) (*safeGit, error) {
+	return newSafeGitFor(ctx, dir, gitcheck.CheckBase, gitcheck.BaseCloneKey)
+}
+
+func newSafeGitFor(ctx context.Context, dir string, check func(string) error, keyOK func(string) bool) (*safeGit, error) {
+	g := &safeGit{ctx: ctx, dir: dir, keyOK: keyOK}
 	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
 	if dir != "" {
-		if err := gitcheck.Check(dir); err != nil {
+		if err := check(dir); err != nil {
 			return nil, err
 		}
 		env = append(env, "GIT_DIR="+filepath.Join(dir, ".git"), "GIT_WORK_TREE="+dir, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
@@ -81,5 +93,5 @@ func (g *safeGit) checkConfig(what string) error {
 	if err != nil {
 		return err
 	}
-	return plainScopesOf(list, what)
+	return scopesOf(list, what, g.keyOK)
 }
