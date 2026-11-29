@@ -154,7 +154,7 @@ func TestAgentActorWakeResumes(t *testing.T) {
 // When the session is not found, a new one is started with the task and the
 // wake message, and it is recorded.
 func TestAgentActorWakeStartsANewSession(t *testing.T) {
-	script := `case "$*" in *--resume*) echo "No conversation found with session ID: old"; exit 1;; esac
+	script := `case "$*" in *--resume*) echo '{"type":"result","is_error":true,"session_id":"x","errors":["No conversation found with session ID: old"]}'; exit 1;; esac
 for a in "$@"; do printf '%s\n' "$a"; done > "$(dirname "$0")/args2.txt"
 echo '{"session_id":"new-1"}'`
 	r := newActorRig(t, script, true)
@@ -170,7 +170,7 @@ echo '{"session_id":"new-1"}'`
 	if strings.Contains(string(args), "--resume") || !strings.Contains(string(args), "the title") || !strings.Contains(string(args), "the body") || !strings.Contains(string(args), "it conflicts") {
 		t.Errorf("args:\n%s", args)
 	}
-	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "new-1" || !strings.Contains(r.logs.String(), "cannot be resumed") {
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "new-1" || !strings.Contains(r.logs.String(), "the session is gone") {
 		t.Errorf("session = %q\n%s", got.Session, r.logs)
 	}
 }
@@ -229,5 +229,62 @@ func TestAgentActorStartRevisedTaskWithoutASession(t *testing.T) {
 	}
 	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "fresh" {
 		t.Errorf("session = %q", got.Session)
+	}
+}
+
+// The developer's own reply may quote claude's error text: only the error
+// fields decide, and the session is kept.
+func TestAgentActorWakeKeepsTheSessionOnAReplyThatQuotesTheError(t *testing.T) {
+	r := newActorRig(t, `echo '{"is_error":false,"session_id":"sess-2","result":"No conversation found"}'`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	r.store.SetSession(ctx0, tk.Name, "sess-1")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+	if !strings.Contains(string(args), "--resume") {
+		t.Errorf("a new session was started:\n%s", args)
+	}
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-2" {
+		t.Errorf("session = %q", got.Session)
+	}
+}
+
+// A resume that crashes is an error; no new session is started, and the
+// recorded one stays.
+func TestAgentActorWakeCrashedResumeKeepsTheSession(t *testing.T) {
+	r := newActorRig(t, `echo oops >&2; exit 3`, false)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	r.store.SetSession(ctx0, tk.Name, "sess-1")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	err := r.a.Wake(ctx0, wakeOf(tk, "x"))
+	r.a.Wait()
+	if err == nil {
+		t.Error("no error")
+	}
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {
+		t.Errorf("session = %q", got.Session)
+	}
+	if r.a.Running(tk.Name) {
+		t.Error("still running after the end")
+	}
+}
+
+// The task is busy for the dispatcher while the actor has a run for it,
+// even with no lock held.
+func TestAgentActorRunningWhileInFlight(t *testing.T) {
+	r := newActorRig(t, `sleep 1; echo '{"session_id":"s"}'`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	if !r.a.Running(tk.Name) {
+		t.Error("not running during the run")
+	}
+	r.a.Wait()
+	if r.a.Running(tk.Name) {
+		t.Error("running after the run")
 	}
 }

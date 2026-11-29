@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +29,7 @@ const developerRole = "dev"
 // a loop over the store and the Actor it is given.
 //
 // Wake resumes the session that Start records, and starts a new one when it
-// cannot be resumed (ADR-042).
+// is gone (ADR-20261129T113126Z-6db7, which partly replaces ADR-042).
 type AgentActor struct {
 	dispatch.LogActor
 	Store *task.Store
@@ -49,6 +50,30 @@ type AgentActor struct {
 	Repo   string
 
 	wg sync.WaitGroup
+	// inflight counts the runs the actor has in the background for a task,
+	// from before the developer holds the lock to its end (see Running).
+	mu       sync.Mutex
+	inflight map[string]int
+}
+
+// Running reports whether the actor has a run in the background for the task.
+// The dispatcher counts it as busy: between a resume that ends and the new
+// session that takes the lock, the lock is free but the task is not idle.
+func (a *AgentActor) Running(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.inflight[name] > 0
+}
+
+func (a *AgentActor) track(name string, d int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.inflight == nil {
+		a.inflight = map[string]int{}
+	}
+	if a.inflight[name] += d; a.inflight[name] <= 0 {
+		delete(a.inflight, name)
+	}
 }
 
 // Start runs the developer in the background and returns when it holds the
@@ -70,13 +95,15 @@ func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
 }
 
 // Wake resumes the task's session with the wake message, and returns when
-// the developer holds the lock. If the session cannot be resumed (no session
-// is recorded, the agent ends with none, or says it is not found), a new
-// session is started in its place, with the task, the pull request and the
-// same message, and it is the one that is recorded (ADR-037).
+// the developer holds the lock. If no session is recorded, or the agent's
+// result says that the session is gone (sessionGone), a new session is
+// started in its place, with the task, the pull request and the same
+// message, and it is the one that is recorded. Any other end of a resume (a
+// crash, a kill, a refusal because the task is busy) is an error, and the
+// recorded session is kept for the next round (ADR-20261129T113126Z-6db7).
 //
 // A session that is too long is not told from the others yet; when it is,
-// its test goes where resumable is called below, and it takes the same way.
+// its test goes where sessionGone is called below, and it takes the same way.
 func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
 	pull, head := w.Pull()
 	return a.resumeOrStart(ctx, w.Task, w.Message(), w.Reasons(), pull, head)
@@ -106,11 +133,14 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 		}
 		if t.Session != "" {
 			path, err := a.exec(t.Name, a.resumeArgs(t.Session, msg))
-			if a.resumable(path) {
+			if !sessionGone(path) {
 				a.keepSession(t.Name, path, err)
+				if err == nil && !hasSession(path) {
+					err = errors.New("the resumed run ended with no session id")
+				}
 				return path, err
 			}
-			log.Warn("the session cannot be resumed; starting a new one", "session", t.Session, "result", path, "run_err", err)
+			log.Warn("the session is gone; starting a new one", "session", t.Session, "result", path, "run_err", err)
 		} else {
 			log.Warn("the task has no session; starting a new one")
 		}
@@ -151,20 +181,38 @@ func (a *AgentActor) resumeArgs(session, message string) []string {
 	return []string{"--resume", session, "-p", message}
 }
 
-// resumable reports whether the result of a resumed run says the session
-// went on: it has a session id, and does not say that it was not found.
-func (a *AgentActor) resumable(resultPath string) bool {
-	b, err := os.ReadFile(resultPath)
-	if err != nil {
+// result is the part of claude's JSON result that is read: its structure,
+// not the developer's text in result.
+type result struct {
+	SessionID string          `json:"session_id"`
+	IsError   bool            `json:"is_error"`
+	Error     json.RawMessage `json:"error"`
+	Errors    json.RawMessage `json:"errors"`
+}
+
+func readResult(path string) (result, bool) {
+	var r result
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &r) != nil {
+		return result{}, false
+	}
+	return r, true
+}
+
+func hasSession(path string) bool {
+	r, ok := readResult(path)
+	return ok && r.SessionID != ""
+}
+
+// sessionGone reports whether the result of a resumed run says, in its
+// error fields, that claude has no such conversation. The developer's own
+// reply (result) is not looked at: it may quote that text.
+func sessionGone(path string) bool {
+	r, ok := readResult(path)
+	if !ok || !r.IsError {
 		return false
 	}
-	var r struct {
-		SessionID string `json:"session_id"`
-	}
-	if json.Unmarshal(b, &r) != nil || r.SessionID == "" {
-		return false
-	}
-	return !strings.Contains(strings.ToLower(string(b)), "no conversation found")
+	return strings.Contains(strings.ToLower(string(r.Error)+string(r.Errors)), "no conversation found")
 }
 
 // background runs steps in the background, and returns when the developer
@@ -177,9 +225,16 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 	}
 	ended := make(chan end, 1)
 	a.wg.Add(1)
+	a.track(name, 1)
 	go func() {
 		defer a.wg.Done()
+		defer a.track(name, -1)
 		p, err := steps()
+		if err != nil {
+			// The caller may have returned already (the first run held the
+			// lock); this is then the only place that says the run failed.
+			a.Log.Warn("the developer's run ended with an error", "task", name, "result", p, "err", err)
+		}
 		ended <- end{p, err}
 	}()
 	wait := a.LockWait
