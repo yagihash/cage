@@ -27,7 +27,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	if sub, rest := subcommand(args); sub == "follow-ups" {
 		return runFollowUps(ctx, env, rest)
 	}
-	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run] | cage review follow-ups [--config review.yaml] [--state open|closed|all] [--limit N]")
+	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run] | cage review follow-ups [--config review.yaml] [--state open|closed|all]")
 	configPath := fs.String("config", "review.yaml", "the review configuration file")
 	once := fs.Bool("once", false, "do one round and exit")
 	dryRun := fs.Bool("dry-run", false, "print the pull requests that wait for the reviewer and start nothing; read with the user's gh login")
@@ -115,7 +115,16 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
 				return false, err
 			}
-			return true, launchReviewer(ctx, self, cfg, string(prompt), cfg.Task(t, blocking), t, env)
+			logPath, err := launchReviewer(ctx, self, cfg, string(prompt), cfg.Task(t, blocking), t, env)
+			if err != nil {
+				return true, err
+			}
+			// The review is made; a failure to keep its follow-ups is
+			// logged and does not make it a failed try.
+			if err := recordFollowUps(ctx, gh, cfg.FollowUps, logPath, t); err != nil {
+				log.Warn("cannot keep the follow-ups", "pr", t.String(), "err", err)
+			}
+			return true, nil
 		},
 	}
 	if *once {
@@ -200,14 +209,15 @@ var (
 // launchReviewer runs cage agent run for the reviewer's role, as a child
 // process, and keeps its result in the log directory. It ends the agent
 // when the review takes longer than the timeout.
-func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt, task string, t review.Target, env Env) error {
+func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt, task string, t review.Target, env Env) (string, error) {
 	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	name := fmt.Sprintf("%s-%d-%.12s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, time.Now().UTC().Format("20060102T150405Z"))
-	out, err := os.OpenFile(filepath.Join(cfg.LogDir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	logPath := filepath.Join(cfg.LogDir, name)
+	out, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer out.Close()
 	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
@@ -227,26 +237,56 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt,
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("the review took longer than %s: %w", cfg.TimeoutDuration(), err)
+			return "", fmt.Errorf("the review took longer than %s: %w", cfg.TimeoutDuration(), err)
 		}
+		return "", err
+	}
+	return logPath, nil
+}
+
+// recordFollowUps reads the reviewer's report (the result in its JSON
+// output at logPath), takes the follow-ups section from it, and appends
+// the items, with the pull request's state now, to the follow-ups file.
+func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, logPath string, t review.Target) error {
+	out, err := os.ReadFile(logPath)
+	if err != nil {
 		return err
 	}
-	return nil
+	report, err := review.ResultText(out)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(report, review.FollowUpsMarker) {
+		return errors.New("the report has no follow-ups section")
+	}
+	state, err := gh.State(ctx, t.Repo, t.N)
+	if err != nil {
+		return err
+	}
+	return review.Append(file, review.RecordsOf(report, t, state, time.Now()))
 }
 
 // runFollowUps is cage review follow-ups: the findings the reviewer left
-// for later on the repositories' pull requests (ADR-031), until cage's
-// tasks hold them (ADR-014). It reads with the user's gh login.
-func runFollowUps(ctx context.Context, env Env, args []string) error {
-	fs := newFlagSet(env, "review", "cage review follow-ups", "usage: cage review follow-ups [--config review.yaml] [--state open|closed|all] [--limit N]")
+// for later (ADR-031), until cage's tasks hold them (ADR-014). It reads the
+// file cage review appends them to; the latest review of each pull request
+// counts.
+func runFollowUps(_ context.Context, env Env, args []string) error {
+	const usage = "usage: cage review follow-ups [--config review.yaml] [--state open|closed|all]"
+	fs := newFlagSet(env, "review", "cage review follow-ups", usage)
 	configPath := fs.String("config", "review.yaml", "the review configuration file")
-	state := fs.String("state", "all", "which pull requests: open, closed or all")
-	limit := fs.Int("limit", 30, "how many pull requests per repository, the latest updated first")
+	state := fs.String("state", "all", "which pull requests, by their state when last reviewed: open, closed (merged too) or all")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}
-	if *limit < 1 {
-		fmt.Fprintf(env.Stderr, "cage review follow-ups: --limit must be 1 or more, not %d\n", *limit)
+	var states []string
+	switch *state {
+	case "all":
+	case "open":
+		states = []string{gate.StateOpen}
+	case "closed":
+		states = []string{gate.StateMerged, gate.StateClosed}
+	default:
+		fmt.Fprintf(env.Stderr, "cage review follow-ups: --state must be open, closed or all, not %q\n", *state)
 		fs.Usage()
 		return exitCode(2)
 	}
@@ -262,39 +302,17 @@ func runFollowUps(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
+	recs, bad, err := review.ReadRecords(cfg.FollowUps)
 	if err != nil {
-		return fmt.Errorf("gh auth token: %w", err)
+		return err
 	}
-	user := strings.TrimSpace(string(out))
-	gh := &gate.GitHub{Base: "https://api.github.com", Token: func(context.Context, string) (string, error) { return user, nil }, HTTPClient: env.httpClient(), CIApp: cfg.CI.App, CICheck: cfg.CI.Check}
-	total, unread := 0, 0
-	for _, repo := range cfg.GitHub.Repositories {
-		pulls, err := gh.Pulls(ctx, repo, *state, *limit)
-		if err != nil {
-			return err
-		}
-		for _, n := range pulls {
-			pr, err := gh.PullRequest(ctx, repo, n)
-			var rl *gate.RateLimitError
-			if errors.As(err, &rl) {
-				fmt.Fprintf(env.Stderr, "cage review follow-ups: stopped at %s#%d: %v\n", repo, n, err)
-				return err
-			}
-			if err != nil {
-				fmt.Fprintf(env.Stderr, "cage review follow-ups: cannot read %s#%d: %v\n", repo, n, err)
-				unread++
-				continue
-			}
-			for _, item := range review.LatestFollowUps(pr, cfg.Reviewer) {
-				fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", repo, n, item)
-				total++
-			}
-		}
+	if bad > 0 {
+		fmt.Fprintf(env.Stderr, "cage review follow-ups: skipped %d unreadable lines of %s\n", bad, cfg.FollowUps)
 	}
-	fmt.Fprintf(env.Stderr, "%d follow-ups\n", total)
-	if unread > 0 {
-		return fmt.Errorf("%d pull requests could not be read", unread)
+	items := review.LatestRecords(recs, states...)
+	for _, r := range items {
+		fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", r.Repo, r.N, r.Item)
 	}
+	fmt.Fprintf(env.Stderr, "%d follow-ups\n", len(items))
 	return nil
 }

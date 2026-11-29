@@ -73,7 +73,10 @@ type Dismissal struct {
 
 // PullRequest is what the gate reads about one pull request.
 type PullRequest struct {
-	Number        int
+	Number int
+	// State is StateOpen, StateMerged or StateClosed (closed without
+	// merging), as read. Empty means it was not read.
+	State         string
 	Draft         bool
 	Author        string
 	Base          string
@@ -99,6 +102,13 @@ type PullRequest struct {
 	// Merged reports whether pull request n is merged, for Depends-On.
 	Merged func(n int) (bool, error)
 }
+
+// States of a pull request.
+const (
+	StateOpen   = "open"
+	StateMerged = "merged"
+	StateClosed = "closed"
+)
 
 // Who names the people and Apps the gate looks for.
 type Who struct {

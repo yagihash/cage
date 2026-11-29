@@ -1,0 +1,151 @@
+package review
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Record is one follow-up the reviewer listed, as kept in the follow-ups
+// file (one JSON object per line).
+type Record struct {
+	Repo string `json:"repo"`
+	N    int    `json:"pr"`
+	Head string `json:"head"`
+	// State is the pull request's state when the review ended: open,
+	// merged or closed.
+	State string    `json:"state"`
+	Item  string    `json:"item"`
+	Time  time.Time `json:"time"`
+}
+
+// ResultText returns the "result" field of claude's JSON output
+// (--output-format json): the reviewer's last message.
+func ResultText(out []byte) (string, error) {
+	var r struct {
+		Result *string `json:"result"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
+		return "", fmt.Errorf("the reviewer's output is not JSON: %w", err)
+	}
+	if r.Result == nil {
+		return "", errors.New("the reviewer's output has no result")
+	}
+	return *r.Result, nil
+}
+
+// RecordsOf returns the follow-ups in the reviewer's report, as records of
+// t's review that ended at now with the pull request in state. A report
+// with the section but no item gives one record with an empty Item: that
+// review lists none, so it replaces the earlier ones (LatestRecords). A
+// report without the section gives nothing.
+func RecordsOf(report string, t Target, state string, now time.Time) []Record {
+	var recs []Record
+	for _, item := range FollowUps(report) {
+		recs = append(recs, Record{Repo: t.Repo, N: t.N, Head: t.Head, State: state, Item: item, Time: now.UTC()})
+	}
+	if len(recs) == 0 && strings.Contains(report, FollowUpsMarker) {
+		recs = append(recs, Record{Repo: t.Repo, N: t.N, Head: t.Head, State: state, Time: now.UTC()})
+	}
+	return recs
+}
+
+// LatestRecords returns, for each pull request, the items of its latest
+// review (each review repeats the ones still open, as in ADR-031), in the
+// order the pull requests first appear. The records of one review share
+// their Time. States, when not empty, keeps the pull requests whose state
+// is in it.
+func LatestRecords(recs []Record, states ...string) []Record {
+	type key struct {
+		repo string
+		n    int
+	}
+	latest := map[key]time.Time{}
+	var order []key
+	for _, r := range recs {
+		k := key{r.Repo, r.N}
+		t, seen := latest[k]
+		if !seen {
+			order = append(order, k)
+		}
+		if !seen || r.Time.After(t) {
+			latest[k] = r.Time
+		}
+	}
+	var out []Record
+	for _, k := range order {
+		for _, r := range recs {
+			if (key{r.Repo, r.N}) == k && r.Time.Equal(latest[k]) && r.Item != "" && (len(states) == 0 || slices.Contains(states, r.State)) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// Append adds recs to the file at path, creating it (and its directory)
+// when missing. Each record is one line, and all of recs go out in one
+// write to a file opened for appending, so processes that write at once
+// do not interleave within a line.
+func Append(path string, recs []Record) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	var buf bytes.Buffer
+	for _, r := range recs {
+		b, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		buf.Write(b)
+		buf.WriteByte('\n')
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// ReadRecords reads the file at path in order. A missing file holds
+// nothing. A line that is not a record is skipped and counted in bad (a
+// write cut short by a crash).
+func ReadRecords(path string) (recs []Record, bad int, err error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
+			continue
+		}
+		var r Record
+		if json.Unmarshal(sc.Bytes(), &r) != nil {
+			bad++
+			continue
+		}
+		recs = append(recs, r)
+	}
+	return recs, bad, sc.Err()
+}
