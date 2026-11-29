@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -127,5 +128,42 @@ func TestFollowUpsListStyles(t *testing.T) {
 	body := FollowUpsMarker + "\n* star\n+ plus\n1. one\n2) two\n- [ ] box\n10.no space\n- after\n"
 	if got, want := FollowUps(body), []string{"star", "plus", "one", "two", "box"}; !slices.Equal(got, want) {
 		t.Errorf("FollowUps = %q, want %q", got, want)
+	}
+}
+
+func TestFollowUpsContinueOnIndentedLines(t *testing.T) {
+	body := FollowUpsMarker + "\n- first, which is long\n  and wraps\n\t onto a third line\n- [ ] second\n- third\n  wraps too\nnot indented: the end\n- lost\n"
+	want := []string{"first, which is long and wraps onto a third line", "second", "third wraps too"}
+	if got := FollowUps(body); !slices.Equal(got, want) {
+		t.Errorf("FollowUps = %q, want %q", got, want)
+	}
+	// An indented line before any item belongs to nothing.
+	if got := FollowUps(FollowUpsMarker + "\n  (none)\n- x\n"); got != nil {
+		t.Errorf("FollowUps = %q, want none", got)
+	}
+}
+
+func TestTheSafetyCatchHandsOverOncePerHead(t *testing.T) {
+	// The timeline never shows the hand-over (a stale read), and the first
+	// one fails.
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}}}
+	handed := 0
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: "yagihash", Log: quiet(),
+		HandOver: func(context.Context, Target) error { handed++; return errors.New("502") },
+		Launch:   func(context.Context, Target) (bool, error) { return true, nil }}
+	for i := 0; i < 3; i++ {
+		w.Round(context.Background())
+	}
+	if handed != 1 {
+		t.Fatalf("handed over %d times on one head", handed)
+	}
+	// A new head is handed over again; the old one is forgotten.
+	pr := f.pulls[1]
+	pr.HeadSHA = "e"
+	f.pulls[1] = pr
+	w.Round(context.Background())
+	w.Round(context.Background())
+	if handed != 2 || len(w.handed) != 1 {
+		t.Errorf("handed %d times, remembers %v", handed, w.handed)
 	}
 }

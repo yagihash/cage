@@ -55,26 +55,36 @@ func ProgressOf(pr gate.PullRequest, reviewer, user string) Progress {
 }
 
 // FollowUps returns the items listed under FollowUpsMarker in body: the
-// lines that start with "- " after the marker, up to the first line that
-// is neither blank nor an item (the next heading, or "(none)").
+// Markdown list items ("- ", "* ", "+ ", "1. " or "1) ", with an optional
+// "[ ] ") after the marker, up to the first line that is neither blank,
+// an item nor the continuation of one (the next heading, or "(none)"). An
+// indented line that is not an item continues the item before it, joined
+// with a space.
 func FollowUps(body string) []string {
 	_, rest, ok := strings.Cut(body, FollowUpsMarker)
 	if !ok {
 		return nil
 	}
 	var items []string
-	for _, line := range strings.Split(rest, "\n") {
-		line = strings.TrimSpace(line)
+	open := false // the last item may take a continuation line
+	for _, raw := range strings.Split(rest, "\n") {
+		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
 		}
-		item, ok := listItem(line)
-		if !ok {
-			break
+		if item, ok := listItem(line); ok {
+			item = strings.TrimPrefix(item, "[ ] ")
+			open = item != ""
+			if open {
+				items = append(items, item)
+			}
+			continue
 		}
-		if item = strings.TrimPrefix(item, "[ ] "); item != "" {
-			items = append(items, item)
+		if open && (raw[0] == ' ' || raw[0] == '\t') {
+			items[len(items)-1] += " " + line
+			continue
 		}
+		break
 	}
 	return items
 }
