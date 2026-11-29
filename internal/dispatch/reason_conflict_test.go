@@ -18,18 +18,20 @@ func conflictInput(t *testing.T, list, pull string, compareOK bool) Input {
 		switch r.URL.Path {
 		case "/repos/o/r/pulls":
 			if r.URL.Query().Get("state") == "closed" {
-				w.Write([]byte(`[{"number":9,"title":"add x","merged_at":"2026-01-03T00:00:00Z"}]`))
+				w.Write([]byte(`[{"number":9,"title":"add x","merged_at":"2026-01-03T00:00:00Z","merge_commit_sha":"m9"},{"number":4,"title":"old","merged_at":"2026-01-01T00:00:00Z","merge_commit_sha":"m4"}]`))
 				return
 			}
 			w.Write([]byte(list))
 		case "/repos/o/r/pulls/7":
 			w.Write([]byte(pull))
-		case "/repos/o/r/compare/main...cage/t":
+		case "/repos/o/r/compare/main...cage/t", "/repos/o/r/compare/dev...cage/t":
 			if !compareOK {
 				http.Error(w, "no", http.StatusInternalServerError)
 				return
 			}
-			w.Write([]byte(`{"merge_base_commit":{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}}`))
+			w.Write([]byte(`{"merge_base_commit":{"sha":"mb"}}`))
+		case "/repos/o/r/compare/mb...main", "/repos/o/r/compare/mb...dev":
+			w.Write([]byte(`{"ahead_by":1,"commits":[{"sha":"m9"}]}`))
 		default:
 			t.Errorf("unexpected %s", r.URL)
 		}
@@ -49,9 +51,11 @@ func TestConflictReason(t *testing.T) {
 		contains   []string
 		without    string
 	}{
-		"conflict": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty"}`, true, true,
-			[]string{"#7", "conflicts with main", "#9 add x", "step 6"}, ""},
-		"conflict, merged list unreadable": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty"}`, false, true,
+		"conflict": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty","base":{"ref":"main"}}`, true, true,
+			[]string{"#7", "conflicts with main", "#9 add x", "step 6", "origin/main"}, "#4"},
+		"conflict, another base": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty","base":{"ref":"dev"}}`, true, true,
+			[]string{"conflicts with dev", "#9 add x", "origin/dev"}, "origin/main"},
+		"conflict, merged list unreadable": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty","base":{"ref":"main"}}`, false, true,
 			[]string{"#7", "step 6"}, "#9"},
 		"not computed yet": {open, `{"number":7,"mergeable":null,"mergeable_state":"unknown"}`, true, false, nil, ""},
 		"behind only":      {open, `{"number":7,"mergeable":true,"mergeable_state":"behind"}`, true, false, nil, ""},

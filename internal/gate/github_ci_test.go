@@ -1,11 +1,14 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/yagihash/cage/internal/testenv"
@@ -33,16 +36,18 @@ func TestCIFailed(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		ciOK []map[string]any
-		want *CIFailure
+		want []CIFailure
 	}{
-		"failed":      {[]map[string]any{ciRun("ci-ok", "completed", "failure", "github-actions", run+"/job/9")}, &CIFailure{RunURL: run, RunID: 55, FailedJobs: []string{"go", "regomark"}}},
-		"cancelled":   {[]map[string]any{ciRun("ci-ok", "completed", "cancelled", "github-actions", run+"/job/9")}, &CIFailure{RunURL: run, RunID: 55, FailedJobs: []string{"go", "regomark"}}},
-		"timed out":   {[]map[string]any{ciRun("ci-ok", "completed", "timed_out", "github-actions", run+"/job/9")}, &CIFailure{RunURL: run, RunID: 55, FailedJobs: []string{"go", "regomark"}}},
-		"no run url":  {[]map[string]any{ciRun("ci-ok", "completed", "failure", "github-actions", "")}, &CIFailure{}},
-		"passed":      {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run)}, nil},
-		"running":     {[]map[string]any{ciRun("ci-ok", "in_progress", "", "github-actions", run)}, nil},
-		"queued":      {[]map[string]any{ciRun("ci-ok", "queued", "", "github-actions", run)}, nil},
-		"none":        {nil, nil},
+		"failed":     {[]map[string]any{ciRun("ci-ok", "completed", "failure", "github-actions", run+"/job/9")}, []CIFailure{{RunURL: run, RunID: 55, FailedJobs: []string{"go", "regomark"}}}},
+		"cancelled":  {[]map[string]any{ciRun("ci-ok", "completed", "cancelled", "github-actions", run+"/job/9")}, []CIFailure{{RunURL: run, RunID: 55, FailedJobs: []string{"go", "regomark"}}}},
+		"timed out":  {[]map[string]any{ciRun("ci-ok", "completed", "timed_out", "github-actions", run+"/job/9")}, []CIFailure{{RunURL: run, RunID: 55, FailedJobs: []string{"go", "regomark"}}}},
+		"no run url": {[]map[string]any{ciRun("ci-ok", "completed", "failure", "github-actions", "")}, []CIFailure{{}}},
+		"passed":     {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run)}, nil},
+		"running":    {[]map[string]any{ciRun("ci-ok", "in_progress", "", "github-actions", run)}, nil},
+		"queued":     {[]map[string]any{ciRun("ci-ok", "queued", "", "github-actions", run)}, nil},
+		"none":       {nil, nil},
+		"two runs": {[]map[string]any{ciRun("ci-ok", "completed", "failure", "github-actions", run+"/job/9"), ciRun("ci-ok", "completed", "cancelled", "github-actions", "https://github.com/o/r/actions/runs/99/job/9")},
+			[]CIFailure{{RunURL: run, RunID: 55, FailedJobs: []string{"go", "regomark"}}, {RunURL: "https://github.com/o/r/actions/runs/99", RunID: 99, FailedJobs: []string{"go"}}}},
 		"another App": {[]map[string]any{ciRun("ci-ok", "completed", "failure", "someone-else", run)}, nil},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -75,12 +80,43 @@ func TestOpenPullOfBranch(t *testing.T) {
 	if n, sha, err := g.OpenPullOfBranch(context.Background(), repo, "cage/x"); n != 0 || sha != "" || err != nil {
 		t.Errorf("none: %d %q %v", n, sha, err)
 	}
-	pulls = []map[string]any{{"number": 7, "draft": true, "head": map[string]any{"sha": "abc"}}}
+	pulls = []map[string]any{{"number": 7, "draft": true, "head": map[string]any{"sha": "abc"}}, {"number": 8, "head": map[string]any{"sha": "def"}}}
+	var logged bytes.Buffer
+	g.Log = slog.New(slog.NewTextHandler(&logged, nil))
 	n, sha, err := g.OpenPullOfBranch(context.Background(), repo, "cage/x")
 	if n != 7 || sha != "abc" || err != nil || query != "o:cage/x open" {
 		t.Errorf("got %d %q %v, query %q", n, sha, err, query)
 	}
+	if !strings.Contains(logged.String(), "more than one open pull request") {
+		t.Errorf("two pulls on one branch were not logged: %q", logged.String())
+	}
 	if _, _, err := g.OpenPullOfBranch(context.Background(), "norepo", "b"); err == nil {
 		t.Error("a repository without an owner was accepted")
+	}
+}
+
+func TestCheckRunsPaged(t *testing.T) {
+	testenv.NeedsPorts(t)
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pages = append(pages, r.URL.Query().Get("check_name")+"/"+r.URL.Query().Get("page"))
+		n := 100
+		if r.URL.Query().Get("page") == "2" {
+			n = 3
+		}
+		runs := make([]map[string]any, n)
+		for i := range runs {
+			runs[i] = ciRun("go", "completed", "success", "github-actions", "")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"check_runs": runs})
+	}))
+	defer srv.Close()
+	g := ciGitHub(t, srv)
+	for _, name := range []string{"", "ci-ok"} {
+		pages = nil
+		got, err := g.checkRuns(context.Background(), repo, head, name)
+		if err != nil || len(got) != 103 || !reflect.DeepEqual(pages, []string{name + "/1", name + "/2"}) {
+			t.Errorf("name %q: %d runs, %v, pages %v", name, len(got), err, pages)
+		}
 	}
 }
