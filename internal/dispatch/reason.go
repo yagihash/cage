@@ -35,6 +35,12 @@ type Finding struct {
 	// Reason is the reason's name, which counts the wakes (ADR-037).
 	Reason string
 	Kind   Kind
+	// Pull is the number of the pull request, 0 if the reason has none.
+	Pull int
+	// Head is the head commit of the pull request the reason saw. A Fix
+	// that holds again on the same head, after a wake, is not mended by
+	// waking (ADR-037). Empty if the reason has no pull request.
+	Head string
 	// Message is what the developer is told for this reason: its own,
 	// with what it needs to act (the pull request, what failed).
 	Message string
@@ -71,6 +77,17 @@ func (w Wake) Reasons() []string {
 		out = append(out, f.Reason)
 	}
 	return out
+}
+
+// Pull is the pull request the wake is about (0 if none), and Head its head
+// commit at the time; the findings read the same pull request.
+func (w Wake) Pull() (n int, head string) {
+	for _, f := range w.Findings {
+		if f.Pull != 0 {
+			return f.Pull, f.Head
+		}
+	}
+	return 0, ""
 }
 
 // Message is the one message that wakes the developer: every reason found

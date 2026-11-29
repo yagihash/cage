@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
@@ -215,14 +216,23 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	if err != nil {
 		return false, err
 	}
-	var stuck []string
-	for _, c := range causes {
-		if counts[c] >= MaxWakes {
-			stuck = append(stuck, c)
+	// A reason is not mended by waking when it was woken for the most times
+	// (ADR-037), or when the head has not moved since the last wake for it:
+	// the developer ended without a push, and would do the same again.
+	var stuck, unmoved []string
+	heads := map[string]string{}
+	for _, f := range fix {
+		heads[f.Reason] = f.Head
+		w := counts[f.Reason]
+		switch {
+		case w.N >= MaxWakes:
+			stuck = append(stuck, f.Reason)
+		case w.N > 0 && f.Head != "" && w.Head == f.Head:
+			unmoved = append(unmoved, f.Reason)
 		}
 	}
-	if len(stuck) > 0 {
-		return false, d.escalate(ctx, t, stuck)
+	if len(stuck) > 0 || len(unmoved) > 0 {
+		return false, d.escalate(ctx, t, stuck, unmoved)
 	}
 	if !free {
 		d.Log.Debug("no free developer", "task", t.Name, "reasons", causes)
@@ -234,20 +244,29 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	if d.DryRun {
 		return true, nil
 	}
-	return true, d.Store.RecordWake(ctx, t.Name, causes)
+	return true, d.Store.RecordWake(ctx, t.Name, heads)
 }
 
 // escalate stops the waking of a task whose reasons are not mended by it:
-// the task waits for a design decision, and the user is told.
-func (d *Dispatcher) escalate(ctx context.Context, t task.Task, stuck []string) error {
+// the task waits for a design decision, and the user is told. stuck are the
+// reasons woken for MaxWakes times; unmoved are those that hold on the head
+// of the last wake for them (the developer did not push).
+func (d *Dispatcher) escalate(ctx context.Context, t task.Task, stuck, unmoved []string) error {
 	if d.DryRun {
-		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "reasons", stuck)
+		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "reasons", stuck, "unmoved", unmoved)
 		return nil
 	}
 	if err := d.Store.AskDesign(ctx, t.Name); err != nil {
 		return err
 	}
-	d.Notify.Notify(ctx, t, fmt.Sprintf("the developer was woken %d times for %v, and it still holds; waking stops, and the task waits for a design decision", MaxWakes, stuck))
+	var why []string
+	if len(stuck) > 0 {
+		why = append(why, fmt.Sprintf("the developer was woken %d times for %v, and it still holds", MaxWakes, stuck))
+	}
+	if len(unmoved) > 0 {
+		why = append(why, fmt.Sprintf("the developer ended without a push (the head commit is the same) after it was woken for %v, and it still holds", unmoved))
+	}
+	d.Notify.Notify(ctx, t, strings.Join(why, "; ")+"; waking stops, and the task waits for a design decision")
 	return nil
 }
 

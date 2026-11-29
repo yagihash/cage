@@ -53,7 +53,8 @@ func (a LogActor) Start(_ context.Context, t task.Task) error {
 }
 
 func (a LogActor) Wake(_ context.Context, w Wake) error {
-	a.Log.Info("would wake the developer", "task", w.Task.Name, "reasons", w.Reasons(), "message", w.Message())
+	pull, head := w.Pull()
+	a.Log.Info("would wake the developer", "task", w.Task.Name, "reasons", w.Reasons(), "pull", pull, "head", head, "message", w.Message())
 	return nil
 }
 

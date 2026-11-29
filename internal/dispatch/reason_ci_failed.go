@@ -52,5 +52,5 @@ func (CIFailed) Check(ctx context.Context, in Input) (*Finding, error) {
 		}
 	}
 	b.WriteString("\n\nFind the cause and fix it; do not just re-run. Then push, and wait for CI again.")
-	return &Finding{Kind: Fix, Message: b.String()}, nil
+	return &Finding{Kind: Fix, Pull: n, Head: head, Message: b.String()}, nil
 }

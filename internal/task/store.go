@@ -164,7 +164,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -315,6 +315,13 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 		if v < 5 {
 			// Form 5 (ADR-044) adds the kind.
 			if err := addKind(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if v < 6 {
+			// Form 6 (ADR-037) adds the head commit of the last wake. A wake
+			// made before it has none (''), which matches no head.
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE wakes ADD COLUMN head TEXT NOT NULL DEFAULT ''"); err != nil {
 				return err
 			}
 		}
@@ -1028,29 +1035,40 @@ func (s *Store) AskDesign(ctx context.Context, name string) error {
 	})
 }
 
+// WakeCount is what the store keeps of the wakes for one cause.
+type WakeCount struct {
+	// N is how many times in a row the developer was woken for it.
+	N int
+	// Head is the head commit of the pull request at the last wake; empty
+	// if it is not known.
+	Head string
+}
+
 // Wakes returns, by cause, how many times in a row the dispatcher has woken
-// the task's developer for it (ADR-037). The count is the store's, not the
-// dispatcher's memory, so that a restart loses nothing.
-func (s *Store) Wakes(ctx context.Context, name string) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT cause, n FROM wakes WHERE task = ?", name)
+// the task's developer for it, and at which head commit it did last
+// (ADR-037). It is the store's, not the dispatcher's memory, so that a
+// restart loses nothing.
+func (s *Store) Wakes(ctx context.Context, name string) (map[string]WakeCount, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT cause, n, head FROM wakes WHERE task = ?", name)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]int{}
+	out := map[string]WakeCount{}
 	for rows.Next() {
 		var c string
-		var n int
-		if err := rows.Scan(&c, &n); err != nil {
+		var w WakeCount
+		if err := rows.Scan(&c, &w.N, &w.Head); err != nil {
 			return nil, err
 		}
-		out[c] = n
+		out[c] = w
 	}
 	return out, rows.Err()
 }
 
-// RecordWake counts one more wake of the task's developer for each cause.
-func (s *Store) RecordWake(ctx context.Context, name string, causes []string) error {
+// RecordWake counts one more wake of the task's developer for each cause in
+// heads, and keeps the head commit it was at (empty if not known).
+func (s *Store) RecordWake(ctx context.Context, name string, heads map[string]string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", name).Scan(&n); err != nil {
@@ -1059,8 +1077,8 @@ func (s *Store) RecordWake(ctx context.Context, name string, causes []string) er
 		if n == 0 {
 			return fmt.Errorf("%s: %w", name, ErrNotFound)
 		}
-		for _, c := range causes {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO wakes (task, cause, n) VALUES (?, ?, 1) ON CONFLICT (task, cause) DO UPDATE SET n = n + 1", name, c); err != nil {
+		for c, head := range heads {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO wakes (task, cause, n, head) VALUES (?, ?, 1, ?) ON CONFLICT (task, cause) DO UPDATE SET n = n + 1, head = excluded.head", name, c, head); err != nil {
 				return err
 			}
 		}

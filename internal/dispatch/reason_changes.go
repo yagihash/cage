@@ -92,7 +92,7 @@ func (c ChangesRequested) Check(ctx context.Context, in Input) (*Finding, error)
 		sha = sha[:7]
 	}
 	fmt.Fprintf(&b, "\nFix only the blocking findings (those that request changes); the `## Follow-ups` section is for later tasks. Reply to each thread with \"Fixed in <sha>\" (the SHA of your fix, not %s), push, and wait for CI.", sha)
-	return &Finding{Reason: c.Name(), Kind: Fix, Message: b.String()}, nil
+	return &Finding{Reason: c.Name(), Kind: Fix, Pull: n, Head: head, Message: b.String()}, nil
 }
 
 // userHolds reports whether the user's latest review (a comment is none) is
