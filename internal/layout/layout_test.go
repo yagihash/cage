@@ -147,3 +147,10 @@ func TestEnsureRefusesALooseProjectsDirectory(t *testing.T) {
 		t.Errorf("Ensure made %s inside the refused directory", l.Base)
 	}
 }
+
+func TestFollowUpsIsUnderState(t *testing.T) {
+	l := Layout{Base: "/b"}
+	if got := l.FollowUps(); got != filepath.Join(l.State(), "follow-ups.jsonl") {
+		t.Errorf("FollowUps = %q", got)
+	}
+}

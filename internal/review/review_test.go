@@ -36,26 +36,33 @@ func (f *fakeReader) PullRequest(_ context.Context, _ string, n int) (gate.PullR
 	if err := f.err[n]; err != nil {
 		return gate.PullRequest{}, err
 	}
-	return f.pulls[n], nil
+	pr := f.pulls[n]
+	if pr.State == "" {
+		pr.State = gate.StateOpen
+	}
+	return pr, nil
 }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestWaits(t *testing.T) {
-	ready := gate.PullRequest{HeadSHA: "h", CIOK: true}
+	ready := gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true}
 	for name, c := range map[string]struct {
 		pr   gate.PullRequest
 		want bool
 	}{
 		"ready":                    {ready, true},
-		"a draft":                  {gate.PullRequest{HeadSHA: "h", CIOK: true, Draft: true}, false},
-		"CI not passed":            {gate.PullRequest{HeadSHA: "h"}, false},
-		"approved":                 {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "h"}}}, false},
-		"changes requested":        {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "h"}}}, false},
-		"only commented":           {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "COMMENTED", CommitID: "h"}}}, true},
-		"dismissed":                {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "DISMISSED", CommitID: "h"}}}, true},
-		"reviewed an older head":   {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}}, true},
-		"reviewed by someone else": {gate.PullRequest{HeadSHA: "h", CIOK: true, Reviews: []gate.Review{{Login: "yagihash", State: "APPROVED", CommitID: "h"}}}, true},
+		"a draft":                  {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Draft: true}, false},
+		"CI not passed":            {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen}, false},
+		"merged":                   {gate.PullRequest{HeadSHA: "h", CIOK: true, State: gate.StateMerged}, false},
+		"closed":                   {gate.PullRequest{HeadSHA: "h", CIOK: true, State: gate.StateClosed}, false},
+		"state not read":           {gate.PullRequest{HeadSHA: "h", CIOK: true}, false},
+		"approved":                 {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "h"}}}, false},
+		"changes requested":        {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "h"}}}, false},
+		"only commented":           {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "COMMENTED", CommitID: "h"}}}, true},
+		"dismissed":                {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "DISMISSED", CommitID: "h"}}}, true},
+		"reviewed an older head":   {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}}, true},
+		"reviewed by someone else": {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: "yagihash", State: "APPROVED", CommitID: "h"}}}, true},
 	} {
 		if got := Waits(c.pr, reviewer); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

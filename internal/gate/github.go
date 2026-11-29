@@ -194,6 +194,26 @@ type ghPull struct {
 	} `json:"head"`
 }
 
+func (p ghPull) state() string {
+	switch {
+	case p.Merged:
+		return StateMerged
+	case p.State == "open":
+		return StateOpen
+	default:
+		return StateClosed
+	}
+}
+
+// State reads whether pull request n of repo is open, merged or closed.
+func (g *GitHub) State(ctx context.Context, repo string, n int) (string, error) {
+	p, err := g.pull(ctx, repo, n)
+	if err != nil {
+		return "", err
+	}
+	return p.state(), nil
+}
+
 // OpenPulls lists the numbers of repo's open pull requests.
 func (g *GitHub) OpenPulls(ctx context.Context, repo string) ([]int, error) {
 	pulls, err := list[ghPull](ctx, g, repo, "/repos/"+repo+"/pulls?state=open")
@@ -308,7 +328,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		return PullRequest{}, fmt.Errorf("#%d is of %s, not %s", n, p.Base.Repo.FullName, repo)
 	}
 	pr := PullRequest{
-		Number: p.Number, Draft: p.Draft, Author: p.User.Login, Base: p.Base.Ref,
+		Number: p.Number, State: p.state(), Draft: p.Draft, Author: p.User.Login, Base: p.Base.Ref,
 		DefaultBranch: p.Base.Repo.DefaultBranch, HeadSHA: p.Head.SHA, Body: p.Body,
 		ChangedFiles: p.ChangedFiles, FilesAt: p.Head.SHA,
 	}

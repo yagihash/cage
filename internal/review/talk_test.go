@@ -76,25 +76,6 @@ func TestTheSafetyCatchHandsOverAndWaits(t *testing.T) {
 	}
 }
 
-func TestLatestFollowUps(t *testing.T) {
-	list := func(items ...string) string {
-		b := "## Follow-ups\n" + FollowUpsMarker + "\n"
-		for _, i := range items {
-			b += "- " + i + "\n"
-		}
-		return b
-	}
-	pr := gate.PullRequest{Talk: []gate.Talk{
-		{Login: reviewer, State: "CHANGES_REQUESTED", Body: list("a", "b")},
-		{Login: "yagihash-cage-developer[bot]", Body: list("x")},
-		{Login: reviewer, State: "APPROVED", Body: list("a")},
-		{Login: reviewer, State: "COMMENTED", Body: "Fixed in abc"},
-	}}
-	if got := LatestFollowUps(pr, reviewer); !slices.Equal(got, []string{"a"}) {
-		t.Errorf("LatestFollowUps = %q", got)
-	}
-}
-
 func TestPreviousOf(t *testing.T) {
 	pr := gate.PullRequest{Talk: []gate.Talk{
 		{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "a", ReviewID: 1, Body: "x"},

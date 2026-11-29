@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -10,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/review"
 )
 
@@ -97,103 +100,89 @@ func TestPlainScopes(t *testing.T) {
 	}
 }
 
-// githubFake answers cage review follow-ups' reads for o/r: pull request 1
-// is readable, 2 is not, 3 is readable too.
-type githubFake struct{ reads []string }
-
-func (f *githubFake) RoundTrip(r *http.Request) (*http.Response, error) {
-	path := r.URL.Path
-	f.reads = append(f.reads, path)
-	reply := func(code int, body string) (*http.Response, error) {
-		return &http.Response{StatusCode: code, Status: http.StatusText(code), Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
-	}
-	pull := func(n string) string {
-		return `{"number":` + n + `,"base":{"ref":"main","repo":{"full_name":"o/r","default_branch":"main"}},"head":{"sha":"abc"}}`
-	}
-	switch {
-	case path == "/repos/o/r/pulls":
-		return reply(200, `[{"number":3},{"number":2},{"number":1}]`)
-	case path == "/repos/o/r/pulls/2":
-		return reply(500, "boom")
-	case path == "/repos/o/r/pulls/1" || path == "/repos/o/r/pulls/3":
-		return reply(200, pull(path[len(path)-1:]))
-	case strings.HasSuffix(path, "/check-runs"):
-		return reply(200, `{"check_runs":[]}`)
-	case strings.HasSuffix(path, "/timeline"):
-		n := strings.Split(path, "/")[5]
-		return reply(200, `[{"event":"reviewed","user":{"login":"r[bot]"},"state":"approved","commit_id":"abc","body":"ok\n<!-- cage:follow-ups -->\n- item of `+n+`\n"}]`)
-	default:
-		return reply(200, `[]`)
-	}
-}
-
-func TestFollowUpsGoesOnPastAPullRequestItCannotRead(t *testing.T) {
-	dir := t.TempDir()
+func writeFollowUpsConfig(t *testing.T, dir string) {
+	t.Helper()
 	cfg := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r[bot]\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"
 	if err := os.WriteFile(filepath.Join(dir, "review.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env, out, errb := testEnv(dir)
-	env.HTTPClient = &http.Client{Transport: &githubFake{}}
-	env.GH = func(context.Context, ...string) ([]byte, error) { return []byte("tok\n"), nil }
-
-	code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env)
-	if code != 1 {
-		t.Errorf("exit code = %d, want 1 (a pull request could not be read)", code)
-	}
-	if got := out.String(); got != "o/r#3\titem of 3\no/r#1\titem of 1\n" {
-		t.Errorf("stdout = %q", got)
-	}
-	if !strings.Contains(errb.String(), "cannot read o/r#2") || !strings.Contains(errb.String(), "2 follow-ups") {
-		t.Errorf("stderr = %q", errb.String())
-	}
 }
 
-// limitFake answers the list, then refuses the rate limit for every pull request.
-type limitFake struct{ reads []string }
-
-func (f *limitFake) RoundTrip(r *http.Request) (*http.Response, error) {
-	f.reads = append(f.reads, r.URL.Path)
-	h := http.Header{}
-	code, body := 200, `[{"number":3},{"number":2},{"number":1}]`
-	if r.URL.Path != "/repos/o/r/pulls" {
-		code, body = 403, "rate limit"
-		h.Set("X-RateLimit-Remaining", "0")
-		h.Set("X-RateLimit-Reset", "1900000000")
-	}
-	return &http.Response{StatusCode: code, Status: http.StatusText(code), Body: io.NopCloser(strings.NewReader(body)), Header: h, Request: r}, nil
-}
-
-func TestFollowUpsStopsAtTheRateLimit(t *testing.T) {
+func TestFollowUpsReadsTheFileNotGitHub(t *testing.T) {
 	dir := t.TempDir()
-	cfg := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r[bot]\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"
-	if err := os.WriteFile(filepath.Join(dir, "review.yaml"), []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env, _, errb := testEnv(dir)
-	fake := &limitFake{}
-	env.HTTPClient = &http.Client{Transport: fake}
-	env.GH = func(context.Context, ...string) ([]byte, error) { return []byte("tok\n"), nil }
-
-	code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env)
-	if code != 1 {
-		t.Errorf("exit code = %d, want 1", code)
-	}
-	if len(fake.reads) != 2 {
-		t.Errorf("reads = %v, want the list and one pull request", fake.reads)
-	}
-	if !strings.Contains(errb.String(), "rate limit") {
-		t.Errorf("stderr = %q", errb.String())
-	}
-}
-
-func TestFollowUpsRefusesALimitBelowOne(t *testing.T) {
-	for _, limit := range []string{"0", "-5"} {
-		env, out, errb := testEnv(t.TempDir())
-		env.GH = func(context.Context, ...string) ([]byte, error) { t.Error("gh was run"); return nil, nil }
-		code := Main(context.Background(), []string{"cage", "review", "follow-ups", "--limit", limit}, env)
-		if code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "--limit must be 1 or more") {
-			t.Errorf("--limit %s: code %d, stdout %q, stderr %q", limit, code, out.String(), errb.String())
+	writeFollowUpsConfig(t, dir)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	file := filepath.Join(dir, "state", "follow-ups.jsonl")
+	for _, r := range []review.Record{
+		{Repo: "o/r", N: 1, Head: "a", State: "open", Item: "old", Time: at},
+		{Repo: "o/r", N: 1, Head: "b", State: "open", Item: "new", Time: at.Add(time.Hour)},
+		{Repo: "o/r", N: 2, Head: "c", State: "merged", Item: "late", Time: at},
+	} {
+		if err := review.Append(file, []review.Record{r}); err != nil {
+			t.Fatal(err)
 		}
+	}
+	for state, want := range map[string]string{"all": "o/r#1\tnew\no/r#2\tlate\n", "open": "o/r#1\tnew\n", "closed": "o/r#2\tlate\n"} {
+		env, out, errb := testEnv(dir)
+		env.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Error("GitHub was read")
+			return nil, errors.New("no network")
+		})}
+		env.GH = func(context.Context, ...string) ([]byte, error) { t.Error("gh was run"); return nil, nil }
+		if code := Main(context.Background(), []string{"cage", "review", "follow-ups", "--state", state}, env); code != 0 {
+			t.Errorf("--state %s: exit code %d, stderr %q", state, code, errb.String())
+		}
+		if out.String() != want {
+			t.Errorf("--state %s: stdout = %q, want %q", state, out.String(), want)
+		}
+	}
+}
+
+func TestFollowUpsWithoutAFileListsNothing(t *testing.T) {
+	dir := t.TempDir()
+	writeFollowUpsConfig(t, dir)
+	env, out, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env); code != 0 || out.Len() != 0 || !strings.Contains(errb.String(), "0 follow-ups") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+}
+
+func TestFollowUpsRefusesAStateItDoesNotKnow(t *testing.T) {
+	env, out, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "review", "follow-ups", "--state", "bogus"}, env); code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "--state must be") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRecordFollowUpsKeepsTheReportsItems(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log.json")
+	report := "done\n<!-- cage:follow-ups -->\n- one\n- two\n"
+	b, _ := json.Marshal(map[string]any{"type": "result", "result": report})
+	if err := os.WriteFile(logPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gh := &gate.GitHub{Base: "https://api.github.com", Token: func(context.Context, string) (string, error) { return "t", nil },
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := `{"number":4,"state":"closed","merged":true,"base":{"repo":{"full_name":"o/r"}}}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+		})}}
+	file := filepath.Join(dir, "state", "f.jsonl")
+	if err := recordFollowUps(context.Background(), gh, file, logPath, review.Target{Repo: "o/r", N: 4, Head: sha}); err != nil {
+		t.Fatal(err)
+	}
+	recs, _, err := review.ReadRecords(file)
+	if err != nil || len(recs) != 2 || recs[0].Item != "one" || recs[0].State != "merged" || recs[0].Head != sha || recs[0].N != 4 || recs[0].Repo != "o/r" {
+		t.Errorf("records = %+v, err %v", recs, err)
+	}
+	// A report without the section is an error and writes nothing.
+	b, _ = json.Marshal(map[string]any{"result": "no section"})
+	os.WriteFile(logPath, b, 0o600)
+	if err := recordFollowUps(context.Background(), gh, file, logPath, review.Target{Repo: "o/r", N: 4, Head: sha}); err == nil {
+		t.Error("a report without the section was accepted")
 	}
 }

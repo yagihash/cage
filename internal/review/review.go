@@ -207,12 +207,14 @@ func (w *Watcher) Round(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Waits reports whether pr waits for the reviewer: not a draft, CI passed
+// Waits reports whether pr waits for the reviewer: open (a merged or
+// closed pull request is not reviewed, and an unread state is not open),
+// not a draft, CI passed
 // on its head, and no verdict of the reviewer's (Approve or Request
 // changes) on its head. A comment alone, or a review that was dismissed,
 // is no verdict.
 func Waits(pr gate.PullRequest, reviewer string) bool {
-	if pr.Draft || !pr.CIOK || pr.HeadSHA == "" {
+	if pr.State != gate.StateOpen || pr.Draft || !pr.CIOK || pr.HeadSHA == "" {
 		return false
 	}
 	for _, r := range pr.Reviews {

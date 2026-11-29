@@ -89,19 +89,6 @@ func FollowUps(body string) []string {
 	return items
 }
 
-// LatestFollowUps returns the follow-ups of the reviewer's latest review
-// or comment that lists them: each review repeats the ones still open, so
-// only the latest counts.
-func LatestFollowUps(pr gate.PullRequest, reviewer string) []string {
-	var latest []string
-	for _, t := range pr.Talk {
-		if strings.EqualFold(t.Login, reviewer) && strings.Contains(t.Body, FollowUpsMarker) {
-			latest = FollowUps(t.Body)
-		}
-	}
-	return latest
-}
-
 // listItem returns a Markdown list item's text: "- x", "* x", "1. x" or
 // "1) x".
 func listItem(line string) (string, bool) {
