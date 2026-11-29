@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -424,5 +425,118 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	}
 	if err := s2.RecordWake(ctx, "00099-brave-otter", []string{"a"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
+	}
+}
+
+// ADR-037: the session of a developer is kept on the task, and only a task
+// that is there takes one.
+func TestSetSession(t *testing.T) {
+	s, state, claims := open(t)
+	tk, _ := s.Add(ctx, "t", "")
+	if tk.Session != "" {
+		t.Fatalf("a new task has session %q", tk.Session)
+	}
+	if err := s.SetSession(ctx, tk.Name, "abc-123"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "a\nb", strings.Repeat("x", MaxTitle+1)} {
+		if err := s.SetSession(ctx, tk.Name, bad); err == nil {
+			t.Errorf("session %q was taken", bad)
+		}
+	}
+	if err := s.SetSession(ctx, "00099-brave-otter", "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a session of no task: %v", err)
+	}
+	s.Close()
+	s2, err := Open(state, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if got, _ := s2.Get(ctx, tk.Name); got.Session != "abc-123" {
+		t.Errorf("session after reopening = %q", got.Session)
+	}
+}
+
+// A store of form 3 is taken to form 4: its tasks have no session, and one
+// can be set.
+func TestUpgradeFromForm3(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(state, DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE tasks (number INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, title TEXT NOT NULL, body TEXT NOT NULL,
+			state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, rank TEXT NOT NULL DEFAULT '')`,
+		"CREATE UNIQUE INDEX tasks_rank ON tasks (rank)",
+		`CREATE TABLE wakes (task TEXT NOT NULL REFERENCES tasks(name), cause TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (task, cause))`,
+		`CREATE TABLE task_deps (task TEXT NOT NULL REFERENCES tasks(name), dep TEXT NOT NULL REFERENCES tasks(name), PRIMARY KEY (task, dep), CHECK (task <> dep))`,
+		fmt.Sprintf("INSERT INTO tasks VALUES (1, '%s', 'old', 'b', 'running', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', 'a')", agent.TaskName(1)),
+		"PRAGMA user_version = 3",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s, err := Open(state, filepath.Join(state, "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, err := s.Get(ctx, agent.TaskName(1))
+	if err != nil || got.Title != "old" || got.State != Running || got.Session != "" {
+		t.Fatalf("after the upgrade: %+v, %v", got, err)
+	}
+	if err := s.SetSession(ctx, got.Name, "s1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A dry run reads the store and changes nothing: it makes none, and does not
+// upgrade an older one.
+func TestOpenReadOnly(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	if _, err := OpenReadOnly(state); err == nil {
+		t.Error("a store that is not there was opened")
+	}
+	if _, err := os.Stat(filepath.Join(state, DBFile)); err == nil {
+		t.Fatal("OpenReadOnly made the store")
+	}
+	s, err := Open(state, filepath.Join(state, "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := s.Add(ctx, "t", "")
+	ro, err := OpenReadOnly(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ro.Get(ctx, tk.Name); err != nil || got.Title != "t" {
+		t.Errorf("read: %+v, %v", got, err)
+	}
+	if _, err := ro.Add(ctx, "x", ""); err == nil {
+		t.Error("a read-only store took a task")
+	}
+	ro.Close()
+	// An older form is refused, and stays as it is.
+	if _, err := s.db.Exec("PRAGMA user_version = 3"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := OpenReadOnly(state); err == nil || !strings.Contains(err.Error(), "form 3") {
+		t.Errorf("err = %v", err)
+	}
+	db, _ := sql.Open("sqlite", "file:"+filepath.Join(state, DBFile))
+	defer db.Close()
+	var v int
+	db.QueryRow("PRAGMA user_version").Scan(&v)
+	if v != 3 {
+		t.Errorf("the dry run's open changed the form to %d", v)
 	}
 }

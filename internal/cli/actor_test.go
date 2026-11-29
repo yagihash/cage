@@ -1,0 +1,127 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/task"
+)
+
+var ctx0 = context.Background()
+
+// actorRig has an AgentActor whose cage is a script that writes what it was
+// given to args.txt and then runs the script of the test.
+type actorRig struct {
+	a     *AgentActor
+	store *task.Store
+	dir   string
+	logs  *bytes.Buffer
+}
+
+func newActorRig(t *testing.T, script string, busy bool) *actorRig {
+	t.Helper()
+	dir := agentFixture(t, "/nonexistent/claude")
+	os.WriteFile(filepath.Join(dir, "developer.md"), []byte("You are the developer.\n"), 0o600)
+	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := openStore(ac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	cage := filepath.Join(dir, "fake-cage")
+	body := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > " + filepath.Join(dir, "args.txt") + "\n" + script + "\n"
+	if err := os.WriteFile(cage, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logs := &bytes.Buffer{}
+	w := &lockedWriter{w: logs}
+	return &actorRig{store: store, dir: dir, logs: logs, a: &AgentActor{
+		LogActor: dispatch.LogActor{Log: slog.New(slog.NewTextHandler(w, nil))},
+		Store:    store, Agent: ac, AgentYAML: filepath.Join(dir, "agent.yaml"), Prompt: filepath.Join(dir, "developer.md"),
+		Cage: cage, Stderr: w, Busy: func(string) (bool, error) { return busy, nil }, LockWait: 5 * time.Second,
+	}}
+}
+
+// ADR-037: Start runs cage agent run for the task, with the prompt and the
+// task's title and body, and keeps the result and the session.
+func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
+	r := newActorRig(t, `echo '{"session_id":"sess-42","result":"done"}'`, true)
+	tk, _ := r.store.Add(ctx0, "the title", "the body")
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	got, _ := r.store.Get(ctx0, tk.Name)
+	if got.Session != "sess-42" {
+		t.Errorf("session = %q\n%s", got.Session, r.logs)
+	}
+	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+	want := []string{"agent", "run", "--config", filepath.Join(r.dir, "agent.yaml"), "--role", "dev", "--task", tk.Name, "--",
+		"--append-system-prompt", "You are the developer.", "", "--output-format", "json", "-p", "the title", "", "the body"}
+	if string(args) != strings.Join(want, "\n")+"\n" {
+		t.Errorf("args:\n%s\nwant\n%s", args, strings.Join(want, "\n"))
+	}
+	files, _ := filepath.Glob(filepath.Join(r.a.Agent.StateDir(), "sessions", tk.Name+"-*.json"))
+	if len(files) != 1 {
+		t.Fatalf("results kept: %v", files)
+	}
+	if fi, _ := os.Stat(files[0]); fi.Mode().Perm() != 0o600 {
+		t.Errorf("result mode %v", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Dir(files[0])); fi.Mode().Perm()&0o077 != 0 {
+		t.Errorf("sessions directory mode %v", fi.Mode().Perm())
+	}
+}
+
+// A developer that ends with no session id is logged, and the task is left.
+func TestAgentActorWithoutASessionLeavesTheTask(t *testing.T) {
+	r := newActorRig(t, `echo '{"result":"no id"}'`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	got, _ := r.store.Get(ctx0, tk.Name)
+	if got.Session != "" || got.State != task.Waiting || !strings.Contains(r.logs.String(), "no session id") {
+		t.Errorf("task %+v\n%s", got, r.logs)
+	}
+}
+
+// A developer that ends before it holds the lock is an error of Start.
+func TestAgentActorEndedBeforeTheLock(t *testing.T) {
+	r := newActorRig(t, "echo oops >&2; exit 3", false)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	err := r.a.Start(ctx0, tk)
+	r.a.Wait()
+	if err == nil || !strings.Contains(err.Error(), "before it held the lock") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Start does not wait for the developer to end.
+func TestAgentActorDoesNotWaitForTheEnd(t *testing.T) {
+	r := newActorRig(t, `sleep 3; echo '{"session_id":"late"}'`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	t0 := time.Now()
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(t0) > 2*time.Second {
+		t.Error("Start waited for the developer")
+	}
+	r.a.Wait()
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "late" {
+		t.Errorf("session = %q", got.Session)
+	}
+}

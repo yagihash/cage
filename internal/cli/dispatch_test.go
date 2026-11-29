@@ -9,6 +9,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/task"
 )
 
 func dispatchFixture(t *testing.T, developers string) string {
@@ -47,11 +48,30 @@ func TestDispatchOnceDryRun(t *testing.T) {
 	}
 }
 
+// #93: a dry run does not make the store, nor upgrade one of an older form.
+func TestDispatchDryRunDoesNotTouchTheStore(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	os.WriteFile(filepath.Join(dir, "developer.md"), []byte("p\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "dispatch.yaml"), []byte("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\n"), 0o600)
+	env, _, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "dispatch", "--once", "--dry-run"}, env); code == 0 {
+		t.Fatalf("a dry run with no store went on: %s", errb)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state", task.DBFile)); err == nil {
+		t.Error("a dry run made the store")
+	}
+}
+
 // One dispatcher runs at a time; a round of a real one gives the lock back.
 func TestDispatchOnceTakesTheLock(t *testing.T) {
 	dir := dispatchFixture(t, "1")
+	// The cage that starts a developer is a script that ends at once: the
+	// round fails (it never held the lock), and that is not what is tested.
+	fake := filepath.Join(dir, "fake-cage")
+	os.WriteFile(fake, []byte("#!/bin/sh\necho '{\"session_id\":\"s\"}'\n"), 0o700)
 	env, _, errb := testEnv(dir)
-	if code := Main(context.Background(), []string{"cage", "dispatch", "--once"}, env); code != 0 || strings.Count(errb.String(), "would start") != 1 {
+	env.Cage = fake
+	if code := Main(context.Background(), []string{"cage", "dispatch", "--once"}, env); code == 0 || !strings.Contains(errb.String(), "before it held the lock") {
 		t.Fatalf("code %d: %s", code, errb)
 	}
 	lock, err := dispatch.TakeLock(filepath.Join(dir, "state"))
