@@ -10,9 +10,9 @@ required := ["Status", "Context", "Decision", "Consequences"]
 order[name] := i if some i, name in required
 
 deny contains {"rule": "file-name", "path": doc.path, "line": 1, "message": msg} if {
-	msg := "the file name must be NNN-kebab-case.md"
+	msg := "the file name must be NNN.md"
 	some doc in input.documents
-	not regex.match(`^\d{3}-[a-z0-9]+(-[a-z0-9]+)*\.md$`, doc.name)
+	not regex.match(`^\d{3}\.md$`, doc.name)
 }
 
 deny contains {"rule": "title", "path": doc.path, "line": 1, "message": msg} if {

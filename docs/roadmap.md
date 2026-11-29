@@ -104,13 +104,13 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 
 - `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。
 - タスクのデータベースと、ユーザーとエージェントがタスクを読み書きする口を作る（ADR-014）。上限の制御を作る。
-  - 5-1（[ADR-036](./adr/036-the-task-store-gives-task-numbers-and-holds-their-state.md)）: 済み。SQLite のデータベース（`internal/task`）、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
+  - 5-1（[ADR-036](./adr/036.md)）: 済み。SQLite のデータベース（`internal/task`）、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
   - 残り: エージェントの口（MCP サーバー）、依存関係。
-  - 5-3（[ADR-037](./adr/037-the-dispatcher-is-a-loop-over-the-task-store.md)）: dispatcher の骨組み。`cage dispatch --config dispatch.yaml [--once] [--dry-run]`、ループ（`internal/dispatch`）、起こす理由のインタフェース（実装は何もしない 1 つだけ）、ロック、並行数の設定（既定 2）、設計の相談待ちの状態、起こした回数の数え。動作は、ログに書くだけ。
+  - 5-3（[ADR-037](./adr/037.md)）: dispatcher の骨組み。`cage dispatch --config dispatch.yaml [--once] [--dry-run]`、ループ（`internal/dispatch`）、起こす理由のインタフェース（実装は何もしない 1 つだけ）、ロック、並行数の設定（既定 2）、設計の相談待ちの状態、起こした回数の数え。動作は、ログに書くだけ。
   - 5-3 の残り（1 つずつ小さな PR で差す）: 待っているタスクの着手（`cage agent run --task` と developer のプロンプト）、起こす理由（main とのコンフリクト、`ci-ok` の失敗、reviewer の止める指摘、設計の問いへの答え、親 PR のマージ）、長くなった会話の作り直し、GitHub から `pr_open` への移動、見回りごとの `cage agent clean`、タスクの依存関係（`--after`。`Ready` の口）。
 - reviewer の止めない指摘（ADR-031 の `<!-- cage:follow-ups -->`）を、タスクのデータベースに積む処理に組み込む（仕分けは auditor。Phase 7）。それまでは、利用者のセッションが `cage review follow-ups` を見て、cage の代わりに仕分ける。
 - base clone と、タスクごとの worktree を管理する。
-  - 5-2（[ADR-035](./adr/035-each-task-has-a-name-cage-gives-and-its-own-worktree.md)）: タスクの名前（`00042-brave-otter`）、作業場所、ブランチ（`cage/<名前>`）、生成物を、cage がタスクごとに作る。`cage agent run --task new|<名前>`、PR が終わったタスクを消す `cage agent clean`。ブランチの名前は、エージェントに決めさせない。cage が、sandbox の外で作業場所を作り、ブランチを切ってから渡す（守りは ADR-028、ADR-030）。
+  - 5-2（[ADR-035](./adr/035.md)）: タスクの名前（`00042-brave-otter`）、作業場所、ブランチ（`cage/<名前>`）、生成物を、cage がタスクごとに作る。`cage agent run --task new|<名前>`、PR が終わったタスクを消す `cage agent clean`。ブランチの名前は、エージェントに決めさせない。cage が、sandbox の外で作業場所を作り、ブランチを切ってから渡す（守りは ADR-028、ADR-030）。
   - 残り: 土台の clone を作る、更新する、掃除する管理。
 - push できるブランチを `git-remote-cage` で絞ることは、エージェントを 1 つずつ見分けて、そのエージェントが触ってよいブランチと突き合わせられるようになるまでは、しない（今は役割しか見分けられず、いくつものエージェントが並んで動くと、取り違えて正しい push を断りやすい）。
 - `claude -p` を起動して管理する（stream-json の読み取り、resume）。

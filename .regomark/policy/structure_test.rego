@@ -37,13 +37,13 @@ test_clean_set if {
 
 # file-name
 
-test_adr001_kebab_case if {
+test_adr001_number_only if {
 	not "file-name" in rules_of([valid(1, "Accepted")])
-	not "file-name" in rules_of([document("001-a-b-2.md", adr_blocks(1, "Accepted"), [])])
+	not "file-name" in rules_of([document("001.md", adr_blocks(1, "Accepted"), [])])
 }
 
 test_adr001_bad_names if {
-	bad := ["1-title.md", "001_title.md", "001-Title.md", "001-title-.md", "001-title.markdown", "0001-title.md"]
+	bad := ["1.md", "001-title.md", "001_title.md", "001.markdown", "0001.md", "01.md", "001.MD"]
 	every name in bad {
 		["file-name", $"docs/adr/{name}", 1] in hits([document(name, adr_blocks(1, "Accepted"), [])])
 	}

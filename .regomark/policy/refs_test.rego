@@ -39,9 +39,9 @@ test_adr011_duplicate_numbers if {
 	docs := [
 		valid(1, "Superseded by ADR-002"),
 		valid(2, "Accepted"),
-		document("002-other.md", adr_blocks(2, "Accepted"), []),
+		elsewhere(2, adr_blocks(2, "Accepted")),
 	]
-	hits(docs) == {["duplicate-number", path_of(2), 1], ["duplicate-number", "docs/adr/002-other.md", 1]}
+	hits(docs) == {["duplicate-number", path_of(2), 1], ["duplicate-number", "docs/adr/other/002.md", 1]}
 	messages_of(docs, "duplicate-number") == {"ADR number 002 is used by more than one file"}
 }
 
@@ -86,11 +86,11 @@ test_adr013_self if {
 # path, so evaluating it does not conflict, and only the file that
 # reaches itself is in a cycle.
 test_adr013_duplicate_numbers if {
-	other := "docs/adr/002-other.md"
+	other := "docs/adr/other/002.md"
 	docs := [
 		valid(1, "Superseded by ADR-002"),
 		valid(2, "Superseded by ADR-002"),
-		document("002-other.md", adr_blocks(2, "Accepted"), []),
+		elsewhere(2, adr_blocks(2, "Accepted")),
 	]
 	h := hits(docs)
 	["replacement-cycle", path_of(2), 5] in h
@@ -100,13 +100,13 @@ test_adr013_duplicate_numbers if {
 }
 
 test_adr012_zero if {
-	docs := [document("000-zero.md", adr_blocks(0, "Accepted"), []), valid(1, "Accepted")]
-	hits(docs) == {["number-sequence", "docs/adr/000-zero.md", 1]}
+	docs := [document("000.md", adr_blocks(0, "Accepted"), []), valid(1, "Accepted")]
+	hits(docs) == {["number-sequence", "docs/adr/000.md", 1]}
 	messages_of(docs, "number-sequence") == {"ADR number 000 is not used; numbers run from 001"}
 }
 
 test_adr012_zero_alone if {
-	hits([document("000-zero.md", adr_blocks(0, "Accepted"), [])]) == {["number-sequence", "docs/adr/000-zero.md", 1]}
+	hits([document("000.md", adr_blocks(0, "Accepted"), [])]) == {["number-sequence", "docs/adr/000.md", 1]}
 }
 
 # A cycle closed by a Partly replaced line is reported on that line, not on
