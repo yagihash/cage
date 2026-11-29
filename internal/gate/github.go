@@ -424,6 +424,7 @@ type checkRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+	DetailsURL string `json:"details_url"`
 	App        struct {
 		Slug string `json:"slug"`
 	} `json:"app"`
@@ -554,33 +555,16 @@ func clip(s string, n int) string {
 	return s[:cut] + "..."
 }
 
-// BranchPull is the open pull request of a branch, with whether it merges.
-type BranchPull struct {
-	Number int
-	// Mergeable is nil while GitHub has not computed it (it does so lazily).
-	Mergeable *bool
-	// MergeableState is GitHub's word: dirty is a conflict, behind is not.
-	MergeableState string
-}
-
-// OpenPullOfBranch reads the open pull request whose head is branch of
-// repo itself. It returns nil, nil when there is none.
-func (g *GitHub) OpenPullOfBranch(ctx context.Context, repo, branch string) (*BranchPull, error) {
-	owner, _, _ := strings.Cut(repo, "/")
-	var found []ghPull
-	path := "/repos/" + repo + "/pulls?state=open&per_page=1&head=" + url.QueryEscape(owner+":"+branch)
-	if err := g.do(ctx, repo, http.MethodGet, path, nil, &found); err != nil {
-		return nil, err
-	}
-	if len(found) == 0 {
-		return nil, nil
-	}
-	// The list does not carry mergeable; the single pull does.
-	p, err := g.pull(ctx, repo, found[0].Number)
+// PullMergeable reads whether pull request n of repo merges into its
+// base: nil while GitHub has not computed it (it does so lazily), false
+// for a conflict. state is GitHub's mergeable_state (dirty is a conflict,
+// behind is not).
+func (g *GitHub) PullMergeable(ctx context.Context, repo string, n int) (mergeable *bool, state string, err error) {
+	p, err := g.pull(ctx, repo, n)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return &BranchPull{Number: p.Number, Mergeable: p.Mergeable, MergeableState: p.MergeableState}, nil
+	return p.Mergeable, p.MergeableState, nil
 }
 
 // MergedPull is a pull request that was merged.

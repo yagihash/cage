@@ -67,7 +67,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	d := &dispatch.Dispatcher{
 		Store:   store,
 		Config:  func() (dispatch.Config, error) { return dispatch.LoadConfig(path) },
-		Reasons: []dispatch.Reason{dispatch.Noop{}, dispatch.Conflict{}},
+		Reasons: []dispatch.Reason{dispatch.Noop{}, dispatch.CIFailed{}, dispatch.Conflict{}},
 		Actor:   dispatch.LogActor{Log: log},
 		Notify:  dispatch.LogNotifier{Log: log},
 		Busy:    func(name string) (bool, error) { return developerRuns(ac, name) },

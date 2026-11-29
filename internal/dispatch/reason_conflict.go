@@ -18,15 +18,19 @@ type Conflict struct{}
 func (Conflict) Name() string { return "conflict" }
 
 func (Conflict) Check(ctx context.Context, in Input) (*Finding, error) {
-	pr, err := in.GitHub.OpenPullOfBranch(ctx, in.Repo, in.Branch)
+	n, _, err := in.GitHub.OpenPullOfBranch(ctx, in.Repo, in.Branch)
+	if err != nil || n == 0 {
+		return nil, err
+	}
+	mergeable, _, err := in.GitHub.PullMergeable(ctx, in.Repo, n)
 	if err != nil {
 		return nil, err
 	}
-	if pr == nil || pr.Mergeable == nil || *pr.Mergeable {
+	if mergeable == nil || *mergeable {
 		return nil, nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Pull request #%d conflicts with main, so it cannot be merged.", pr.Number)
+	fmt.Fprintf(&b, "Pull request #%d conflicts with main, so it cannot be merged.", n)
 	// Which pull requests went in is a help, not a need: leave it out when
 	// it cannot be read.
 	if merged, err := in.GitHub.MergedSinceMergeBase(ctx, in.Repo, "main", in.Branch, 10); err == nil && len(merged) > 0 {
