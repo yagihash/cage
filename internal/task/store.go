@@ -87,6 +87,33 @@ type Task struct {
 	State     State     `json:"state"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Position is the place among the tasks that wait, from 1; a task that
+	// does not wait has none (ADR-039). The stored rank is not shown.
+	Position int `json:"position,omitempty"`
+	// DependsOn are the tasks this one waits for, in the order of the queue.
+	DependsOn []Dependency `json:"depends_on"`
+}
+
+// Dependency is a task another one depends on, as it is now.
+type Dependency struct {
+	Name  string `json:"name"`
+	State State  `json:"state"`
+	// Lost is set when the dependency ended without being merged: it will
+	// not be, so the task that depends on it does not start (ADR-039).
+	Lost bool `json:"lost,omitempty"`
+}
+
+// Blocked reports whether the task waits and some dependency is not merged.
+func (t Task) Blocked() bool {
+	if t.State != Waiting {
+		return false
+	}
+	for _, d := range t.DependsOn {
+		if d.State != Merged {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -94,13 +121,17 @@ var (
 	ErrNotFound = errors.New("no such task")
 	// ErrMove means the task is in a state that does not allow the move.
 	ErrMove = errors.New("the task cannot move so")
+	// ErrBlocked means a task the task depends on is not merged.
+	ErrBlocked = errors.New("the task depends on a task that is not merged")
+	// ErrCycle means the dependency would make a task wait for itself.
+	ErrCycle = errors.New("the dependency would make a cycle")
 )
 
 // DBFile is the database's name in the state directory. It is not "tasks",
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -172,32 +203,88 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 			return err
 		}
-		switch {
-		case v > schemaVersion:
+		if v > schemaVersion {
 			return fmt.Errorf("the database is of form %d; this cage knows %d (use a newer cage)", v, schemaVersion)
-		case v == schemaVersion:
+		}
+		if v == schemaVersion {
 			return nil
 		}
-		// number is never reused, also if a task is ever deleted
-		// (AUTOINCREMENT): a name that comes back would reach an old
-		// pull request's branch (ADR-035).
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS tasks (
-			number     INTEGER PRIMARY KEY AUTOINCREMENT,
-			name       TEXT NOT NULL UNIQUE,
-			title      TEXT NOT NULL,
-			body       TEXT NOT NULL,
-			state      TEXT NOT NULL,
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		)`); err != nil {
-			return err
+		// Each step takes the database from the form before it; a database
+		// is taken through the steps it has not had (ADR-039).
+		if v < 1 {
+			// number is never reused, also if a task is ever deleted
+			// (AUTOINCREMENT): a name that comes back would reach an old
+			// pull request's branch (ADR-035).
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE tasks (
+				number     INTEGER PRIMARY KEY AUTOINCREMENT,
+				name       TEXT NOT NULL UNIQUE,
+				title      TEXT NOT NULL,
+				body       TEXT NOT NULL,
+				state      TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`); err != nil {
+				return err
+			}
+			if err := importClaims(ctx, tx, claimsDir); err != nil {
+				return err
+			}
 		}
-		if err := importClaims(ctx, tx, claimsDir); err != nil {
-			return err
+		if v < 2 {
+			if err := addOrder(ctx, tx); err != nil {
+				return err
+			}
 		}
 		_, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(schemaVersion))
 		return err
 	})
+}
+
+// addOrder is form 2 (ADR-039): every task gets a rank, in the order of
+// its number, and the dependencies get their table. The rank is UNIQUE, so
+// that no write can leave two tasks with one.
+func addOrder(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN rank TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT number FROM tasks ORDER BY number")
+	if err != nil {
+		return err
+	}
+	var numbers []int
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		numbers = append(numbers, n)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	last := ""
+	for _, n := range numbers {
+		r, err := rankBetween(last, "")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET rank = ? WHERE number = ?", r, n); err != nil {
+			return err
+		}
+		last = r
+	}
+	if _, err := tx.ExecContext(ctx, "CREATE UNIQUE INDEX tasks_rank ON tasks (rank)"); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `CREATE TABLE task_deps (
+		task TEXT NOT NULL REFERENCES tasks(name),
+		dep  TEXT NOT NULL REFERENCES tasks(name),
+		PRIMARY KEY (task, dep),
+		CHECK (task <> dep)
+	)`)
+	return err
 }
 
 // importClaims makes a task of each claim from before the store. Nothing
@@ -264,36 +351,270 @@ func CheckText(title, body string) error {
 	return nil
 }
 
-// Add adds a task that waits to be started, and gives it its number and
-// name. The number is above every number the store has had.
+// Place is where a task goes in the order (ADR-039). Set at most one field;
+// none means the bottom. The names are tasks that wait.
+type Place struct {
+	Before, After string
+	Top, Bottom   bool
+}
+
+func (p Place) check() error {
+	n := 0
+	for _, set := range []bool{p.Before != "", p.After != "", p.Top, p.Bottom} {
+		if set {
+			n++
+		}
+	}
+	if n > 1 {
+		return errors.New("give one place: before a task, after a task, the top or the bottom")
+	}
+	return nil
+}
+
+// Add adds a task that waits to be started, at the bottom of the order, and
+// gives it its number and name. The number is above every number the store
+// has had.
 func (s *Store) Add(ctx context.Context, title, body string) (Task, error) {
+	return s.AddAt(ctx, title, body, Place{}, nil)
+}
+
+// AddAt is Add with a place in the order, and the tasks the new one depends
+// on. The dependencies are checked in the transaction that adds the task.
+func (s *Store) AddAt(ctx context.Context, title, body string, at Place, dependsOn []string) (Task, error) {
 	if err := CheckText(title, body); err != nil {
 		return Task{}, err
 	}
-	var t Task
+	if err := at.check(); err != nil {
+		return Task{}, err
+	}
+	var name string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var n int
 		// sqlite_sequence has the highest number given, deleted or not.
 		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'tasks'").Scan(&n); err != nil {
 			return err
 		}
-		now := time.Now().UTC().Truncate(time.Second)
-		t = Task{Number: n, Name: agent.TaskName(n), Title: title, Body: body, State: Waiting, CreatedAt: now, UpdatedAt: now}
-		_, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			t.Number, t.Name, t.Title, t.Body, t.State, stamp(now), stamp(now))
-		return err
+		rank, err := placeRank(ctx, tx, "", at)
+		if err != nil {
+			return err
+		}
+		now := stamp(time.Now())
+		name = agent.TaskName(n)
+		if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			n, name, title, body, Waiting, now, now, rank); err != nil {
+			return err
+		}
+		// A new task has no task that depends on it, so it cannot make a
+		// cycle; the dependencies need only be there.
+		return addDeps(ctx, tx, name, dependsOn)
 	})
-	return t, err
+	if err != nil {
+		return Task{}, err
+	}
+	return s.Get(ctx, name)
 }
 
-const cols = "number, name, title, body, state, created_at, updated_at"
+// placeRank returns the rank for a task at "at". moving is the task that
+// is moved, whose own rank is not counted ("" for a task being added).
+func placeRank(ctx context.Context, tx *sql.Tx, moving string, at Place) (string, error) {
+	neighbour := func(query string, args ...any) (string, error) {
+		var r string
+		err := tx.QueryRowContext(ctx, query, args...).Scan(&r)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return r, err
+	}
+	anchor := func(name string) (string, error) {
+		if name == moving {
+			return "", fmt.Errorf("%s cannot be placed against itself", name)
+		}
+		var r string
+		var st State
+		err := tx.QueryRowContext(ctx, "SELECT rank, state FROM tasks WHERE name = ?", name).Scan(&r, &st)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return "", err
+		}
+		if st != Waiting {
+			return "", fmt.Errorf("%s is %s: a task is placed against a task that waits: %w", name, st, ErrMove)
+		}
+		return r, nil
+	}
+	var lo, hi string
+	switch {
+	case at.Before != "":
+		r, err := anchor(at.Before)
+		if err != nil {
+			return "", err
+		}
+		hi = r
+		if lo, err = neighbour("SELECT rank FROM tasks WHERE rank < ? AND name <> ? ORDER BY rank DESC LIMIT 1", r, moving); err != nil {
+			return "", err
+		}
+	case at.After != "":
+		r, err := anchor(at.After)
+		if err != nil {
+			return "", err
+		}
+		lo = r
+		if hi, err = neighbour("SELECT rank FROM tasks WHERE rank > ? AND name <> ? ORDER BY rank LIMIT 1", r, moving); err != nil {
+			return "", err
+		}
+	case at.Top:
+		var err error
+		if hi, err = neighbour("SELECT rank FROM tasks WHERE name <> ? ORDER BY rank LIMIT 1", moving); err != nil {
+			return "", err
+		}
+	default:
+		var err error
+		if lo, err = neighbour("SELECT rank FROM tasks WHERE name <> ? ORDER BY rank DESC LIMIT 1", moving); err != nil {
+			return "", err
+		}
+	}
+	return rankBetween(lo, hi)
+}
+
+// Move puts the task, which waits, at a place in the order. It writes the
+// rank of that task only, so that two moves made at once cannot leave two
+// tasks with one rank (the rank is UNIQUE, and each move is one transaction).
+func (s *Store) Move(ctx context.Context, name string, to Place) error {
+	if err := to.check(); err != nil {
+		return err
+	}
+	if to == (Place{}) {
+		return errors.New("give a place: before a task, after a task, the top or the bottom")
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := mustWait(ctx, tx, name); err != nil {
+			return err
+		}
+		rank, err := placeRank(ctx, tx, name, to)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET rank = ?, updated_at = ? WHERE name = ?", rank, stamp(time.Now()), name)
+		return err
+	})
+}
+
+// mustWait checks that the task is there and waits.
+func mustWait(ctx context.Context, tx *sql.Tx, name string) error {
+	var st State
+	err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", name).Scan(&st)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%s: %w", name, ErrNotFound)
+	}
+	if err != nil {
+		return err
+	}
+	if st != Waiting {
+		return fmt.Errorf("%s is %s: only a task that waits has a place or dependencies: %w", name, st, ErrMove)
+	}
+	return nil
+}
+
+// Depend adds the tasks "on" to the dependencies of the task, and takes the
+// tasks "remove" off. The task must wait. A dependency that would make a
+// cycle (a task that waits for itself, however far round) is refused, and
+// then nothing is changed.
+func (s *Store) Depend(ctx context.Context, name string, on, remove []string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := mustWait(ctx, tx, name); err != nil {
+			return err
+		}
+		for _, d := range remove {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM task_deps WHERE task = ? AND dep = ?", name, d); err != nil {
+				return err
+			}
+		}
+		if err := addDeps(ctx, tx, name, on); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+// addDeps adds dependencies of the task name, in the transaction tx.
+func addDeps(ctx context.Context, tx *sql.Tx, name string, on []string) error {
+	if len(on) == 0 {
+		return nil
+	}
+	edges, err := loadEdges(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, d := range on {
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", d).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", d, ErrNotFound)
+		}
+		// The task would wait for d, and d for it, if d reaches the task.
+		if reaches(edges, d, name) {
+			return fmt.Errorf("%s cannot depend on %s: %w", name, d, ErrCycle)
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO task_deps (task, dep) VALUES (?, ?)", name, d); err != nil {
+			return err
+		}
+		edges[name] = append(edges[name], d)
+	}
+	return nil
+}
+
+func loadEdges(ctx context.Context, tx *sql.Tx) (map[string][]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT task, dep FROM task_deps")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	edges := map[string][]string{}
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			return nil, err
+		}
+		edges[a] = append(edges[a], b)
+	}
+	return edges, rows.Err()
+}
+
+// reaches reports whether "to" is "from", or is reached from it by following
+// dependencies.
+func reaches(edges map[string][]string, from, to string) bool {
+	seen := map[string]bool{}
+	stack := []string{from}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == to {
+			return true
+		}
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		stack = append(stack, edges[n]...)
+	}
+	return false
+}
+
+// listQuery reads the tasks in the order of their ranks. The position is
+// the count of the tasks that wait up to and including the row.
+const listQuery = "SELECT number, name, title, body, state, created_at, updated_at, " +
+	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u); err != nil {
+	var rank string
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -303,21 +624,56 @@ func scan(r scanner) (Task, error) {
 	if t.UpdatedAt, err = time.Parse(time.RFC3339, u); err != nil {
 		return Task{}, err
 	}
+	t.DependsOn = []Dependency{}
 	return t, nil
+}
+
+// withDeps fills in the dependencies of the tasks.
+func (s *Store) withDeps(ctx context.Context, ts []Task) error {
+	rows, err := s.db.QueryContext(ctx, "SELECT d.task, d.dep, t.state FROM task_deps d JOIN tasks t ON t.name = d.dep ORDER BY d.task, t.rank")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	by := map[string][]Dependency{}
+	for rows.Next() {
+		var task string
+		var d Dependency
+		if err := rows.Scan(&task, &d.Name, &d.State); err != nil {
+			return err
+		}
+		d.Lost = d.State == Closed || d.State == Cancelled
+		by[task] = append(by[task], d)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range ts {
+		if d := by[ts[i].Name]; d != nil {
+			ts[i].DependsOn = d
+		}
+	}
+	return nil
 }
 
 // Get returns the task name, or ErrNotFound.
 func (s *Store) Get(ctx context.Context, name string) (Task, error) {
-	t, err := scan(s.db.QueryRowContext(ctx, "SELECT "+cols+" FROM tasks WHERE name = ?", name))
+	t, err := scan(s.db.QueryRowContext(ctx, "SELECT * FROM ("+listQuery+") WHERE name = ?", name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, fmt.Errorf("%s: %w", name, ErrNotFound)
 	}
-	return t, err
+	if err != nil {
+		return Task{}, err
+	}
+	ts := []Task{t}
+	if err := s.withDeps(ctx, ts); err != nil {
+		return Task{}, err
+	}
+	return ts[0], nil
 }
 
-// List returns every task, the oldest first.
-func (s *Store) List(ctx context.Context) ([]Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+cols+" FROM tasks ORDER BY number")
+func (s *Store) read(ctx context.Context, where string) ([]Task, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT * FROM ("+listQuery+") "+where+" ORDER BY rank")
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +686,33 @@ func (s *Store) List(ctx context.Context) ([]Task, error) {
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, s.withDeps(ctx, out)
+}
+
+// List returns every task in the order of the queue (ADR-039). Each task
+// that waits has its position.
+func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "") }
+
+// Startable returns the tasks that may be started now, in the order of the
+// queue: they wait, and every task they depend on is merged. It is what the
+// dispatcher asks for (ADR-039). A task whose dependency ended without a
+// merge is not in it.
+func (s *Store) Startable(ctx context.Context) ([]Task, error) {
+	ts, err := s.read(ctx, "WHERE state = 'waiting'")
+	if err != nil {
+		return nil, err
+	}
+	out := ts[:0]
+	for _, t := range ts {
+		if !t.Blocked() {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // move changes the state of the task name to "to" when its state now allows
@@ -352,9 +734,40 @@ func (s *Store) move(ctx context.Context, name string, to State) error {
 		if !canMove(from, to) {
 			return fmt.Errorf("%s is %s, and cannot become %s: %w", name, from, to, ErrMove)
 		}
+		if from == Waiting && to == Running {
+			if err := mustBeStartable(ctx, tx, name); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", to, stamp(time.Now()), name)
 		return err
 	})
+}
+
+// mustBeStartable checks, in the transaction of the start, that every task
+// the task depends on is merged (ADR-039).
+func mustBeStartable(ctx context.Context, tx *sql.Tx, name string) error {
+	rows, err := tx.QueryContext(ctx, "SELECT d.dep, t.state FROM task_deps d JOIN tasks t ON t.name = d.dep WHERE d.task = ? AND t.state <> ? ORDER BY t.rank", name, Merged)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var not []string
+	for rows.Next() {
+		var d string
+		var st State
+		if err := rows.Scan(&d, &st); err != nil {
+			return err
+		}
+		not = append(not, d+" ("+string(st)+")")
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(not) > 0 {
+		return fmt.Errorf("%s depends on %s: %w", name, strings.Join(not, ", "), ErrBlocked)
+	}
+	return nil
 }
 
 // Start moves the task to running: cage agent run makes it, for a task that

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -54,7 +55,7 @@ func TestTaskCommands(t *testing.T) {
 		t.Fatalf("add: %d %q %q", code, out, e)
 	}
 	out, _, _ = cageTask(t, dir, "", "list")
-	want := agent.TaskName(1) + "\twaiting\tfirst task\n" + agent.TaskName(2) + "\twaiting\tsecond\n"
+	want := "1\t" + agent.TaskName(1) + "\twaiting\tfirst task\n2\t" + agent.TaskName(2) + "\twaiting\tsecond\n"
 	if out != want {
 		t.Errorf("list %q, want %q", out, want)
 	}
@@ -67,7 +68,7 @@ func TestTaskCommands(t *testing.T) {
 		t.Errorf("cancel: %d %q", code, out)
 	}
 	out, _, _ = cageTask(t, dir, "", "list")
-	if !strings.Contains(out, agent.TaskName(2)+"\tcancelled\tsecond\n") {
+	if !strings.Contains(out, "-\t"+agent.TaskName(2)+"\tcancelled\tsecond\n") {
 		t.Errorf("list after cancel %q", out)
 	}
 	// A task that was cancelled does not come back, and one that is not
@@ -78,7 +79,7 @@ func TestTaskCommands(t *testing.T) {
 	if _, e, code := cageTask(t, dir, "", "show", "00099-brave-otter"); code == 0 || !strings.Contains(e, "no such task") {
 		t.Errorf("show of nothing: %d %q", code, e)
 	}
-	for _, args := range [][]string{{"add"}, {"add", ""}, {"add", "a", "b"}, {"list", "x"}, {"show"}, {"cancel"}, {"frob"}, {}, {"add", "t", "--body", filepath.Join(dir, "missing")}} {
+	for _, args := range [][]string{{"move"}, {"move", agent.TaskName(1)}, {"move", agent.TaskName(1), "--top", "--bottom"}, {"depend"}, {"depend", agent.TaskName(1)}, {"add", "t", "--bottom"}, {"add", "t", "--top", "--before", agent.TaskName(1)}, {"add"}, {"add", ""}, {"add", "a", "b"}, {"list", "x"}, {"show"}, {"cancel"}, {"frob"}, {}, {"add", "t", "--body", filepath.Join(dir, "missing")}} {
 		if _, _, code := cageTask(t, dir, "", args...); code == 0 {
 			t.Errorf("cage task %v was taken", args)
 		}
@@ -169,7 +170,7 @@ func TestAgentRunUsesTheStore(t *testing.T) {
 	}
 	list, _, _ := cageTask(t, dir, "", "list")
 	lines := strings.Split(strings.TrimSpace(list), "\n")
-	if len(lines) != 7 || !strings.HasPrefix(lines[6], agent.TaskName(7)+"\trunning\t") || !strings.HasPrefix(lines[5], agent.TaskName(6)+"\trunning\t(made before") {
+	if len(lines) != 7 || !strings.HasPrefix(lines[6], "-\t"+agent.TaskName(7)+"\trunning\t") || !strings.HasPrefix(lines[5], "-\t"+agent.TaskName(6)+"\trunning\t(made before") {
 		t.Fatalf("list %q", list)
 	}
 	if got := git(t, c.TaskWorktree(agent.TaskName(7)), "branch", "--show-current"); got != "cage/"+agent.TaskName(7) {
@@ -293,5 +294,151 @@ func TestAgentCleanMovesTheTask(t *testing.T) {
 	// A task that has ended is not started again.
 	if e, code := runAgentTask(t, dir, "--task", merged); code == 0 || !strings.Contains(e, "merged") {
 		t.Errorf("a merged task ran: %d %s", code, e)
+	}
+}
+
+// ADR-039 (2): tasks are moved only relative to others; list shows the
+// position and no stored value.
+func TestTaskMove(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	var n []string
+	for _, title := range []string{"a", "b", "c"} {
+		out, _, _ := cageTask(t, dir, "", "add", title)
+		n = append(n, strings.TrimSpace(out))
+	}
+	order := func() []string {
+		out, _, _ := cageTask(t, dir, "", "list", "--json")
+		var list []task.Task
+		if err := json.Unmarshal([]byte(out), &list); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for i, tk := range list {
+			if tk.Position != i+1 {
+				t.Errorf("%s has position %d", tk.Name, tk.Position)
+			}
+			got = append(got, tk.Title)
+		}
+		if strings.Contains(out, "rank") {
+			t.Errorf("the stored rank is shown: %s", out)
+		}
+		return got
+	}
+	check := func(want string, args ...string) {
+		t.Helper()
+		if out, e, code := cageTask(t, dir, "", args...); code != 0 {
+			t.Fatalf("%v: %q %q", args, out, e)
+		}
+		if got := strings.Join(order(), ""); got != want {
+			t.Fatalf("after %v: %s, want %s", args, got, want)
+		}
+	}
+	check("cab", "move", n[2], "--top")
+	check("abc", "move", n[2], "--bottom")
+	check("bac", "move", n[1], "--before", n[0])
+	check("bca", "move", n[0], "--after", n[2])
+	// add puts a task at the bottom, or where it is told.
+	check("bcad", "add", "d")
+	check("ebcad", "add", "e", "--top")
+	check("ebfcad", "add", "f", "--after", n[1])
+	check("ebfcgad", "add", "g", "--before", n[0])
+	if _, e, code := cageTask(t, dir, "", "move", n[0], "--before", "00099-brave-otter"); code == 0 || !strings.Contains(e, "no such task") {
+		t.Errorf("a move against nothing: %d %q", code, e)
+	}
+	if out, _, _ := cageTask(t, dir, "", "move", n[0], "--top"); out != n[0]+"\tposition 1\n" {
+		t.Errorf("move says %q", out)
+	}
+}
+
+// ADR-039 (3): dependencies by add --depends-on and by depend; a cycle is
+// refused; a dependency that did not merge blocks and show says so.
+func TestTaskDepend(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	a, _, _ := cageTask(t, dir, "", "add", "a")
+	a = strings.TrimSpace(a)
+	b, _, code := cageTask(t, dir, "", "add", "b", "--depends-on", a)
+	b = strings.TrimSpace(b)
+	if code != 0 {
+		t.Fatal("add --depends-on")
+	}
+	c, _, _ := cageTask(t, dir, "", "add", "c", "--depends-on", a, "--depends-on", b)
+	c = strings.TrimSpace(c)
+	out, _, _ := cageTask(t, dir, "", "list")
+	if !strings.Contains(out, "\t"+b+"\twaiting (blocked)\t") || strings.Contains(out, a+"\twaiting (blocked)") {
+		t.Errorf("list %q", out)
+	}
+	out, _, _ = cageTask(t, dir, "", "show", c)
+	if !strings.Contains(out, "depends on:\n  "+a+"\twaiting\n  "+b+"\twaiting\n") || !strings.Contains(out, "blocked") {
+		t.Errorf("show %q", out)
+	}
+	out, _, _ = cageTask(t, dir, "", "show", c, "--json")
+	var one task.Task
+	if err := json.Unmarshal([]byte(out), &one); err != nil || len(one.DependsOn) != 2 || one.DependsOn[0].Name != a || one.Position != 3 {
+		t.Errorf("show --json: %v %+v", err, one)
+	}
+	// A cycle, and a dependency of nothing, are refused.
+	if _, e, code := cageTask(t, dir, "", "depend", a, "--on", c); code == 0 || !strings.Contains(e, "cycle") {
+		t.Errorf("a cycle: %d %q", code, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "depend", a, "--on", a); code == 0 || !strings.Contains(e, "cycle") {
+		t.Errorf("a self dependency: %d %q", code, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "add", "x", "--depends-on", "00099-brave-otter"); code == 0 || !strings.Contains(e, "no such task") {
+		t.Errorf("a dependency of nothing: %d %q", code, e)
+	}
+	// A task whose dependency is not merged is not started.
+	if e, code := runAgentTask(t, dir, "--task", b); code == 0 || !strings.Contains(e, "not merged") {
+		t.Errorf("agent run of a blocked task: %d %q", code, e)
+	}
+	// A cancelled dependency blocks, and show says it will not come.
+	cageTask(t, dir, "", "cancel", a)
+	out, _, _ = cageTask(t, dir, "", "show", b)
+	if !strings.Contains(out, "ended without a merge") || !strings.Contains(out, "depend "+b+" --remove "+a) {
+		t.Errorf("show with a cancelled dependency %q", out)
+	}
+	if out, _, code := cageTask(t, dir, "", "depend", b, "--remove", a); code != 0 || out != b+"\tdepends on 0\n" {
+		t.Errorf("remove: %d %q", code, out)
+	}
+	out, _, _ = cageTask(t, dir, "", "show", b)
+	if strings.Contains(out, "depends on") || strings.Contains(out, "blocked") {
+		t.Errorf("show after remove %q", out)
+	}
+}
+
+// ADR-039 (5): cage task move from several processes' worth of callers at
+// once keeps one rank to a task.
+func TestTaskMoveAtOnce(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	var n []string
+	for range 5 {
+		out, _, _ := cageTask(t, dir, "", "add", "t")
+		n = append(n, strings.TrimSpace(out))
+	}
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			args := []string{"move", n[i%5], "--before", n[(i+1)%5]}
+			if i%3 == 0 {
+				args = []string{"move", n[i%5], "--top"}
+			}
+			if _, e, code := cageTask(t, dir, "", args...); code != 0 {
+				t.Errorf("%v: %q", args, e)
+			}
+		}()
+	}
+	wg.Wait()
+	out, _, _ := cageTask(t, dir, "", "list")
+	seen := map[string]bool{}
+	for i, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(l, "\t")
+		if f[0] != strconv.Itoa(i+1) || seen[f[1]] {
+			t.Errorf("list %q", out)
+		}
+		seen[f[1]] = true
+	}
+	if len(seen) != 5 {
+		t.Errorf("list %q", out)
 	}
 }

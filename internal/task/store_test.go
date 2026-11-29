@@ -48,6 +48,10 @@ func TestMain(m *testing.M) {
 		s.Close()
 		os.Exit(0)
 	}
+	if dir := os.Getenv("CAGE_TASK_MOVE_HELPER"); dir != "" {
+		moveHelper(dir)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -64,7 +68,7 @@ func TestAddGivesNumbersAndNames(t *testing.T) {
 		t.Errorf("a %+v, b %+v", a, b)
 	}
 	got, err := s.Get(ctx, a.Name)
-	if err != nil || got != a {
+	if err != nil || got.Number != a.Number || got.Name != a.Name || got.Position != 1 || a.Position != 1 {
 		t.Errorf("get: %+v, %v (added %+v)", got, err, a)
 	}
 	all, _ := s.List(ctx)
