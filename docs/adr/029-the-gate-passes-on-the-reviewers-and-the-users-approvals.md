@@ -3,7 +3,7 @@
 ## Status
 
 Accepted
-Partly replaced by ADR-037
+Partly replaced by ADR-038
 
 ## Context
 

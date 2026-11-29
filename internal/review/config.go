@@ -55,7 +55,7 @@ type Config struct {
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
 	// Parallel is how many reviewers run at once, each on its own pull
-	// request (ADR-036). 0 means 1. cage review reads it again at every
+	// request (ADR-038). 0 means 1. cage review reads it again at every
 	// round.
 	Parallel int `yaml:"parallel"`
 
