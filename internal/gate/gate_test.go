@@ -337,3 +337,56 @@ func TestSizeAppliesToTheUsersPullRequest(t *testing.T) {
 		t.Errorf("missing = %v", d.Missing)
 	}
 }
+
+const existingOnly = `package cage.project
+
+key_paths_existing := {"docs/adr/**"}
+`
+
+func TestAddingToAnExistingOnlyPlaceNeedsNoUser(t *testing.T) {
+	for name, c := range map[string]struct {
+		changes []FileChange
+		user    bool // the user is needed
+		reason  string
+	}{
+		"a new ADR":           {[]FileChange{{Path: "docs/adr/036.md", Status: "added"}}, false, ""},
+		"a new ADR and code":  {[]FileChange{{Path: "docs/adr/036.md", Status: "added"}, {Path: "a.go", Status: "modified"}}, false, ""},
+		"a modified ADR":      {[]FileChange{{Path: "docs/adr/029.md", Status: "modified"}}, true, "docs/adr/029.md changes an existing decision"},
+		"a removed ADR":       {[]FileChange{{Path: "docs/adr/029.md", Status: "removed"}}, true, "docs/adr/029.md changes an existing decision"},
+		"a new and an old":    {[]FileChange{{Path: "docs/adr/036.md", Status: "added"}, {Path: "docs/adr/029.md", Status: "modified"}}, true, "docs/adr/029.md changes an existing decision"},
+		"a rename out":        {[]FileChange{{Path: "docs/other/29.md", Previous: "docs/adr/029.md", Status: "renamed"}}, true, "docs/adr/029.md changes an existing decision"},
+		"a rename in":         {[]FileChange{{Path: "docs/adr/030.md", Previous: "docs/old/30.md", Status: "renamed"}}, true, "docs/adr/030.md changes an existing decision"},
+		"a file with no size": {nil, true, "docs/adr/029.md changes an existing decision"},
+	} {
+		pr := ready()
+		pr.Files = []string{"docs/adr/029.md"}
+		if c.changes != nil {
+			pr.Files = nil
+			for _, ch := range c.changes {
+				pr.Files = append(pr.Files, ch.Path)
+				if ch.Previous != "" {
+					pr.Files = append(pr.Files, ch.Previous)
+				}
+			}
+			pr.Changes, pr.ChangedFiles = c.changes, len(c.changes)
+		}
+		d := decide(t, newGate(t, &policy.Module{Name: "p.rego", Source: existingOnly}), pr)
+		if d.NeedsUser != c.user || d.Pass == c.user {
+			t.Errorf("%s: needs user %v, pass %v (missing %v)", name, d.NeedsUser, d.Pass, d.Missing)
+		}
+		if c.reason != "" && !slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, c.reason) }) {
+			t.Errorf("%s: missing = %v, want one with %q", name, d.Missing, c.reason)
+		}
+	}
+}
+
+func TestKeyPathsStillMeansAnyChange(t *testing.T) {
+	pr := ready()
+	pr.Files = []string{"docs/adr/036.md"}
+	pr.Changes, pr.ChangedFiles = []FileChange{{Path: "docs/adr/036.md", Status: "added"}}, 1
+	src := existingOnly + "\nkey_paths := {\"docs/adr/**\"}\n"
+	d := decide(t, newGate(t, &policy.Module{Name: "p.rego", Source: src}), pr)
+	if !d.NeedsUser || !slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, "any change needs the user") }) {
+		t.Errorf("needs user %v, missing %v", d.NeedsUser, d.Missing)
+	}
+}

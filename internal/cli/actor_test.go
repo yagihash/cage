@@ -125,3 +125,69 @@ func TestAgentActorDoesNotWaitForTheEnd(t *testing.T) {
 		t.Errorf("session = %q", got.Session)
 	}
 }
+
+func wakeOf(tk task.Task, msg string) dispatch.Wake {
+	return dispatch.Wake{Task: tk, Findings: []dispatch.Finding{{Reason: "conflict", Kind: dispatch.Fix, Message: msg}}}
+}
+
+// ADR-037: Wake resumes the recorded session with the wake message, and
+// records the session the result says.
+func TestAgentActorWakeResumes(t *testing.T) {
+	r := newActorRig(t, `echo '{"session_id":"sess-1"}'`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	r.store.SetSession(ctx0, tk.Name, "sess-1")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	w := wakeOf(tk, "it conflicts")
+	if err := r.a.Wake(ctx0, w); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+	if !strings.Contains(string(args), "--resume\nsess-1\n-p\n"+w.Message()+"\n") || !strings.Contains(string(args), "--append-system-prompt") {
+		t.Errorf("args:\n%s", args)
+	}
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {
+		t.Errorf("session = %q", got.Session)
+	}
+}
+
+// When the session is not found, a new one is started with the task and the
+// wake message, and it is recorded.
+func TestAgentActorWakeStartsANewSession(t *testing.T) {
+	script := `case "$*" in *--resume*) echo "No conversation found with session ID: old"; exit 1;; esac
+for a in "$@"; do printf '%s\n' "$a"; done > "$(dirname "$0")/args2.txt"
+echo '{"session_id":"new-1"}'`
+	r := newActorRig(t, script, true)
+	tk, _ := r.store.Add(ctx0, "the title", "the body")
+	r.store.SetSession(ctx0, tk.Name, "old")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	w := wakeOf(tk, "it conflicts")
+	if err := r.a.Wake(ctx0, w); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	args, _ := os.ReadFile(filepath.Join(r.dir, "args2.txt"))
+	if strings.Contains(string(args), "--resume") || !strings.Contains(string(args), "the title") || !strings.Contains(string(args), "the body") || !strings.Contains(string(args), "it conflicts") {
+		t.Errorf("args:\n%s", args)
+	}
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "new-1" || !strings.Contains(r.logs.String(), "cannot be resumed") {
+		t.Errorf("session = %q\n%s", got.Session, r.logs)
+	}
+}
+
+// A task with no session gets a new one.
+func TestAgentActorWakeWithoutASession(t *testing.T) {
+	r := newActorRig(t, `echo '{"session_id":"fresh"}'`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+	if strings.Contains(string(args), "--resume") {
+		t.Errorf("args:\n%s", args)
+	}
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "fresh" {
+		t.Errorf("session = %q", got.Session)
+	}
+}
