@@ -184,18 +184,22 @@ func TestBusyThatCannotBeToldTakesTheSlot(t *testing.T) {
 	}
 }
 
-// ADR-037: the hook for dependencies.
-func TestReadyHookHoldsATaskBack(t *testing.T) {
-	r := newRig(t, 2)
-	held, free := r.add(t, task.Waiting), r.add(t, task.Waiting)
-	r.d.Ready = func(_ context.Context, tk task.Task) (bool, string, error) {
-		return tk.Name != held, "its parent has not merged", nil
+// ADR-039: only the tasks Startable returns are started, in its order: one
+// that depends on a task not merged is held back.
+func TestRoundStartsOnlyWhatIsStartable(t *testing.T) {
+	r := newRig(t, 3)
+	parent := r.add(t, task.Waiting)
+	held, err := r.store.AddAt(ctx, "child", "", task.Place{}, []string{parent})
+	if err != nil {
+		t.Fatal(err)
 	}
+	free := r.add(t, task.Waiting)
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.actor.starts; len(got) != 1 || got[0] != free {
-		t.Errorf("started %v, want only %s", got, free)
+	got := r.actor.starts
+	if len(got) != 2 || got[0] != parent || got[1] != free {
+		t.Errorf("started %v, want %s then %s (not %s)", got, parent, free, held.Name)
 	}
 }
 
