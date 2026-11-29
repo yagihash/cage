@@ -51,7 +51,7 @@ jobs:
               - 'ghalint.yml'
               - '.github/ghalint.yaml'
               - '.github/ghalint.yml'
-            # go-lint / go-test: Go のソースとモジュール、それを検査する CI 自身。
+            # go: Go のソースとモジュール、それを検査する CI 自身。
             go:
               - '**/*.go'
               - 'go.mod'
@@ -105,18 +105,26 @@ jobs:
       - uses: yagihash/actions/check-actions-security@9f208d1c7c8bdccc9fb897307a18b15375ee5000 # v0.2.0
 
   # gofmt, go mod tidy, go vet and staticcheck.
-  go-lint:
+  # Lint (gofmt, go mod tidy, go vet, staticcheck), then go test with the race detector, and octocov: on a pull request it comments the coverage, code-to-test ratio and test
+  # time against main; on main it stores the report as an Actions artifact for that comparison (.octocov.yml).
+  # On macOS, where cage runs (it is macOS-only): paths, symlinks (/var is /private/var) and tools differ from Linux.
+  # cicd-sensor-action supports Linux only; this job uses no secrets.
+  # Lint and test are one job, so the modules are downloaded once.
+  go:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    # About 1.5 minutes at most so far (2026-11-29): twice that and a little, so a hang shows up soon.
-    timeout-minutes: 4
+    runs-on: macos-26
+    # Lint took about 1.5 minutes and test about 3 at most so far (2026-11-29): about twice that, so a hang (#76)
+    # shows up soon.
+    timeout-minutes: 10
     permissions:
       contents: read
+      # octocov: comment on the pull request
+      pull-requests: write
+      # octocov: read the report of main, and replace it on main (Actions artifacts)
+      actions: write
 
     steps:
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -145,34 +153,6 @@ jobs:
 
       - name: Staticcheck
         run: go tool staticcheck ./...
-
-  # go test with the race detector, and octocov: on a pull request it comments the coverage, code-to-test ratio and test
-  # time against main; on main it stores the report as an Actions artifact for that comparison (.octocov.yml).
-  # On macOS, where cage runs (it is macOS-only): paths, symlinks (/var is /private/var) and tools differ from Linux.
-  # cicd-sensor-action supports Linux only; this job uses no secrets.
-  go-test:
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: macos-26
-    # About 3 minutes at most so far (2026-11-29): twice that, so a hang (#76) shows up soon.
-    timeout-minutes: 6
-    permissions:
-      contents: read
-      # octocov: comment on the pull request
-      pull-requests: write
-      # octocov: read the report of main, and replace it on main (Actions artifacts)
-      actions: write
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # No cache: a shared Actions cache can be poisoned, and the module set is small.
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
 
       # Tests that open ports skip where they cannot (the agents' sandbox); here they must run, so failing to open one fails.
       - name: Test
@@ -334,7 +314,7 @@ jobs:
   # when they passed or were skipped (no workflow changed). A job added above has to be added here.
   ci-ok:
     if: always()
-    needs: [changes, check-actions-security, regomark, go-lint, go-test, cage-se, licenses, release-build]
+    needs: [changes, check-actions-security, regomark, go, cage-se, licenses, release-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
