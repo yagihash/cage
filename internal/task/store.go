@@ -63,9 +63,11 @@ var moves = map[State][]State{
 	Waiting: {Running, Cancelled},
 	Running: {Running, PROpen, Merged, Closed, DesignQuestion},
 	PROpen:  {Running, Merged, Closed, DesignQuestion},
-	// The decision comes (Running: the developer is woken with it), or the
-	// pull request ends while the task waits.
-	DesignQuestion: {Running, Merged, Closed},
+	// The decision comes: the task is revised and waits again (Waiting), or
+	// it is cancelled (it was split, or dropped), or the pull request ends
+	// while the task waits. It does not go straight to Running: it is
+	// revised first.
+	DesignQuestion: {Waiting, Cancelled, Merged, Closed},
 }
 
 func canMove(from, to State) bool {
@@ -676,6 +678,75 @@ func (s *Store) Move(ctx context.Context, name string, to Place) error {
 	})
 }
 
+// Revise rewrites the task, which waits for a design decision or waits to be
+// started (ADR-20261129T095528Z-8e4b9d95: a design question is answered by revising the
+// task). A nil title or body is kept. A task that waits for a design decision
+// goes back to waiting in the same transaction, at the place it had in the
+// queue or at "at", and its wakes are forgotten, so that the counts start
+// again. For a task that waits, only the text changes, and "at" must be
+// empty (cage task move moves it). The session and the dependencies stay.
+func (s *Store) Revise(ctx context.Context, name string, title, body *string, at Place) error {
+	if err := at.check(); err != nil {
+		return err
+	}
+	if title == nil && body == nil {
+		return errors.New("give a new title or a new body")
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var t, b string
+		var st State
+		var k Kind
+		err := tx.QueryRowContext(ctx, "SELECT title, body, state, kind FROM tasks WHERE name = ?", name).Scan(&t, &b, &st, &k)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		if k != Dev {
+			return fmt.Errorf("%s is a %s task, which is not revised: %w", name, k, ErrKind)
+		}
+		if st != Waiting && st != DesignQuestion {
+			return fmt.Errorf("%s is %s: only a task that waits, or waits for a design decision, is revised: %w", name, st, ErrMove)
+		}
+		if title != nil {
+			t = *title
+		}
+		if body != nil {
+			b = *body
+		}
+		if err := CheckText(t, b); err != nil {
+			return err
+		}
+		now := stamp(time.Now())
+		if st == Waiting {
+			if at != (Place{}) {
+				return fmt.Errorf("%s waits: its place is changed with cage task move", name)
+			}
+			_, err := tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, updated_at = ? WHERE name = ?", t, b, now, name)
+			return err
+		}
+		if !canMove(st, Waiting) {
+			return fmt.Errorf("%s is %s, and cannot become %s: %w", name, st, Waiting, ErrMove)
+		}
+		// The rank is the place it had; it is written only if asked for.
+		if at == (Place{}) {
+			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, updated_at = ? WHERE name = ?", t, b, Waiting, now, name)
+		} else {
+			var rank string
+			if rank, err = placeRank(ctx, tx, name, at); err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, rank = ?, updated_at = ? WHERE name = ?", t, b, Waiting, rank, now, name)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name)
+		return err
+	})
+}
+
 // mustWait checks that the task is there and waits.
 func mustWait(ctx context.Context, tx *sql.Tx, name string) error {
 	var st State
@@ -1006,7 +1077,8 @@ func (s *Store) SetSession(ctx context.Context, name, session string) error {
 // waits, or one whose agent is started again.
 func (s *Store) Start(ctx context.Context, name string) error { return s.move(ctx, name, Running) }
 
-// Cancel stops the task from being started. Only a task that waits can be
+// Cancel stops the task from being started. Only a task that waits, or
+// waits for a design decision (it was split or dropped), can be
 // cancelled: one that was started has work, a worktree and maybe a pull
 // request, which a state cannot undo.
 func (s *Store) Cancel(ctx context.Context, name string) error { return s.move(ctx, name, Cancelled) }

@@ -417,11 +417,13 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if got, _ := s2.Wakes(ctx, tk.Name); len(got) != 0 {
 		t.Errorf("a design question kept the wakes: %v", got)
 	}
-	if err := s2.Cancel(ctx, tk.Name); !errors.Is(err, ErrMove) {
-		t.Errorf("a task that waits for a decision was cancelled: %v", err)
+	// The way out is a revision (or a cancel, when it was split); the task
+	// does not go straight back to running.
+	if err := s2.Start(ctx, tk.Name); !errors.Is(err, ErrMove) {
+		t.Errorf("a task that waits for a decision started: %v", err)
 	}
-	if err := s2.Start(ctx, tk.Name); err != nil {
-		t.Errorf("the decision came and the task did not start: %v", err)
+	if err := s2.Cancel(ctx, tk.Name); err != nil {
+		t.Errorf("a task that waits for a decision was not cancelled: %v", err)
 	}
 	if err := s2.RecordWake(ctx, "00099-brave-otter", map[string]string{"a": "h"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
@@ -577,5 +579,77 @@ func TestUpgradeFromForm5(t *testing.T) {
 	}
 	if got, _ := s.Wakes(ctx, tk.Name); got["ci"] != (WakeCount{2, "h2"}) {
 		t.Errorf("wakes = %v", got)
+	}
+}
+
+// A design question is answered by revising the task: it is rewritten and
+// waits again, at its place, with its wakes forgotten; a task that waits is
+// only rewritten; any other state is refused.
+func TestRevise(t *testing.T) {
+	s, _, _ := open(t)
+	a, _ := s.Add(ctx, "a", "")
+	b, _ := s.Add(ctx, "b", "old body")
+	c, _ := s.Add(ctx, "c", "")
+	if err := s.Start(ctx, b.Name); err != nil {
+		t.Fatal(err)
+	}
+	s.SetSession(ctx, b.Name, "sess-b")
+	s.RecordWake(ctx, b.Name, map[string]string{"ci-ok": "h"})
+	title, body := "b revised", "new body"
+	if err := s.Revise(ctx, b.Name, &title, &body, Place{Top: true}); !errors.Is(err, ErrMove) {
+		t.Fatalf("a running task was revised: %v", err)
+	}
+	if err := s.AskDesign(ctx, b.Name); err != nil {
+		t.Fatal(err)
+	}
+	s.RecordWake(ctx, b.Name, map[string]string{"ci-ok": "h"})
+	if err := s.Revise(ctx, b.Name, nil, nil, Place{}); err == nil {
+		t.Error("a revision of nothing")
+	}
+	long := strings.Repeat("x", MaxTitle+1)
+	if err := s.Revise(ctx, b.Name, &long, nil, Place{}); err == nil {
+		t.Error("a long title")
+	}
+	if got, _ := s.Get(ctx, b.Name); got.State != DesignQuestion {
+		t.Fatalf("a refused revision moved the task: %s", got.State)
+	}
+	// Only the body: the title stays, and the place is the one it had.
+	if err := s.Revise(ctx, b.Name, nil, &body, Place{}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(ctx, b.Name)
+	if got.State != Waiting || got.Title != "b" || got.Body != body || got.Session != "sess-b" || got.Position != 2 {
+		t.Errorf("revised task = %+v", got)
+	}
+	if w, _ := s.Wakes(ctx, b.Name); len(w) != 0 {
+		t.Errorf("wakes = %v", w)
+	}
+	// A task that waits is rewritten and stays; it is not placed.
+	if err := s.Revise(ctx, b.Name, &title, nil, Place{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revise(ctx, b.Name, &title, nil, Place{Top: true}); err == nil {
+		t.Error("a task that waits was placed by revise")
+	}
+	got, _ = s.Get(ctx, b.Name)
+	if got.Title != title || got.Position != 2 {
+		t.Errorf("rewritten task = %+v", got)
+	}
+	// With a place, the task goes there.
+	s.Start(ctx, c.Name)
+	s.AskDesign(ctx, c.Name)
+	if err := s.Revise(ctx, c.Name, nil, &body, Place{Top: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, c.Name); got.Position != 1 {
+		t.Errorf("position = %d", got.Position)
+	}
+	// Other states are refused.
+	s.Cancel(ctx, a.Name)
+	if err := s.Revise(ctx, a.Name, &title, nil, Place{}); !errors.Is(err, ErrMove) {
+		t.Errorf("a cancelled task was revised: %v", err)
+	}
+	if err := s.Revise(ctx, "00099-no-task", &title, nil, Place{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
 	}
 }

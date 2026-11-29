@@ -53,7 +53,15 @@ type AgentActor struct {
 
 // Start runs the developer in the background and returns when it holds the
 // task's lock, or when it has ended without (an error).
-func (a *AgentActor) Start(_ context.Context, t task.Task) error {
+//
+// A task that has started before (it has a worktree: it came back from a
+// design question, ADR-20261129T095528Z-8e4b9d95) is not started from nothing: its session is
+// resumed, told that the task was revised, and with no session a new one is
+// started in the same worktree.
+func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
+	if fi, err := os.Lstat(a.Agent.TaskWorktree(t.Name)); err == nil && fi.IsDir() {
+		return a.resumeOrStart(ctx, t, revisedMessage(t, t.Session != ""), []string{"revised"}, 0, "")
+	}
 	return a.background(t.Name, func() (string, error) {
 		path, err := a.exec(t.Name, a.startArgs(t.Title+bodyOf(t)))
 		a.keepSession(t.Name, path, err)
@@ -70,11 +78,27 @@ func (a *AgentActor) Start(_ context.Context, t task.Task) error {
 // A session that is too long is not told from the others yet; when it is,
 // its test goes where resumable is called below, and it takes the same way.
 func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
-	t, msg := w.Task, w.Message()
+	pull, head := w.Pull()
+	return a.resumeOrStart(ctx, w.Task, w.Message(), w.Reasons(), pull, head)
+}
+
+// revisedMessage tells a developer that its task was revised after a design
+// question. A resumed session is given the new title and body; a new session
+// is given the task already, by freshMessage.
+func revisedMessage(t task.Task, withTask bool) string {
+	msg := "The task was revised after your design question: the decision is in it. Carry on from your pull request and work to the revised task."
+	if withTask {
+		msg += "\n\nThe task now reads:\n\n" + t.Title + bodyOf(t)
+	}
+	return msg
+}
+
+// resumeOrStart is Wake, and the start of a task that started before: it
+// resumes the task's session with msg, or starts a new one.
+func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string, reasons []string, pull int, head string) error {
 	return a.background(t.Name, func() (string, error) {
-		log := a.Log.With("task", t.Name, "reasons", w.Reasons())
+		log := a.Log.With("task", t.Name, "reasons", reasons)
 		// Every wake is logged: nothing else says why a developer started.
-		pull, head := w.Pull()
 		if t.Session != "" {
 			log.Info("waking the developer", "pull", pull, "head", head, "session", t.Session)
 		} else {

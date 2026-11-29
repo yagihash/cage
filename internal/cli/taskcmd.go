@@ -16,7 +16,7 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)...   (each takes --config agent.yaml)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top]   (each takes --config agent.yaml)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -94,7 +94,7 @@ func terminator(fs *flag.FlagSet, args []string) (int, []string) {
 func runTask(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	switch sub {
-	case "add", "list", "show", "cancel", "move", "depend":
+	case "add", "list", "show", "cancel", "move", "depend", "revise":
 	default:
 		// Without a subcommand, only the help is answered.
 		if err := parseAll(newFlagSet(env, "task", "cage task", taskUsage), args); err != nil {
@@ -110,7 +110,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	var before, after *string
 	var top, bottom *bool
 	var dependsOn, on, remove stringList
-	if sub == "add" || sub == "move" {
+	if sub == "add" || sub == "move" || sub == "revise" {
 		before = fs.String("before", "", "put the task just before this task (which waits)")
 		after = fs.String("after", "", "put the task just after this task (which waits)")
 		top = fs.Bool("top", false, "put the task at the top of the queue")
@@ -118,8 +118,14 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if sub == "move" {
 		bottom = fs.Bool("bottom", false, "put the task at the bottom of the queue")
 	}
-	if sub == "add" {
+	var title *string
+	if sub == "revise" {
+		title = fs.String("title", "", "the new title (the old one stays if not given)")
+	}
+	if sub == "add" || sub == "revise" {
 		body = fs.String("body", "", "a file with the task's text")
+	}
+	if sub == "add" {
 		fs.Var(&dependsOn, "depends-on", "a task this one waits for until it is merged (may be given again)")
 	}
 	if sub == "depend" {
@@ -162,7 +168,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	var text string
-	if sub == "add" && *body != "" {
+	if (sub == "add" || sub == "revise") && *body != "" {
 		if text, err = readBody(*body); err != nil {
 			return err
 		}
@@ -218,6 +224,26 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			return err
 		}
 		fmt.Fprintf(env.Stdout, "%s\tdepends on %d\n", t.Name, len(t.DependsOn))
+	case "revise":
+		// A flag that is not given leaves that part as it is; --body with an
+		// empty file empties the body.
+		var newTitle, newBody *string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "title":
+				newTitle = title
+			case "body":
+				newBody = &text
+			}
+		})
+		if err := s.Revise(ctx, pos[0], newTitle, newBody, place); err != nil {
+			return err
+		}
+		t, err := s.Get(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "%s\t%s\n", t.Name, t.State)
 	case "cancel":
 		if err := s.Cancel(ctx, pos[0]); err != nil {
 			return err

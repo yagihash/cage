@@ -191,3 +191,43 @@ func TestAgentActorWakeWithoutASession(t *testing.T) {
 		t.Errorf("session = %q", got.Session)
 	}
 }
+
+// ADR-20261129T095528Z-8e4b9d95: a task that started before (it has a worktree) is not started
+// from nothing: the recorded session is resumed with the revised task.
+func TestAgentActorStartResumesARevisedTask(t *testing.T) {
+	r := newActorRig(t, `echo '{"session_id":"sess-1"}'`, true)
+	tk, _ := r.store.Add(ctx0, "the new title", "the new body")
+	r.store.SetSession(ctx0, tk.Name, "sess-1")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	if err := os.MkdirAll(r.a.Agent.TaskWorktree(tk.Name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+	for _, want := range []string{"--resume\nsess-1\n", "was revised", "the new title", "the new body"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("args lack %q:\n%s", want, args)
+		}
+	}
+}
+
+// With no session, a new one starts in the same worktree, with the task.
+func TestAgentActorStartRevisedTaskWithoutASession(t *testing.T) {
+	r := newActorRig(t, `echo '{"session_id":"fresh"}'`, true)
+	tk, _ := r.store.Add(ctx0, "the new title", "the new body")
+	os.MkdirAll(r.a.Agent.TaskWorktree(tk.Name), 0o700)
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+	if strings.Contains(string(args), "--resume") || !strings.Contains(string(args), "the new title") || !strings.Contains(string(args), "was revised") {
+		t.Errorf("args:\n%s", args)
+	}
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "fresh" {
+		t.Errorf("session = %q", got.Session)
+	}
+}
