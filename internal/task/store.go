@@ -64,8 +64,10 @@ var moves = map[State][]State{
 	Running: {Running, PROpen, Merged, Closed, DesignQuestion},
 	PROpen:  {Running, Merged, Closed, DesignQuestion},
 	// The decision comes: the task is revised and waits again (Waiting), or
-	// the pull request ends while the task waits.
-	DesignQuestion: {Waiting, Running, Merged, Closed},
+	// it is cancelled (it was split, or dropped), or the pull request ends
+	// while the task waits. It does not go straight to Running: it is
+	// revised first.
+	DesignQuestion: {Waiting, Cancelled, Merged, Closed},
 }
 
 func canMove(from, to State) bool {
@@ -1075,7 +1077,8 @@ func (s *Store) SetSession(ctx context.Context, name, session string) error {
 // waits, or one whose agent is started again.
 func (s *Store) Start(ctx context.Context, name string) error { return s.move(ctx, name, Running) }
 
-// Cancel stops the task from being started. Only a task that waits can be
+// Cancel stops the task from being started. Only a task that waits, or
+// waits for a design decision (it was split or dropped), can be
 // cancelled: one that was started has work, a worktree and maybe a pull
 // request, which a state cannot undo.
 func (s *Store) Cancel(ctx context.Context, name string) error { return s.move(ctx, name, Cancelled) }

@@ -589,4 +589,11 @@ func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
 	if _, _, code := cageTask(t, dir, "", "revise", tk.Name, "--title", "late"); code == 0 {
 		t.Error("revise of a running task")
 	}
+	// A task that waits for a design decision can be cancelled (it was split).
+	tk2, _ := s.Add(ctx0, "split me", "")
+	s.Start(ctx0, tk2.Name)
+	s.AskDesign(ctx0, tk2.Name)
+	if out, _, code := cageTask(t, dir, "", "cancel", tk2.Name); code != 0 || strings.TrimSpace(out) != tk2.Name+"\tcancelled" {
+		t.Errorf("cancel of a design question: %d %q", code, out)
+	}
 }

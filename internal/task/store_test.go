@@ -417,11 +417,13 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if got, _ := s2.Wakes(ctx, tk.Name); len(got) != 0 {
 		t.Errorf("a design question kept the wakes: %v", got)
 	}
-	if err := s2.Cancel(ctx, tk.Name); !errors.Is(err, ErrMove) {
-		t.Errorf("a task that waits for a decision was cancelled: %v", err)
+	// The way out is a revision (or a cancel, when it was split); the task
+	// does not go straight back to running.
+	if err := s2.Start(ctx, tk.Name); !errors.Is(err, ErrMove) {
+		t.Errorf("a task that waits for a decision started: %v", err)
 	}
-	if err := s2.Start(ctx, tk.Name); err != nil {
-		t.Errorf("the decision came and the task did not start: %v", err)
+	if err := s2.Cancel(ctx, tk.Name); err != nil {
+		t.Errorf("a task that waits for a decision was not cancelled: %v", err)
 	}
 	if err := s2.RecordWake(ctx, "00099-brave-otter", map[string]string{"a": "h"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
