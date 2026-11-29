@@ -1,0 +1,173 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
+	"github.com/yagihash/cage/internal/task"
+)
+
+type fakePulls struct {
+	by    map[string]github.BranchPulls // by branch
+	errs  map[string]error
+	reads int
+}
+
+func (p *fakePulls) PullsOfBranch(_ context.Context, _, branch string) (github.BranchPulls, error) {
+	p.reads++
+	return p.by[branch], p.errs[branch]
+}
+
+type fakeCleaner struct {
+	busy    map[string]bool
+	cleaned []string
+	err     error
+}
+
+func (c *fakeCleaner) Clean(_ context.Context, t task.Task, to task.State) (bool, error) {
+	if c.busy[t.Name] {
+		return false, nil
+	}
+	if c.err != nil {
+		return false, c.err
+	}
+	c.cleaned = append(c.cleaned, t.Name)
+	return true, nil
+}
+
+func syncRig(t *testing.T) (*rig, *fakePulls, *fakeCleaner) {
+	r := newRig(t, 2)
+	p := &fakePulls{by: map[string]github.BranchPulls{}, errs: map[string]error{}}
+	c := &fakeCleaner{busy: map[string]bool{}}
+	r.d.Pulls, r.d.Cleaner = p, c
+	return r, p, c
+}
+
+// ADR-042 (1): a started task whose pull request has ended moves, before the
+// round decides what to start, so what depends on it starts in the same round.
+func TestRoundEndsTaskAndStartsWhatDependsOnIt(t *testing.T) {
+	r, p, c := syncRig(t)
+	a := r.add(t, task.Running)
+	b, err := r.store.AddAt(ctx, "b", "", task.Place{}, []string{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.by[agent.TaskBranch(a)] = github.BranchPulls{Merged: 1}
+	// The cleaner ends the task as the real one does.
+	r.d.Cleaner = endingCleaner{r.store, c}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, a); got != task.Merged {
+		t.Fatalf("a is %s, want merged", got)
+	}
+	if len(r.actor.starts) != 1 || r.actor.starts[0] != b.Name {
+		t.Fatalf("started %v, want %s", r.actor.starts, b.Name)
+	}
+}
+
+type endingCleaner struct {
+	s *task.Store
+	*fakeCleaner
+}
+
+func (e endingCleaner) Clean(ctx context.Context, t task.Task, to task.State) (bool, error) {
+	done, err := e.fakeCleaner.Clean(ctx, t, to)
+	if done {
+		err = e.s.End(ctx, t.Name, to)
+	}
+	return done, err
+}
+
+func TestSyncClosedAndBusyAndOpen(t *testing.T) {
+	r, p, c := syncRig(t)
+	closed, busy, open := r.add(t, task.Running), r.add(t, task.Running), r.add(t, task.Running)
+	p.by[agent.TaskBranch(closed)] = github.BranchPulls{Closed: 1}
+	p.by[agent.TaskBranch(busy)] = github.BranchPulls{Merged: 1}
+	p.by[agent.TaskBranch(open)] = github.BranchPulls{Open: 1}
+	r.busy[busy] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.cleaned) != 1 || c.cleaned[0] != closed {
+		t.Fatalf("cleaned %v, want only %s", c.cleaned, closed)
+	}
+	if got := r.state(t, open); got != task.PROpen {
+		t.Fatalf("open is %s, want pr_open", got)
+	}
+	if got := r.state(t, busy); got != task.Running {
+		t.Fatalf("a task with a developer running moved to %s", got)
+	}
+	// The cleaner found a developer after all: nothing is logged as moved.
+	c.busy[closed] = true
+	c.cleaned = nil
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.cleaned) != 0 {
+		t.Fatalf("cleaned %v with a developer running", c.cleaned)
+	}
+}
+
+// ADR-042 (3): a GitHub error leaves the task as it is, and the round goes on.
+func TestSyncGitHubErrorLeavesTaskAndGoesOn(t *testing.T) {
+	r, p, c := syncRig(t)
+	bad, good := r.add(t, task.Running), r.add(t, task.Running)
+	p.errs[agent.TaskBranch(bad)] = errors.New("502 bad gateway")
+	p.by[agent.TaskBranch(good)] = github.BranchPulls{Open: 1}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.state(t, bad) != task.Running || r.state(t, good) != task.PROpen || len(c.cleaned) != 0 {
+		t.Fatal("the bad task moved, or the good one did not")
+	}
+	if !strings.Contains(r.logs.String(), "502 bad gateway") {
+		t.Fatalf("the error is not logged:\n%s", r.logs)
+	}
+	// A failed clean is logged too, and the round does not fail.
+	p.errs = map[string]error{}
+	p.by[agent.TaskBranch(bad)] = github.BranchPulls{Merged: 1}
+	c.err = errors.New("disk full")
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.logs.String(), "disk full") {
+		t.Fatalf("the clean's error is not logged:\n%s", r.logs)
+	}
+}
+
+func TestSyncRateLimitStopsTheRound(t *testing.T) {
+	r, p, _ := syncRig(t)
+	a := r.add(t, task.Running)
+	p.errs[agent.TaskBranch(a)] = &gate.RateLimitError{}
+	err := r.d.Round(ctx)
+	var limit *gate.RateLimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("got %v, want the rate limit", err)
+	}
+}
+
+// ADR-042 (4): a dry run says what it would move and changes nothing.
+func TestSyncDryRunChangesNothing(t *testing.T) {
+	r, p, c := syncRig(t)
+	r.d.DryRun = true
+	ended, open := r.add(t, task.Running), r.add(t, task.Running)
+	p.by[agent.TaskBranch(ended)] = github.BranchPulls{Merged: 1}
+	p.by[agent.TaskBranch(open)] = github.BranchPulls{Open: 1}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.state(t, ended) != task.Running || r.state(t, open) != task.Running || len(c.cleaned) != 0 {
+		t.Fatal("a dry run moved a task")
+	}
+	for _, want := range []string{"would move the task", ended, open} {
+		if !strings.Contains(r.logs.String(), want) {
+			t.Fatalf("the log lacks %q:\n%s", want, r.logs)
+		}
+	}
+}

@@ -277,15 +277,42 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *task.Store, n
 	if dryRun {
 		return "would remove: " + why, nil
 	}
-	if err := c.RemoveTask(name); err != nil {
+	if err := endAndRemove(ctx, c, store, name, to); err != nil {
 		return "", err
 	}
-	// The pull request's end is what the store is told (ADR-036); the
-	// worktree is already gone, and a later clean tells it again.
-	if err := endTask(ctx, store, name, to); err != nil {
-		return "", fmt.Errorf("removed, but the task store was not told: %w", err)
-	}
 	return "removed: " + why, nil
+}
+
+// endAndRemove ends the task in the store and then removes its worktree and
+// files; the caller holds the task's lock. The store is told first: if the
+// removal fails, the task is ended and clean still finds the files (it looks
+// at what is present, not at the state) and removes them. The other way
+// round, a failed store write left a running task with no worktree, which
+// clean skips.
+func endAndRemove(ctx context.Context, c agent.Config, store *task.Store, name string, to task.State) error {
+	if err := endTask(ctx, store, name, to); err != nil {
+		return fmt.Errorf("the task store was not told: %w", err)
+	}
+	return c.RemoveTask(name)
+}
+
+// taskCleaner is the dispatcher's clean: cage agent clean for one task whose
+// pull request has ended, with the code of cleanOne.
+type taskCleaner struct {
+	agent agent.Config
+	store *task.Store
+}
+
+func (tc taskCleaner) Clean(ctx context.Context, t task.Task, to task.State) (bool, error) {
+	lock, err := tc.agent.LockTask(t.Name)
+	if errors.Is(err, agent.ErrTaskBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	return true, endAndRemove(ctx, tc.agent, tc.store, t.Name, to)
 }
 
 // endTask moves the task name to merged or closed. A task the store has

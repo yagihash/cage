@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -22,6 +23,19 @@ type Actor interface {
 	// the task) only when the session is too long or resuming fails
 	// (ADR-037). That choice is the actor's, not the dispatcher's.
 	Wake(ctx context.Context, w Wake) error
+}
+
+// Cleaner ends a task whose pull request has ended: it tells the store, and
+// removes the worktree and the generated files, as cage agent clean does
+// (ADR-035). It takes the task's lock, and leaves a task alone in which a
+// developer runs (done is false then).
+type Cleaner interface {
+	Clean(ctx context.Context, t task.Task, to task.State) (done bool, err error)
+}
+
+// PullReader reads what became of the pull requests of a branch.
+type PullReader interface {
+	PullsOfBranch(ctx context.Context, repo, branch string) (github.BranchPulls, error)
 }
 
 // Notifier tells the user that a task needs a decision. Until the auditor

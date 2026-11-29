@@ -36,6 +36,10 @@ type Dispatcher struct {
 	Notify  Notifier
 	// Busy reports whether a developer runs in the task now.
 	Busy func(name string) (bool, error)
+	// Pulls and Cleaner keep the states of the tasks in step with GitHub at
+	// the start of each round. With no Pulls, the round does not.
+	Pulls   PullReader
+	Cleaner Cleaner
 	// GitHub is given to the reasons.
 	GitHub *github.Client
 	// Repo is the repository the tasks are for, owner/name.
@@ -103,6 +107,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	cfg, err := d.config()
 	if err != nil {
 		return err
+	}
+	if err := d.sync(ctx); err != nil {
+		return err // GitHub's rate limit: nothing more can be read
 	}
 	tasks, err := d.Store.List(ctx)
 	if err != nil {
@@ -242,4 +249,77 @@ func (d *Dispatcher) escalate(ctx context.Context, t task.Task, stuck []string) 
 	}
 	d.Notify.Notify(ctx, t, fmt.Sprintf("the developer was woken %d times for %v, and it still holds; waking stops, and the task waits for a design decision", MaxWakes, stuck))
 	return nil
+}
+
+// sync keeps the states of the tasks that have started in step with their
+// pull requests, before the round decides what to start (ADR-042): a task
+// whose pull request has merged or closed ends, and is cleaned as cage agent
+// clean does, so that what depends on it can start; a running task with an
+// open pull request becomes pr_open. A task in which a developer runs is left
+// alone. A read that fails (a 502) leaves its task as it is, is logged, and
+// the others go on; only the rate limit stops it, and is returned.
+func (d *Dispatcher) sync(ctx context.Context) error {
+	if d.Pulls == nil {
+		return nil
+	}
+	tasks, err := d.Store.List(ctx)
+	if err != nil {
+		d.Log.Warn("cannot read the tasks to keep them in step with GitHub", "err", err)
+		return nil
+	}
+	for _, t := range tasks {
+		if t.State != task.Running && t.State != task.PROpen {
+			continue
+		}
+		busy, err := d.Busy(t.Name)
+		if err != nil || busy {
+			if err != nil {
+				d.Log.Warn("cannot tell whether a developer runs", "task", t.Name, "err", err)
+			}
+			continue
+		}
+		st, err := d.Pulls.PullsOfBranch(ctx, d.Repo, agent.TaskBranch(t.Name))
+		if err != nil {
+			var limit *gate.RateLimitError
+			if errors.As(err, &limit) {
+				return err
+			}
+			d.Log.Warn("cannot read the pull requests of the task; it stays as it is", "task", t.Name, "err", err)
+			continue
+		}
+		switch {
+		case st.Open > 0:
+			if t.State == task.Running {
+				d.move(ctx, t, task.PROpen)
+			}
+		case st.Merged > 0:
+			d.move(ctx, t, task.Merged)
+		case st.Closed > 0:
+			d.move(ctx, t, task.Closed)
+		}
+	}
+	return nil
+}
+
+// move moves a task to the state its pull request says. A failure is
+// logged, and the next round tries again.
+func (d *Dispatcher) move(ctx context.Context, t task.Task, to task.State) {
+	if d.DryRun {
+		d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", to)
+		return
+	}
+	var err error
+	if to == task.PROpen {
+		err = d.Store.PROpened(ctx, t.Name)
+	} else {
+		var done bool
+		if done, err = d.Cleaner.Clean(ctx, t, to); err == nil && !done {
+			return // a developer runs after all
+		}
+	}
+	if err != nil {
+		d.Log.Warn("cannot move the task", "task", t.Name, "to", to, "err", err)
+		return
+	}
+	d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", to)
 }

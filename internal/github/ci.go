@@ -114,3 +114,35 @@ func (g *Client) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, e
 func badConclusion(c string) bool {
 	return c == "failure" || c == "cancelled" || c == "timed_out"
 }
+
+// BranchPulls counts the pull requests of repo whose head is branch (of repo
+// itself), by what became of them.
+type BranchPulls struct{ Open, Merged, Closed int }
+
+// PullsOfBranch reads every pull request, open or not, from branch.
+func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (BranchPulls, error) {
+	var st BranchPulls
+	owner, _, ok := strings.Cut(repo, "/")
+	if !ok {
+		return st, fmt.Errorf("repository %q is not owner/name", repo)
+	}
+	var pulls []struct {
+		State    string `json:"state"`
+		MergedAt string `json:"merged_at"`
+	}
+	path := "/repos/" + repo + "/pulls?state=all&per_page=100&head=" + url.QueryEscape(owner+":"+branch)
+	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
+		return st, err
+	}
+	for _, p := range pulls {
+		switch {
+		case p.State == "open":
+			st.Open++
+		case p.MergedAt != "":
+			st.Merged++
+		default:
+			st.Closed++
+		}
+	}
+	return st, nil
+}
