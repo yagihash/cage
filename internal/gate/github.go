@@ -208,18 +208,32 @@ func (g *GitHub) OpenPulls(ctx context.Context, repo string) ([]int, error) {
 }
 
 // Pulls lists pull requests of repo in state (open, closed or all), the
-// latest first, at most limit of them.
+// latest updated first, at most limit of them. It reads pages of at most
+// 100 and stops once limit are filled.
 func (g *GitHub) Pulls(ctx context.Context, repo, state string, limit int) ([]int, error) {
-	pulls, err := list[ghPull](ctx, g, repo, "/repos/"+repo+"/pulls?state="+url.QueryEscape(state)+"&sort=updated&direction=desc")
-	if err != nil {
-		return nil, err
-	}
 	out := []int{}
-	for _, p := range pulls {
-		if len(out) == limit {
+	perPage := min(limit, 100)
+	if perPage < 1 {
+		return out, nil
+	}
+	path := "/repos/" + repo + "/pulls?sort=updated&direction=desc&state=" + url.QueryEscape(state) + "&per_page=" + strconv.Itoa(perPage)
+	for page := 1; len(out) < limit; page++ {
+		if page > maxPages {
+			return nil, fmt.Errorf("GET %s: more than %d pages", path, maxPages)
+		}
+		var got []ghPull
+		if err := g.do(ctx, repo, http.MethodGet, path+"&page="+strconv.Itoa(page), nil, &got); err != nil {
+			return nil, err
+		}
+		for _, p := range got {
+			if len(out) == limit {
+				break
+			}
+			out = append(out, p.Number)
+		}
+		if len(got) < perPage {
 			break
 		}
-		out = append(out, p.Number)
 	}
 	return out, nil
 }

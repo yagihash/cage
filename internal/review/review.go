@@ -64,6 +64,10 @@ type Watcher struct {
 	Out    io.Writer
 
 	tried map[Target]int
+	// handed is the heads the pull request was handed over on: a stale
+	// read of the timeline may not show the comment yet, and a failing
+	// hand-over is not retried every round. A new head is handed over anew.
+	handed map[Target]bool
 }
 
 // Run does a round every Interval until ctx ends.
@@ -98,6 +102,9 @@ func (w *Watcher) Run(ctx context.Context) error {
 func (w *Watcher) Round(ctx context.Context) error {
 	if w.tried == nil {
 		w.tried = map[Target]int{}
+	}
+	if w.handed == nil {
+		w.handed = map[Target]bool{}
 	}
 	max := w.Attempts
 	if max == 0 {
@@ -148,6 +155,10 @@ func (w *Watcher) Round(ctx context.Context) error {
 				if w.HandOver == nil {
 					continue
 				}
+				if w.handed[key] {
+					continue // once per head, whatever came of it
+				}
+				w.handed[key] = true
 				w.Log.Warn("the review goes back and forth; handing it to the user", "pr", t.String(), "rounds", progress.Rounds)
 				if err := w.HandOver(ctx, t); err != nil {
 					w.Log.Warn("cannot hand the pull request to the user", "pr", t.String(), "err", err)
@@ -177,6 +188,11 @@ func (w *Watcher) Round(ctx context.Context) error {
 		for t := range w.tried {
 			if !current[t] && !unread[fmt.Sprintf("%s#%d", t.Repo, t.N)] {
 				delete(w.tried, t)
+			}
+		}
+		for t := range w.handed {
+			if !current[t] && !unread[fmt.Sprintf("%s#%d", t.Repo, t.N)] {
+				delete(w.handed, t)
 			}
 		}
 	}

@@ -19,9 +19,10 @@ import (
 // Config is review.yaml: which pull requests the reviewer reviews and how
 // it is started.
 type Config struct {
-	// GitHub is where cage review's token comes from (the reviewer role's,
-	// to read pull requests), as in proxy.yaml; its repositories are the
-	// ones watched.
+	// GitHub is where cage review's token comes from (the reviewer role's:
+	// it reads pull requests, and posts the hand-over comment and the
+	// request for the user's review), as in proxy.yaml; its repositories
+	// are the ones watched.
 	GitHub proxy.GitHubConfig `yaml:"github"`
 	// Reviewer is the reviewer App's login (yagihash-cage-reviewer[bot]).
 	Reviewer string `yaml:"reviewer"`

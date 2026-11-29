@@ -271,6 +271,11 @@ func runFollowUps(ctx context.Context, env Env, args []string) error {
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}
+	if *limit < 1 {
+		fmt.Fprintf(env.Stderr, "cage review follow-ups: --limit must be 1 or more, not %d\n", *limit)
+		fs.Usage()
+		return exitCode(2)
+	}
 	path := *configPath
 	if !filepath.IsAbs(path) {
 		wd, err := env.Getwd()
@@ -289,7 +294,7 @@ func runFollowUps(ctx context.Context, env Env, args []string) error {
 	}
 	user := strings.TrimSpace(string(out))
 	gh := &gate.GitHub{Base: "https://api.github.com", Token: func(context.Context, string) (string, error) { return user, nil }, HTTPClient: env.httpClient(), CIApp: cfg.CI.App, CICheck: cfg.CI.Check}
-	total := 0
+	total, unread := 0, 0
 	for _, repo := range cfg.GitHub.Repositories {
 		pulls, err := gh.Pulls(ctx, repo, *state, *limit)
 		if err != nil {
@@ -298,7 +303,9 @@ func runFollowUps(ctx context.Context, env Env, args []string) error {
 		for _, n := range pulls {
 			pr, err := gh.PullRequest(ctx, repo, n)
 			if err != nil {
-				return fmt.Errorf("%s#%d: %w", repo, n, err)
+				fmt.Fprintf(env.Stderr, "cage review follow-ups: cannot read %s#%d: %v\n", repo, n, err)
+				unread++
+				continue
 			}
 			for _, item := range review.LatestFollowUps(pr, cfg.Reviewer) {
 				fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", repo, n, item)
@@ -307,5 +314,8 @@ func runFollowUps(ctx context.Context, env Env, args []string) error {
 		}
 	}
 	fmt.Fprintf(env.Stderr, "%d follow-ups\n", total)
+	if unread > 0 {
+		return fmt.Errorf("%d pull requests could not be read", unread)
+	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -354,5 +356,35 @@ func TestReviewComments(t *testing.T) {
 	want := []LineComment{{"a.go", 3, "off by one"}, {"b.go", 5, "outdated"}, {"c.go", 0, "the whole file"}}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("ReviewComments = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPullsReadsOnlyAsManyPagesAsTheLimitNeeds(t *testing.T) {
+	var queries []string
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		queries = append(queries, r.URL.RawQuery)
+		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		var out []map[string]any
+		for i := 0; i < per; i++ { // a repository with endless pull requests
+			out = append(out, map[string]any{"number": 1000 - (page-1)*per - i})
+		}
+		b, _ := json.Marshal(out)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b)), Header: http.Header{}, Request: r}, nil
+	})}
+	g := &GitHub{Base: "https://api.test", Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: client}
+
+	got, err := g.Pulls(context.Background(), repo, "all", 3)
+	if err != nil || !slices.Equal(got, []int{1000, 999, 998}) || len(queries) != 1 || !strings.Contains(queries[0], "per_page=3") {
+		t.Errorf("limit 3: %v, %v, queries %v", got, err, queries)
+	}
+	queries = nil
+	got, err = g.Pulls(context.Background(), repo, "all", 250)
+	if err != nil || len(got) != 250 || got[249] != 751 || len(queries) != 3 || !strings.Contains(queries[0], "per_page=100") {
+		t.Errorf("limit 250: %d pulls, %v, queries %v", len(got), err, queries)
 	}
 }
