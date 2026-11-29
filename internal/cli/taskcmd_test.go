@@ -545,3 +545,48 @@ func TestTaskAddAfterDoubleDash(t *testing.T) {
 		t.Errorf("list %q, want %q", out, want)
 	}
 }
+
+// A design question is answered with cage task revise, and cage agent run
+// does not move such a task back to running in silence.
+func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	c := loadTaskConfig(t, dir)
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tk, _ := s.Add(ctx0, "the question", "old")
+	s.Start(ctx0, tk.Name)
+	s.AskDesign(ctx0, tk.Name)
+	if e, code := runAgentTask(t, dir, "--task", tk.Name); code == 0 || !strings.Contains(e, "cage task revise") {
+		t.Errorf("agent run on a design question: %d %s", code, e)
+	}
+	if got, _ := s.Get(ctx0, tk.Name); got.State != task.DesignQuestion {
+		t.Errorf("state = %s", got.State)
+	}
+	if _, _, code := cageTask(t, dir, "", "revise", tk.Name); code == 0 {
+		t.Error("a revision of nothing")
+	}
+	file := filepath.Join(t.TempDir(), "body.md")
+	os.WriteFile(file, []byte("the decision\n"), 0o600)
+	out, errs, code := cageTask(t, dir, "", "revise", tk.Name, "--title", "the answer", "--body", file)
+	if code != 0 || strings.TrimSpace(out) != tk.Name+"\twaiting" {
+		t.Fatalf("revise: %d %q %q", code, out, errs)
+	}
+	got, _ := s.Get(ctx0, tk.Name)
+	if got.State != task.Waiting || got.Title != "the answer" || got.Body != "the decision\n" {
+		t.Errorf("task = %+v", got)
+	}
+	// Only the title: the body stays. A running task is refused.
+	if _, _, code := cageTask(t, dir, "", "revise", tk.Name, "--title", "again"); code != 0 {
+		t.Error("revise of a task that waits")
+	}
+	if got, _ := s.Get(ctx0, tk.Name); got.Title != "again" || got.Body != "the decision\n" {
+		t.Errorf("task = %+v", got)
+	}
+	s.Start(ctx0, tk.Name)
+	if _, _, code := cageTask(t, dir, "", "revise", tk.Name, "--title", "late"); code == 0 {
+		t.Error("revise of a running task")
+	}
+}
