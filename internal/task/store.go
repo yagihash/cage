@@ -1013,6 +1013,10 @@ func (s *Store) End(ctx context.Context, name string, to State) error {
 	return s.move(ctx, name, to)
 }
 
+// PROpened moves the task to pr_open: its pull request is open and no
+// developer runs in it. A developer that starts again makes it running (ADR-036).
+func (s *Store) PROpened(ctx context.Context, name string) error { return s.move(ctx, name, PROpen) }
+
 // AskDesign moves the task to design_question: the dispatcher has stopped
 // waking its developer, because a cause stays after the most wakes (ADR-037).
 // The counts of wakes are forgotten, so that they start again when the

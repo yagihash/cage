@@ -13,6 +13,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gitcheck"
+	"github.com/yagihash/cage/internal/task"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -422,4 +423,55 @@ func claimTask(t *testing.T, c agent.Config) string {
 		t.Fatal(err)
 	}
 	return tk.Name
+}
+
+// ADR-042: the store is told before the files are removed, so a failed
+// store write leaves the files for the next clean, and a failed removal
+// leaves an ended task whose files clean still removes.
+func TestTaskCleanerTellsTheStoreFirst(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	dir, _, _ := taskFixture(t, fake)
+	env, _, errb := testEnv(dir)
+	ghToken(&env)
+	if code := Main(context.Background(), []string{"cage", "agent", "run", "--role", "dev", "--task", "new"}, env); code != 0 {
+		t.Fatal(errb.String())
+	}
+	c := loadTaskConfig(t, dir)
+	names, _ := c.TaskNames()
+	name := names[0]
+	store, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	tk, err := store.Get(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := taskCleaner{agent: c, store: store}
+	// A developer runs: left alone.
+	lock, err := c.LockTask(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := tc.Clean(context.Background(), tk, task.Merged); done || err != nil || !c.TaskPresent(name) {
+		t.Fatalf("busy: done=%v err=%v", done, err)
+	}
+	lock.Close()
+	// The store cannot be written: the files stay, and the task is not ended.
+	closed, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	if _, err := (taskCleaner{agent: c, store: closed}).Clean(context.Background(), tk, task.Merged); err == nil || !c.TaskPresent(name) {
+		t.Fatalf("a failed store write removed the files: %v", err)
+	}
+	if done, err := tc.Clean(context.Background(), tk, task.Merged); !done || err != nil || c.TaskPresent(name) {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+	if got, _ := store.Get(context.Background(), name); got.State != task.Merged {
+		t.Fatalf("state %s", got.State)
+	}
 }

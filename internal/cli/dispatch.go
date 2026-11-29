@@ -97,6 +97,8 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Actor:   actor,
 		Notify:  dispatch.LogNotifier{Log: log},
 		Busy:    busy,
+		Pulls:   gh,
+		Cleaner: taskCleaner{agent: ac, store: store},
 		GitHub:  gh,
 		Repo:    cfg.Repository,
 		Log:     log,
