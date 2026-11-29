@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 
@@ -144,12 +143,11 @@ func TestFollowUpsContinueOnIndentedLines(t *testing.T) {
 }
 
 func TestTheSafetyCatchHandsOverOncePerHead(t *testing.T) {
-	// The timeline never shows the hand-over (a stale read), and the first
-	// one fails.
+	// The timeline never shows the hand-over (a stale read).
 	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}}}
 	handed := 0
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: "yagihash", Log: quiet(),
-		HandOver: func(context.Context, Target) error { handed++; return errors.New("502") },
+		HandOver: func(context.Context, Target) error { handed++; return nil },
 		Launch:   func(context.Context, Target) (bool, error) { return true, nil }}
 	for i := 0; i < 3; i++ {
 		w.Round(context.Background())

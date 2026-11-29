@@ -200,3 +200,35 @@ func TestTriesSurviveAFailedRead(t *testing.T) {
 		t.Errorf("%d launches on one head: a failed read forgot the tries", calls)
 	}
 }
+
+func TestAFailedHandOverIsRetriedABoundedNumberOfTimes(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{
+		1: {HeadSHA: "d", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}},
+	}}
+	var calls []string
+	failing := true
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(context.Context, Target) (bool, error) { t.Error("launched"); return true, nil },
+		HandOver: func(_ context.Context, t Target) error {
+			calls = append(calls, t.String())
+			if failing {
+				return errors.New("502")
+			}
+			return nil
+		}}
+	for i := 0; i < 4; i++ {
+		w.Round(context.Background())
+	}
+	if len(calls) != 2 {
+		t.Errorf("a failing hand-over was tried %v, want 2 times", calls)
+	}
+	// A new head is handed over anew, and a success is not repeated.
+	f.pulls[1] = gate.PullRequest{HeadSHA: "e", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}
+	failing, calls = false, nil
+	for i := 0; i < 3; i++ {
+		w.Round(context.Background())
+	}
+	if len(calls) != 1 {
+		t.Errorf("after a push: %v, want one hand-over", calls)
+	}
+}

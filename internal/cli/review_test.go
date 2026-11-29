@@ -149,6 +149,44 @@ func TestFollowUpsGoesOnPastAPullRequestItCannotRead(t *testing.T) {
 	}
 }
 
+// limitFake answers the list, then refuses the rate limit for every pull request.
+type limitFake struct{ reads []string }
+
+func (f *limitFake) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.reads = append(f.reads, r.URL.Path)
+	h := http.Header{}
+	code, body := 200, `[{"number":3},{"number":2},{"number":1}]`
+	if r.URL.Path != "/repos/o/r/pulls" {
+		code, body = 403, "rate limit"
+		h.Set("X-RateLimit-Remaining", "0")
+		h.Set("X-RateLimit-Reset", "1900000000")
+	}
+	return &http.Response{StatusCode: code, Status: http.StatusText(code), Body: io.NopCloser(strings.NewReader(body)), Header: h, Request: r}, nil
+}
+
+func TestFollowUpsStopsAtTheRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r[bot]\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"
+	if err := os.WriteFile(filepath.Join(dir, "review.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(dir)
+	fake := &limitFake{}
+	env.HTTPClient = &http.Client{Transport: fake}
+	env.GH = func(context.Context, ...string) ([]byte, error) { return []byte("tok\n"), nil }
+
+	code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if len(fake.reads) != 2 {
+		t.Errorf("reads = %v, want the list and one pull request", fake.reads)
+	}
+	if !strings.Contains(errb.String(), "rate limit") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+}
+
 func TestFollowUpsRefusesALimitBelowOne(t *testing.T) {
 	for _, limit := range []string{"0", "-5"} {
 		env, out, errb := testEnv(t.TempDir())
