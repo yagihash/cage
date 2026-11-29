@@ -2,12 +2,16 @@ package testenv
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
 
-// stub replaces the listen step and forgets the cached answer.
+// stub replaces the listen step and forgets the cached answer. It changes
+// package-level state (listen, and the once-per-binary cache in NeedsPorts),
+// so a test that calls it must not use t.Parallel(): it would race.
 func stub(t *testing.T, err error) {
 	t.Helper()
 	oldListen := listen
@@ -30,12 +34,12 @@ type rec struct {
 func (r *rec) Helper() {}
 func (r *rec) Skipf(f string, a ...any) {
 	r.skipped = true
-	r.msg = f
+	r.msg = fmt.Sprintf(f, a...)
 	runtime.Goexit()
 }
 func (r *rec) Fatalf(f string, a ...any) {
 	r.failed = true
-	r.msg = f
+	r.msg = fmt.Sprintf(f, a...)
 	runtime.Goexit()
 }
 
@@ -64,6 +68,9 @@ func TestNeedsPortsSkipsWhenListenFails(t *testing.T) {
 	r := call(t)
 	if !r.skipped || r.failed {
 		t.Fatalf("skipped=%v failed=%v, want a skip", r.skipped, r.failed)
+	}
+	if !strings.Contains(r.msg, RequirePortsEnv) {
+		t.Fatalf("skip message %q does not name %s", r.msg, RequirePortsEnv)
 	}
 }
 
