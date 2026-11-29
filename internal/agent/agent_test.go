@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/proxy"
 )
@@ -509,5 +512,139 @@ func TestGitConfigAsksNoRefsOfTheAlternate(t *testing.T) {
 	// git repository" after every fetch.
 	if !strings.Contains(string(l.GitConfig), "\talternateRefsCommand = true\n") {
 		t.Errorf("gitconfig:\n%s", l.GitConfig)
+	}
+}
+
+// leftover runs a fake agent that starts a background process and ends; it
+// returns the process's pid.
+func leftover(t *testing.T, bg string) int {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	fake := filepath.Join(dir, "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\n("+bg+") >/dev/null 2>&1 </dev/null &\necho $! > "+pidFile+"\nexit 0\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := GroupGrace
+	GroupGrace = 300 * time.Millisecond
+	defer func() { GroupGrace = old }()
+	if code, err := Run(context.Background(), l, strings.NewReader(""), io.Discard, io.Discard); err != nil || code != 0 {
+		t.Fatalf("Run = %d, %v", code, err)
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func gone(pid int) bool {
+	for i := 0; i < 100; i++ {
+		if syscall.Kill(pid, 0) == syscall.ESRCH {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+func TestRunStopsWhatTheAgentLeaves(t *testing.T) {
+	if pid := leftover(t, "exec sleep 60"); !gone(pid) {
+		syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("a process the agent left is still running")
+	}
+}
+
+func TestRunKillsWhatIgnoresSIGTERM(t *testing.T) {
+	if pid := leftover(t, "trap '' TERM; while :; do sleep 1; done"); !gone(pid) {
+		syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("a process that ignores SIGTERM is still running")
+	}
+}
+
+func TestRunReturnsWhenALeftoverHoldsTheOutput(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\nsleep 60 &\nexit 0\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder // not a file: Wait copies from a pipe the leftover holds
+	start := time.Now()
+	code, err := Run(context.Background(), l, strings.NewReader(""), &out, io.Discard)
+	if err != nil || code != 0 || time.Since(start) > 30*time.Second {
+		t.Errorf("Run = %d, %v after %v", code, err, time.Since(start))
+	}
+}
+
+// runFake runs Run with a fake agent made of script, calls send once the
+// fake has created its ready file, and returns Run's result.
+func runFake(t *testing.T, script string, send func()) (code int, err error) {
+	t.Helper()
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	fake := filepath.Join(dir, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+strings.ReplaceAll(script, "READY", ready)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		code int
+		err  error
+	}
+	res := make(chan result, 1)
+	go func() {
+		code, err := Run(context.Background(), l, strings.NewReader(""), io.Discard, io.Discard)
+		res <- result{code, err}
+	}()
+	for i := 0; i < 500; i++ {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	send()
+	select {
+	case r := <-res:
+		return r.code, r.err
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not return")
+		return 0, nil
+	}
+}
+
+func TestRunKillsAnAgentThatIgnoresSIGTERM(t *testing.T) {
+	old := KillAfter
+	KillAfter = 300 * time.Millisecond
+	defer func() { KillAfter = old }()
+	code, err := runFake(t, "trap '' TERM\ntouch READY\nwhile :; do sleep 0.1; done\n", func() {
+		syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	})
+	if err != nil || code != 128+int(syscall.SIGKILL) {
+		t.Errorf("Run = %d, %v; want the agent ended by SIGKILL", code, err)
+	}
+}
+
+func TestRunPassesInterruptOnWhenStdinIsNotATerminal(t *testing.T) {
+	code, err := runFake(t, "trap 'exit 7' INT\ntouch READY\nwhile :; do sleep 0.1; done\n", func() {
+		syscall.Kill(os.Getpid(), syscall.SIGINT)
+	})
+	if err != nil || code != 7 {
+		t.Errorf("Run = %d, %v; want the agent's exit 7 after SIGINT", code, err)
 	}
 }
