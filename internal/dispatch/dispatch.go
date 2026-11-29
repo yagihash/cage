@@ -17,6 +17,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -41,7 +42,7 @@ type Dispatcher struct {
 	// for, for the log.
 	Ready func(ctx context.Context, t task.Task) (ok bool, why string, err error)
 	// GitHub is given to the reasons.
-	GitHub *gate.GitHub
+	GitHub *github.Client
 	// Repo is the repository the tasks are for, owner/name.
 	Repo string
 	Log  *slog.Logger

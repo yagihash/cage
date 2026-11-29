@@ -1,4 +1,4 @@
-package gate
+package github
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/testenv"
 )
 
@@ -26,14 +27,14 @@ func TestTimeline(t *testing.T) {
 		})
 	}))
 	defer srv.Close()
-	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	g := newClient(srv.URL, srv.Client())
 	got, err := g.Timeline(context.Background(), "o/r", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Timeline{
-		Talk:       []Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "abc", Body: "no", ReviewID: 11}, {Login: "me", Body: "hi"}},
-		Dismissals: []Dismissal{{Actor: "me", ReviewID: 11, WasState: "changes_requested"}},
+		Talk:       []gate.Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "abc", Body: "no", ReviewID: 11}, {Login: "me", Body: "hi"}},
+		Dismissals: []gate.Dismissal{{Actor: "me", ReviewID: 11, WasState: "changes_requested"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)

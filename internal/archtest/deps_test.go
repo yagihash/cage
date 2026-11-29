@@ -16,7 +16,7 @@ const module = "github.com/yagihash/cage/internal/"
 // package. A new package must be added to one of these lists.
 var (
 	parts   = []string{"proxy", "policy", "identity", "token", "remotehelper", "agent", "gitcheck"}
-	harness = []string{"cli", "config", "layout", "task", "dispatch", "gate", "review", "audit", "monitor", "planner", "tui"}
+	harness = []string{"cli", "config", "layout", "task", "dispatch", "gate", "github", "review", "audit", "monitor", "planner", "tui"}
 	other   = []string{"archtest", "testenv"}
 )
 
@@ -106,5 +106,23 @@ func TestOnlyTaskImportsTheSQLDriver(t *testing.T) {
 	}
 	if !sawTask {
 		t.Error("internal/task does not import the SQL driver: has the store moved? Update this test")
+	}
+}
+
+// What the gate decides on, and its check run, depend on internal/gate only:
+// the reads that the dispatcher and cage review alone use live in
+// internal/github, on top of the gate's client. If the gate imported it, a
+// change there could change what the gate decides.
+func TestGateDoesNotImportGitHub(t *testing.T) {
+	cmd := exec.Command("go", "list", "-deps", "-test", "-f", "{{.ImportPath}}", "./gate")
+	cmd.Dir = internalDir(t)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list ./gate: %v\n%s", err, out)
+	}
+	for dep := range strings.FieldsSeq(string(out)) {
+		if dep == module+"github" || strings.HasPrefix(dep, module+"github/") {
+			t.Errorf("internal/gate depends on %s; the gate must not import internal/github", dep)
+		}
 	}
 }
