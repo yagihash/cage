@@ -200,12 +200,12 @@ func TestMoves(t *testing.T) {
 	if err := s.Cancel(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("cancel of a task that is not there: %v", err)
 	}
-	// The design question (roadmap Phase 5) is a state to add: the store
-	// keeps the state as text, so no other state is taken now.
-	if State("design_question").Valid() || !PROpen.Valid() {
+	// The store keeps the state as text: a word that is not a state is
+	// not taken.
+	if State("on_hold").Valid() || !PROpen.Valid() || !DesignQuestion.Valid() {
 		t.Error("Valid")
 	}
-	if err := s.move(ctx, mk(), "design_question"); err == nil {
+	if err := s.move(ctx, mk(), "on_hold"); err == nil {
 		t.Error("a state that is not one was taken")
 	}
 }
@@ -366,5 +366,83 @@ func TestNewerFormIsRefused(t *testing.T) {
 	s.Close()
 	if _, err := Open(state, claims); err == nil || !strings.Contains(err.Error(), "newer cage") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// ADR-037: a task that waits for a design decision is not worked on until
+// the decision is made, and the counts of wakes live in the store.
+func TestDesignQuestionAndWakes(t *testing.T) {
+	s, state, claims := open(t)
+	tk, _ := s.Add(ctx, "t", "")
+	if err := s.AskDesign(ctx, tk.Name); !errors.Is(err, ErrMove) {
+		t.Fatalf("a waiting task asked a design question: %v", err)
+	}
+	if err := s.Start(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordWake(ctx, tk.Name, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordWake(ctx, tk.Name, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != 2 || got["b"] != 1 || len(got) != 2 {
+		t.Errorf("wakes = %v", got)
+	}
+	// Fixed causes are forgotten; the others keep their count.
+	if err := s.KeepWakes(ctx, tk.Name, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != 2 || len(got) != 1 {
+		t.Errorf("wakes after KeepWakes = %v", got)
+	}
+	// The counts survive the store being opened again.
+	s.Close()
+	s2, err := Open(state, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if got, _ := s2.Wakes(ctx, tk.Name); got["a"] != 2 {
+		t.Errorf("wakes after reopening = %v", got)
+	}
+	if err := s2.AskDesign(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s2.Wakes(ctx, tk.Name); len(got) != 0 {
+		t.Errorf("a design question kept the wakes: %v", got)
+	}
+	if err := s2.Cancel(ctx, tk.Name); !errors.Is(err, ErrMove) {
+		t.Errorf("a task that waits for a decision was cancelled: %v", err)
+	}
+	if err := s2.Start(ctx, tk.Name); err != nil {
+		t.Errorf("the decision came and the task did not start: %v", err)
+	}
+	if err := s2.RecordWake(ctx, "00099-brave-otter", []string{"a"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a wake of no task: %v", err)
+	}
+}
+
+// A database of form 1 (before the wakes) is moved on, and keeps its tasks.
+func TestFormOneMovesOn(t *testing.T) {
+	s, state, claims := open(t)
+	tk, _ := s.Add(ctx, "old", "")
+	if _, err := s.db.Exec("DROP TABLE wakes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s2, err := Open(state, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if got, err := s2.Get(ctx, tk.Name); err != nil || got.Title != "old" {
+		t.Fatalf("task after the move: %+v, %v", got, err)
+	}
+	if err := s2.RecordWake(ctx, tk.Name, []string{"a"}); err != nil {
+		t.Errorf("wakes after the move: %v", err)
 	}
 }

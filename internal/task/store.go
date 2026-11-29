@@ -36,9 +36,12 @@ const (
 	Merged    State = "merged"
 	Closed    State = "closed"
 	Cancelled State = "cancelled"
+	// DesignQuestion is a task that waits for a design decision (ADR-037):
+	// no developer works on it until the decision is made.
+	DesignQuestion State = "design_question"
 )
 
-var states = []State{Waiting, Running, PROpen, Merged, Closed, Cancelled}
+var states = []State{Waiting, Running, PROpen, Merged, Closed, Cancelled, DesignQuestion}
 
 // Valid reports whether s is a state of a task.
 func (s State) Valid() bool {
@@ -58,8 +61,11 @@ func (s State) Ended() bool { return s == Merged || s == Closed || s == Cancelle
 // one may do.
 var moves = map[State][]State{
 	Waiting: {Running, Cancelled},
-	Running: {Running, PROpen, Merged, Closed},
-	PROpen:  {Running, Merged, Closed},
+	Running: {Running, PROpen, Merged, Closed, DesignQuestion},
+	PROpen:  {Running, Merged, Closed, DesignQuestion},
+	// The decision comes (Running: the developer is woken with it), or the
+	// pull request ends while the task waits.
+	DesignQuestion: {Running, Merged, Closed},
 }
 
 func canMove(from, to State) bool {
@@ -100,7 +106,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -192,8 +198,20 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 		)`); err != nil {
 			return err
 		}
-		if err := importClaims(ctx, tx, claimsDir); err != nil {
+		// Form 2 (ADR-037) adds the wakes; the claims are imported once,
+		// when the database is made.
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS wakes (
+			task  TEXT NOT NULL REFERENCES tasks(name),
+			cause TEXT NOT NULL,
+			n     INTEGER NOT NULL,
+			PRIMARY KEY (task, cause)
+		)`); err != nil {
 			return err
+		}
+		if v == 0 {
+			if err := importClaims(ctx, tx, claimsDir); err != nil {
+				return err
+			}
 		}
 		_, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(schemaVersion))
 		return err
@@ -336,7 +354,7 @@ func (s *Store) List(ctx context.Context) ([]Task, error) {
 // move changes the state of the task name to "to" when its state now allows
 // it. The check and the change are one transaction: of two moves made at
 // once, such as a cancel and a start, only the one that comes first is made.
-func (s *Store) move(ctx context.Context, name string, to State) error {
+func (s *Store) move(ctx context.Context, name string, to State, also ...func(*sql.Tx) error) error {
 	if !to.Valid() {
 		return fmt.Errorf("%q is not a state", to)
 	}
@@ -352,8 +370,15 @@ func (s *Store) move(ctx context.Context, name string, to State) error {
 		if !canMove(from, to) {
 			return fmt.Errorf("%s is %s, and cannot become %s: %w", name, from, to, ErrMove)
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", to, stamp(time.Now()), name)
-		return err
+		if _, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", to, stamp(time.Now()), name); err != nil {
+			return err
+		}
+		for _, f := range also {
+			if err := f(tx); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -373,4 +398,92 @@ func (s *Store) End(ctx context.Context, name string, to State) error {
 		return fmt.Errorf("a task ends as %s or %s, not %s", Merged, Closed, to)
 	}
 	return s.move(ctx, name, to)
+}
+
+// AskDesign moves the task to design_question: the dispatcher has stopped
+// waking its developer, because a cause stays after the most wakes (ADR-037).
+// The counts of wakes are forgotten, so that they start again when the
+// decision has been made.
+func (s *Store) AskDesign(ctx context.Context, name string) error {
+	return s.move(ctx, name, DesignQuestion, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name)
+		return err
+	})
+}
+
+// Wakes returns, by cause, how many times in a row the dispatcher has woken
+// the task's developer for it (ADR-037). The count is the store's, not the
+// dispatcher's memory, so that a restart loses nothing.
+func (s *Store) Wakes(ctx context.Context, name string) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT cause, n FROM wakes WHERE task = ?", name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var c string
+		var n int
+		if err := rows.Scan(&c, &n); err != nil {
+			return nil, err
+		}
+		out[c] = n
+	}
+	return out, rows.Err()
+}
+
+// RecordWake counts one more wake of the task's developer for each cause.
+func (s *Store) RecordWake(ctx context.Context, name string, causes []string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		for _, c := range causes {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO wakes (task, cause, n) VALUES (?, ?, 1) ON CONFLICT (task, cause) DO UPDATE SET n = n + 1", name, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// KeepWakes forgets the counts of the causes that are not in causes: they
+// are fixed, and a cause that comes back counts from the start.
+func (s *Store) KeepWakes(ctx context.Context, name string, causes []string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, "SELECT cause FROM wakes WHERE task = ?", name)
+		if err != nil {
+			return err
+		}
+		var have []string
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return err
+			}
+			have = append(have, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		keep := map[string]bool{}
+		for _, c := range causes {
+			keep[c] = true
+		}
+		for _, c := range have {
+			if keep[c] {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ? AND cause = ?", name, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
