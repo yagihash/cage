@@ -16,6 +16,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -36,7 +37,7 @@ type Dispatcher struct {
 	// Busy reports whether a developer runs in the task now.
 	Busy func(name string) (bool, error)
 	// GitHub is given to the reasons.
-	GitHub *gate.GitHub
+	GitHub *github.Client
 	// Repo is the repository the tasks are for, owner/name.
 	Repo string
 	Log  *slog.Logger

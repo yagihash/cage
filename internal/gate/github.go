@@ -69,6 +69,16 @@ func (g *GitHub) logger() *slog.Logger {
 	return slog.Default()
 }
 
+// Do sends a request with the gate App's token, through the rate limit and
+// the ETag cache, and reads the answer into out. It is what internal/github
+// builds its reads on.
+func (g *GitHub) Do(ctx context.Context, repo, method, path string, body, out any) error {
+	return g.do(ctx, repo, method, path, body, out)
+}
+
+// Logger is the logger for the things worth a line.
+func (g *GitHub) Logger() *slog.Logger { return g.logger() }
+
 func (g *GitHub) do(ctx context.Context, repo, method, path string, body, out any) error {
 	return g.send(ctx, repo, method, path, body, out, true)
 }
@@ -167,6 +177,11 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	return nil
+}
+
+// List reads every page of a list endpoint into a slice (see Do).
+func List[T any](ctx context.Context, g *GitHub, repo, path string) ([]T, error) {
+	return list[T](ctx, g, repo, path)
 }
 
 // list reads every page of a list endpoint into out, one page at a time.
@@ -492,6 +507,15 @@ func (g *GitHub) checkRuns(ctx context.Context, repo, sha, name string) ([]check
 			return all, nil
 		}
 	}
+}
+
+// CheckRun is a check run as the API returns it.
+type CheckRun = checkRun
+
+// CheckRuns reads every latest check run on sha: those named name, or all
+// of them when name is empty (see Do).
+func (g *GitHub) CheckRuns(ctx context.Context, repo, sha, name string) ([]CheckRun, error) {
+	return g.checkRuns(ctx, repo, sha, name)
 }
 
 // ciPassed reports whether the CI App's check passed on sha: there is one,
