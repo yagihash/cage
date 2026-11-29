@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"github.com/yagihash/cage/internal/agent"
 	"io"
 	"net/http"
 	"os"
@@ -195,5 +196,11 @@ func TestFollowUpsRefusesALimitBelowOne(t *testing.T) {
 		if code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "--limit must be 1 or more") {
 			t.Errorf("--limit %s: code %d, stdout %q, stderr %q", limit, code, out.String(), errb.String())
 		}
+	}
+}
+
+func TestAgentKillsItsGroupBeforeReviewGivesUp(t *testing.T) {
+	if agent.KillAfter >= reviewWaitDelay {
+		t.Errorf("agent.KillAfter = %v must be shorter than cage review's WaitDelay %v (ADR-034)", agent.KillAfter, reviewWaitDelay)
 	}
 }

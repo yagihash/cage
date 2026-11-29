@@ -69,6 +69,10 @@ type Dismissal struct {
 	Actor string
 	// ReviewID is the review that was dismissed.
 	ReviewID int64
+	// WasState is the state the review had before it was dismissed, in
+	// lower case (approved, changes_requested, commented), or "" when the
+	// event does not say.
+	WasState string
 }
 
 // PullRequest is what the gate reads about one pull request.
@@ -329,9 +333,12 @@ func ApprovedOn(reviews []Review, login, head string) bool {
 }
 
 // UserHolds reports whether login's change request stands. A review that
-// was dismissed by someone other than login still stands, as does one whose
-// dismissal cannot be told apart: an agent with write access can dismiss
-// reviews, and must not lift the user's objection.
+// was dismissed by login is no hold. One dismissed by someone else is a hold
+// unless the dismissal's event says it was an approval or a comment (a push
+// makes the ruleset dismiss a stale Approve, which is no objection). When
+// the event does not say, or says changes_requested, it stands: an agent
+// with write access can dismiss reviews, and must not lift the user's
+// objection.
 func UserHolds(reviews []Review, dismissals []Dismissal, login string) bool {
 	state := ""
 	for _, r := range reviews {
@@ -342,9 +349,12 @@ func UserHolds(reviews []Review, dismissals []Dismissal, login string) bool {
 		case "COMMENTED":
 			continue
 		case "DISMISSED":
-			if dismissedBy(dismissals, r.ID, login) {
+			switch {
+			case dismissedBy(dismissals, r.ID, login):
 				state = "DISMISSED"
-			} else {
+			case wasNoObjection(dismissals, r.ID):
+				state = "DISMISSED"
+			default:
 				// GitHub keeps no state but DISMISSED: what was dismissed
 				// may have been a change request, so it stands.
 				state = "CHANGES_REQUESTED"
@@ -354,6 +364,14 @@ func UserHolds(reviews []Review, dismissals []Dismissal, login string) bool {
 		}
 	}
 	return state == "CHANGES_REQUESTED"
+}
+
+// wasNoObjection reports whether a dismissal event of review id says the
+// review was an approval or a comment.
+func wasNoObjection(dismissals []Dismissal, id int64) bool {
+	return id != 0 && slices.ContainsFunc(dismissals, func(d Dismissal) bool {
+		return d.ReviewID == id && (strings.EqualFold(d.WasState, "approved") || strings.EqualFold(d.WasState, "commented"))
+	})
 }
 
 func dismissedBy(dismissals []Dismissal, id int64, login string) bool {

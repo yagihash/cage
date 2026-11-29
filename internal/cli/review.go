@@ -23,6 +23,12 @@ import (
 // runReview is cage review: it starts the reviewer agent, in its sandbox,
 // on each pull request that waits for its review (ADR-029). It is a process
 // apart from cage gate.
+// reviewWaitDelay is how long cage review waits for cage agent run to end
+// after SIGTERM before it kills it. agent.KillAfter must be shorter, so cage
+// agent run kills the agent's group itself and nothing is left behind
+// (ADR-034); a test holds the two apart.
+const reviewWaitDelay = time.Minute
+
 func runReview(ctx context.Context, env Env, args []string) error {
 	if sub, rest := subcommand(args); sub == "follow-ups" {
 		return runFollowUps(ctx, env, rest)
@@ -219,7 +225,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt,
 	// reviewer outlives its launch and two never share the worktree.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = time.Minute
+	cmd.WaitDelay = reviewWaitDelay
 	cmd.Stdout, cmd.Stderr = out, env.Stderr
 	err = cmd.Run()
 	if cmd.Process != nil {

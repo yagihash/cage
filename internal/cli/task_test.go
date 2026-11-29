@@ -334,7 +334,7 @@ func TestAgentClean(t *testing.T) {
 	os.WriteFile(filepath.Join(c.TaskWorktree(merged), ".git", "config"), []byte("[core]\n\tfsmonitor = touch "+filepath.Join(dir, "PWNED")+"\n"), 0o600)
 	os.Symlink(dir, filepath.Join(c.TaskWorktree(merged), "up"))
 	pulls := pullsFake{}
-	for name, body := range map[string]string{merged: `[{"state":"closed"}]`, closed: `[{"state":"closed"},{"state":"closed"}]`, open: `[{"state":"closed"},{"state":"open"}]`, none: `[]`, busy: `[{"state":"closed"}]`} {
+	for name, body := range map[string]string{merged: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`, closed: `[{"state":"closed"},{"state":"closed"}]`, open: `[{"state":"closed"},{"state":"open"}]`, none: `[]`, busy: `[{"state":"closed"}]`} {
 		pulls["o:cage/"+name] = body
 	}
 	lock, err := c.LockTask(busy)
@@ -354,7 +354,7 @@ func TestAgentClean(t *testing.T) {
 		t.Fatalf("dry run: %d %s", code, e)
 	}
 	for _, name := range []string{merged, closed} {
-		if !strings.Contains(out, name+"\twould remove") {
+		if !strings.Contains(out, name+"\twould remove: "+map[string]string{merged: "merged", closed: "closed without merging"}[name]) {
 			t.Errorf("dry run %s: %s", name, out)
 		}
 	}
@@ -367,11 +367,11 @@ func TestAgentClean(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("clean: %d %s", code, e)
 	}
-	for name, want := range map[string]string{merged: "removed", closed: "removed", open: "kept: its pull request is open", none: "kept: no pull request", busy: "kept: an agent is running"} {
+	for name, want := range map[string]string{merged: "removed: merged", closed: "removed: closed without merging", open: "kept: its pull request is open", none: "kept: no pull request", busy: "kept: an agent is running"} {
 		if !strings.Contains(out, name+"\t"+want) {
 			t.Errorf("%s: want %q in %s", name, want, out)
 		}
-		if gone := !c.TaskPresent(name); gone != (want == "removed") {
+		if gone := !c.TaskPresent(name); gone != strings.HasPrefix(want, "removed") {
 			t.Errorf("%s: removed = %v", name, gone)
 		}
 	}

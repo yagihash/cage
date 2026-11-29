@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -243,9 +244,13 @@ func TestPlanKeepsTheSettingsAndTheFencesClosed(t *testing.T) {
 
 func TestRunReportsASignal(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
-	os.WriteFile(fake, []byte("#!/bin/sh\nkill -TERM $$\n"), 0o755)
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nkill -TERM $$\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
-	os.MkdirAll(c.Worktree, 0o755)
+	if err := os.MkdirAll(c.Worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	l, err := Plan(c, p, "dev", t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -522,9 +527,13 @@ func leftover(t *testing.T, bg string) int {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	fake := filepath.Join(dir, "claude")
-	os.WriteFile(fake, []byte("#!/bin/sh\n("+bg+") >/dev/null 2>&1 </dev/null &\necho $! > "+pidFile+"\nexit 0\n"), 0o755)
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n("+bg+") >/dev/null 2>&1 </dev/null &\necho $! > "+pidFile+"\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
-	os.MkdirAll(c.Worktree, 0o755)
+	if err := os.MkdirAll(c.Worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	l, err := Plan(c, p, "dev", t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -572,9 +581,13 @@ func TestRunKillsWhatIgnoresSIGTERM(t *testing.T) {
 
 func TestRunReturnsWhenALeftoverHoldsTheOutput(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
-	os.WriteFile(fake, []byte("#!/bin/sh\nsleep 60 &\nexit 0\n"), 0o755)
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nsleep 60 &\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
-	os.MkdirAll(c.Worktree, 0o755)
+	if err := os.MkdirAll(c.Worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	l, err := Plan(c, p, "dev", t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -598,7 +611,9 @@ func runFake(t *testing.T, script string, send func()) (code int, err error) {
 		t.Fatal(err)
 	}
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
-	os.MkdirAll(c.Worktree, 0o755)
+	if err := os.MkdirAll(c.Worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	l, err := Plan(c, p, "dev", t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -612,11 +627,20 @@ func runFake(t *testing.T, script string, send func()) (code int, err error) {
 		code, err := Run(context.Background(), l, strings.NewReader(""), io.Discard, io.Discard)
 		res <- result{code, err}
 	}()
-	for i := 0; i < 500; i++ {
+	appeared := false
+	for i := 0; i < 500 && !appeared; i++ {
 		if _, err := os.Stat(ready); err == nil {
+			appeared = true
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if !appeared {
+		// Nothing to signal yet: end the run and fail, without a signal
+		// that would meet an agent that has not set its traps.
+		t.Error("the fake agent never created its ready file")
+		go func() { <-res }()
+		return 0, nil
 	}
 	send()
 	select {
@@ -646,5 +670,32 @@ func TestRunPassesInterruptOnWhenStdinIsNotATerminal(t *testing.T) {
 	})
 	if err != nil || code != 7 {
 		t.Errorf("Run = %d, %v; want the agent's exit 7 after SIGINT", code, err)
+	}
+}
+
+func TestForegroundIsFalseForANonTerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, ok := foreground(f); ok {
+		t.Error("/dev/null was taken for a terminal")
+	}
+}
+
+// Go's signal.Ignored still says true after Reset on an ignored signal, so
+// only the ignored case can be seen from here: takeBack must not touch it.
+func TestTakeBackLeavesAnIgnoredSIGTTOUIgnored(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	signal.Ignore(syscall.SIGTTOU)
+	defer signal.Reset(syscall.SIGTTOU)
+	takeBack(f)
+	if !signal.Ignored(syscall.SIGTTOU) {
+		t.Error("SIGTTOU was ignored before takeBack and is not after")
 	}
 }

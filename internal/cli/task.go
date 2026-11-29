@@ -131,7 +131,7 @@ func createTask(ctx context.Context, c agent.Config, name string, token func(con
 }
 
 // prState is what GitHub says of a task's branch.
-type prState struct{ open, closed int }
+type prState struct{ open, merged, closed int }
 
 // branchPulls counts the pull requests from branch of repo.
 func branchPulls(ctx context.Context, hc *http.Client, token, repo, branch string) (prState, error) {
@@ -157,15 +157,19 @@ func branchPulls(ctx context.Context, hc *http.Client, token, repo, branch strin
 		return st, fmt.Errorf("GitHub answered %d for the pull requests of %s", resp.StatusCode, branch)
 	}
 	var pulls []struct {
-		State string `json:"state"`
+		State    string `json:"state"`
+		MergedAt string `json:"merged_at"`
 	}
 	if err := json.Unmarshal(body, &pulls); err != nil {
 		return st, err
 	}
 	for _, p := range pulls {
-		if p.State == "open" {
+		switch {
+		case p.State == "open":
 			st.open++
-		} else {
+		case p.MergedAt != "":
+			st.merged++
+		default:
 			st.closed++
 		}
 	}
@@ -255,13 +259,20 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, name, token string, 
 	switch {
 	case st.open > 0:
 		return "kept: its pull request is open", nil
-	case st.closed == 0:
+	case st.merged+st.closed == 0:
 		return "kept: no pull request", nil
-	case dryRun:
-		return "would remove: its pull request has ended", nil
+	}
+	// Merged and closed alike end the task (ADR-035); the output says which.
+	// With both (a closed one and a merged one), merged is the one said.
+	why := "closed without merging"
+	if st.merged > 0 {
+		why = "merged"
+	}
+	if dryRun {
+		return "would remove: " + why, nil
 	}
 	if err := c.RemoveTask(name); err != nil {
 		return "", err
 	}
-	return "removed: its pull request has ended", nil
+	return "removed: " + why, nil
 }

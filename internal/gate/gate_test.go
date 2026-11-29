@@ -244,6 +244,10 @@ func TestDismissalsByOthersDoNotLiftTheUsersRequest(t *testing.T) {
 		"nobody knows by whom":       {nil, false},
 		"another review dismissed":   {[]Dismissal{{Actor: user, ReviewID: 40}}, false},
 		"dismissed by the user":      {[]Dismissal{{Actor: user, ReviewID: 41}}, true},
+		"a stale approval dismissed": {[]Dismissal{{Actor: "github-actions", ReviewID: 41, WasState: "approved"}}, true},
+		"a comment dismissed":        {[]Dismissal{{Actor: dev, ReviewID: 41, WasState: "commented"}}, true},
+		"a change request dismissed": {[]Dismissal{{Actor: dev, ReviewID: 41, WasState: "changes_requested"}}, false},
+		"approval of another review": {[]Dismissal{{Actor: dev, ReviewID: 40, WasState: "approved"}}, false},
 	} {
 		pr := ready()
 		pr.Reviews = append(pr.Reviews, Review{user, "DISMISSED", "old", 41})
