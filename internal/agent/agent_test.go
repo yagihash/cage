@@ -497,3 +497,17 @@ func TestPlanRefusesAHeadAtTheTop(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestGitConfigAsksNoRefsOfTheAlternate(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sandbox reads only .git/objects of the clone behind the
+	// alternates; git's default (for-each-ref there) prints "fatal: not a
+	// git repository" after every fetch.
+	if !strings.Contains(string(l.GitConfig), "\talternateRefsCommand = true\n") {
+		t.Errorf("gitconfig:\n%s", l.GitConfig)
+	}
+}

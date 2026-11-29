@@ -410,6 +410,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	// No credential helper (the proxy puts the token in), and nothing from
 	// the user's ~/.config/git.
+	// The worktree borrows objects from a clone the sandbox lets it read
+	// only under .git/objects (ADR-028). After a fetch, git asks that clone
+	// for its refs (core.alternateRefsCommand, by default git for-each-ref
+	// run there) to speed up the connectivity check; it cannot see a
+	// repository there and prints "fatal: not a git repository". The
+	// answer would only be a hint, so say there are no refs.
 	// Pushes go to git-remote-cage, which replays them as the App's
 	// Verified commits (ADR-013); fetches stay plain HTTPS. Its hook keeps
 	// the remote-tracking branches on the replayed commits. A branch is
@@ -418,7 +424,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// from a remote one sets no upstream (branch.autoSetupMerge): git switch
 	// -c x origin/main would make the branch and the index, fail on the
 	// config, and leave HEAD behind.
-	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n\thooksPath = %s\n[url \"cage::https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n[push]\n\tdefault = current\n[init]\n\tdefaultBranch = main\n[branch]\n\tautoSetupMerge = false\n",
+	gc := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[credential]\n\thelper =\n[core]\n\texcludesFile = /dev/null\n\thooksPath = %s\n\talternateRefsCommand = true\n[url \"cage::https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n[push]\n\tdefault = current\n[init]\n\tdefaultBranch = main\n[branch]\n\tautoSetupMerge = false\n",
 		gitValue(name), gitValue(email), gitValue(hooks))
 
 	claude := c.Claude
