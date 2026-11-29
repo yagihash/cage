@@ -127,8 +127,14 @@ jobs:
             if [ "$status" = D ]; then
               entries=$(jq --arg p "$path" '. + [{path: $p, mode: "100644", type: "blob", sha: null}]' <<<"$entries")
             else
+              # The mode git staged for the file: the tool keeps each file's mode, so an executable stays executable.
+              mode=$(git ls-files -s -- "$path" | cut -d' ' -f1)
+              case "$mode" in
+                100644|100755) ;;
+                *) echo "${path} has mode ${mode:-unknown}, not a plain or executable file" >&2; exit 1 ;;
+              esac
               blob=$(base64 -w0 "$path" | jq -Rs '{content: ., encoding: "base64"}' | gh api "repos/${REPO}/git/blobs" --input - --jq .sha)
-              entries=$(jq --arg p "$path" --arg s "$blob" '. + [{path: $p, mode: "100644", type: "blob", sha: $s}]' <<<"$entries")
+              entries=$(jq --arg p "$path" --arg m "$mode" --arg s "$blob" '. + [{path: $p, mode: $m, type: "blob", sha: $s}]' <<<"$entries")
             fi
           done < <(git diff --cached --name-status --no-renames HEAD)
           tree=$(jq -n --arg b "$base_tree" --argjson e "$entries" '{base_tree: $b, tree: $e}' | gh api "repos/${REPO}/git/trees" --input - --jq .sha)
