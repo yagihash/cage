@@ -1,6 +1,8 @@
 name: auto-merge
 
-# Turns on auto-merge (merge commit) for every pull request that is not a draft (ADR-009, ADR-029). Turning it on guards
+# Turns on auto-merge (merge commit) for every pull request that is not a draft (ADR-009, ADR-029), except tagpr's release
+# pull request (its branch starts with tagpr-): releases go out when they are needed, and the user's session turns
+# auto-merge on for it then (gh pr merge --auto). Turning it on guards
 # nothing: GitHub merges only when the required checks pass, cage/gate among them. A pull request that never passes the gate
 # (the user's own that changes a key place) just waits; the user merges it with the bypass.
 #
@@ -21,7 +23,7 @@ concurrency:
 
 jobs:
   auto-merge:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && !startsWith(github.event.pull_request.head.ref, 'tagpr-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Only main may use this environment; the ghmint policy accepts only its subject.
