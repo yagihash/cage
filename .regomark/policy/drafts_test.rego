@@ -18,10 +18,17 @@ test_draft_clean_with_numbered if {
 # file-name
 
 test_draft_bad_names if {
-	bad := ["a3f9c21e.md", "20261129T162530Z-A3F9C21E.md", "20261129T162530Z-a3f9.md", "20261129T162530Z-a3f9c21.md", "20261129T162530Z-a3f9c21ef.md", "20261129T162530-a3f9c21e.md", "20261129T162530Z-a3f9c21e.markdown", "001.md", "20261129T162530Z-a3f9c21e-title.md"]
+	bad := ["a3f9c21e.md", "20261129T162530Z-A3F9C21E.md", "20261129T162530Z-a3f.md", "20261129T162530Z-a3f9c.md", "20261129T162530Z-a3f9c2.md", "20261129T162530Z-a3f9c21.md", "20261129T162530Z-a3f9c21ef.md", "20261129T162530-a3f9c21e.md", "20261129T162530Z-a3f9c21e.markdown", "001.md", "20261129T162530Z-a3f9c21e-title.md"]
 	every name in bad {
 		["file-name", $"docs/adr/draft/{name}", 1] in hits([object.union(draft_doc(d1, "Accepted"), {"name": name, "path": $"docs/adr/draft/{name}"})])
 	}
+}
+
+# The draft that was written with 4 digits (ADR-20261129T073402Z-8243) keeps its ID.
+test_draft_four_digit_id_is_accepted if {
+	id := "20261129T073402Z-8243"
+	count(deny_of([draft_doc(id, "Accepted")])) == 0
+	count(deny_of([valid(1, $"Accepted\nPartly replaced by ADR-{id}"), draft_doc(id, "Accepted")])) == 0
 }
 
 test_draft_name_is_not_a_number if {
