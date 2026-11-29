@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.1.8](https://github.com/yagihash/cage/compare/v0.1.7...v0.1.8) - 2026-11-29
+
+### Features
+- feat(task): add the task store, cage task, and store-given task names by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/90
+- feat(dispatch): add the dispatcher's frame, cage dispatch, and ADR-037 by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/93
+- feat(review): run several reviewers at once, each pull request in its own worktree by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/91
+
 ## [v0.1.7](https://github.com/yagihash/cage/compare/v0.1.6...v0.1.7) - 2026-11-29
 
 ### Features
