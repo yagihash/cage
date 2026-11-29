@@ -444,7 +444,7 @@ func TestTaskMoveAtOnce(t *testing.T) {
 	}
 }
 
-// ADR-043 (2), (3): cage task list shows the dev tasks; --kind review and
+// ADR-042 (2), (3): cage task list shows the dev tasks; --kind review and
 // --all show the review tasks; --json has the kind; a review task cannot be
 // moved or depended on, and nothing can depend on it.
 func TestTaskKinds(t *testing.T) {
@@ -498,7 +498,7 @@ func TestTaskKinds(t *testing.T) {
 	}
 }
 
-// ADR-043 (5): cage agent run --task new that cannot make the worktree
+// ADR-042 (5): cage agent run --task new that cannot make the worktree
 // cancels its placeholder task, and does not leave it waiting.
 func TestAgentRunNewTaskCancelledWhenTheWorktreeFails(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))

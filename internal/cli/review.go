@@ -377,7 +377,7 @@ func reviewTitle(repo string, n int) string {
 // worktree when there is none: the way a developer's task is made (ADR-035),
 // from the base clone, with the same guarded git and checks. The next head
 // of the pull request finds it there (ADR-038). The task is in the task
-// store (ADR-036), which gives its name, as a review task (ADR-043): added
+// store (ADR-036), which gives its name, as a review task (ADR-042): added
 // started, so that it never waits for a developer to take it, and apart from
 // the order. A task made here whose worktree cannot be made is cancelled, not
 // left behind. The caller makes one at a time, as the base clone is fetched
