@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.1.12](https://github.com/yagihash/cage/compare/v0.1.11...v0.1.12) - 2026-11-29
+
+### Features
+- feat(gate): let a pull request that adds an ADR merge without the user, and say which file needs the user by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/107
+
 ## [v0.1.11](https://github.com/yagihash/cage/compare/v0.1.10...v0.1.11) - 2026-11-29
 
 ### Features
