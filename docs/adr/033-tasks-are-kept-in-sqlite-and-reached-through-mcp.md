@@ -16,7 +16,7 @@ Accepted
 - データベースに触るのは、`internal/task` だけにする。ほかのパッケージは SQL のドライバーを import しない（[internal/archtest](../../internal/archtest/) で守る）。内容の確かめは、全部このパッケージで、書き込みと同じトランザクションの中で行う。いくつものプロセスが同時に書いても、確かめが漏れないようにするためである。
 - データベースのファイルは、sandbox から読むことも書くこともできない場所に置く。
 - ユーザーは、`cage task` のコマンドで読み書きする。`cage up` が止まっていても積める。
-- sandbox の中のエージェントには、cage が MCP サーバーを渡し、そのツールで読み書きさせる。役割は、cage が役割ごとに作る Claude Code の MCP の設定に書き、エージェントが選べないようにする。エージェントはその設定を書き換えられない（`--strict-mcp-config`、[ADR-026](./026-agents-start-with-only-what-cage-sets.md)）。エージェントが sandbox の中で MCP サーバーを自分で動かしても、データベースに届かない。
+- sandbox の中のエージェントには、cage が MCP サーバーを渡し、そのツールで読み書きさせる。役割は、cage が役割ごとに作る Claude Code の MCP の設定に書き、エージェントが選べないようにする。エージェントはその設定を書き換えられない（`--strict-mcp-config`、[ADR-026](./026-agents-start-with-only-what-cage-sets.md)、[design.md](../design.md)）。エージェントが sandbox の中で MCP サーバーを自分で動かしても、データベースに届かない。
 - MCP サーバーは sandbox の外で動くので、入力はすべてエージェントが決めたものとして扱う。受けるのは決まった操作だけにし、シェルも git も呼ばない。
 - dev は、タスクの口を持たない。起動のときに渡されたタスクだけをする。
 
