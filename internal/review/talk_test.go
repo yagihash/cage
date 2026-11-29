@@ -94,3 +94,38 @@ func TestLatestFollowUps(t *testing.T) {
 		t.Errorf("LatestFollowUps = %q", got)
 	}
 }
+
+func TestPreviousOf(t *testing.T) {
+	pr := gate.PullRequest{Talk: []gate.Talk{
+		{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "a", ReviewID: 1, Body: "x"},
+		{Login: reviewer, State: "COMMENTED", CommitID: "b", ReviewID: 2},
+		{Login: "yagihash", State: "APPROVED", CommitID: "b", ReviewID: 3},
+		{Login: reviewer, State: "DISMISSED", CommitID: "b", ReviewID: 4},
+	}}
+	if p, ok := PreviousOf(pr, reviewer); !ok || p != (Previous{CommitID: "a", State: "CHANGES_REQUESTED", ReviewID: 1, Body: "x"}) {
+		t.Errorf("PreviousOf = %+v, %v", p, ok)
+	}
+	if _, ok := PreviousOf(gate.PullRequest{}, reviewer); ok {
+		t.Error("a pull request with no verdict has a previous one")
+	}
+}
+
+func TestTheLaunchGetsThePreviousVerdict(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "b", CIOK: true, Talk: []gate.Talk{{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "a", ReviewID: 9}}}}}
+	var got []Target
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(_ context.Context, tg Target) (bool, error) { got = append(got, tg); return true, nil }}
+	for i := 0; i < 3; i++ {
+		w.Round(context.Background())
+	}
+	if len(got) != 2 || !got[0].HasPrevious || got[0].Previous.CommitID != "a" || got[0].Previous.ReviewID != 9 {
+		t.Errorf("launches = %+v; want 2 (the tries), with the previous verdict on a", got)
+	}
+}
+
+func TestFollowUpsListStyles(t *testing.T) {
+	body := FollowUpsMarker + "\n* star\n+ plus\n1. one\n2) two\n- [ ] box\n10.no space\n- after\n"
+	if got, want := FollowUps(body), []string{"star", "plus", "one", "two", "box"}; !slices.Equal(got, want) {
+		t.Errorf("FollowUps = %q, want %q", got, want)
+	}
+}

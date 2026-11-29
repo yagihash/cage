@@ -106,10 +106,16 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err != nil {
 				return true, err // counted as a try: it will not mend itself
 			}
+			var blocking []gate.LineComment
+			if t.HasPrevious && t.Previous.State == "CHANGES_REQUESTED" {
+				if blocking, err = gh.ReviewComments(ctx, t.Repo, t.N, t.Previous.ReviewID); err != nil {
+					return false, err // a read: tried again next round
+				}
+			}
 			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
 				return false, err
 			}
-			return true, launchReviewer(ctx, self, cfg, string(prompt), t, env)
+			return true, launchReviewer(ctx, self, cfg, string(prompt), cfg.Task(t, blocking), t, env)
 		},
 	}
 	if *once {
@@ -220,7 +226,7 @@ var (
 // launchReviewer runs cage agent run for the reviewer's role, as a child
 // process, and keeps its result in the log directory. It ends the agent
 // when the review takes longer than the timeout.
-func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt string, t review.Target, env Env) error {
+func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt, task string, t review.Target, env Env) error {
 	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
 		return err
 	}
@@ -233,7 +239,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt 
 	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--",
-		"--append-system-prompt", prompt, "--output-format", "json", "-p", cfg.Task(t))
+		"--append-system-prompt", prompt, "--output-format", "json", "-p", task)
 	// Its own process group: on the timeout, SIGTERM goes to claude as well,
 	// and whatever is left of the group after the run is killed, so no
 	// reviewer outlives its launch and two never share the worktree.

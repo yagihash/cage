@@ -25,6 +25,10 @@ type Target struct {
 	Repo string
 	N    int
 	Head string
+	// Previous is the reviewer's latest verdict, if any: the next review
+	// looks at what changed since it (ADR-031).
+	Previous    Previous
+	HasPrevious bool
 }
 
 func (t Target) String() string { return fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N, t.Head) }
@@ -122,8 +126,9 @@ func (w *Watcher) Round(ctx context.Context) error {
 				w.Log.Warn("cannot read", "repo", repo, "pr", n, "err", err)
 				continue
 			}
-			t := Target{Repo: repo, N: n, Head: pr.HeadSHA}
-			current[t] = true
+			key := Target{Repo: repo, N: n, Head: pr.HeadSHA}
+			current[key] = true
+			t := key
 			if !Waits(pr, w.Reviewer) {
 				continue
 			}
@@ -153,13 +158,14 @@ func (w *Watcher) Round(ctx context.Context) error {
 				fmt.Fprintf(w.Out, "%s waits for the reviewer\n", t)
 				continue
 			}
-			if w.tried[t] >= max {
+			if w.tried[key] >= max {
 				continue // left without a review: wait for a new push
 			}
-			w.Log.Info("reviewing", "pr", t.String(), "attempt", w.tried[t]+1)
+			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
+			w.Log.Info("reviewing", "pr", t.String(), "attempt", w.tried[key]+1)
 			started, err := w.Launch(ctx, t)
 			if started {
-				w.tried[t]++
+				w.tried[key]++
 			}
 			if err != nil {
 				w.Log.Warn("the review failed", "pr", t.String(), "started", started, "err", err)

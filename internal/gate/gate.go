@@ -51,6 +51,8 @@ type Talk struct {
 	CommitID string
 	// Body is the review's or the comment's text.
 	Body string
+	// ReviewID is a review's ID, which its line comments are read by.
+	ReviewID int64
 }
 
 // ReviewRequest is a review_requested event in the pull request's timeline.

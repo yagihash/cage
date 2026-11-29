@@ -335,3 +335,24 @@ func TestPassesAreWithdrawnAtStart(t *testing.T) {
 		t.Errorf("a second withdrawal: %v, runs %d", err, len(f.runs))
 	}
 }
+
+func TestReviewComments(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/"+repo+"/pulls/7/reviews/9/comments" {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"path": "a.go", "line": 3, "body": "off by one"},
+			{"path": "b.go", "line": nil, "original_line": 5, "body": "outdated"},
+			{"path": "c.go", "body": "the whole file"},
+		})
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	got, err := g.ReviewComments(context.Background(), repo, 7, 9)
+	want := []LineComment{{"a.go", 3, "off by one"}, {"b.go", 5, "outdated"}, {"c.go", 0, "the whole file"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("ReviewComments = %+v, %v; want %+v", got, err, want)
+	}
+}

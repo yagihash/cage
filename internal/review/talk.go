@@ -68,7 +68,7 @@ func FollowUps(body string) []string {
 		if line == "" {
 			continue
 		}
-		item, ok := strings.CutPrefix(line, "- ")
+		item, ok := listItem(line)
 		if !ok {
 			break
 		}
@@ -90,4 +90,44 @@ func LatestFollowUps(pr gate.PullRequest, reviewer string) []string {
 		}
 	}
 	return latest
+}
+
+// listItem returns a Markdown list item's text: "- x", "* x", "1. x" or
+// "1) x".
+func listItem(line string) (string, bool) {
+	for _, p := range []string{"- ", "* ", "+ "} {
+		if item, ok := strings.CutPrefix(line, p); ok {
+			return item, true
+		}
+	}
+	digits := len(line) - len(strings.TrimLeft(line, "0123456789"))
+	if digits > 0 && digits < len(line)-1 && (line[digits] == '.' || line[digits] == ')') && line[digits+1] == ' ' {
+		return line[digits+2:], true
+	}
+	return "", false
+}
+
+// Previous is the reviewer's latest verdict on a pull request: what a
+// later review starts from (ADR-031).
+type Previous struct {
+	// CommitID is the commit it was made on.
+	CommitID string
+	// State is APPROVED or CHANGES_REQUESTED.
+	State string
+	// ReviewID and Body are the review's.
+	ReviewID int64
+	Body     string
+}
+
+// PreviousOf returns the reviewer's latest verdict in pr's timeline, or
+// false for none: then the next review is the first.
+func PreviousOf(pr gate.PullRequest, reviewer string) (Previous, bool) {
+	var p Previous
+	found := false
+	for _, t := range pr.Talk {
+		if strings.EqualFold(t.Login, reviewer) && (t.State == "APPROVED" || t.State == "CHANGES_REQUESTED") {
+			p, found = Previous{CommitID: t.CommitID, State: t.State, ReviewID: t.ReviewID, Body: t.Body}, true
+		}
+	}
+	return p, found
 }
