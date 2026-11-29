@@ -4,6 +4,7 @@
 
 ### Features
 - refactor(github): move the CI and timeline reads out of internal/gate, and forbid the gate importing internal/github by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/109
+- feat(regomark): accept draft ADRs with a provisional ID by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/113
 ### Bug Fixes
 - fix(task): -- ends the flags of cage task by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/110
 
