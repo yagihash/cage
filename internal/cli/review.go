@@ -20,15 +20,15 @@ import (
 	"github.com/yagihash/cage/internal/token"
 )
 
-// runReview is cage review: it starts the reviewer agent, in its sandbox,
-// on each pull request that waits for its review (ADR-029). It is a process
-// apart from cage gate.
 // reviewWaitDelay is how long cage review waits for cage agent run to end
 // after SIGTERM before it kills it. agent.KillAfter must be shorter, so cage
 // agent run kills the agent's group itself and nothing is left behind
 // (ADR-034); a test holds the two apart.
 const reviewWaitDelay = time.Minute
 
+// runReview is cage review: it starts the reviewer agent, in its sandbox,
+// on each pull request that waits for its review (ADR-029). It is a process
+// apart from cage gate.
 func runReview(ctx context.Context, env Env, args []string) error {
 	if sub, rest := subcommand(args); sub == "follow-ups" {
 		return runFollowUps(ctx, env, rest)

@@ -41,6 +41,11 @@ func TestEveryPackageIsClassified(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		// Go ignores directories that start with a dot, so does this test.
+		// Claude Code leaves .claude/.cc-writes in the sandbox (not in git).
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		if e.IsDir() && !known[e.Name()] {
 			t.Errorf("internal/%s is neither a part nor a harness package; add it to the lists in this test", e.Name())
 		}
