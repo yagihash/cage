@@ -294,7 +294,7 @@ func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 }
 
 // ADR-039 (1), ADR-044 (1): a store made by ADR-036 (form 1), ADR-037 (form
-// 2, with the wakes) ADR-039 (form 3, with the order) or ADR-037 (form 4, with the session) is taken to form 5:
+// 2, with the wakes) ADR-039 (form 3, with the order) or ADR-037 (form 4, with the session, form 5, with the kind) is taken to form 6 (with the head of a wake):
 // the tasks have ranks in the order of their numbers, the tasks whose title
 // is a review's are review tasks and have left the order (and any
 // dependency), none changes state, and the store goes on as before.
@@ -405,11 +405,11 @@ func testUpgrade(t *testing.T, form int) {
 	}
 	// The wakes are there: kept from form 2, made new from form 1.
 	if form >= 2 {
-		if w, err := s.Wakes(ctx, agent.TaskName(7)); err != nil || w["ci"] != 2 {
+		if w, err := s.Wakes(ctx, agent.TaskName(7)); err != nil || w["ci"].N != 2 || w["ci"].Head != "" {
 			t.Errorf("wakes after the upgrade: %v, %v", w, err)
 		}
 	}
-	if err := s.RecordWake(ctx, agent.TaskName(7), []string{"x"}); err != nil {
+	if err := s.RecordWake(ctx, agent.TaskName(7), map[string]string{"x": "abc"}); err != nil {
 		t.Errorf("wakes after the upgrade: %v", err)
 	}
 	var v int

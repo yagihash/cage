@@ -160,7 +160,43 @@ var ErrTaskBusy = errors.New("an agent is running in the task")
 // running agent. The lock is the kernel's: it ends with the process that
 // holds it, so a crash leaves nothing to clean up. The agent does not
 // inherit it.
+//
+// The lock is taken behind the task's gate (see TaskLocked), which is held
+// only for the moment of taking it.
 func (c Config) LockTask(name string) (*os.File, error) {
+	gate, err := c.openGate(name)
+	if err != nil {
+		return nil, err
+	}
+	defer gate.Close() // closing it releases the gate
+	return c.lockTask(name)
+}
+
+// TaskLocked reports whether an agent holds the task's lock, without ever
+// making an agent that starts at the same time fail. It takes the lock for a
+// moment, as LockTask does, but behind the gate: an agent that starts then
+// waits at the gate (for a few microseconds) and does not meet the probe's
+// hold on the lock, which it would take for a running agent (ErrTaskBusy).
+func (c Config) TaskLocked(name string) (bool, error) {
+	gate, err := c.openGate(name)
+	if err != nil {
+		return false, err
+	}
+	defer gate.Close()
+	f, err := c.lockTask(name)
+	if errors.Is(err, ErrTaskBusy) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, f.Close()
+}
+
+// openGate opens the task's gate file and takes it. Whoever takes the task's
+// lock, or looks at it, goes through the gate one at a time, and holds it only
+// while doing so. It is not the lock: an agent that runs holds no gate.
+func (c Config) openGate(name string) (*os.File, error) {
 	if !ValidTaskName(name) {
 		return nil, fmt.Errorf("%q is not a task name", name)
 	}
@@ -168,7 +204,25 @@ func (c Config) LockTask(name string) (*os.File, error) {
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("no task %s (cage names tasks itself: use --task new, or cage task add)", name)
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(filepath.Join(dir, "gate"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (c Config) lockTask(name string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(c.TaskClaims(), name, "lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}

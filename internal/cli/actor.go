@@ -60,7 +60,7 @@ type AgentActor struct {
 // started in the same worktree.
 func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
 	if fi, err := os.Lstat(a.Agent.TaskWorktree(t.Name)); err == nil && fi.IsDir() {
-		return a.resumeOrStart(ctx, t, revisedMessage(t, t.Session != ""), "the task was revised")
+		return a.resumeOrStart(ctx, t, revisedMessage(t, t.Session != ""), []string{"revised"}, 0, "")
 	}
 	return a.background(t.Name, func() (string, error) {
 		path, err := a.exec(t.Name, a.startArgs(t.Title+bodyOf(t)))
@@ -78,7 +78,8 @@ func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
 // A session that is too long is not told from the others yet; when it is,
 // its test goes where resumable is called below, and it takes the same way.
 func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
-	return a.resumeOrStart(ctx, w.Task, w.Message(), w.Reasons())
+	pull, head := w.Pull()
+	return a.resumeOrStart(ctx, w.Task, w.Message(), w.Reasons(), pull, head)
 }
 
 // revisedMessage tells a developer that its task was revised after a design
@@ -94,9 +95,15 @@ func revisedMessage(t task.Task, withTask bool) string {
 
 // resumeOrStart is Wake, and the start of a task that started before: it
 // resumes the task's session with msg, or starts a new one.
-func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string, reasons any) error {
+func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string, reasons []string, pull int, head string) error {
 	return a.background(t.Name, func() (string, error) {
 		log := a.Log.With("task", t.Name, "reasons", reasons)
+		// Every wake is logged: nothing else says why a developer started.
+		if t.Session != "" {
+			log.Info("waking the developer", "pull", pull, "head", head, "session", t.Session)
+		} else {
+			log.Info("waking the developer in a new session", "pull", pull, "head", head)
+		}
 		if t.Session != "" {
 			path, err := a.exec(t.Name, a.resumeArgs(t.Session, msg))
 			if a.resumable(path) {

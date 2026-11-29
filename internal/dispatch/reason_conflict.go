@@ -19,7 +19,7 @@ type Conflict struct{}
 func (Conflict) Name() string { return "conflict" }
 
 func (Conflict) Check(ctx context.Context, in Input) (*Finding, error) {
-	n, _, err := in.GitHub.OpenPullOfBranch(ctx, in.Repo, in.Branch)
+	n, head, err := in.GitHub.OpenPullOfBranch(ctx, in.Repo, in.Branch)
 	if err != nil || n == 0 {
 		return nil, err
 	}
@@ -42,5 +42,5 @@ func (Conflict) Check(ctx context.Context, in Input) (*Finding, error) {
 		b.WriteString("\n")
 	}
 	b.WriteString("\nFollow step 6 of your instructions: merge origin/" + base + " into the branch (git fetch origin && git merge origin/" + base + "), keep both sides' intent, and stop and report if one side would have to go. Run the tests, push, and wait for CI.")
-	return &Finding{Reason: "conflict", Kind: Fix, Message: b.String()}, nil
+	return &Finding{Reason: "conflict", Kind: Fix, Pull: n, Head: head, Message: b.String()}, nil
 }

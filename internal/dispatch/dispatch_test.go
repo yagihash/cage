@@ -51,6 +51,7 @@ type reasonOf struct {
 	name string
 	kind Kind
 	on   map[string]bool // by task name
+	head string          // the head commit it saw
 	err  error
 }
 
@@ -62,7 +63,7 @@ func (r *reasonOf) Check(_ context.Context, in Input) (*Finding, error) {
 	if !r.on[in.Task.Name] {
 		return nil, nil
 	}
-	return &Finding{Kind: r.kind, Message: "message of " + r.name + " for " + in.Branch}, nil
+	return &Finding{Kind: r.kind, Pull: 7, Head: r.head, Message: "message of " + r.name + " for " + in.Branch}, nil
 }
 
 type rig struct {
@@ -331,7 +332,7 @@ func TestAReasonThatCannotBeToldLeavesTheTask(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "GitHub is down") {
 		t.Fatalf("Round = %v", err)
 	}
-	if got, _ := r.store.Wakes(ctx, name); got["ci"] != 1 {
+	if got, _ := r.store.Wakes(ctx, name); got["ci"].N != 1 {
 		t.Errorf("wakes = %v: a failed read changed the count", got)
 	}
 }
@@ -522,5 +523,76 @@ func TestEndToEnd(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "would start the developer"); n != 2 {
 		t.Errorf("after the setting changed, %d starts:\n%s", n, logs.String())
+	}
+}
+
+// ADR-037: a developer is woken once for a reason on a head commit. If it
+// ends without a push, the reason holds on the same head, and the task goes
+// at once to waiting for a design decision; a push makes a new head, and the
+// developer is woken again, with the count going on.
+func TestWakesOncePerHead(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	round := func() {
+		t.Helper()
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	round() // woken on aaa
+	if got, _ := r.store.Wakes(ctx, name); got["ci"] != (task.WakeCount{N: 1, Head: "aaa"}) {
+		t.Fatalf("wakes = %v", got)
+	}
+	ci.head = "bbb" // it pushed, and the reason holds again
+	round()
+	if got, _ := r.store.Wakes(ctx, name); got["ci"] != (task.WakeCount{N: 2, Head: "bbb"}) || len(r.actor.wakes) != 2 {
+		t.Fatalf("wakes = %v after %d wakes", got, len(r.actor.wakes))
+	}
+	round() // it did not push: same head
+	if len(r.actor.wakes) != 2 || len(r.notify.told) != 1 {
+		t.Errorf("woke %d times, told %v; want 2 and one telling", len(r.actor.wakes), r.notify.told)
+	}
+	if got := r.state(t, name); got != task.DesignQuestion {
+		t.Errorf("the task is %s, want %s", got, task.DesignQuestion)
+	}
+}
+
+// A reason that holds on a head the developer was not woken at is woken at
+// once, also if another reason was woken on that head; a reason with no head
+// (empty) is told by the count only.
+func TestOneReasonUnmovedStopsTheWake(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	cf := &reasonOf{name: "conflict", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci, cf)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cf.on[name] = true // new reason on the same head: it was not woken for it
+	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
+		t.Fatalf("Round = %v, %d wakes: ci holds on the same head, so no wake", err, len(r.actor.wakes))
+	}
+	if got := r.state(t, name); got != task.DesignQuestion {
+		t.Errorf("the task is %s", got)
+	}
+}
+
+// A dry run changes nothing in the store, and says what it would do.
+func TestDryRunDoesNotKeepHeads(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	r.d.DryRun = true
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	for range 2 {
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := r.store.Wakes(ctx, name); len(got) != 0 || len(r.actor.wakes) != 2 {
+		t.Errorf("wakes %v, %d woken", got, len(r.actor.wakes))
 	}
 }

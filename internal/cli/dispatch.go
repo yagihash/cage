@@ -111,19 +111,13 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 }
 
 // developerRuns reports whether a developer runs in the task: its lock is
-// held (ADR-035). A task with no claim directory has none.
+// held (ADR-035). A task with no claim directory has none. The look does not
+// make a developer that starts at the same time fail (agent.TaskLocked).
 func developerRuns(ac agent.Config, name string) (bool, error) {
 	if _, err := os.Lstat(filepath.Join(ac.TaskClaims(), name)); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	f, err := ac.LockTask(name)
-	if errors.Is(err, agent.ErrTaskBusy) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return false, f.Close()
+	return ac.TaskLocked(name)
 }
 
 // ghLoginToken reads GitHub with the user's own gh login, as the dry runs of

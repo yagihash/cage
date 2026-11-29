@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yagihash/cage/internal/proxy"
@@ -235,5 +236,59 @@ func TestATaskLocksWhileAnAgentRuns(t *testing.T) {
 	l2.Close()
 	if _, err := c.LockTask("00099-brave-otter"); err == nil {
 		t.Error("a task that was never claimed was locked")
+	}
+}
+
+// A probe reports a held lock, and frees it again.
+func TestTaskLockedReportsAHeldLock(t *testing.T) {
+	c := taskConfig(t)
+	name := claimN(t, c, 4)
+	if locked, err := c.TaskLocked(name); locked || err != nil {
+		t.Fatalf("a free task: %v, %v", locked, err)
+	}
+	l, err := c.LockTask(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked, err := c.TaskLocked(name); !locked || err != nil {
+		t.Errorf("a held task: %v, %v", locked, err)
+	}
+	l.Close()
+	if locked, _ := c.TaskLocked(name); locked {
+		t.Error("a released task is locked")
+	}
+}
+
+// An agent that starts together with probes is never refused because of them.
+func TestTaskLockedNeverRefusesAStartingAgent(t *testing.T) {
+	c := taskConfig(t)
+	name := claimN(t, c, 5)
+	for i := 0; i < 200; i++ {
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for j := 0; j < 4; j++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if _, err := c.TaskLocked(name); err != nil {
+					t.Errorf("probe: %v", err)
+				}
+			}()
+		}
+		var l *os.File
+		var lerr error
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			l, lerr = c.LockTask(name)
+		}()
+		close(start)
+		wg.Wait()
+		if lerr != nil {
+			t.Fatalf("round %d: the agent was refused: %v", i, lerr)
+		}
+		l.Close()
 	}
 }
