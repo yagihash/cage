@@ -29,7 +29,7 @@ Accepted | Rejected | Deprecated | Superseded by ADR-<ID または NNN>
 ## Consequences
 ```
 
-- ADR は、仮の ID の draft として書く（ADR-20261129T073402Z-8243、ADR-20261129T080623Z-c98d2be6）。番号は、書くときには振らない。番号の取り合いで、PR がコンフリクトとレビューをやり直さないためである。
+- ADR は、仮の ID の draft として書く（ADR-045、ADR-046）。番号は、書くときには振らない。番号の取り合いで、PR がコンフリクトとレビューをやり直さないためである。
   - 仮の ID は `YYYYMMDDTHHMMSSZ-xxxxxxxx`（書いた時刻の UTC と、小文字の 16 進 8 桁）。次で作る: `printf "%s-%s\n" "$(date -u +%Y%m%dT%H%M%SZ)" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"`。1 つのタスクで、いくつ書いてもよい。
   - ファイルは `docs/adr/draft/<ID>.md`、H1 は `# ADR-<ID>: {タイトル}`。
   - ほかのファイルからは `ADR-<ID>` で指し、`docs/adr/draft/<ID>.md`（docs/adr の中からは `./draft/<ID>.md`、draft どうしは `./<ID>.md`）にリンクする。
