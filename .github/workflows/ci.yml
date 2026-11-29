@@ -105,7 +105,8 @@ jobs:
       - uses: yagihash/actions/check-actions-security@9f208d1c7c8bdccc9fb897307a18b15375ee5000 # v0.2.0
 
   # Lint (gofmt, go mod tidy, go vet, staticcheck), then go test with the race detector, and octocov: on a pull request
-  # it comments the coverage, code-to-test ratio and test time against main; on main it stores the report as an Actions artifact for that comparison (.octocov.yml).
+  # it comments the coverage, code-to-test ratio and test time against main; on main it stores the report as an Actions
+  # artifact for that comparison (.octocov.yml).
   # On macOS, where cage runs (it is macOS-only): paths, symlinks (/var is /private/var) and tools differ from Linux.
   # cicd-sensor-action supports Linux only; this job uses no secrets.
   # Lint and test are one job, so the modules are downloaded once.
