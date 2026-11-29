@@ -172,7 +172,10 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Tests that open ports skip where they cannot (the agents' sandbox); here they must run, so failing to open one fails.
       - name: Test
+        env:
+          CAGE_REQUIRE_PORTS: "1"
         run: go test -race -coverprofile=coverage.out ./...
 
       # The octocov binary is pinned by version and checksum: the action downloads the latest release otherwise.
