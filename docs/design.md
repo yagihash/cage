@@ -265,7 +265,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gat
   - 承認の数の要件は 0 にする。
   - bypass は、admin の PR からのマージ（ユーザーの名義で大事な場所を変える PR のため）と、gh-infra の App に限る。
 - gate は、ユーザーの Mac の上で `cage gate` として動かし続け、開いている PR を決まった間隔で見る。
-- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で 1 体ずつ起動する。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
+- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038-reviews-run-in-parallel-each-pull-request-in-its-own-worktree.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
 - gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ）。
@@ -286,7 +286,8 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gat
 - **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。
   - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
-  - 同時に動くエージェントの数、1 日に作るタスクの数、1 日に着手するタスクの数に上限を設ける。上限に達したら TUI に表示する。
+  - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため。[ADR-037](./adr/037-the-dispatcher-is-a-loop-over-the-task-store.md)）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
+  - `cage dispatch` が、タスクのデータベースを読んで回るループとして動かす。同じ理由が直らないときは、起こすのをやめ、タスクを設計の相談待ちにする（ADR-037）。
 - **planner**: `goals.md` を読み取り専用で受け取って、タスクを切り出し、依存関係を登録する。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:

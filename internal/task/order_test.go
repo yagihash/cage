@@ -293,10 +293,14 @@ func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 	checkRanksAreOne(t, s, total)
 }
 
-// ADR-039 (1): a store made by ADR-036 (form 1, without ranks) is taken to
-// form 2: the tasks have ranks in the order of their numbers, none changes
-// state, and the store goes on as before.
-func TestUpgradeFromForm1(t *testing.T) {
+// ADR-039 (1): a store made by ADR-036 (form 1) or ADR-037 (form 2, with the
+// wakes) is taken to form 3: the tasks have ranks in the order of their
+// numbers, none changes state, and the store goes on as before.
+func TestUpgradeFromForm1(t *testing.T) { testUpgrade(t, 1) }
+
+func TestUpgradeFromForm2(t *testing.T) { testUpgrade(t, 2) }
+
+func testUpgrade(t *testing.T, form int) {
 	root := t.TempDir()
 	state := filepath.Join(root, "state")
 	if err := os.MkdirAll(state, 0o700); err != nil {
@@ -320,7 +324,15 @@ func TestUpgradeFromForm1(t *testing.T) {
 	for _, n := range []int{1, 2, 4, 5, 7} {
 		stmts = append(stmts, fmt.Sprintf("INSERT INTO tasks VALUES (%d, '%s', 'old %d', '', '%s', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')", n, agent.TaskName(n), n, sts[n]))
 	}
-	stmts = append(stmts, "PRAGMA user_version = 1")
+	if form == 2 {
+		stmts = append(stmts, `CREATE TABLE wakes (
+			task  TEXT NOT NULL REFERENCES tasks(name),
+			cause TEXT NOT NULL,
+			n     INTEGER NOT NULL,
+			PRIMARY KEY (task, cause)
+		)`, fmt.Sprintf("INSERT INTO wakes VALUES ('%s', 'ci', 2)", agent.TaskName(4)))
+	}
+	stmts = append(stmts, "PRAGMA user_version = "+strconv.Itoa(form))
 	for _, q := range stmts {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -342,6 +354,15 @@ func TestUpgradeFromForm1(t *testing.T) {
 	}
 	if all[2].Position != 1 || all[4].Position != 2 || all[0].Position != 0 {
 		t.Errorf("positions %d %d %d", all[2].Position, all[4].Position, all[0].Position)
+	}
+	// The wakes are there: kept from form 2, made new from form 1.
+	if form == 2 {
+		if w, err := s.Wakes(ctx, agent.TaskName(4)); err != nil || w["ci"] != 2 {
+			t.Errorf("wakes after the upgrade: %v, %v", w, err)
+		}
+	}
+	if err := s.RecordWake(ctx, agent.TaskName(4), []string{"x"}); err != nil {
+		t.Errorf("wakes after the upgrade: %v", err)
 	}
 	var v int
 	s.db.QueryRow("PRAGMA user_version").Scan(&v)

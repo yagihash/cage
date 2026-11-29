@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -34,7 +35,8 @@ type Target struct {
 func (t Target) String() string { return fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N, t.Head) }
 
 // Watcher finds pull requests that wait for the reviewer and starts it on
-// them, one at a time.
+// them: up to Parallel at once, and never two on one pull request
+// (ADR-038).
 type Watcher struct {
 	GitHub       Reader
 	Repositories []string
@@ -58,11 +60,26 @@ type Watcher struct {
 	// and asks the user for a review.
 	HandOver func(ctx context.Context, t Target) error
 	Interval time.Duration
-	Log      *slog.Logger
+	// Parallel says how many reviewers may run at once. It is asked at the
+	// start of every round, so a change takes effect without a restart. Nil,
+	// or less than 1, means 1.
+	Parallel func() int
+	// Cleanup is called once for each repository whose open pull requests
+	// were read, to remove what a pull request that is no longer open left
+	// (its worktree, ADR-038). keep says which pull requests it must leave:
+	// those that are open, and those a reviewer is running on.
+	Cleanup func(ctx context.Context, repo string, keep func(n int) bool)
+	Log     *slog.Logger
 	// DryRun prints what would be reviewed and starts nothing.
 	DryRun bool
 	Out    io.Writer
 
+	mu sync.Mutex // guards tried, handed and running
+	wg sync.WaitGroup
+	// running is the pull requests (repo#n) a reviewer is running on.
+	running map[string]bool
+	// freed tells the round that a reviewer has finished.
+	freed chan struct{}
 	tried map[Target]int
 	// handed counts the hand-overs tried on each head: a stale read of the
 	// timeline may not show the comment yet, so one that succeeded is not
@@ -71,12 +88,14 @@ type Watcher struct {
 	handed map[Target]int
 }
 
-// Run does a round every Interval until ctx ends.
+// Run does a round every Interval until ctx ends, and then waits for the
+// reviewers it started (ctx has told them to stop).
 func (w *Watcher) Run(ctx context.Context) error {
+	defer w.Wait()
 	t := time.NewTicker(w.Interval)
 	defer t.Stop()
 	for {
-		err := w.Round(ctx)
+		err := w.round(ctx)
 		if err != nil && ctx.Err() == nil {
 			w.Log.Warn("a round failed", "err", err)
 		}
@@ -98,18 +117,40 @@ func (w *Watcher) Run(ctx context.Context) error {
 	}
 }
 
-// Round starts the reviewer on every pull request that waits for it, one
-// after another.
+// Wait returns when every reviewer the watcher started has finished.
+func (w *Watcher) Wait() { w.wg.Wait() }
+
+// Round is one round, and returns when the reviewers it started have
+// finished (cage review --once).
 func (w *Watcher) Round(ctx context.Context) error {
+	err := w.round(ctx)
+	w.Wait()
+	return err
+}
+
+// round starts the reviewer on the pull requests that wait for it, as many
+// as there is room for, and returns without waiting for them: the next
+// round goes on while they run.
+func (w *Watcher) round(ctx context.Context) error {
+	w.mu.Lock()
+	if w.running == nil {
+		w.running = map[string]bool{}
+		w.freed = make(chan struct{}, 1)
+	}
 	if w.tried == nil {
 		w.tried = map[Target]int{}
 	}
 	if w.handed == nil {
 		w.handed = map[Target]int{}
 	}
+	w.mu.Unlock()
 	max := w.Attempts
 	if max == 0 {
 		max = 2
+	}
+	parallel := 1
+	if w.Parallel != nil {
+		parallel = max2(w.Parallel(), 1)
 	}
 	current := map[Target]bool{}
 	unread := map[string]bool{} // repo#n whose pull request could not be read: keep its tries
@@ -119,6 +160,10 @@ func (w *Watcher) Round(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", repo, err))
 			continue
+		}
+		open := map[int]bool{}
+		for _, n := range pulls {
+			open[n] = true
 		}
 		for _, n := range pulls {
 			if ctx.Err() != nil {
@@ -156,10 +201,16 @@ func (w *Watcher) Round(ctx context.Context) error {
 				if w.HandOver == nil {
 					continue
 				}
-				if w.handed[key] >= max {
+				w.mu.Lock()
+				done := w.handed[key] >= max
+				if !done {
+					w.handed[key]++
+				}
+				attempt := w.handed[key]
+				w.mu.Unlock()
+				if done {
 					continue // done, or failed as often as it may: wait for a new push
 				}
-				w.handed[key]++
 				w.Log.Warn("the review goes back and forth; handing it to the user", "pr", t.String(), "rounds", progress.Rounds)
 				// A failed HandOver is tried again, so a second ask-user comment
 				// can appear when Comment succeeded on GitHub but returned an
@@ -167,9 +218,11 @@ func (w *Watcher) Round(ctx context.Context) error {
 				// checked for: the hand-over reads the same either way, and
 				// ProgressOf needs only one marker.
 				if err := w.HandOver(ctx, t); err != nil {
-					w.Log.Warn("cannot hand the pull request to the user", "pr", t.String(), "attempt", w.handed[key], "err", err)
+					w.Log.Warn("cannot hand the pull request to the user", "pr", t.String(), "attempt", attempt, "err", err)
 				} else {
+					w.mu.Lock()
 					w.handed[key] = max // handed over: never again on this head
+					w.mu.Unlock()
 				}
 				continue
 			}
@@ -177,21 +230,56 @@ func (w *Watcher) Round(ctx context.Context) error {
 				fmt.Fprintf(w.Out, "%s waits for the reviewer\n", t)
 				continue
 			}
-			if w.tried[key] >= max {
-				continue // left without a review: wait for a new push
+			pull := fmt.Sprintf("%s#%d", repo, n)
+			w.mu.Lock()
+			skip := w.tried[key] >= max // left without a review: wait for a new push
+			busy := w.running[pull]     // one reviewer to a pull request
+			w.mu.Unlock()
+			if skip || busy {
+				continue
+			}
+			// The round waits for a free reviewer, as it waited for the one
+			// before: what is read of the next pull requests is then as
+			// old as it was.
+			if !w.waitForRoom(ctx, parallel) {
+				return nil
 			}
 			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
-			w.Log.Info("reviewing", "pr", t.String(), "attempt", w.tried[key]+1)
-			started, err := w.Launch(ctx, t)
-			if started {
-				w.tried[key]++
-			}
-			if err != nil {
-				w.Log.Warn("the review failed", "pr", t.String(), "started", started, "err", err)
-			}
+			w.mu.Lock()
+			w.running[pull] = true
+			attempt := w.tried[key] + 1
+			w.mu.Unlock()
+			w.Log.Info("reviewing", "pr", t.String(), "attempt", attempt)
+			w.wg.Add(1)
+			go func() {
+				defer w.wg.Done()
+				started, err := w.Launch(ctx, t)
+				w.mu.Lock()
+				delete(w.running, pull)
+				if started {
+					w.tried[key]++
+				}
+				w.mu.Unlock()
+				select {
+				case w.freed <- struct{}{}:
+				default:
+				}
+				if err != nil {
+					w.Log.Warn("the review failed", "pr", t.String(), "started", started, "err", err)
+				}
+			}()
+		}
+		if w.Cleanup != nil && !w.DryRun {
+			w.Cleanup(ctx, repo, func(n int) bool {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				return open[n] || w.running[fmt.Sprintf("%s#%d", repo, n)]
+			})
 		}
 	}
 	// Forget the heads that are no longer any open pull request's.
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if len(errs) == 0 {
 		for t := range w.tried {
 			if !current[t] && !unread[fmt.Sprintf("%s#%d", t.Repo, t.N)] {
@@ -223,4 +311,29 @@ func Waits(pr gate.PullRequest, reviewer string) bool {
 		}
 	}
 	return true
+}
+
+// waitForRoom returns when fewer than parallel reviewers run, or false when
+// ctx ends first.
+func (w *Watcher) waitForRoom(ctx context.Context, parallel int) bool {
+	for {
+		w.mu.Lock()
+		room := len(w.running) < parallel
+		w.mu.Unlock()
+		if room {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-w.freed:
+		}
+	}
+}
+
+func max2(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

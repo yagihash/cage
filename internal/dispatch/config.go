@@ -1,0 +1,114 @@
+package dispatch
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/goccy/go-yaml"
+)
+
+// DefaultDevelopers is how many developers run at once when dispatch.yaml
+// does not say (ADR-037).
+const DefaultDevelopers = 2
+
+// Config is dispatch.yaml, kept in the cages repository beside review.yaml
+// and gate.yaml.
+//
+//	agent: agent.yaml          # the developer's agent.yaml (it has the task store's data_dir)
+//	prompt: prompts/developer.md
+//	repository: yagihash/cage
+//	developers: 2              # optional; how many developers run at once
+//	interval: 60s              # optional; the time between rounds
+//
+// The file is read again each round. Of what it says, developers and
+// interval take effect at once; the rest is what the dispatcher started
+// with, and a change of it is logged and takes effect after a restart.
+type Config struct {
+	// Agent is the developer's agent.yaml.
+	Agent string `yaml:"agent"`
+	// Prompt is the developer's instructions, which a developer is started
+	// with (a later part reads it at each start).
+	Prompt string `yaml:"prompt"`
+	// Repository is the repository the tasks are for, owner/name.
+	Repository string `yaml:"repository"`
+	// Developers is how many developers run at once. Tasks that wait for a
+	// review or for the user do not count. 0 starts nobody (a pause). Nil
+	// means DefaultDevelopers.
+	Developers *int `yaml:"developers"`
+	// Interval is the time between rounds. Empty means 60s.
+	Interval string `yaml:"interval"`
+
+	interval time.Duration
+}
+
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+
+// LoadConfig reads dispatch.yaml. Relative paths are relative to it.
+func LoadConfig(path string) (Config, error) {
+	var c Config
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	if err := yaml.NewDecoder(bytes.NewReader(b), yaml.DisallowUnknownField()).Decode(&c); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
+	}
+	dir := filepath.Dir(path)
+	for _, p := range []*string{&c.Agent, &c.Prompt} {
+		if *p == "" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(*p, "~/"); ok {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return c, err
+			}
+			*p = filepath.Join(home, rest)
+		}
+		if !filepath.IsAbs(*p) {
+			*p = filepath.Join(dir, *p)
+		}
+	}
+	if c.Interval == "" {
+		c.Interval = "60s"
+	}
+	var errs []error
+	if c.interval, err = time.ParseDuration(c.Interval); err != nil || c.interval < 5*time.Second {
+		errs = append(errs, fmt.Errorf("interval %q must be a duration of 5s or more", c.Interval))
+	}
+	if c.Developers != nil && *c.Developers < 0 {
+		errs = append(errs, fmt.Errorf("developers is %d; it must be 0 or more", *c.Developers))
+	}
+	if !repoPattern.MatchString(c.Repository) {
+		errs = append(errs, fmt.Errorf("repository %q must be owner/name", c.Repository))
+	}
+	for name, v := range map[string]string{"agent": c.Agent, "prompt": c.Prompt} {
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s is required", name))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// MaxDevelopers is how many developers may run at once.
+func (c Config) MaxDevelopers() int {
+	if c.Developers == nil {
+		return DefaultDevelopers
+	}
+	return *c.Developers
+}
+
+// IntervalDuration is Interval, parsed.
+func (c Config) IntervalDuration() time.Duration { return c.interval }
+
+// fixed is what a change of the file does not change until a restart.
+func (c Config) fixed() [3]string { return [3]string{c.Agent, c.Prompt, c.Repository} }
