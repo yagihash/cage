@@ -58,6 +58,11 @@ type Config struct {
 	// directory.
 	DataDir string `yaml:"data_dir"`
 
+	// Tasks says where a task's worktree is made from (ADR-035). It is
+	// needed only for --task.
+	Tasks Tasks `yaml:"tasks"`
+
+	task string // the task the config is for (ForTask)
 	dir  string // where agent.yaml is
 	path string // agent.yaml itself
 }
@@ -79,7 +84,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	c.dir = realPath(filepath.Dir(abs))
 	c.path = filepath.Join(c.dir, filepath.Base(abs))
-	paths := []*string{&c.Proxy, &c.Worktree, &c.DataDir}
+	paths := []*string{&c.Proxy, &c.Worktree, &c.DataDir, &c.Tasks.Base, &c.Tasks.Worktrees}
 	if c.Claude != "" && strings.ContainsRune(c.Claude, '/') {
 		paths = append(paths, &c.Claude)
 	}
@@ -97,6 +102,12 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if c.Worktree == "" {
 		errs = append(errs, errors.New("worktree is required"))
+	}
+	if (c.Tasks.Repository == "") != (c.Tasks.Base == "") {
+		errs = append(errs, errors.New("tasks: repository and base go together"))
+	}
+	if c.Tasks.Repository != "" && !tasksRepoRegexp.MatchString(c.Tasks.Repository) {
+		errs = append(errs, fmt.Errorf("tasks.repository %q is not owner/name", c.Tasks.Repository))
 	}
 	for _, p := range c.AllowRead {
 		if p == "/" || p == "" {
@@ -268,6 +279,11 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		dataDir = data
 	}
 	dir := filepath.Join(data, "agent", role)
+	if c.task != "" {
+		// A task's files are its own, so that two agents never share or
+		// overwrite them, and they go away with the task (ADR-035).
+		dir = filepath.Join(dir, "tasks", c.task)
+	}
 	p.CADir = caDir
 	gh := filepath.Join(dir, ghDir)
 	gitConfig := filepath.Join(dir, gitConfigFile)
