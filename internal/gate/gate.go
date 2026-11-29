@@ -89,8 +89,12 @@ type PullRequest struct {
 	Body          string
 	// Files are the paths the pull request changes (renames: both paths),
 	// as listed at FilesAt, which must be HeadSHA.
-	Files      []string
-	FilesAt    string
+	Files   []string
+	FilesAt string
+	// Changes are the same files with their sizes, one per changed file
+	// (a rename once), as listed at FilesAt. The gate refuses to decide
+	// when it holds fewer than ChangedFiles of them.
+	Changes    []FileChange
 	Reviews    []Review
 	Requests   []ReviewRequest
 	Dismissals []Dismissal
@@ -105,6 +109,18 @@ type PullRequest struct {
 	CIOK bool
 	// Merged reports whether pull request n is merged, for Depends-On.
 	Merged func(n int) (bool, error)
+}
+
+// FileChange is one changed file of a pull request, as GitHub lists it.
+type FileChange struct {
+	Path string
+	// Previous is the old path of a rename, else empty.
+	Previous string
+	// Status is GitHub's: added, removed, modified, renamed, and so on.
+	Status string
+	// Additions and Deletions are GitHub's line counts for the file
+	// (0 and 0 for a rename with no change).
+	Additions, Deletions int
 }
 
 // States of a pull request.
@@ -197,7 +213,7 @@ func New(ctx context.Context, who Who, project *policy.Module) (*Gate, error) {
 	}
 	// Patterns are checked only when they are matched: match each once now,
 	// so that a bad one fails here and not in every decision.
-	if _, err := q.Eval(ctx, input{Files: []string{"x"}, UnmergedDependencies: []int{}, UnreadableDependencies: []string{}, Stops: []stop{}}); err != nil {
+	if _, err := q.Eval(ctx, input{Files: []string{"x"}, Changes: []change{{Path: "x"}}, UnmergedDependencies: []int{}, UnreadableDependencies: []string{}, Stops: []stop{}}); err != nil {
 		return nil, fmt.Errorf("gate: a trial decision failed (the project's policy, its key_paths patterns?): %w", err)
 	}
 	return &Gate{who: who, q: q}, nil
@@ -215,9 +231,19 @@ type input struct {
 	ReviewerRequestedUser  bool     `json:"reviewer_requested_user"`
 	AuthorIsUser           bool     `json:"author_is_user"`
 	Files                  []string `json:"files"`
+	Changes                []change `json:"changes"`
 	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
 	UnreadableDependencies []string `json:"unreadable_dependencies"`
 	Stops                  []stop   `json:"stops"`
+}
+
+// change is one element of input.changes (ADR-041).
+type change struct {
+	Path         string `json:"path"`
+	PreviousPath string `json:"previous_path"`
+	Status       string `json:"status"`
+	Additions    int    `json:"additions"`
+	Deletions    int    `json:"deletions"`
 }
 
 type stop struct {
@@ -234,6 +260,10 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		// Some changed files are missing: a key place could be among them.
 		return Decision{}, fmt.Errorf("gate: %d changed files were listed of %d", len(pr.Files), pr.ChangedFiles)
 	}
+	if len(pr.Changes) < pr.ChangedFiles {
+		// The size of the change would be too small.
+		return Decision{}, fmt.Errorf("gate: %d changed files were listed with their sizes of %d", len(pr.Changes), pr.ChangedFiles)
+	}
 	if pr.FilesAt != pr.HeadSHA {
 		// Approvals and CI are of HeadSHA: the files must be too.
 		return Decision{}, fmt.Errorf("gate: the files were listed at %q, not at the head commit %q", pr.FilesAt, pr.HeadSHA)
@@ -249,9 +279,13 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		ReviewerRequestedUser:  Requested(pr.Requests, g.who.Reviewer, g.who.User),
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
 		Files:                  append([]string{}, pr.Files...),
+		Changes:                []change{},
 		UnmergedDependencies:   []int{},
 		UnreadableDependencies: []string{},
 		Stops:                  []stop{},
+	}
+	for _, c := range pr.Changes {
+		in.Changes = append(in.Changes, change{c.Path, c.Previous, c.Status, c.Additions, c.Deletions})
 	}
 	for _, st := range stops {
 		in.Stops = append(in.Stops, stop(st))
