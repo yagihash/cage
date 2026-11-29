@@ -27,6 +27,8 @@ type Target struct {
 	N     int
 	Head  string
 	Audit bool
+	// Author is the pull request's author.
+	Author string
 }
 
 func (t Target) String() string {
@@ -44,9 +46,15 @@ type Watcher struct {
 	Repositories []string
 	// Reviewer is the reviewer App's login.
 	Reviewer string
-	// Mark posts the audit marker on t's head and asks the user for a
-	// review, before the auditor starts (ADR-031).
+	// Mark posts the audit marker on t's head before the auditor starts
+	// (ADR-031). If it fails, the auditor does not start.
 	Mark func(ctx context.Context, t Target) error
+	// Ask asks the user for a review of t, after the marker. Its failure
+	// stops nothing: the marker already makes the user decide.
+	Ask func(ctx context.Context, t Target) error
+	// User is the user's login: a pull request of the user's own is not
+	// asked about (GitHub refuses a review request to the author).
+	User string
 	// Launch runs the reviewer on t and returns when it has finished.
 	// started says whether the reviewer itself ran: a failure before it
 	// (a fetch) is tried again next round without counting.
@@ -141,7 +149,7 @@ func (w *Watcher) Round(ctx context.Context) error {
 			if after == 0 {
 				after = 3
 			}
-			t := Target{Repo: repo, N: n, Head: pr.HeadSHA, Audit: Rounds(pr, w.Reviewer) >= after}
+			t := Target{Repo: repo, N: n, Head: pr.HeadSHA, Audit: Rounds(pr, w.Reviewer) >= after, Author: pr.Author}
 			current[t] = true
 			if t.Audit {
 				// The marker first: from here the user decides, whatever the
@@ -153,6 +161,11 @@ func (w *Watcher) Round(ctx context.Context) error {
 				if err := w.Mark(ctx, t); err != nil {
 					w.Log.Warn("cannot mark the pull request as audited", "pr", t.String(), "err", err)
 					continue
+				}
+				if w.Ask != nil && !strings.EqualFold(t.Author, w.User) {
+					if err := w.Ask(ctx, t); err != nil {
+						w.Log.Warn("cannot ask the user for a review; the auditor still runs", "pr", t.String(), "err", err)
+					}
 				}
 				w.Log.Info("auditing", "pr", t.String())
 				if _, err := w.Launch(ctx, t); err != nil {

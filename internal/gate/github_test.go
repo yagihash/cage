@@ -344,7 +344,10 @@ func TestMarkAudited(t *testing.T) {
 	}))
 	defer srv.Close()
 	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
-	if err := g.MarkAudited(context.Background(), repo, 7, head, user, "why"); err != nil {
+	if err := g.MarkAudited(context.Background(), repo, 7, head, "why"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RequestReview(context.Background(), repo, 7, user); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"POST /repos/o/r/pulls/7/reviews", "POST /repos/o/r/pulls/7/requested_reviewers"}; !slices.Equal(got, want) {

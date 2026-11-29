@@ -94,8 +94,12 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		Log:          log,
 		DryRun:       *dryRun,
 		Out:          env.Stdout,
+		User:         cfg.User,
+		Ask: func(ctx context.Context, t review.Target) error {
+			return gh.RequestReview(ctx, t.Repo, t.N, cfg.User)
+		},
 		Mark: func(ctx context.Context, t review.Target) error {
-			return gh.MarkAudited(ctx, t.Repo, t.N, t.Head, cfg.User,
+			return gh.MarkAudited(ctx, t.Repo, t.N, t.Head,
 				"The reviewer requested changes on several head commits in a row, so cage review called in the auditor. From here the user decides: the gate waits for the user's approval, not the reviewer's, and no reviewer runs on this pull request again (ADR-031).\n\n🤖 Posted by cage review")
 		},
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {

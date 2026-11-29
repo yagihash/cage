@@ -385,15 +385,17 @@ func (g *GitHub) mine(ctx context.Context, repo, sha string) (*checkRun, error) 
 }
 
 // MarkAudited posts the audit marker on pull request n's head sha, as a
-// comment, and asks user for a review: from here the user decides
-// (ADR-031). It is posted with the reviewer's token, before the auditor
-// starts, so that nothing the auditor posts can stand for an approval.
-func (g *GitHub) MarkAudited(ctx context.Context, repo string, n int, sha, user, why string) error {
+// comment: from here the user decides (ADR-031). It is posted with the
+// reviewer's token, before the auditor starts, so that nothing the
+// auditor posts can stand for an approval.
+func (g *GitHub) MarkAudited(ctx context.Context, repo string, n int, sha, why string) error {
 	body := map[string]any{"commit_id": sha, "event": "COMMENT", "body": AuditMarker + "\n" + why}
-	if err := g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews", body, nil); err != nil {
-		return err
-	}
-	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/requested_reviewers", map[string]any{"reviewers": []string{user}}, nil)
+	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews", body, nil)
+}
+
+// RequestReview asks login for a review of pull request n.
+func (g *GitHub) RequestReview(ctx context.Context, repo string, n int, login string) error {
+	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/requested_reviewers", map[string]any{"reviewers": []string{login}}, nil)
 }
 
 // Report sets the gate's check on sha to d, changing it only when it

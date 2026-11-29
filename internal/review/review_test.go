@@ -280,3 +280,43 @@ func TestNoAuditorWithoutTheMark(t *testing.T) {
 		Launch: func(_ context.Context, tg Target) (bool, error) { t.Errorf("launched %v", tg); return true, nil }}
 	w.Round(context.Background())
 }
+
+// From the reviewer agent's review of #62: a failed review request after
+// the marker stopped the auditor for good, and on the user's own pull
+// requests it always failed.
+func TestAFailedRequestAfterTheMarkerStillRunsTheAuditor(t *testing.T) {
+	cr := func(head string) gate.Review {
+		return gate.Review{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head}
+	}
+	for _, author := range []string{"yagihash-cage-developer[bot]", "yagihash"} {
+		f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", CIOK: true, Author: author, Reviews: []gate.Review{cr("a"), cr("b"), cr("c")}}}}
+		audits, asked := 0, 0
+		w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: "yagihash", Log: quiet(),
+			Mark: func(_ context.Context, tg Target) error {
+				pr := f.pulls[1]
+				pr.Reviews = append(pr.Reviews, gate.Review{Login: reviewer, State: "COMMENTED", CommitID: tg.Head, Audit: true})
+				f.pulls[1] = pr
+				return nil
+			},
+			Ask: func(context.Context, Target) error {
+				asked++
+				return errors.New("422 Review cannot be requested from pull request author")
+			},
+			Launch: func(_ context.Context, tg Target) (bool, error) {
+				if tg.Audit {
+					audits++
+				}
+				return true, nil
+			}}
+		for i := 0; i < 3; i++ {
+			w.Round(context.Background())
+		}
+		wantAsked := 1
+		if author == "yagihash" {
+			wantAsked = 0
+		}
+		if audits != 1 || asked != wantAsked {
+			t.Errorf("author %s: the auditor ran %d times, the user was asked %d times", author, audits, asked)
+		}
+	}
+}

@@ -13,7 +13,7 @@ design.md の auditor は、reviewer の App を共用する役割である。
 ## Decision
 
 - `cage review` は、PR ごとに、往復の回数を数える。最後の auditor の判断か、reviewer の最後の Approve よりあとで、reviewer が Request changes を出した、違う最新のコミットの数である。却下（dismiss）されたレビューは、数えも 0 に戻しもしない。GitHub は、却下されたレビューがもとは Approve（push で古くなったものは、ruleset が却下する）だったか Request changes だったかを残さないからである。developer が Request changes を却下すれば回数を少なく見せられるが、延びるのは往復だけで、gate の判定は甘くならない。数えるのは、PR のレビューの一覧から決まった規則で行い、LLM に判断させない（[internal/review](../../internal/review/)）。
-- 回数が 3 に達し、最新のコミットに reviewer の結論（Approve か Request changes）がなければ、`cage review` は、まず最新のコミットに、決まった印（`<!-- cage:audit -->`）で始まるコメントを、reviewer の App で出し、ユーザーにレビューを依頼する。それから、auditor を 1 回だけ起動する。auditor は、reviewer と同じ閉じ込めの中で（`cage agent run` の review の役割、reviewer の App）、auditor のプロンプトで動く。印は、auditor ではなく `cage review` が、auditor より先に出す。auditor が何を出しても（Approve でも）、その時点で PR はユーザーが決めるものになっているようにするためである。印は、レビューの状態によらず数える。
+- 回数が 3 に達し、最新のコミットに reviewer の結論（Approve か Request changes）がなければ、`cage review` は、まず最新のコミットに、決まった印（`<!-- cage:audit -->`）で始まるコメントを、reviewer の App で出し、ユーザーにレビューを依頼する。それから、auditor を 1 回だけ起動する。印が出せなければ、auditor は起動しない。依頼は、出せなくても auditor を起動する（印がもう、ユーザーが決めることを示している）。ユーザーの名義の PR には、依頼を出さない（GitHub が断る）。auditor は、reviewer と同じ閉じ込めの中で（`cage agent run` の review の役割、reviewer の App）、auditor のプロンプトで動く。印は、auditor ではなく `cage review` が、auditor より先に出す。auditor が何を出しても（Approve でも）、その時点で PR はユーザーが決めるものになっているようにするためである。印は、レビューの状態によらず数える。
 - auditor は、PR、全部のレビューとスレッド、関係する ADR を読み、判断を最新のコミットへのコメントとして出す。
 - auditor が決めてよいのは、範囲である。指摘を、この PR で直すものと、あとに回すものに分ける。あとに回すものは、判断のコメントに並べる。cage のタスク（[ADR-014](./014-tasks-live-in-cage-not-in-github-issues.md)）ができたら、タスクにする。
 - やり方や守りの範囲を変える判断（設計の方針、ADR の決定、何を守りとするか）は、auditor は決めない。選択肢と自分の勧めを判断のコメントに書き、ユーザーにレビューを依頼する。
