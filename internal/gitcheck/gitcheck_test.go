@@ -204,3 +204,27 @@ func TestALinkIntoGitInAnyCase(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A base clone keeps git from removing the objects the tasks borrow
+// (ADR-028): its gc settings pass CheckBase, and nothing else does; a
+// worktree may not have them.
+func TestABaseCloneMayKeepItsObjects(t *testing.T) {
+	dir := clone(t)
+	for _, args := range [][]string{{"config", "gc.auto", "0"}, {"config", "gc.pruneExpire", "never"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := CheckBase(dir); err != nil {
+		t.Errorf("a base clone with ADR-028's gc settings: %v", err)
+	}
+	if err := Check(dir); err == nil || !strings.Contains(err.Error(), "gc.auto") {
+		t.Errorf("a worktree with gc settings: %v", err)
+	}
+	if out, err := exec.Command("git", "-C", dir, "config", "core.fsmonitor", "touch x").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if err := CheckBase(dir); err == nil || !strings.Contains(err.Error(), "core.fsmonitor") {
+		t.Errorf("a base clone with core.fsmonitor: %v", err)
+	}
+}
