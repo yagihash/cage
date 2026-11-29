@@ -14,6 +14,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -91,10 +92,10 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Actor:   actor,
 		Notify:  dispatch.LogNotifier{Log: log},
 		Busy:    busy,
-		GitHub: &gate.GitHub{
+		GitHub: github.New(&gate.GitHub{
 			Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
 			CIApp: "github-actions", CICheck: "ci-ok",
-		},
+		}),
 		Repo:   cfg.Repository,
 		Log:    log,
 		DryRun: *dryRun,

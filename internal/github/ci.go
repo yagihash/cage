@@ -1,4 +1,4 @@
-package gate
+package github
 
 import (
 	"context"
@@ -8,18 +8,20 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/yagihash/cage/internal/gate"
 )
 
 // OpenPullOfBranch reads the open pull request of repo whose head is branch
 // (of repo itself, not a fork). It returns 0 and no head when there is none.
-func (g *GitHub) OpenPullOfBranch(ctx context.Context, repo, branch string) (int, string, error) {
+func (g *Client) OpenPullOfBranch(ctx context.Context, repo, branch string) (int, string, error) {
 	owner, _, ok := strings.Cut(repo, "/")
 	if !ok {
 		return 0, "", fmt.Errorf("repository %q is not owner/name", repo)
 	}
-	var pulls []ghPull
+	var pulls []pull
 	path := "/repos/" + repo + "/pulls?state=open&per_page=100&head=" + url.QueryEscape(owner+":"+branch)
-	if err := g.do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
+	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
 		return 0, "", err
 	}
 	if len(pulls) == 0 {
@@ -32,7 +34,7 @@ func (g *GitHub) OpenPullOfBranch(ctx context.Context, repo, branch string) (int
 		for i, p := range pulls {
 			nums[i] = p.Number
 		}
-		g.logger().Warn("more than one open pull request on one head branch; taking the first",
+		g.Logger().Warn("more than one open pull request on one head branch; taking the first",
 			"repo", repo, "branch", branch, "pulls", nums)
 	}
 	return pulls[0].Number, pulls[0].Head.SHA, nil
@@ -58,12 +60,12 @@ var runURL = regexp.MustCompile(`^(.*/actions/runs/(\d+))(?:/|$)`)
 // passed. A check that was cancelled or timed out counts as failed. Of the
 // check runs on sha, only the CI App's, of the same workflow run as a
 // failed check, are the jobs it needs.
-func (g *GitHub) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, error) {
-	runs, err := g.checkRuns(ctx, repo, sha, g.CICheck)
+func (g *Client) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, error) {
+	runs, err := g.CheckRuns(ctx, repo, sha, g.CICheck)
 	if err != nil {
 		return nil, err
 	}
-	var bad []checkRun
+	var bad []gate.CheckRun
 	for _, r := range runs {
 		if r.App.Slug == g.CIApp && r.Status == "completed" && badConclusion(r.Conclusion) {
 			bad = append(bad, r)
@@ -72,7 +74,7 @@ func (g *GitHub) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, e
 	if len(bad) == 0 {
 		return nil, nil
 	}
-	var all []checkRun
+	var all []gate.CheckRun
 	read := false
 	var out []CIFailure
 	seen := map[string]bool{}
@@ -90,7 +92,7 @@ func (g *GitHub) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, e
 		f.RunURL = m[1]
 		f.RunID, _ = strconv.ParseInt(m[2], 10, 64)
 		if !read {
-			if all, err = g.checkRuns(ctx, repo, sha, ""); err != nil {
+			if all, err = g.CheckRuns(ctx, repo, sha, ""); err != nil {
 				return nil, err
 			}
 			read = true
