@@ -126,7 +126,19 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 - `cage gate`（PR を見回り、`cage/gate` の check を出す。`--once`、`--dry-run`）と、gate の App の ghmint のポリシー（#55）、auto-merge のワークフロー（#56）: 済み。
 - `cage review`（reviewer を sandbox の中で起動する）と、reviewer の App の ghmint のポリシー（`.github/ghmint/cage-reviewer.rego`）。
 - yagihash/.github の ruleset: main で `cage/gate`（gate の App に限る）と `ci-ok` を必須にし、承認の数の要件を 0 にした（yagihash/.github#132）。大事な場所に触らない PR は、reviewer の Approve で gate が通すと、auto-merge で入る。
-- 残り: 止める信号の出どころ（Mac のテスト、scheduled workflow）、`gh event listen` で見回りを早めること。
+- 残り: 止める信号の出どころ（Mac のテスト、scheduled workflow）。見回りをイベントに置き換えることは、下の「GitHub のイベントで動かす」でする（`gh event listen` は、まだ使えない）。
+
+## GitHub のイベントで動かす
+
+Phase 5 の dispatcher のあとに作る。決めた方向（2026-11-29。ADR は作るときに書く）:
+
+- gate、review、dispatcher の見回りを、GitHub の webhook のイベントで起こす形に置き換える。
+  - gate: PR の更新、レビュー、check の完了で判定し直す。
+  - review: `ci-ok` が通った、draft が外れた、レビューを頼まれた、で reviewer を起動する。
+  - dispatcher: CI が終わった、レビューが出た、で dev の会話を続ける。dev は CI やレビューを自分で待たず、push したら一度終わる。待つあいだ、セッションと sandbox を占めない。PR が閉じたら、タスクの作業場所を片付ける。
+- webhook は Cloudflare Worker で受け、App ごとの webhook secret の署名を確かめてから、キュー（Queues か Durable Object）にためる。cage は、キューを取りに行く。Mac にインターネットからの入り口を作らず、Mac が寝ているあいだのイベントもキューに残るので、起動し直したときの見回りが要らない。Cloudflare Tunnel で Mac が直に受ける案は、Mac の上の受け口に誰でも届き、寝ているあいだのイベントを失うので、採らない。
+- イベントは合図として扱い、中身は信用しない。受けたら GitHub の API で今の状態を読み直して判断する（今の見回りの判定をそのまま使う）。イベントは、届かない、2 回届く、順番が入れ替わることがあるので、判定は何度やっても同じ結果になるようにする。
+- キューに入る前に失われたイベントに備えて、ゆっくりした見回りを残すかは、作るときに決める。webhook secret を Cloudflare に置くことは、信頼する範囲に入れる。
 
 ## Phase 7: review（B）と auditor
 
