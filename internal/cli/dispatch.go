@@ -14,6 +14,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -73,13 +74,18 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	stderr := &lockedWriter{w: env.Stderr}
 	log := newLogger(stderr).With("component", "dispatch")
 	busy := func(name string) (bool, error) { return developerRuns(ac, name) }
+	gh := github.New(&gate.GitHub{
+		Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
+		CIApp: "github-actions", CICheck: "ci-ok",
+	})
 	var actor dispatch.Actor = dispatch.LogActor{Log: log}
 	if !*dryRun {
 		a := &AgentActor{
 			LogActor: dispatch.LogActor{Log: log}, Store: store, Agent: ac,
 			AgentYAML: cfg.Agent, Prompt: cfg.Prompt, Cage: env.Cage, Stderr: stderr, Busy: busy,
+			GitHub: gh, Repo: cfg.Repository,
 		}
-		// The developers started end, and their sessions are kept, before
+		// The developers started or woken end, and their sessions are kept, before
 		// the store is closed.
 		defer a.Wait()
 		actor = a
@@ -91,13 +97,10 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Actor:   actor,
 		Notify:  dispatch.LogNotifier{Log: log},
 		Busy:    busy,
-		GitHub: &gate.GitHub{
-			Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
-			CIApp: "github-actions", CICheck: "ci-ok",
-		},
-		Repo:   cfg.Repository,
-		Log:    log,
-		DryRun: *dryRun,
+		GitHub:  gh,
+		Repo:    cfg.Repository,
+		Log:     log,
+		DryRun:  *dryRun,
 	}
 	if *once {
 		return d.Round(ctx)

@@ -47,8 +47,14 @@ func openStore(c agent.Config) (*task.Store, error) {
 func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
-		if err := fs.Parse(args); err != nil {
+		// "--" ends the flags: everything after it is positional, as in
+		// the flag package. Find it before parsing, because Parse eats it.
+		end, rest := terminator(fs, args)
+		if err := fs.Parse(args[:end]); err != nil {
 			return nil, err
+		}
+		if rest != nil {
+			return append(append(pos, fs.Args()...), rest...), nil
 		}
 		if fs.NArg() == 0 {
 			return pos, nil
@@ -56,6 +62,31 @@ func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
+}
+
+// terminator finds the "--" that ends the flags of the leading run of flags
+// in args. It returns where that run ends, and what follows the "--" (nil if
+// there is no "--" in the run).
+func terminator(fs *flag.FlagSet, args []string) (int, []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return i, append([]string{}, args[i+1:]...)
+		}
+		if len(a) < 2 || a[0] != '-' {
+			return len(args), nil
+		}
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if f := fs.Lookup(name); f != nil {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // the next argument is the value
+			}
+		}
+	}
+	return len(args), nil
 }
 
 // runTask is cage task: the user's way to read and write the tasks. It

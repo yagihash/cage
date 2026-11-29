@@ -1,5 +1,23 @@
 # Changelog
 
+## [v0.1.13](https://github.com/yagihash/cage/compare/v0.1.12...v0.1.13) - 2026-11-29
+
+### Features
+- feat(dispatch): wake the developer for real by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/116
+
+## [v0.1.12](https://github.com/yagihash/cage/compare/v0.1.11...v0.1.12) - 2026-11-29
+
+### Features
+- feat(gate): let a pull request that adds an ADR merge without the user, and say which file needs the user by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/107
+
+## [v0.1.11](https://github.com/yagihash/cage/compare/v0.1.10...v0.1.11) - 2026-11-29
+
+### Features
+- refactor(github): move the CI and timeline reads out of internal/gate, and forbid the gate importing internal/github by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/109
+- feat(regomark): accept draft ADRs with a provisional ID by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/113
+### Bug Fixes
+- fix(task): -- ends the flags of cage task by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/110
+
 ## [v0.1.10](https://github.com/yagihash/cage/compare/v0.1.9...v0.1.10) - 2026-11-29
 
 ### Features
