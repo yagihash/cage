@@ -18,28 +18,34 @@ ADR は、コードの方向を決め、あとの変更を縛る決定を記録�
 ## 構成
 
 ```
-# ADR-NNN: {タイトル}
+# ADR-<ID>: {タイトル}
 
 ## Status
 
-Accepted | Rejected | Deprecated | Superseded by ADR-NNN
+Accepted | Rejected | Deprecated | Superseded by ADR-<ID または NNN>
 
 ## Context
 ## Decision
 ## Consequences
 ```
 
-- ファイル名は `docs/adr/{NNN}.md`（番号だけ）。番号は欠番も再利用もなく順に振る。番号は、開いている PR が取っているものも数えて、次の空いている番号にする（ADR-040）。
-- ADR のパスでコンフリクトしたら、ほかの PR が先にその番号を取ったということである。main を取り込み、次の空いている番号に付け直す（ファイル名、H1、その ADR を指すリンクと参照）。
-- H1 は `ADR-NNN:` で始め、番号はファイル名と一致させる。タイトルは日本語でよく、話題ではなく決定を表す（「ADR-008: マージは gate が決める」。「ADR-008: マージ」ではない）。
-- 題名の一覧は commit しない（別の ADR を足す PR どうしが、毎回ぶつかるため）。一覧は `grep -h '^# ' docs/adr/*.md` で出す。
+- ADR は、仮の ID の draft として書く（ADR-20261129T073402Z-8243、ADR-20261129T080623Z-c98d2be6）。番号は、書くときには振らない。番号の取り合いで、PR がコンフリクトとレビューをやり直さないためである。
+  - 仮の ID は `YYYYMMDDTHHMMSSZ-xxxxxxxx`（書いた時刻の UTC と、小文字の 16 進 8 桁）。次で作る: `printf "%s-%s\n" "$(date -u +%Y%m%dT%H%M%SZ)" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"`。1 つのタスクで、いくつ書いてもよい。
+  - ファイルは `docs/adr/draft/<ID>.md`、H1 は `# ADR-<ID>: {タイトル}`。
+  - ほかのファイルからは `ADR-<ID>` で指し、`docs/adr/draft/<ID>.md`（docs/adr の中からは `./draft/<ID>.md`、draft どうしは `./<ID>.md`）にリンクする。
+- 番号は、リリースのときに、まとめて振る（[tools/adrnumber](../../tools/adrnumber/)）。draft は ID の順に、番号を持つ ADR の次の番号を受け取り、`docs/adr/NNN.md` に移る。リポジトリの中の参照（`ADR-<ID>` とリンク）は、全部書き換わる。元の ID は、その ADR の `## History` に `Draft ID: <ID>` として残る。リポジトリの外（PR の本文やコメント）に残った ID は、これで番号を引く。
+- 番号を持つ ADR（`docs/adr/NNN.md`、H1 は `ADR-NNN:`）は、新しく作らない。番号は欠番も再利用もない。
+- Status の参照の向き: 番号を持つ ADR が draft を `Partly replaced by ADR-<ID>` や `Superseded by ADR-<ID>` で指すのはよい。draft から番号を持つ ADR を、Status で「置き換えられた」と指すことはできない（draft は、番号を持つすべての ADR のあとの番号を受け取るため）。本文での言及とリンクは、どちら向きでもよい。
+- タイトルは日本語でよく、話題ではなく決定を表す（「ADR-008: マージは gate が決める」。「ADR-008: マージ」ではない）。
+- 題名の一覧は commit しない（別の ADR を足す PR どうしが、毎回ぶつかるため）。一覧は `grep -h '^# ' docs/adr/*.md docs/adr/draft/*.md` で出す。
+- 新しい ADR を足すだけの PR は、ユーザーの承認なしにマージされうる（ADR-043）。ユーザーは、マージのあとで読む。そのため、PR の本文の `## Decisions` に、ADR の決定を 1 行に 1 つ、出どころ（`(task)` か `(mine)`）を付けて並べる。今ある ADR を変える PR は、ユーザーの承認が要る。
 - 必須の H2 は Status、Context、Decision、Consequences で、この順に置く。見出しは英語のまま書く（検査が名前で照合する）。ほかの見出しも置いてよい（`## Alternatives`、`## Not decided here`、`## History`）。
 - Status は次のどれか。
   - `Accepted`: 有効。
   - `Rejected`: 採用しないと決めた提案。理由なしに再び提案されないように残す。同じ節を持つ。Decision には何が提案され、なぜ採用しなかったかを書き、Consequences には採用しないことがあとの作業に残すものを書く。
   - `Deprecated`: もう有効ではなく、置き換えるものもない（機能がなくなった）。
-  - `Superseded by ADR-NNN`: あとの ADR に丸ごと置き換えられた。
-- Status の最初の段落には、Status の値と、決定の一部が置き換えられたときの `Partly replaced by ADR-NNN` の行だけを置く。参照はこの段落からだけ読み取る。末尾のピリオドはあってもなくてもよい。
+  - `Superseded by ADR-<ID または NNN>`: あとの ADR に丸ごと置き換えられた。
+- Status の最初の段落には、Status の値と、決定の一部が置き換えられたときの `Partly replaced by ADR-<ID または NNN>` の行だけを置く。参照はこの段落からだけ読み取る。末尾のピリオドはあってもなくてもよい。
 - Status の 2 つ目以降の段落には、Status の理由（なぜ却下、廃止、置き換えになったか）を書いてよい。`Superseded by` や `Partly replaced by` は、Status の最初の段落以外には書かない。
 - 本文は日本語で書く。
 
@@ -66,7 +72,7 @@ Accepted | Rejected | Deprecated | Superseded by ADR-NNN
 ## 決定を変えるとき
 
 - 決定を変えるときは、新しい ADR を書く。Accepted の ADR の決定を書き換えない。あとの決定を `## History` に書かない。History は、その決定に至るまでの経緯だけに使う。
-- 新しい ADR が古い決定を丸ごと置き換えるときは、古い ADR の Status を `Superseded by ADR-NNN` にする。
-- 一部だけを置き換えるときは、新しい ADR に置き換える文を挙げる。古い ADR は `Accepted` のまま、Status の最初の段落に `Partly replaced by ADR-NNN` の行を足す。古い ADR を読む人が、どの部分がもう有効でないかを分かるようにする。
+- 新しい ADR が古い決定を丸ごと置き換えるときは、古い ADR の Status を `Superseded by ADR-<新しい ADR の ID>` にする。
+- 一部だけを置き換えるときは、新しい ADR に置き換える文を挙げる。古い ADR は `Accepted` のまま、Status の最初の段落に `Partly replaced by ADR-<新しい ADR の ID>` の行を足す。古い ADR を読む人が、どの部分がもう有効でないかを分かるようにする。
 - 「ADR に書かないこと」で除いている細部を消すのは、決定の変更ではない。新しい ADR を書かずに、その場で直す。そうした細部で ADR とコードが食い違うのは、その細部を消すべきだという合図である。ただし、これは保証、制約、理由そのものではない細部に限る。それらを消したり弱めたりするのは決定の変更であり、値や画面の振る舞いとして書かれていても新しい ADR が要る。
 - 決定そのもので ADR とコードが食い違うときは、古い ADR をコードに合わせて直さない。コードが間違っているか、決定が変わったので新しい ADR が要るかのどちらかである。
