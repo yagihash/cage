@@ -77,6 +77,26 @@ func canMove(from, to State) bool {
 	return false
 }
 
+// Kind is what a task is for (ADR-044). Review tasks are made by cage review
+// for the pull requests it reviews; they are not work for a developer, so
+// they are not in the order and the dispatcher does not see them.
+type Kind string
+
+const (
+	// Dev is work for a developer: in the order, startable by the dispatcher.
+	Dev Kind = "dev"
+	// Review is the task of one pull request's review (ADR-038).
+	Review Kind = "review"
+)
+
+// ReviewTitlePrefix starts the title of every review task. The title is what
+// ties a pull request to its task (ADR-038), and what form 5 of the database
+// tells the old review tasks by.
+const ReviewTitlePrefix = "cage review: "
+
+// Valid reports whether k is a kind of task.
+func (k Kind) Valid() bool { return k == Dev || k == Review }
+
 // Limits of what goes in. They are the store's, not the commands': the
 // MCP server of ADR-033 asks the same store.
 const (
@@ -90,11 +110,12 @@ type Task struct {
 	Name      string    `json:"name"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
+	Kind      Kind      `json:"kind"`
 	State     State     `json:"state"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-	// Position is the place among the tasks that wait, from 1; a task that
-	// does not wait has none (ADR-039). The stored rank is not shown.
+	// Position is the place among the dev tasks that wait, from 1; a task
+	// that does not wait, and a review task, has none (ADR-039, ADR-044). The stored rank is not shown.
 	Position int `json:"position,omitempty"`
 	// DependsOn are the tasks this one waits for, in the order of the queue.
 	DependsOn []Dependency `json:"depends_on"`
@@ -132,6 +153,9 @@ var (
 	ErrMove = errors.New("the task cannot move so")
 	// ErrBlocked means a task the task depends on is not merged.
 	ErrBlocked = errors.New("the task depends on a task that is not merged")
+	// ErrKind means the task is of a kind the call does not take: a review
+	// task is not in the order and has no dependencies (ADR-044).
+	ErrKind = errors.New("the task is of the wrong kind")
 	// ErrCycle means the dependency would make a task wait for itself.
 	ErrCycle = errors.New("the dependency would make a cycle")
 )
@@ -140,7 +164,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -288,6 +312,12 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				return err
 			}
 		}
+		if v < 5 {
+			// Form 5 (ADR-044) adds the kind.
+			if err := addKind(ctx, tx); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(schemaVersion))
 		return err
 	})
@@ -338,6 +368,26 @@ func addOrder(ctx context.Context, tx *sql.Tx) error {
 		CHECK (task <> dep)
 	)`)
 	return err
+}
+
+// addKind is form 5 (ADR-044): every task has a kind. The tasks that cage
+// review made (by their titles) are review tasks, which are not in the
+// order: they lose their rank and their dependencies, and the rank is UNIQUE
+// among the dev tasks only.
+func addKind(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []string{
+		// Dropped first: the review tasks' empty ranks would collide.
+		"DROP INDEX tasks_rank",
+		"ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'dev'",
+		"UPDATE tasks SET kind = 'review', rank = '' WHERE substr(title, 1, " + strconv.Itoa(len(ReviewTitlePrefix)) + ") = '" + ReviewTitlePrefix + "'",
+		"DELETE FROM task_deps WHERE task IN (SELECT name FROM tasks WHERE kind = 'review') OR dep IN (SELECT name FROM tasks WHERE kind = 'review')",
+		"CREATE UNIQUE INDEX tasks_rank ON tasks (rank) WHERE kind = 'dev'",
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // importClaims makes a task of each claim from before the store. Nothing
@@ -424,9 +474,72 @@ func (p Place) check() error {
 	return nil
 }
 
-// Add adds a task that waits to be started, at the bottom of the order, and
-// gives it its number and name. The number is above every number the store
-// has had.
+// nextNumber is the number the next task gets: above every number the store
+// has had, deleted or not. Review tasks and dev tasks share the sequence, so
+// a number means one task, and the dev tasks' numbers have gaps (ADR-044).
+func nextNumber(ctx context.Context, tx *sql.Tx) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'tasks'").Scan(&n)
+	return n, err
+}
+
+// AddReview adds a review task, started: it is added and running in one
+// step, so it is never left waiting for a developer to take (ADR-044). It is
+// not in the order. The title starts with ReviewTitlePrefix.
+func (s *Store) AddReview(ctx context.Context, title, body string) (Task, error) {
+	if err := CheckText(title, body); err != nil {
+		return Task{}, err
+	}
+	if !strings.HasPrefix(title, ReviewTitlePrefix) {
+		return Task{}, fmt.Errorf("the title of a review task starts with %q", ReviewTitlePrefix)
+	}
+	var name string
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		n, err := nextNumber(ctx, tx)
+		if err != nil {
+			return err
+		}
+		now := stamp(time.Now())
+		name = agent.TaskName(n)
+		// No rank: the rank index is of the dev tasks.
+		_, err = tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank, kind) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)",
+			n, name, title, body, Running, now, now, Review)
+		return err
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	return s.Get(ctx, name)
+}
+
+// AbandonReview cancels a review task whose worktree could not be made: it
+// has no work, so it is not left behind. A dev task is refused; it is
+// cancelled by Cancel, while it waits.
+func (s *Store) AbandonReview(ctx context.Context, name string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		var k Kind
+		err := tx.QueryRowContext(ctx, "SELECT state, kind FROM tasks WHERE name = ?", name).Scan(&st, &k)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		if k != Review {
+			return fmt.Errorf("%s is a %s task: %w", name, k, ErrKind)
+		}
+		if st != Running && st != Waiting {
+			return fmt.Errorf("%s is %s, and cannot become %s: %w", name, st, Cancelled, ErrMove)
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", Cancelled, stamp(time.Now()), name)
+		return err
+	})
+}
+
+// Add adds a dev task that waits to be started, at the bottom of the order,
+// and gives it its number and name. The number is above every number the
+// store has had.
 func (s *Store) Add(ctx context.Context, title, body string) (Task, error) {
 	return s.AddAt(ctx, title, body, Place{}, nil)
 }
@@ -442,9 +555,8 @@ func (s *Store) AddAt(ctx context.Context, title, body string, at Place, depends
 	}
 	var name string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var n int
-		// sqlite_sequence has the highest number given, deleted or not.
-		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'tasks'").Scan(&n); err != nil {
+		n, err := nextNumber(ctx, tx)
+		if err != nil {
 			return err
 		}
 		rank, err := placeRank(ctx, tx, "", at)
@@ -453,8 +565,8 @@ func (s *Store) AddAt(ctx context.Context, title, body string, at Place, depends
 		}
 		now := stamp(time.Now())
 		name = agent.TaskName(n)
-		if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			n, name, title, body, Waiting, now, now, rank); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			n, name, title, body, Waiting, now, now, rank, Dev); err != nil {
 			return err
 		}
 		// A new task has no task that depends on it, so it cannot make a
@@ -484,12 +596,16 @@ func placeRank(ctx context.Context, tx *sql.Tx, moving string, at Place) (string
 		}
 		var r string
 		var st State
-		err := tx.QueryRowContext(ctx, "SELECT rank, state FROM tasks WHERE name = ?", name).Scan(&r, &st)
+		var k Kind
+		err := tx.QueryRowContext(ctx, "SELECT rank, state, kind FROM tasks WHERE name = ?", name).Scan(&r, &st, &k)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("%s: %w", name, ErrNotFound)
 		}
 		if err != nil {
 			return "", err
+		}
+		if k != Dev {
+			return "", fmt.Errorf("%s is a %s task, which is not in the order: %w", name, k, ErrKind)
 		}
 		if st != Waiting {
 			return "", fmt.Errorf("%s is %s: a task is placed against a task that waits: %w", name, st, ErrMove)
@@ -504,7 +620,7 @@ func placeRank(ctx context.Context, tx *sql.Tx, moving string, at Place) (string
 			return "", err
 		}
 		hi = r
-		if lo, err = neighbour("SELECT rank FROM tasks WHERE rank < ? AND name <> ? ORDER BY rank DESC LIMIT 1", r, moving); err != nil {
+		if lo, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND rank < ? AND name <> ? ORDER BY rank DESC LIMIT 1", r, moving); err != nil {
 			return "", err
 		}
 	case at.After != "":
@@ -513,17 +629,17 @@ func placeRank(ctx context.Context, tx *sql.Tx, moving string, at Place) (string
 			return "", err
 		}
 		lo = r
-		if hi, err = neighbour("SELECT rank FROM tasks WHERE rank > ? AND name <> ? ORDER BY rank LIMIT 1", r, moving); err != nil {
+		if hi, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND rank > ? AND name <> ? ORDER BY rank LIMIT 1", r, moving); err != nil {
 			return "", err
 		}
 	case at.Top:
 		var err error
-		if hi, err = neighbour("SELECT rank FROM tasks WHERE name <> ? ORDER BY rank LIMIT 1", moving); err != nil {
+		if hi, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND name <> ? ORDER BY rank LIMIT 1", moving); err != nil {
 			return "", err
 		}
 	default:
 		var err error
-		if lo, err = neighbour("SELECT rank FROM tasks WHERE name <> ? ORDER BY rank DESC LIMIT 1", moving); err != nil {
+		if lo, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND name <> ? ORDER BY rank DESC LIMIT 1", moving); err != nil {
 			return "", err
 		}
 	}
@@ -556,12 +672,16 @@ func (s *Store) Move(ctx context.Context, name string, to Place) error {
 // mustWait checks that the task is there and waits.
 func mustWait(ctx context.Context, tx *sql.Tx, name string) error {
 	var st State
-	err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", name).Scan(&st)
+	var k Kind
+	err := tx.QueryRowContext(ctx, "SELECT state, kind FROM tasks WHERE name = ?", name).Scan(&st, &k)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%s: %w", name, ErrNotFound)
 	}
 	if err != nil {
 		return err
+	}
+	if k != Dev {
+		return fmt.Errorf("%s is a %s task, which is not in the order and has no dependencies: %w", name, k, ErrKind)
 	}
 	if st != Waiting {
 		return fmt.Errorf("%s is %s: only a task that waits has a place or dependencies: %w", name, st, ErrMove)
@@ -600,12 +720,16 @@ func addDeps(ctx context.Context, tx *sql.Tx, name string, on []string) error {
 		return err
 	}
 	for _, d := range on {
-		var n int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", d).Scan(&n); err != nil {
+		var k Kind
+		err := tx.QueryRowContext(ctx, "SELECT kind FROM tasks WHERE name = ?", d).Scan(&k)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", d, ErrNotFound)
+		}
+		if err != nil {
 			return err
 		}
-		if n == 0 {
-			return fmt.Errorf("%s: %w", d, ErrNotFound)
+		if k != Dev {
+			return fmt.Errorf("%s is a %s task, which nothing depends on: %w", d, k, ErrKind)
 		}
 		// The task would wait for d, and d for it, if d reaches the task.
 		if reaches(edges, d, name) {
@@ -658,8 +782,8 @@ func reaches(edges map[string][]string, from, to string) bool {
 
 // listQuery reads the tasks in the order of their ranks. The position is
 // the count of the tasks that wait up to and including the row.
-const listQuery = "SELECT number, name, title, body, state, created_at, updated_at, " +
-	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank, session FROM tasks"
+const listQuery = "SELECT number, name, title, body, kind, state, created_at, updated_at, " +
+	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank, session FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
@@ -667,7 +791,7 @@ func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
 	var rank string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank, &t.Session); err != nil {
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank, &t.Session); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -725,8 +849,8 @@ func (s *Store) Get(ctx context.Context, name string) (Task, error) {
 	return ts[0], nil
 }
 
-func (s *Store) read(ctx context.Context, where string) ([]Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT * FROM ("+listQuery+") "+where+" ORDER BY rank")
+func (s *Store) read(ctx context.Context, where string, args ...any) ([]Task, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT * FROM ("+listQuery+") "+where+" ORDER BY rank, number", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -746,16 +870,40 @@ func (s *Store) read(ctx context.Context, where string) ([]Task, error) {
 	return out, s.withDeps(ctx, out)
 }
 
-// List returns every task in the order of the queue (ADR-039). Each task
-// that waits has its position.
-func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "") }
+// List returns the dev tasks in the order of the queue (ADR-039). Each task
+// that waits has its position. Review tasks are not in it (ADR-044): the
+// dispatcher, which reads this, has no business with them.
+func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "WHERE kind = 'dev'") }
+
+// ListKind returns the tasks of one kind. The review tasks come in the order
+// of their numbers.
+func (s *Store) ListKind(ctx context.Context, k Kind) ([]Task, error) {
+	if !k.Valid() {
+		return nil, fmt.Errorf("%q is not a kind of task", k)
+	}
+	return s.read(ctx, "WHERE kind = ?", k)
+}
+
+// ListAll returns the tasks of every kind: the dev tasks in the order of the
+// queue, then the review tasks in the order of their numbers.
+func (s *Store) ListAll(ctx context.Context) ([]Task, error) {
+	dev, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rev, err := s.ListKind(ctx, Review)
+	if err != nil {
+		return nil, err
+	}
+	return append(dev, rev...), nil
+}
 
 // Startable returns the tasks that may be started now, in the order of the
 // queue: they wait, and every task they depend on is merged. It is what the
 // dispatcher asks for (ADR-039). A task whose dependency ended without a
-// merge is not in it.
+// merge is not in it, and a review task never is (ADR-044).
 func (s *Store) Startable(ctx context.Context) ([]Task, error) {
-	ts, err := s.read(ctx, "WHERE state = 'waiting'")
+	ts, err := s.read(ctx, "WHERE state = 'waiting' AND kind = 'dev'")
 	if err != nil {
 		return nil, err
 	}

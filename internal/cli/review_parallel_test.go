@@ -179,3 +179,37 @@ func TestTheReviewerStartsInThePullRequestsTask(t *testing.T) {
 		t.Errorf("args %q, want them to start %q", got, want)
 	}
 }
+
+// ADR-044 (2): a review task is added started, and a worktree that cannot
+// be made cancels it; a retry makes a new one.
+func TestReviewTaskWhoseWorktreeFailsIsCancelled(t *testing.T) {
+	dir, _, _ := taskFixture(t, "claude")
+	c := loadTaskConfig(t, dir)
+	ctx := context.Background()
+	old := fetchBase
+	fetchBase = func(*safeGit, string, string) error { return io.ErrUnexpectedEOF }
+	_, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 1, Head: sha}, reviewToken)
+	fetchBase = old
+	if err == nil {
+		t.Fatal("a failed fetch went on")
+	}
+	store, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	all, _ := store.ListAll(ctx)
+	if len(all) != 1 || all[0].Kind != task.Review || all[0].State != task.Cancelled {
+		t.Fatalf("tasks %+v", all)
+	}
+	name, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 1, Head: sha}, reviewToken)
+	if err != nil || name == all[0].Name {
+		t.Fatalf("retry: %s, %v", name, err)
+	}
+	if got, _ := store.Get(ctx, name); got.State != task.Running || got.Kind != task.Review {
+		t.Errorf("task %+v", got)
+	}
+	if ts, _ := store.Startable(ctx); len(ts) != 0 {
+		t.Errorf("startable %v", ts)
+	}
+}
