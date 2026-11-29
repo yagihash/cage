@@ -126,14 +126,16 @@ func runReview(ctx context.Context, env Env, args []string) error {
 
 // plainScopes checks git config --list --show-scope --name-only: every key
 // git reads, but for the command line's -c, is a plain clone's.
-func plainScopes(list string) error {
+func plainScopes(list string) error { return plainScopesOf(list, "the reviewer's worktree") }
+
+func plainScopesOf(list, what string) error {
 	for _, line := range strings.Split(list, "\n") {
 		scope, key, _ := strings.Cut(line, "\t")
 		if scope == "command" || key == "" {
 			continue
 		}
 		if !gitcheck.PlainCloneKey(key) {
-			return fmt.Errorf("the reviewer's worktree config sets %s (%s): refused (ADR-028)", key, scope)
+			return fmt.Errorf("%s config sets %s (%s): refused (ADR-028)", what, key, scope)
 		}
 	}
 	return nil
@@ -154,43 +156,15 @@ func checkOut(ctx context.Context, worktree string, t review.Target, token func(
 	if !commitPattern.MatchString(t.Head) || !repoPattern.MatchString(t.Repo) || t.N <= 0 {
 		return fmt.Errorf("%s: not a pull request's head to check out", t)
 	}
-	// The worktree must still be a plain clone (ADR-030): a broken .git
-	// would send git to the top of the worktree, or to a repository above.
-	if err := gitcheck.Check(worktree); err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	// And git is told where the repository is, and looks nowhere else.
-	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
-		"GIT_DIR=" + filepath.Join(worktree, ".git"), "GIT_WORK_TREE=" + worktree, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(worktree)}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
-			env = append(env, kv)
-		}
-	}
-	safe := []string{"-C", worktree,
-		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false",
-		"-c", "core.attributesFile=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=",
-		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "safe.bareRepository=explicit",
-		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}
-	git := func(extraEnv []string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append(append([]string{}, safe...), args...)...)
-		cmd.Env = append(append([]string{}, env...), extraEnv...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-		}
-		return strings.TrimSpace(string(out)), nil
-	}
-	// Every key git reads here, with --show-scope: the -c above are
-	// "command", the repository's (config and config.worktree) "local" and
-	// "worktree".
-	list, err := git(nil, "config", "--list", "--show-scope", "--name-only")
+	g, err := newSafeGit(ctx, worktree)
 	if err != nil {
 		return err
 	}
-	if err := plainScopes(list); err != nil {
+	git := g.run
+	// Every key git reads here (see checkConfig).
+	if err := g.checkConfig("the reviewer's worktree"); err != nil {
 		return err
 	}
 	tok, err := token(ctx, t.Repo)

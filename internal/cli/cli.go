@@ -296,10 +296,13 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) 
 
 // runAgent runs Claude Code for a role inside its sandbox (ADR-026).
 func runAgent(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--dry-run] [-- claude arguments] | cage agent check --worktree DIR"
+	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--task new|NAME] [--dry-run] [-- claude arguments] | cage agent clean [--config agent.yaml] [--task NAME] [--dry-run] | cage agent check --worktree DIR"
 	sub, rest := subcommand(args)
 	if sub == "check" {
 		return runAgentCheck(env, rest)
+	}
+	if sub == "clean" {
+		return runAgentClean(ctx, env, rest)
 	}
 	if sub != "" && sub != "run" {
 		return errors.New(usageLine)
@@ -308,11 +311,15 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	configPath := fs.String("config", "agent.yaml", "the agent configuration file")
 	role := fs.String("role", "", "the role, as in proxy.yaml (required)")
 	dryRun := fs.Bool("dry-run", false, "write the settings and show how the agent would start, without starting it")
+	task := fs.String("task", "", "\"new\" makes a task and runs the agent in it; a task's name runs it there again (ADR-035)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if sub == "" || *role == "" {
 		return errors.New(usageLine)
+	}
+	if *task == agent.TaskNew && *dryRun {
+		return errors.New("--dry-run does not make a task: give the name of one")
 	}
 	path := *configPath
 	if !filepath.IsAbs(path) {
@@ -329,6 +336,15 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	p, err := proxy.LoadConfig(c.Proxy)
 	if err != nil {
 		return err
+	}
+	if *task != "" {
+		var lock *os.File
+		if c, lock, err = openTask(ctx, env, c, *task); err != nil {
+			return err
+		}
+		// Held until the agent has ended: no second agent in the task, and
+		// agent clean does not remove it from under this one.
+		defer lock.Close()
 	}
 	tmp, err := agent.NewTempDir()
 	if err != nil {
@@ -377,6 +393,52 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 		return exitCode(code)
 	}
 	return nil
+}
+
+// openTask finds or makes the task for cage agent run --task, takes its
+// lock, and returns c as it is for the task (ADR-035). The name is cage's:
+// the caller can only ask for a new one or name one that exists.
+func openTask(ctx context.Context, env Env, c agent.Config, task string) (agent.Config, *os.File, error) {
+	if !c.HasTasks() {
+		return c, nil, errors.New("agent.yaml has no tasks: section (repository and base)")
+	}
+	name := task
+	created := task == agent.TaskNew
+	if created {
+		var err error
+		if name, err = c.ClaimTask(); err != nil {
+			return c, nil, err
+		}
+	} else if !agent.ValidTaskName(name) {
+		return c, nil, fmt.Errorf("--task %q: use new, or the name of a task (like 00042-brave-otter)", task)
+	}
+	lock, err := c.LockTask(name)
+	if err != nil {
+		return c, nil, err
+	}
+	if created {
+		token := func(ctx context.Context) (string, error) {
+			out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
+			if err != nil {
+				return "", fmt.Errorf("gh auth token: %w", err)
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		if err := createTask(ctx, c, name, token); err != nil {
+			lock.Close()
+			return c, nil, fmt.Errorf("task %s: %w", name, err)
+		}
+	} else if fi, err := os.Lstat(c.TaskWorktree(name)); err != nil || !fi.IsDir() {
+		lock.Close()
+		return c, nil, fmt.Errorf("task %s has no worktree (removed?)", name)
+	}
+	tc, err := c.ForTask(name)
+	if err != nil {
+		lock.Close()
+		return c, nil, err
+	}
+	fmt.Fprintf(env.Stderr, "cage: task %s (branch %s, worktree %s)\n", name, agent.TaskBranch(name), tc.Worktree)
+	return tc, lock, nil
 }
 
 // shellQuote quotes s for a POSIX shell.
