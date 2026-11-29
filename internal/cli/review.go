@@ -365,7 +365,7 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 
 // reviewTitlePrefix starts the title of every task that reviews a pull
 // request: the title is what ties a pull request to its task (ADR-038).
-const reviewTitlePrefix = "cage review: "
+const reviewTitlePrefix = task.ReviewTitlePrefix
 
 // reviewTitle is the title of the task that reviews the pull request n of
 // repo.
@@ -377,9 +377,11 @@ func reviewTitle(repo string, n int) string {
 // worktree when there is none: the way a developer's task is made (ADR-035),
 // from the base clone, with the same guarded git and checks. The next head
 // of the pull request finds it there (ADR-038). The task is in the task
-// store (ADR-036), which gives its name, and is started here, so that it
-// does not wait for anyone to start it. The caller makes one at a time, as
-// the base clone is fetched into.
+// store (ADR-036), which gives its name, as a review task (ADR-044): added
+// started, so that it never waits for a developer to take it, and apart from
+// the order. A task made here whose worktree cannot be made is cancelled, not
+// left behind. The caller makes one at a time, as the base clone is fetched
+// into.
 func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(context.Context, string) (string, error)) (string, error) {
 	if !repoPattern.MatchString(t.Repo) || t.N <= 0 {
 		return "", fmt.Errorf("%s: not a pull request to review", t)
@@ -390,11 +392,12 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 	}
 	defer s.Close()
 	title := reviewTitle(t.Repo, t.N)
-	tasks, err := s.List(ctx)
+	tasks, err := s.ListKind(ctx, task.Review)
 	if err != nil {
 		return "", err
 	}
 	var name string
+	made := false
 	for _, k := range tasks {
 		// One that has ended is the pull request's earlier life (it was
 		// closed and is open again): it is not started again.
@@ -403,16 +406,25 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 		}
 	}
 	if name == "" {
-		k, err := s.Add(ctx, title, "The review of a pull request, made by cage review (ADR-038). It is not for a developer.")
+		k, err := s.AddReview(ctx, title, "The review of a pull request, made by cage review (ADR-038). It is not for a developer.")
 		if err != nil {
 			return "", err
 		}
-		name = k.Name
+		name, made = k.Name, true
 	}
 	if fi, err := os.Lstat(ac.TaskWorktree(name)); err != nil || !fi.IsDir() {
 		if err := createTask(ctx, ac, name, func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
-			return "", fmt.Errorf("worktree of %s: %w", t.String(), err)
+			err = fmt.Errorf("worktree of %s: %w", t.String(), err)
+			if made {
+				if cerr := s.AbandonReview(context.WithoutCancel(ctx), name); cerr != nil {
+					err = errors.Join(err, fmt.Errorf("cancelling %s: %w", name, cerr))
+				}
+			}
+			return "", err
 		}
+	}
+	if made {
+		return name, nil // added started
 	}
 	return name, s.Start(ctx, name)
 }
@@ -428,7 +440,7 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 		return err
 	}
 	defer s.Close()
-	tasks, err := s.List(ctx)
+	tasks, err := s.ListKind(ctx, task.Review)
 	if err != nil {
 		return err
 	}

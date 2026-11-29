@@ -3,9 +3,9 @@ package adr_test
 
 import rego.v1
 
-d1 := "20261129T162530Z-a3f9"
+d1 := "20261129T162530Z-a3f9c21e"
 
-d2 := "20261129T170000Z-0b1c"
+d2 := "20261129T170000Z-0b1c4d5e"
 
 test_draft_clean if {
 	count(deny_of([draft_doc(d1, "Accepted")])) == 0
@@ -18,10 +18,17 @@ test_draft_clean_with_numbered if {
 # file-name
 
 test_draft_bad_names if {
-	bad := ["a3f9.md", "20261129T162530Z-A3F9.md", "20261129T162530Z-a3f.md", "20261129T162530-a3f9.md", "20261129T162530Z-a3f9.markdown", "001.md", "20261129T162530Z-a3f9-title.md"]
+	bad := ["a3f9c21e.md", "20261129T162530Z-A3F9C21E.md", "20261129T162530Z-a3f.md", "20261129T162530Z-a3f9c.md", "20261129T162530Z-a3f9c2.md", "20261129T162530Z-a3f9c21.md", "20261129T162530Z-a3f9c21ef.md", "20261129T162530-a3f9c21e.md", "20261129T162530Z-a3f9c21e.markdown", "001.md", "20261129T162530Z-a3f9c21e-title.md"]
 	every name in bad {
 		["file-name", $"docs/adr/draft/{name}", 1] in hits([object.union(draft_doc(d1, "Accepted"), {"name": name, "path": $"docs/adr/draft/{name}"})])
 	}
+}
+
+# The draft that was written with 4 digits (ADR-20261129T073402Z-8243) keeps its ID.
+test_draft_four_digit_id_is_accepted if {
+	id := "20261129T073402Z-8243"
+	count(deny_of([draft_doc(id, "Accepted")])) == 0
+	count(deny_of([valid(1, $"Accepted\nPartly replaced by ADR-{id}"), draft_doc(id, "Accepted")])) == 0
 }
 
 test_draft_name_is_not_a_number if {
@@ -152,14 +159,14 @@ test_no_cycle_in_a_chain if {
 test_status_accepts_draft_ids if {
 	docs := [
 		draft_doc(d1, $"Superseded by ADR-{d2}."),
-		draft_doc(d2, $"Accepted\nPartly replaced by ADR-20261130T000000Z-ffff"),
-		draft_doc("20261130T000000Z-ffff", "Accepted"),
+		draft_doc(d2, $"Accepted\nPartly replaced by ADR-20261130T000000Z-ffffffff"),
+		draft_doc("20261130T000000Z-ffffffff", "Accepted"),
 	]
 	count(deny_of(docs)) == 0
 }
 
 test_status_rejects_bad_ids if {
-	"status-value" in rules_of([draft_doc(d1, "Superseded by ADR-20261129T170000Z-0B1C")])
+	"status-value" in rules_of([draft_doc(d1, "Superseded by ADR-20261129T170000Z-0B1C4D5E")])
 	"status-lines" in rules_of([draft_doc(d1, "Accepted\nPartly replaced by ADR-2026")])
 }
 

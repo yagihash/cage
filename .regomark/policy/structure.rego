@@ -17,7 +17,7 @@ deny contains {"rule": "file-name", "path": doc.path, "line": 1, "message": msg}
 }
 
 deny contains {"rule": "file-name", "path": doc.path, "line": 1, "message": msg} if {
-	msg := "the file name of a draft must be <ID>.md, with an ID like 20261129T162530Z-a3f9"
+	msg := "the file name of a draft must be <ID>.md, with an ID like 20261129T162530Z-a3f9c21e"
 	some doc in input.documents
 	adrlib.draft(doc)
 	not adrlib.draft_id(doc)

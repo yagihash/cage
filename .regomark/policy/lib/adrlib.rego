@@ -23,10 +23,11 @@ section(doc, name) := [b |
 	j < end
 ]
 
-# The ID of a draft: YYYYMMDDTHHMMSSZ-xxxx, the UTC time of writing and 4
-# lowercase hex digits. A draft lives in a draft/ directory and is numbered
+# The ID of a draft: YYYYMMDDTHHMMSSZ-xxxxxxxx, the UTC time of writing and 8
+# lowercase hex digits. 4 digits are accepted too, for the one draft that
+# was written with them. A draft lives in a draft/ directory and is numbered
 # at a release.
-id_pattern := `\d{8}T\d{6}Z-[0-9a-f]{4}`
+id_pattern := `\d{8}T\d{6}Z-([0-9a-f]{8}|[0-9a-f]{4})`
 
 # What follows "ADR-" in a reference: a number or a draft ID.
 ref_id_pattern := concat("", ["(\\d{3}|", id_pattern, ")"])
