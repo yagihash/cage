@@ -64,10 +64,11 @@ type Watcher struct {
 	Out    io.Writer
 
 	tried map[Target]int
-	// handed is the heads the pull request was handed over on: a stale
-	// read of the timeline may not show the comment yet, and a failing
-	// hand-over is not retried every round. A new head is handed over anew.
-	handed map[Target]bool
+	// handed counts the hand-overs tried on each head: a stale read of the
+	// timeline may not show the comment yet, so one that succeeded is not
+	// repeated, and a failing one is tried Attempts times, as Launch is. A
+	// new head is handed over anew.
+	handed map[Target]int
 }
 
 // Run does a round every Interval until ctx ends.
@@ -104,7 +105,7 @@ func (w *Watcher) Round(ctx context.Context) error {
 		w.tried = map[Target]int{}
 	}
 	if w.handed == nil {
-		w.handed = map[Target]bool{}
+		w.handed = map[Target]int{}
 	}
 	max := w.Attempts
 	if max == 0 {
@@ -155,13 +156,15 @@ func (w *Watcher) Round(ctx context.Context) error {
 				if w.HandOver == nil {
 					continue
 				}
-				if w.handed[key] {
-					continue // once per head, whatever came of it
+				if w.handed[key] >= max {
+					continue // done, or failed as often as it may: wait for a new push
 				}
-				w.handed[key] = true
+				w.handed[key]++
 				w.Log.Warn("the review goes back and forth; handing it to the user", "pr", t.String(), "rounds", progress.Rounds)
 				if err := w.HandOver(ctx, t); err != nil {
-					w.Log.Warn("cannot hand the pull request to the user", "pr", t.String(), "err", err)
+					w.Log.Warn("cannot hand the pull request to the user", "pr", t.String(), "attempt", w.handed[key], "err", err)
+				} else {
+					w.handed[key] = max // handed over: never again on this head
 				}
 				continue
 			}
