@@ -77,7 +77,7 @@ func canMove(from, to State) bool {
 	return false
 }
 
-// Kind is what a task is for (ADR-042). Review tasks are made by cage review
+// Kind is what a task is for (ADR-043). Review tasks are made by cage review
 // for the pull requests it reviews; they are not work for a developer, so
 // they are not in the order and the dispatcher does not see them.
 type Kind string
@@ -90,7 +90,7 @@ const (
 )
 
 // ReviewTitlePrefix starts the title of every review task. The title is what
-// ties a pull request to its task (ADR-038), and what form 4 of the database
+// ties a pull request to its task (ADR-038), and what form 5 of the database
 // tells the old review tasks by.
 const ReviewTitlePrefix = "cage review: "
 
@@ -115,10 +115,13 @@ type Task struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Position is the place among the dev tasks that wait, from 1; a task
-	// that does not wait, and a review task, has none (ADR-039, ADR-042). The stored rank is not shown.
+	// that does not wait, and a review task, has none (ADR-039, ADR-043). The stored rank is not shown.
 	Position int `json:"position,omitempty"`
 	// DependsOn are the tasks this one waits for, in the order of the queue.
 	DependsOn []Dependency `json:"depends_on"`
+	// Session is the id of the developer's conversation, kept so that the
+	// developer can be resumed (ADR-037). Empty until it is known.
+	Session string `json:"session,omitempty"`
 }
 
 // Dependency is a task another one depends on, as it is now.
@@ -151,7 +154,7 @@ var (
 	// ErrBlocked means a task the task depends on is not merged.
 	ErrBlocked = errors.New("the task depends on a task that is not merged")
 	// ErrKind means the task is of a kind the call does not take: a review
-	// task is not in the order and has no dependencies (ADR-042).
+	// task is not in the order and has no dependencies (ADR-043).
 	ErrKind = errors.New("the task is of the wrong kind")
 	// ErrCycle means the dependency would make a task wait for itself.
 	ErrCycle = errors.New("the dependency would make a cycle")
@@ -161,7 +164,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -224,6 +227,32 @@ func (s *Store) useWAL() error {
 	return err
 }
 
+// OpenReadOnly opens the store of the state directory to read it, and
+// changes nothing: it makes no file and does not upgrade the form. A store
+// that is missing or not of this cage's form is refused. It is what a dry
+// run reads.
+func OpenReadOnly(stateDir string) (*Store, error) {
+	path := filepath.Join(stateDir, DBFile)
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("task store %s: %w (a dry run does not make it)", path, err)
+	}
+	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?mode=ro&_pragma=busy_timeout(15000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("task store %s: %w", path, err)
+	}
+	if v != schemaVersion {
+		db.Close()
+		return nil, fmt.Errorf("task store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
+	}
+	return &Store{db}, nil
+}
+
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
@@ -278,7 +307,13 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 4 {
-			// Form 4 (ADR-042) adds the kind.
+			// Form 4 (ADR-037) adds the developer's session.
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN session TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+		if v < 5 {
+			// Form 5 (ADR-043) adds the kind.
 			if err := addKind(ctx, tx); err != nil {
 				return err
 			}
@@ -335,7 +370,7 @@ func addOrder(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// addKind is form 4 (ADR-042): every task has a kind. The tasks that cage
+// addKind is form 5 (ADR-043): every task has a kind. The tasks that cage
 // review made (by their titles) are review tasks, which are not in the
 // order: they lose their rank and their dependencies, and the rank is UNIQUE
 // among the dev tasks only.
@@ -441,7 +476,7 @@ func (p Place) check() error {
 
 // nextNumber is the number the next task gets: above every number the store
 // has had, deleted or not. Review tasks and dev tasks share the sequence, so
-// a number means one task, and the dev tasks' numbers have gaps (ADR-042).
+// a number means one task, and the dev tasks' numbers have gaps (ADR-043).
 func nextNumber(ctx context.Context, tx *sql.Tx) (int, error) {
 	var n int
 	err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'tasks'").Scan(&n)
@@ -449,7 +484,7 @@ func nextNumber(ctx context.Context, tx *sql.Tx) (int, error) {
 }
 
 // AddReview adds a review task, started: it is added and running in one
-// step, so it is never left waiting for a developer to take (ADR-042). It is
+// step, so it is never left waiting for a developer to take (ADR-043). It is
 // not in the order. The title starts with ReviewTitlePrefix.
 func (s *Store) AddReview(ctx context.Context, title, body string) (Task, error) {
 	if err := CheckText(title, body); err != nil {
@@ -748,7 +783,7 @@ func reaches(edges map[string][]string, from, to string) bool {
 // listQuery reads the tasks in the order of their ranks. The position is
 // the count of the tasks that wait up to and including the row.
 const listQuery = "SELECT number, name, title, body, kind, state, created_at, updated_at, " +
-	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank FROM tasks"
+	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank, session FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
@@ -756,7 +791,7 @@ func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
 	var rank string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank); err != nil {
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank, &t.Session); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -836,7 +871,7 @@ func (s *Store) read(ctx context.Context, where string, args ...any) ([]Task, er
 }
 
 // List returns the dev tasks in the order of the queue (ADR-039). Each task
-// that waits has its position. Review tasks are not in it (ADR-042): the
+// that waits has its position. Review tasks are not in it (ADR-043): the
 // dispatcher, which reads this, has no business with them.
 func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "WHERE kind = 'dev'") }
 
@@ -866,7 +901,7 @@ func (s *Store) ListAll(ctx context.Context) ([]Task, error) {
 // Startable returns the tasks that may be started now, in the order of the
 // queue: they wait, and every task they depend on is merged. It is what the
 // dispatcher asks for (ADR-039). A task whose dependency ended without a
-// merge is not in it, and a review task never is (ADR-042).
+// merge is not in it, and a review task never is (ADR-043).
 func (s *Store) Startable(ctx context.Context) ([]Task, error) {
 	ts, err := s.read(ctx, "WHERE state = 'waiting' AND kind = 'dev'")
 	if err != nil {
@@ -941,6 +976,23 @@ func mustBeStartable(ctx context.Context, tx *sql.Tx, name string) error {
 		return fmt.Errorf("%s depends on %s: %w", name, strings.Join(not, ", "), ErrBlocked)
 	}
 	return nil
+}
+
+// SetSession records the id of the developer's conversation on the task.
+func (s *Store) SetSession(ctx context.Context, name, session string) error {
+	if session == "" || len(session) > MaxTitle || strings.ContainsFunc(session, unicode.IsControl) {
+		return errors.New("the session id is empty, too long, or has control characters")
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE tasks SET session = ?, updated_at = ? WHERE name = ?", session, stamp(time.Now()), name)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		return nil
+	})
 }
 
 // Start moves the task to running: cage agent run makes it, for a task that

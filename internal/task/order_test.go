@@ -293,16 +293,18 @@ func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 	checkRanksAreOne(t, s, total)
 }
 
-// ADR-039 (1), ADR-042 (1): a store made by ADR-036 (form 1), ADR-037 (form
-// 2, with the wakes) or ADR-039 (form 3, with the order) is taken to form 4:
+// ADR-039 (1), ADR-043 (1): a store made by ADR-036 (form 1), ADR-037 (form
+// 2, with the wakes) ADR-039 (form 3, with the order) or ADR-037 (form 4, with the session) is taken to form 5:
 // the tasks have ranks in the order of their numbers, the tasks whose title
 // is a review's are review tasks and have left the order (and any
 // dependency), none changes state, and the store goes on as before.
-func TestUpgradeFromForm1(t *testing.T) { testUpgrade(t, 1) }
+func TestUpgradeToKindsFromForm1(t *testing.T) { testUpgrade(t, 1) }
 
-func TestUpgradeFromForm2(t *testing.T) { testUpgrade(t, 2) }
+func TestUpgradeToKindsFromForm2(t *testing.T) { testUpgrade(t, 2) }
 
-func TestUpgradeFromForm3(t *testing.T) { testUpgrade(t, 3) }
+func TestUpgradeToKindsFromForm3(t *testing.T) { testUpgrade(t, 3) }
+
+func TestUpgradeToKindsFromForm4(t *testing.T) { testUpgrade(t, 4) }
 
 func testUpgrade(t *testing.T, form int) {
 	root := t.TempDir()
@@ -323,8 +325,11 @@ func testUpgrade(t *testing.T, form int) {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		)`}
-	if form == 3 {
+	if form >= 3 {
 		stmts = append(stmts, "ALTER TABLE tasks ADD COLUMN rank TEXT NOT NULL DEFAULT ''")
+	}
+	if form >= 4 {
+		stmts = append(stmts, "ALTER TABLE tasks ADD COLUMN session TEXT NOT NULL DEFAULT ''")
 	}
 	// Numbers with a gap, and states of every kind. Tasks 2 and 4 are the
 	// reviews of pull requests, as cage review made them (ADR-038).
@@ -336,12 +341,12 @@ func testUpgrade(t *testing.T, form int) {
 		if title == "" {
 			title = fmt.Sprintf("old %d", n)
 		}
-		if form == 3 {
+		cols, rk := "", ""
+		if form >= 3 {
 			rank, _ = rankBetween(rank, "")
-			stmts = append(stmts, fmt.Sprintf("INSERT INTO tasks VALUES (%d, '%s', '%s', '', '%s', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', '%s')", n, agent.TaskName(n), title, sts[n], rank))
-		} else {
-			stmts = append(stmts, fmt.Sprintf("INSERT INTO tasks VALUES (%d, '%s', '%s', '', '%s', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')", n, agent.TaskName(n), title, sts[n]))
+			cols, rk = ", rank", ", '"+rank+"'"
 		}
+		stmts = append(stmts, fmt.Sprintf("INSERT INTO tasks (number, name, title, body, state, created_at, updated_at%s) VALUES (%d, '%s', '%s', '', '%s', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z'%s)", cols, n, agent.TaskName(n), title, sts[n], rk))
 	}
 	if form >= 2 {
 		stmts = append(stmts, `CREATE TABLE wakes (
@@ -351,7 +356,7 @@ func testUpgrade(t *testing.T, form int) {
 			PRIMARY KEY (task, cause)
 		)`, fmt.Sprintf("INSERT INTO wakes VALUES ('%s', 'ci', 2)", agent.TaskName(7)))
 	}
-	if form == 3 {
+	if form >= 3 {
 		stmts = append(stmts, "CREATE UNIQUE INDEX tasks_rank ON tasks (rank)",
 			`CREATE TABLE task_deps (
 				task TEXT NOT NULL REFERENCES tasks(name),
@@ -395,7 +400,7 @@ func testUpgrade(t *testing.T, form int) {
 	if st, err := s.Startable(ctx); err != nil || len(st) != 1 || st[0].Name != agent.TaskName(7) {
 		t.Errorf("startable %v, %v", names(st), err)
 	}
-	if seven, _ := s.Get(ctx, agent.TaskName(7)); seven.Position != 1 || len(seven.DependsOn) != 1 && form == 3 {
+	if seven, _ := s.Get(ctx, agent.TaskName(7)); seven.Position != 1 || len(seven.DependsOn) != 1 && form >= 3 {
 		t.Errorf("task 7 %+v", seven)
 	}
 	// The wakes are there: kept from form 2, made new from form 1.
@@ -436,7 +441,7 @@ func testUpgrade(t *testing.T, form int) {
 	wantOrder(t, s2, agent.TaskName(1), agent.TaskName(5), tk.Name, agent.TaskName(7))
 }
 
-// ADR-042 (2): a review task is added started and is not in the order: it
+// ADR-043 (2): a review task is added started and is not in the order: it
 // has no position, cannot be moved or depended on, has no dependency, and
 // the dispatcher's calls never return it. It shares the numbers with the dev
 // tasks.
@@ -499,7 +504,7 @@ func TestReviewTasksAreApartFromTheOrder(t *testing.T) {
 	}
 }
 
-// ADR-042 (2): a review task whose worktree could not be made is cancelled,
+// ADR-043 (2): a review task whose worktree could not be made is cancelled,
 // and a dev task is not cancelled this way.
 func TestAbandonReview(t *testing.T) {
 	s, _, _ := open(t)

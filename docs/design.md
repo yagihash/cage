@@ -93,7 +93,7 @@ $ cage agent run --config agent.yaml --role dev --task new      # タスクを�
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
 $ cage agent clean --config agent.yaml                         # PR が終わったタスクの作業場所と生成物を消し、タスクの状態に書く
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける。ADR-036）
-$ cage task list [--kind review | --all]|show NAME [--json] --config agent.yaml  # タスクを読む（既定は developer のタスク。ADR-042）
+$ cage task list [--kind review | --all]|show NAME [--json] --config agent.yaml  # タスクを読む（既定は developer のタスク。ADR-043）
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える（ADR-039）
 $ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある（ADR-039）
@@ -289,7 +289,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
   - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため。[ADR-037](./adr/037.md)）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
-  - `cage dispatch` が、タスクのデータベースを読んで回るループとして動かす。同じ理由が直らないときは、起こすのをやめ、タスクを設計の相談待ちにする（ADR-037）。
+  - `cage dispatch` が、タスクのデータベースを読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。同じ理由が直らないときは、起こすのをやめ、タスクを設計の相談待ちにする（ADR-037）。
 - **planner**: `goals.md` を読み取り専用で受け取って、タスクを切り出し、依存関係を登録する。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
