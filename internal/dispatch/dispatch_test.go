@@ -52,6 +52,7 @@ type reasonOf struct {
 	kind Kind
 	on   map[string]bool // by task name
 	head string          // the head commit it saw
+	done map[string]bool // by task name: mended
 	err  error
 }
 
@@ -59,6 +60,9 @@ func (r *reasonOf) Name() string { return r.name }
 func (r *reasonOf) Check(_ context.Context, in Input) (*Finding, error) {
 	if r.err != nil {
 		return nil, r.err
+	}
+	if r.done[in.Task.Name] {
+		return &Finding{Kind: Mended}, nil
 	}
 	if !r.on[in.Task.Name] {
 		return nil, nil
@@ -304,10 +308,18 @@ func TestACountStartsAgainWhenTheReasonIsMended(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ci.on[name] = false // mended
+	ci.on[name] = false // absent for a while: the count stays
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if got, _ := r.store.Wakes(ctx, name); got["ci"].N != MaxWakes-1 {
+		t.Fatalf("wakes = %v: a reason that was only absent lost its count", got)
+	}
+	ci.done = map[string]bool{name: true} // mended
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ci.done = nil
 	ci.on[name] = true // comes back
 	for range MaxWakes - 1 {
 		if err := r.d.Round(ctx); err != nil {
@@ -594,5 +606,81 @@ func TestDryRunDoesNotKeepHeads(t *testing.T) {
 	}
 	if got, _ := r.store.Wakes(ctx, name); len(got) != 0 || len(r.actor.wakes) != 2 {
 		t.Errorf("wakes %v, %d woken", got, len(r.actor.wakes))
+	}
+}
+
+// The count of a reason that is only absent for a while (CI pending after a
+// push) is kept, so a ci-ok that never passes still reaches MaxWakes.
+func TestAFlappingReasonStillReachesTheLimit(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	for i := range MaxWakes {
+		ci.on[name] = true
+		ci.head = fmt.Sprint("h", i)
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ci.on[name] = false // pending after the push
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ci.on[name] = true
+	ci.head = "last"
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
+	}
+}
+
+// A wake that fails is counted too, and does not keep the head, so that
+// only the count stops it.
+func TestAFailedWakeIsCounted(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	r.actor.err = errors.New("the developer ended before it took the lock")
+	for range MaxWakes {
+		if err := r.d.Round(ctx); err == nil {
+			t.Fatal("Round did not report the failed wake")
+		}
+	}
+	if got, _ := r.store.Wakes(ctx, name); got["ci"] != (task.WakeCount{N: MaxWakes}) {
+		t.Fatalf("wakes = %v", got)
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.wakes) != MaxWakes || r.state(t, name) != task.DesignQuestion || len(r.notify.told) != 1 {
+		t.Errorf("%d wakes, state %s, told %v", len(r.actor.wakes), r.state(t, name), r.notify.told)
+	}
+}
+
+// A change of what is fixed at start is warned of each time it differs from
+// the start values, also after it went back.
+func TestWarnsAgainAfterTheConfigWentBack(t *testing.T) {
+	r := newRig(t, 1)
+	var cur Config
+	r.d.Config = func() (Config, error) { return cur, nil }
+	round := func(c Config) {
+		t.Helper()
+		cur = c
+		r.logs.Reset()
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := r.cfg, r.cfg
+	b.Agent = "other"
+	round(a)
+	for i, c := range []Config{b, a, b} {
+		round(c)
+		if got := strings.Contains(r.logs.String(), "what is fixed at start"); got != (c.Agent == "other") {
+			t.Errorf("step %d: warned = %v", i, got)
+		}
 	}
 }

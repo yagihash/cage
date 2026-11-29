@@ -59,8 +59,6 @@ func TestConflictReason(t *testing.T) {
 		"conflict, merged list unreadable": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty","base":{"ref":"main"}}`, false, true,
 			[]string{"#7", "step 6"}, "#9"},
 		"not computed yet": {open, `{"number":7,"mergeable":null,"mergeable_state":"unknown"}`, true, false, nil, ""},
-		"behind only":      {open, `{"number":7,"mergeable":true,"mergeable_state":"behind"}`, true, false, nil, ""},
-		"clean":            {open, `{"number":7,"mergeable":true,"mergeable_state":"clean"}`, true, false, nil, ""},
 		"no open pull":     {`[]`, ``, true, false, nil, ""},
 	} {
 		f, err := Conflict{}.Check(context.Background(), conflictInput(t, c.list, c.pull, c.compareOK))
@@ -85,6 +83,17 @@ func TestConflictReason(t *testing.T) {
 		}
 		if c.without != "" && strings.Contains(f.Message, c.without) {
 			t.Errorf("%s: message has %q", name, c.without)
+		}
+	}
+}
+
+// A mergeable pull request is Mended (also when only behind); mergeable null
+// is not.
+func TestConflictIsMendedWhenMergeable(t *testing.T) {
+	for _, state := range []string{"behind", "clean"} {
+		in := conflictInput(t, `[{"number":7}]`, `{"number":7,"mergeable":true,"mergeable_state":"`+state+`"}`, true)
+		if f, err := (Conflict{}).Check(context.Background(), in); err != nil || f == nil || f.Kind != Mended {
+			t.Errorf("%s: got %+v, %v", state, f, err)
 		}
 	}
 }

@@ -1158,35 +1158,12 @@ func (s *Store) RecordWake(ctx context.Context, name string, heads map[string]st
 	})
 }
 
-// KeepWakes forgets the counts of the causes that are not in causes: they
-// are fixed, and a cause that comes back counts from the start.
-func (s *Store) KeepWakes(ctx context.Context, name string, causes []string) error {
+// ForgetWakes forgets the counts of the causes in causes: they are mended,
+// and a cause that comes back counts from the start. A cause that is only
+// absent for a while is not given here, and keeps its count.
+func (s *Store) ForgetWakes(ctx context.Context, name string, causes []string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, "SELECT cause FROM wakes WHERE task = ?", name)
-		if err != nil {
-			return err
-		}
-		var have []string
-		for rows.Next() {
-			var c string
-			if err := rows.Scan(&c); err != nil {
-				rows.Close()
-				return err
-			}
-			have = append(have, c)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		keep := map[string]bool{}
 		for _, c := range causes {
-			keep[c] = true
-		}
-		for _, c := range have {
-			if keep[c] {
-				continue
-			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ? AND cause = ?", name, c); err != nil {
 				return err
 			}

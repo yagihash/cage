@@ -13,6 +13,10 @@ import (
 // A draft pull request counts, as the developer works on drafts. A task
 // with no open pull request is not asked about.
 //
+// When ci-ok has passed on the head, it is Mended: the count of wakes starts
+// again. A check that is pending or missing (the developer has just pushed)
+// is only absent, and the count stays.
+//
 // Each new head that fails again is another wake of this reason (ADR-037),
 // so a flaky test uses the wakes up.
 type CIFailed struct{}
@@ -31,8 +35,16 @@ func (CIFailed) Check(ctx context.Context, in Input) (*Finding, error) {
 		return nil, nil
 	}
 	fails, err := in.GitHub.CIFailed(ctx, in.Repo, head)
-	if err != nil || len(fails) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	if len(fails) == 0 {
+		// Pending or missing is only absent; passed is mended.
+		ok, err := ciPassed(ctx, in, head)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return &Finding{Kind: Mended}, nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "CI failed on pull request #%d, at head commit %s.", n, head)
@@ -53,4 +65,25 @@ func (CIFailed) Check(ctx context.Context, in Input) (*Finding, error) {
 	}
 	b.WriteString("\n\nFind the cause and fix it; do not just re-run. Then push, and wait for CI again.")
 	return &Finding{Kind: Fix, Pull: n, Head: head, Message: b.String()}, nil
+}
+
+// ciPassed reports whether the CI App's check passed on sha: there is one,
+// and every latest run of it (one per workflow run) succeeded. The same
+// test as the gate's, which is not exported.
+func ciPassed(ctx context.Context, in Input, sha string) (bool, error) {
+	runs, err := in.GitHub.CheckRuns(ctx, in.Repo, sha, in.GitHub.CICheck)
+	if err != nil {
+		return false, err
+	}
+	seen := false
+	for _, r := range runs {
+		if r.App.Slug != in.GitHub.CIApp {
+			continue
+		}
+		seen = true
+		if r.Status != "completed" || r.Conclusion != "success" {
+			return false, nil
+		}
+	}
+	return seen, nil
 }

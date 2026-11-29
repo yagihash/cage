@@ -31,6 +31,11 @@ const (
 // request to the user (ADR-031) and the user has not spoken since, or when
 // the user's change request is on an older commit (the developer has pushed;
 // the user will look again): only the user can lift those.
+//
+// It is Mended when each party who has reviewed has approved in their latest
+// review (the reviewer, or the user for the user's own), so that no change
+// request stands: the count of wakes is one for both, so it starts again
+// only then. A new head the reviewer has not looked at yet is only absent.
 type ChangesRequested struct {
 	// Reviewer is the reviewer App's login; empty means DefaultReviewer.
 	Reviewer string
@@ -87,6 +92,13 @@ func (c ChangesRequested) Check(ctx context.Context, in Input) (*Finding, error)
 			// The developer has pushed since: the gate still waits for the
 			// user's approval, but there is nothing to fix until they look.
 			return &Finding{Reason: c.Name(), Kind: Waiting, Message: fmt.Sprintf("The user %s requested changes on pull request #%d, on an older commit than its head. The user will look again; it waits for the user's new review. Do nothing.", user, n)}, nil
+		}
+		// Mended is an approval with no change request standing; no review
+		// yet on the new head is only absent.
+		reviewerPrev, reviewerOK := review.PreviousOf(pr, reviewer)
+		if !userHolds && (userOK || reviewerOK) && (!reviewerOK || reviewerPrev.State == "APPROVED") &&
+			(!userOK || userPrev.State == "APPROVED") {
+			return &Finding{Kind: Mended}, nil
 		}
 		return nil, nil
 	}

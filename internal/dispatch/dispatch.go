@@ -3,8 +3,9 @@
 // request needs it. It is a loop over the task store, with the context and
 // the logger from the caller, so that cage up can run it with the others.
 //
-// What acts is the Actor: cage dispatch starts developers with it; waking
-// them is a later part, and until then it only logs.
+// What acts is the Actor: it starts developers on tasks that wait, and
+// wakes the developer of a task whose pull request needs it. cage dispatch
+// gives it the real one; the LogActor only logs.
 package dispatch
 
 import (
@@ -94,7 +95,9 @@ func (d *Dispatcher) config() (Config, error) {
 	}
 	if d.last == nil {
 		d.first, d.warned = cfg.fixed(), cfg.fixed()
-	} else if f := cfg.fixed(); f != d.first && f != d.warned {
+	} else if f := cfg.fixed(); f == d.first {
+		d.warned = f // back to the start values: a new change is warned of again
+	} else if f != d.warned {
 		d.warned = f
 		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository); restart to apply it")
 	}
@@ -182,6 +185,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, error) {
 	in := Input{Task: t, Repo: d.Repo, Branch: agent.TaskBranch(t.Name), GitHub: d.GitHub}
 	var fix []Finding
+	var mended []string
 	for _, r := range d.Reasons {
 		f, err := r.Check(ctx, in)
 		if err != nil {
@@ -193,6 +197,10 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 			continue
 		}
 		f.Reason = r.Name()
+		if f.Kind == Mended {
+			mended = append(mended, f.Reason)
+			continue
+		}
 		if f.Kind == Waiting {
 			d.Log.Debug("waiting for someone else", "task", t.Name, "reason", f.Reason, "message", f.Message)
 			continue // nobody is woken for it
@@ -203,9 +211,11 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	for i, f := range fix {
 		causes[i] = f.Reason
 	}
-	if !d.DryRun {
-		// What no longer holds is mended: its count starts again.
-		if err := d.Store.KeepWakes(ctx, t.Name, causes); err != nil {
+	if !d.DryRun && len(mended) > 0 {
+		// Only what is mended starts its count again. What is absent for a
+		// while (CI is pending after a push, no review yet on the new head)
+		// keeps it, or MaxWakes would never be reached.
+		if err := d.Store.ForgetWakes(ctx, t.Name, mended); err != nil {
 			return false, err
 		}
 	}
@@ -238,11 +248,23 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		d.Log.Debug("no free developer", "task", t.Name, "reasons", causes)
 		return false, nil
 	}
-	if err := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix}); err != nil {
-		return false, fmt.Errorf("wake: %w", err)
-	}
+	wakeErr := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix})
 	if d.DryRun {
+		if wakeErr != nil {
+			return false, fmt.Errorf("wake: %w", wakeErr)
+		}
 		return true, nil
+	}
+	if wakeErr != nil {
+		// A wake that fails counts too, or a task whose wake fails every
+		// time is tried every round, for ever. Its head is not kept: the
+		// developer did not run, so "ended without a push" does not hold,
+		// and only the count stops it.
+		for c := range heads {
+			heads[c] = ""
+		}
+		wakeErr = fmt.Errorf("wake: %w", wakeErr)
+		return false, errors.Join(wakeErr, d.Store.RecordWake(ctx, t.Name, heads))
 	}
 	return true, d.Store.RecordWake(ctx, t.Name, heads)
 }
@@ -261,7 +283,7 @@ func (d *Dispatcher) escalate(ctx context.Context, t task.Task, stuck, unmoved [
 	}
 	var why []string
 	if len(stuck) > 0 {
-		why = append(why, fmt.Sprintf("the developer was woken %d times for %v, and it still holds", MaxWakes, stuck))
+		why = append(why, fmt.Sprintf("the developer was woken (or the wake failed) %d times for %v, and it still holds", MaxWakes, stuck))
 	}
 	if len(unmoved) > 0 {
 		why = append(why, fmt.Sprintf("the developer ended without a push (the head commit is the same) after it was woken for %v, and it still holds", unmoved))

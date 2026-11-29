@@ -55,7 +55,7 @@ func TestChangesRequested(t *testing.T) {
 	}{
 		"requested on head": {true, []map[string]any{rv(21, rev, "changes_requested", head, "fix the thing")}, kindp(Fix),
 			[]string{"#7", "pullrequestreview-21", "fix the thing", "a/b.go:12", "wrong", "Fixed in <sha>", "wait for CI", "Follow-ups"}},
-		"requested, then approved": {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), rv(22, rev, "approved", head, "")}, nil, nil},
+		"requested, then approved": {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), rv(22, rev, "approved", head, "")}, kindp(Mended), nil},
 		"older commit":             {true, []map[string]any{rv(21, rev, "changes_requested", "old", "")}, nil, nil},
 		"no review":                {true, nil, nil, nil},
 		"dismissed":                {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), dismissed}, nil, nil},
@@ -75,7 +75,7 @@ func TestChangesRequested(t *testing.T) {
 		"user comment is none": {true, []map[string]any{{"event": "commented", "actor": map[string]any{"login": "yagihash"}, "body": "hm"}}, nil, nil},
 		"user requested, dismissed": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, "no"),
 			{"event": "review_dismissed", "actor": map[string]any{"login": "yagihash"}, "dismissed_review": map[string]any{"review_id": 23}}}, nil, nil},
-		"user requested, then approved": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, ""), rv(24, "yagihash", "approved", head, "")}, nil, nil},
+		"user requested, then approved": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, ""), rv(24, "yagihash", "approved", head, "")}, kindp(Mended), nil},
 	} {
 		f, err := ChangesRequested{}.Check(context.Background(), changesInput(t, c.open, c.timeline))
 		if err != nil {
@@ -87,6 +87,9 @@ func TestChangesRequested(t *testing.T) {
 			continue
 		}
 		if f == nil {
+			continue
+		}
+		if f.Kind == Mended && c.want != nil && *c.want == Mended {
 			continue
 		}
 		if f.Reason != "changes-requested" || f.Kind != *c.want {
