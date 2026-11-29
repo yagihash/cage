@@ -6,7 +6,7 @@ cage は、ローカルマシン上で AI エージェントに自律的にソ�
 
 あとの変更が守るべき個々の決定と、採用しなかった案は、[ADR](./adr/) に記録する。この文書と ADR が食い違うときは、ADR を正とする。ADR の書き方は [.claude/rules/adr.md](../.claude/rules/adr.md) にあり、CI で `regomark check` が検査する。
 
-ADR は、書くときは仮の ID（`YYYYMMDDTHHMMSSZ-xxxx`）で `docs/adr/draft/<ID>.md` に置き、リリースのときに `go run ./tools/adrnumber` が、ID の順に番号を振って `docs/adr/NNN.md` へ移し、参照も書き換える。
+ADR は、書くときは仮の ID（`YYYYMMDDTHHMMSSZ-xxxxxxxx`）で `docs/adr/draft/<ID>.md` に置き、リリースのときに `go run ./tools/adrnumber` が、ID の順に番号を振って `docs/adr/NNN.md` へ移し、参照も書き換える。
 
 ## 目的
 
