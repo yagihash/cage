@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/task"
 )
@@ -25,7 +27,8 @@ const developerRole = "dev"
 // asks the agent's lock, which is what cli has; the dispatch package stays
 // a loop over the store and the Actor it is given.
 //
-// Waking is LogActor's: a later part resumes the session this one records.
+// Wake resumes the session that Start records, and starts a new one when it
+// cannot be resumed (ADR-042).
 type AgentActor struct {
 	dispatch.LogActor
 	Store *task.Store
@@ -40,6 +43,10 @@ type AgentActor struct {
 	Busy func(name string) (bool, error)
 	// LockWait is how long Start waits for the developer to hold the lock.
 	LockWait time.Duration
+	// GitHub and Repo find the pull request a new session is told of; both
+	// may be empty.
+	GitHub *github.Client
+	Repo   string
 
 	wg sync.WaitGroup
 }
@@ -47,64 +54,151 @@ type AgentActor struct {
 // Start runs the developer in the background and returns when it holds the
 // task's lock, or when it has ended without (an error).
 func (a *AgentActor) Start(_ context.Context, t task.Task) error {
-	prompt, err := os.ReadFile(a.Prompt)
-	if err != nil {
-		return err
+	return a.background(t.Name, func() (string, error) {
+		path, err := a.exec(t.Name, a.startArgs(t.Title+bodyOf(t)))
+		a.keepSession(t.Name, path, err)
+		return path, err
+	})
+}
+
+// Wake resumes the task's session with the wake message, and returns when
+// the developer holds the lock. If the session cannot be resumed (no session
+// is recorded, the agent ends with none, or says it is not found), a new
+// session is started in its place, with the task, the pull request and the
+// same message, and it is the one that is recorded (ADR-037).
+//
+// A session that is too long is not told from the others yet; when it is,
+// its test goes where resumable is called below, and it takes the same way.
+func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
+	t, msg := w.Task, w.Message()
+	return a.background(t.Name, func() (string, error) {
+		log := a.Log.With("task", t.Name, "reasons", w.Reasons())
+		if t.Session != "" {
+			path, err := a.exec(t.Name, a.resumeArgs(t.Session, msg))
+			if a.resumable(path) {
+				a.keepSession(t.Name, path, err)
+				return path, err
+			}
+			log.Warn("the session cannot be resumed; starting a new one", "session", t.Session, "result", path, "run_err", err)
+		} else {
+			log.Warn("the task has no session; starting a new one")
+		}
+		path, err := a.exec(t.Name, a.startArgs(a.freshMessage(ctx, t, msg)))
+		a.keepSession(t.Name, path, err)
+		return path, err
+	})
+}
+
+func bodyOf(t task.Task) string {
+	if t.Body == "" {
+		return ""
 	}
-	exe := a.Cage
-	if exe == "" {
-		if exe, err = os.Executable(); err != nil {
-			return err
+	return "\n\n" + t.Body
+}
+
+// freshMessage is what a new session is told when the old one cannot go on:
+// the task, its pull request, and why it is woken.
+func (a *AgentActor) freshMessage(ctx context.Context, t task.Task, wake string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are taking over the task %s; the earlier conversation could not be resumed.\n\n%s%s", t.Name, t.Title, bodyOf(t))
+	if a.GitHub != nil && a.Repo != "" {
+		if n, _, err := a.GitHub.OpenPullOfBranch(ctx, a.Repo, agent.TaskBranch(t.Name)); err != nil {
+			a.Log.Warn("cannot read the task's pull request", "task", t.Name, "err", err)
+		} else if n > 0 {
+			fmt.Fprintf(&b, "\n\nYour pull request is #%d: https://github.com/%s/pull/%d (branch %s). Read it and its comments first.", n, a.Repo, n, agent.TaskBranch(t.Name))
 		}
 	}
-	dir := filepath.Join(a.Agent.StateDir(), "sessions")
-	if err := layout.EnsurePrivateDir(dir); err != nil {
-		return err
-	}
-	// The result is kept as cage/task.sh keeps it: one private file per run.
-	resultPath := filepath.Join(dir, fmt.Sprintf("%s-%s.json", t.Name, time.Now().UTC().Format("20060102T150405Z")))
-	result, err := os.OpenFile(resultPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	fmt.Fprintf(&b, "\n\n%s", wake)
+	return b.String()
+}
+
+func (a *AgentActor) startArgs(message string) []string {
+	return []string{"-p", message}
+}
+
+func (a *AgentActor) resumeArgs(session, message string) []string {
+	return []string{"--resume", session, "-p", message}
+}
+
+// resumable reports whether the result of a resumed run says the session
+// went on: it has a session id, and does not say that it was not found.
+func (a *AgentActor) resumable(resultPath string) bool {
+	b, err := os.ReadFile(resultPath)
 	if err != nil {
-		return err
+		return false
 	}
-	message := t.Title
-	if t.Body != "" {
-		message += "\n\n" + t.Body
+	var r struct {
+		SessionID string `json:"session_id"`
 	}
-	cmd := exec.Command(exe, "agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", t.Name,
-		"--", "--append-system-prompt", string(prompt), "--output-format", "json", "-p", message)
-	cmd.Stdout, cmd.Stderr = result, a.Stderr // stdin is /dev/null
-	if err := cmd.Start(); err != nil {
-		result.Close()
-		return err
+	if json.Unmarshal(b, &r) != nil || r.SessionID == "" {
+		return false
 	}
-	exited := make(chan error, 1)
+	return !strings.Contains(strings.ToLower(string(b)), "no conversation found")
+}
+
+// background runs steps in the background, and returns when the developer
+// holds the task's lock, or when steps are over without that (an error).
+// steps return the last result file and error of the runs.
+func (a *AgentActor) background(name string, steps func() (string, error)) error {
+	type end struct {
+		path string
+		err  error
+	}
+	ended := make(chan end, 1)
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		err := cmd.Wait()
-		result.Close()
-		exited <- err
-		a.keepSession(t.Name, resultPath, err)
+		p, err := steps()
+		ended <- end{p, err}
 	}()
-
 	wait := a.LockWait
 	if wait == 0 {
 		wait = 5 * time.Minute // the worktree is made first, which fetches and clones
 	}
 	deadline := time.After(wait)
 	for {
-		if busy, err := a.Busy(t.Name); err == nil && busy {
+		if busy, err := a.Busy(name); err == nil && busy {
 			return nil
 		}
 		select {
-		case err := <-exited:
-			return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", err, resultPath)
+		case e := <-ended:
+			return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", e.err, e.path)
 		case <-deadline:
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// exec runs the developer for the task to its end, and keeps its result in
+// a private file, as cage/task.sh does: one per run. claudeArgs go after the
+// developer's own (prompt, JSON output).
+func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
+	prompt, err := os.ReadFile(a.Prompt)
+	if err != nil {
+		return "", err
+	}
+	exe := a.Cage
+	if exe == "" {
+		if exe, err = os.Executable(); err != nil {
+			return "", err
+		}
+	}
+	dir := filepath.Join(a.Agent.StateDir(), "sessions")
+	if err := layout.EnsurePrivateDir(dir); err != nil {
+		return "", err
+	}
+	resultPath := filepath.Join(dir, fmt.Sprintf("%s-%s.json", name, time.Now().UTC().Format("20060102T150405.000000000Z")))
+	result, err := os.OpenFile(resultPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer result.Close()
+	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
+		"--", "--append-system-prompt", string(prompt), "--output-format", "json"}, claudeArgs...)
+	cmd := exec.Command(exe, args...)
+	cmd.Stdout, cmd.Stderr = result, a.Stderr // stdin is /dev/null
+	return resultPath, cmd.Run()
 }
 
 // keepSession records the session id of a developer that has ended on its
