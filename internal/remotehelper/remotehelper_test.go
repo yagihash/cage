@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 // The test binary doubles as git-remote-cage: git runs it through a
@@ -147,6 +149,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	testenv.NeedsPorts(t)
 	dir := t.TempDir()
 	bare := filepath.Join(dir, "origin.git")
 	run(t, dir, nil, "git", "init", "-q", "--bare", "-b", "main", bare)

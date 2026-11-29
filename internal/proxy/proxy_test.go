@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 type fixture struct {
@@ -69,6 +71,7 @@ func startProxyWith(t *testing.T, upstream *httptest.Server, cfg Config) *fixtur
 // serves (changing it afterwards would race with its handlers).
 func startProxySetUp(t *testing.T, upstream *httptest.Server, cfg Config, setup func(*Server)) *fixture {
 	t.Helper()
+	testenv.NeedsPorts(t)
 	ca, err := LoadOrCreateCA(filepath.Join(t.TempDir(), "ca"))
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +164,7 @@ func (f *fixture) connect(t *testing.T, target string) net.Conn {
 }
 
 func TestHTTPSThroughTunnel(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Forwarded-For") != "" {
 			t.Errorf("upstream got X-Forwarded-For %q", r.Header.Get("X-Forwarded-For"))
@@ -188,6 +192,7 @@ func TestHTTPSThroughTunnel(t *testing.T) {
 }
 
 func TestStreamsAsTheyCome(t *testing.T) {
+	testenv.NeedsPorts(t)
 	// httputil.ReverseProxy flushes text/event-stream on its own; other streams need FlushInterval.
 	for _, contentType := range []string{"text/event-stream", "application/x-ndjson"} {
 		t.Run(contentType, func(t *testing.T) {
@@ -226,6 +231,7 @@ func TestStreamsAsTheyCome(t *testing.T) {
 }
 
 func TestRefusesSNIMismatch(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.NotFoundHandler())
 	defer upstream.Close()
 	f := startProxy(t, upstream)
@@ -252,6 +258,7 @@ func TestRefusesNonTLSTunnel(t *testing.T) {
 }
 
 func TestRefusesHostMismatchInTunnel(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("the request reached upstream")
 	}))
@@ -273,6 +280,7 @@ func TestRefusesHostMismatchInTunnel(t *testing.T) {
 }
 
 func TestPlainHTTP(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "plain")
 	}))
@@ -301,6 +309,7 @@ func TestRefusesNonProxyRequest(t *testing.T) {
 }
 
 func TestShutdownClosesTunnels(t *testing.T) {
+	testenv.NeedsPorts(t)
 	ca, err := LoadOrCreateCA(filepath.Join(t.TempDir(), "ca"))
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +350,7 @@ func TestTrackRefusesAfterShutdown(t *testing.T) {
 }
 
 func TestRefusesInternalDestination(t *testing.T) {
+	testenv.NeedsPorts(t)
 	for name, upstream := range map[string]*httptest.Server{
 		"https": httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached upstream") })),
 		"http":  httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached upstream") })),
@@ -362,6 +372,7 @@ func TestRefusesInternalDestination(t *testing.T) {
 }
 
 func TestRefusesNameResolvingToInternal(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached upstream") }))
 	defer upstream.Close()
 	_, port, _ := net.SplitHostPort(upstream.Listener.Addr().String())
@@ -377,6 +388,7 @@ func TestRefusesNameResolvingToInternal(t *testing.T) {
 }
 
 func TestRefusesHostPortMismatchInTunnel(t *testing.T) {
+	testenv.NeedsPorts(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("the request reached upstream")
 	}))
@@ -397,6 +409,7 @@ func TestRefusesHostPortMismatchInTunnel(t *testing.T) {
 }
 
 func TestUpstreamHostHeaderComesFromTarget(t *testing.T) {
+	testenv.NeedsPorts(t)
 	var got string
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Host }))
 	defer upstream.Close()

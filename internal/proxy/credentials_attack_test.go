@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 // raw opens a tunnel to target through f, speaks TLS with sni, sends req
@@ -133,6 +135,7 @@ func TestTokensCannotBeTrickedOut(t *testing.T) {
 }
 
 func TestPlainHTTPToGitHubGetsNoTokenAndLosesItsAuthorization(t *testing.T) {
+	testenv.NeedsPorts(t)
 	var mu sync.Mutex
 	got := map[string][]string{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

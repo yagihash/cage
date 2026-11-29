@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 // githubFixture runs a proxy whose upstream answers for every host (as if
@@ -28,6 +30,7 @@ type githubFixture struct {
 
 func startGitHubProxy(t *testing.T, tokenErr error) *githubFixture {
 	t.Helper()
+	testenv.NeedsPorts(t)
 	g := &githubFixture{auth: map[string]string{}}
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()

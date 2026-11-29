@@ -17,7 +17,7 @@ const module = "github.com/yagihash/cage/internal/"
 var (
 	parts   = []string{"proxy", "policy", "identity", "token", "remotehelper", "agent", "gitcheck"}
 	harness = []string{"cli", "config", "layout", "task", "dispatch", "gate", "review", "audit", "monitor", "planner", "tui"}
-	other   = []string{"archtest"}
+	other   = []string{"archtest", "testenv"}
 )
 
 func internalDir(t *testing.T) string {
