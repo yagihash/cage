@@ -128,6 +128,9 @@ func TestRefuses(t *testing.T) {
 	cases := map[string]map[string]string{
 		"H1 mismatch": {"docs/adr/draft/" + idA + ".md": "# ADR-" + idB + ": a\n"},
 		"bad ID":      {"docs/adr/draft/foo.md": "# ADR-foo: a\n"},
+		"5 digits":    {"docs/adr/draft/20261129T162530Z-a3f9c.md": "# ADR-20261129T162530Z-a3f9c: a\n"},
+		"7 digits":    {"docs/adr/draft/20261129T162530Z-a3f9c21.md": "# ADR-20261129T162530Z-a3f9c21: a\n"},
+		"9 digits":    {"docs/adr/draft/20261129T162530Z-a3f9c21e0.md": "# ADR-20261129T162530Z-a3f9c21e0: a\n"},
 		"bad ID case": {"docs/adr/draft/20261129T162530Z-A3F9.md": "# ADR-20261129T162530Z-A3F9: a\n"},
 		"good one and bad one": {
 			"docs/adr/draft/" + idA + ".md": "# ADR-" + idA + ": a\n",
@@ -186,5 +189,28 @@ func TestDraftIDIsFound(t *testing.T) {
 	out, err := exec.Command("grep", "-rl", idA, filepath.Join(root, "docs/adr")).Output()
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "docs/adr/002.md") {
 		t.Errorf("grep = %q, %v", out, err)
+	}
+}
+
+func TestMixedDraftLengths(t *testing.T) {
+	const (
+		id4  = "20261129T162530Z-ffff"
+		id8a = "20261129T162530Z-a3f9c21e"
+		id8b = "20261129T080623Z-c98d2be6"
+	)
+	root := newRepo(t, map[string]string{
+		"docs/adr/001.md":                "# ADR-001: one\n",
+		"docs/adr/draft/" + id4 + ".md":  "# ADR-" + id4 + ": four\n",
+		"docs/adr/draft/" + id8a + ".md": "# ADR-" + id8a + ": a\n",
+		"docs/adr/draft/" + id8b + ".md": "# ADR-" + id8b + ": b\n",
+	})
+	if err := run(root, nil, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	// By ID as text: earlier time first; at the same time, "a3f9c21e" < "ffff".
+	for rel, title := range map[string]string{"002.md": "b", "003.md": "a", "004.md": "four"} {
+		if got := read(t, root, "docs/adr/"+rel); !strings.HasPrefix(got, "# ADR-"+rel[:3]+": "+title+"\n") {
+			t.Errorf("%s = %q", rel, got)
+		}
 	}
 }
