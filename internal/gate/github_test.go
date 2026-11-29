@@ -62,7 +62,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/repos/o/r/pulls/5":
 		json.NewEncoder(w).Encode(map[string]any{"number": 5, "merged": true})
 	case path == "/repos/o/r/pulls/7/files":
-		emptyAfterFirst([]map[string]any{{"filename": "a.go"}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml"}})
+		emptyAfterFirst([]map[string]any{{"filename": "a.go", "status": "modified", "additions": 3, "deletions": 1}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml", "status": "renamed"}})
 	case path == "/repos/o/r/pulls/7/reviews":
 		emptyAfterFirst([]map[string]any{
 			{"id": 3, "user": map[string]any{"login": user}, "state": "PENDING", "commit_id": head},
@@ -140,6 +140,9 @@ func TestReadAPullRequest(t *testing.T) {
 	}
 	if want := []string{"a.go", ".github/new.yml", "docs/old.yml"}; !slices.Equal(pr.Files, want) {
 		t.Errorf("files = %v, want %v (a rename counts both paths)", pr.Files, want)
+	}
+	if want := []FileChange{{"a.go", "", "modified", 3, 1}, {".github/new.yml", "docs/old.yml", "renamed", 0, 0}}; !slices.Equal(pr.Changes, want) {
+		t.Errorf("changes = %v, want %v", pr.Changes, want)
 	}
 	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || pr.Dismissals[0].WasState != "approved" || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
 		t.Errorf("requests %v, dismissals %v, reviews %v", pr.Requests, pr.Dismissals, pr.Reviews)

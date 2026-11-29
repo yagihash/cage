@@ -340,11 +340,15 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 	files, err := list[struct {
 		Filename         string `json:"filename"`
 		PreviousFilename string `json:"previous_filename"`
+		Status           string `json:"status"`
+		Additions        int    `json:"additions"`
+		Deletions        int    `json:"deletions"`
 	}](ctx, g, repo, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/files")
 	if err != nil {
 		return PullRequest{}, err
 	}
 	for _, f := range files {
+		pr.Changes = append(pr.Changes, FileChange{f.Filename, f.PreviousFilename, f.Status, f.Additions, f.Deletions})
 		pr.Files = append(pr.Files, f.Filename)
 		if f.PreviousFilename != "" {
 			pr.Files = append(pr.Files, f.PreviousFilename)
