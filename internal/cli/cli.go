@@ -27,6 +27,7 @@ import (
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/remotehelper"
+	"github.com/yagihash/cage/internal/task"
 	"github.com/yagihash/cage/internal/token"
 )
 
@@ -152,6 +153,7 @@ func init() {
 		"gate":    {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
 		"review":  {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
 		"agent":   {"run Claude Code for a role in its sandbox (agent run)", runAgent},
+		"task":    {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
 		"key":     {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":   {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
 		"jwks":    {"export the JWKS and the OIDC discovery document", runJWKS},
@@ -396,27 +398,48 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 }
 
 // openTask finds or makes the task for cage agent run --task, takes its
-// lock, and returns c as it is for the task (ADR-035). The name is cage's:
-// the caller can only ask for a new one or name one that exists.
-func openTask(ctx context.Context, env Env, c agent.Config, task string) (agent.Config, *os.File, error) {
+// lock, makes its worktree if it has none, moves it to running, and returns
+// c as it is for the task (ADR-035, ADR-036). The name is the store's: the
+// caller can only ask for a new task or name one the store has.
+func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.Config, *os.File, error) {
 	if !c.HasTasks() {
 		return c, nil, errors.New("agent.yaml has no tasks: section (repository and base)")
 	}
-	name := task
-	created := task == agent.TaskNew
-	if created {
-		var err error
-		if name, err = c.ClaimTask(); err != nil {
-			return c, nil, err
-		}
-	} else if !agent.ValidTaskName(name) {
-		return c, nil, fmt.Errorf("--task %q: use new, or the name of a task (like 00042-brave-otter)", task)
+	if name != agent.TaskNew && !agent.ValidTaskName(name) {
+		return c, nil, fmt.Errorf("--task %q: use new, or the name of a task (like 00042-brave-otter)", name)
+	}
+	s, err := openStore(c)
+	if err != nil {
+		return c, nil, err
+	}
+	defer s.Close()
+	var t task.Task
+	if name == agent.TaskNew {
+		t, err = s.Add(ctx, "(started with cage agent run --task new)", "")
+	} else {
+		t, err = s.Get(ctx, name)
+	}
+	if err != nil {
+		return c, nil, err
+	}
+	name = t.Name
+	if t.State.Ended() {
+		return c, nil, fmt.Errorf("task %s is %s", name, t.State)
+	}
+	if err := c.EnsureClaim(name); err != nil {
+		return c, nil, err
 	}
 	lock, err := c.LockTask(name)
 	if err != nil {
 		return c, nil, err
 	}
-	if created {
+	if fi, err := os.Lstat(c.TaskWorktree(name)); err != nil || !fi.IsDir() {
+		// A task that waits has no worktree yet. One that was started has
+		// had one, and was removed.
+		if t.State != task.Waiting {
+			lock.Close()
+			return c, nil, fmt.Errorf("task %s has no worktree (removed?)", name)
+		}
 		token := func(ctx context.Context) (string, error) {
 			out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
 			if err != nil {
@@ -428,9 +451,15 @@ func openTask(ctx context.Context, env Env, c agent.Config, task string) (agent.
 			lock.Close()
 			return c, nil, fmt.Errorf("task %s: %w", name, err)
 		}
-	} else if fi, err := os.Lstat(c.TaskWorktree(name)); err != nil || !fi.IsDir() {
+	}
+	// The move to running is the one that wins against a cancel made at
+	// the same time; if it fails, the worktree just made goes.
+	if err := s.Start(ctx, name); err != nil {
+		if t.State == task.Waiting {
+			c.RemoveTask(name)
+		}
 		lock.Close()
-		return c, nil, fmt.Errorf("task %s has no worktree (removed?)", name)
+		return c, nil, err
 	}
 	tc, err := c.ForTask(name)
 	if err != nil {

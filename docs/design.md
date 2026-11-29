@@ -43,7 +43,7 @@ yagihash/cages/                   (git 管理)
     goals.md                      # ゴールと方針（planner が読む。ユーザーだけが書き換える）
 
 ~/.local/share/cage/projects/rivus/   (git 管理外)
-  ca/ logs/ state/                # エージェントに見せない
+  ca/ logs/ state/                # エージェントに見せない（state/ にタスクのデータベース task-store.sqlite と、タスクごとのロック state/tasks/。ADR-036）
   agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）。タスクのものは agent/<役割>/tasks/<タスク名>/（ADR-035）
   repos/<owner>/<repo>/           # base clone
   worktrees/00042-brave-otter/    # タスクごとの作業場所（repos/ からの `git clone --shared`。ブランチは cage/00042-brave-otter。ADR-028、ADR-035）
@@ -91,7 +91,10 @@ $ cage token github ...               # ID Token を作り、ghmint から insta
 $ cage agent run --config agent.yaml --role dev   # 役割の sandbox で Claude Code を起動する（ADR-026）
 $ cage agent run --config agent.yaml --role dev --task new      # タスクを作り（名前は cage が付ける）、その作業場所で起動する（ADR-035）
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
-$ cage agent clean --config agent.yaml                         # PR が終わったタスクの作業場所と生成物を消す
+$ cage agent clean --config agent.yaml                         # PR が終わったタスクの作業場所と生成物を消し、タスクの状態に書く
+$ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける。ADR-036）
+$ cage task list|show NAME [--json] --config agent.yaml        # タスクを読む
+$ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す
 $ cage jwks export                    # JWKS と OIDC discovery の文書を出す
 git-remote-cage                        # git が push のときに呼ぶ remote helper
 ```
@@ -275,7 +278,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gat
 
 ## 自律ループ
 
-- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033-tasks-are-kept-in-sqlite-and-reached-through-mcp.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
+- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033-tasks-are-kept-in-sqlite-and-reached-through-mcp.md)）。タスクの番号と名前と状態はこのデータベースが持ち、ユーザーは `cage task` で読み書きする（[ADR-036](./adr/036-the-task-store-gives-task-numbers-and-holds-their-state.md)。MCP サーバーはまだない）。GitHub App を issue の assignee にできないことを、実機で確かめた。
   - タスクを作れるのは、ユーザーと planner / auditor だけ。GitHub の issue からは着手しない。
   - エージェントはデータベースに直接触れず、cage が用意する口を通して読み書きする。
 - **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。

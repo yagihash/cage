@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/yagihash/cage/internal/proxy"
@@ -28,14 +27,22 @@ func taskConfig(t *testing.T) Config {
 	return c
 }
 
-// Decision 1: cage names the task, and the name has the form.
-func TestTaskNamesAreCages(t *testing.T) {
-	c := taskConfig(t)
-	name, err := c.ClaimTask()
-	if err != nil {
+// claimN makes the claim of task number n, as cage agent run does for a name
+// the task store gave.
+func claimN(t *testing.T, c Config, n int) string {
+	t.Helper()
+	name := TaskName(n)
+	if err := c.EnsureClaim(name); err != nil {
 		t.Fatal(err)
 	}
-	if name != taskName(1) || !strings.HasPrefix(name, "00001-") || !ValidTaskName(name) {
+	return name
+}
+
+// ADR-036: the name has the form, and follows from its number alone.
+func TestTaskNamesAreCages(t *testing.T) {
+	c := taskConfig(t)
+	name := claimN(t, c, 1)
+	if name != TaskName(1) || !strings.HasPrefix(name, "00001-") || !ValidTaskName(name) {
 		t.Errorf("first name %q", name)
 	}
 	if got := TaskBranch(name); got != "cage/"+name {
@@ -50,53 +57,20 @@ func TestTaskNamesAreCages(t *testing.T) {
 		}
 	}
 	for n := 1; n < 2000; n++ {
-		if !ValidTaskName(taskName(n)) {
-			t.Fatalf("taskName(%d) = %q", n, taskName(n))
+		if !ValidTaskName(TaskName(n)) {
+			t.Fatalf("TaskName(%d) = %q", n, TaskName(n))
 		}
 	}
-	if seven := taskName(7); seven != taskName(7) || seven == taskName(8) {
+	if seven := TaskName(7); seven != TaskName(7) || seven == TaskName(8) {
 		t.Error("a name must follow from its number alone, and differ from the next")
 	}
 }
 
-// Two that start at once never take the same one.
-func TestClaimsAreAtomic(t *testing.T) {
+// A claim is kept after the task is removed, and making it again is not an
+// error (the task store may name a task whose directory is there).
+func TestClaimsStay(t *testing.T) {
 	c := taskConfig(t)
-	const n = 40
-	var wg sync.WaitGroup
-	names := make(chan string, n)
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			name, err := c.ClaimTask()
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			names <- name
-		}()
-	}
-	wg.Wait()
-	close(names)
-	seen := map[string]bool{}
-	nums := map[string]bool{}
-	for name := range names {
-		if seen[name] {
-			t.Errorf("%s was claimed twice", name)
-		}
-		seen[name] = true
-		nums[name[:5]] = true
-	}
-	if len(seen) != n || len(nums) != n {
-		t.Errorf("%d names, %d numbers, want %d", len(seen), len(nums), n)
-	}
-}
-
-// A number is not used again, also after the task is removed.
-func TestANumberIsNotReused(t *testing.T) {
-	c := taskConfig(t)
-	a, _ := c.ClaimTask()
+	a := claimN(t, c, 1)
 	lock, err := c.LockTask(a)
 	if err != nil {
 		t.Fatal(err)
@@ -105,13 +79,16 @@ func TestANumberIsNotReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock.Close()
-	b, err := c.ClaimTask()
-	if err != nil || b == a || b[:5] != "00002" {
-		t.Errorf("after %s: %q, %v", a, b, err)
+	if err := c.EnsureClaim(a); err != nil {
+		t.Errorf("a second claim of %s: %v", a, err)
 	}
+	b := claimN(t, c, 2)
 	names, _ := c.TaskNames()
-	if len(names) != 2 || names[0] != a {
+	if len(names) != 2 || names[0] != a || names[1] != b {
 		t.Errorf("names %v", names)
+	}
+	if err := c.EnsureClaim("../x"); err == nil {
+		t.Error("a bad name was claimed")
 	}
 }
 
@@ -131,9 +108,6 @@ func TestTasksConfig(t *testing.T) {
 	if _, err := c.ForTask("00001-brave-otter"); err == nil {
 		t.Error("a config with no tasks: section made a task")
 	}
-	if _, err := c.ClaimTask(); err == nil {
-		t.Error("a config with no tasks: section claimed a task")
-	}
 	c = taskConfig(t)
 	if _, err := c.ForTask("../x"); err == nil {
 		t.Error("a bad name was taken")
@@ -149,8 +123,7 @@ func TestTasksConfig(t *testing.T) {
 func TestGeneratedFilesArePerTask(t *testing.T) {
 	c := taskConfig(t)
 	p := mustProxy(t, c)
-	a, _ := c.ClaimTask()
-	b, _ := c.ClaimTask()
+	a, b := claimN(t, c, 1), claimN(t, c, 2)
 	var dirs []string
 	for _, name := range []string{a, b} {
 		tc, err := c.ForTask(name)
@@ -215,7 +188,7 @@ func TestRemoveTaskStaysInsideTheTask(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "keep")
 	os.MkdirAll(outside, 0o700)
 	os.WriteFile(filepath.Join(outside, "f"), []byte("x"), 0o600)
-	name, _ := c.ClaimTask()
+	name := claimN(t, c, 1)
 	wt := c.TaskWorktree(name)
 	os.MkdirAll(wt, 0o700)
 	os.Symlink(outside, filepath.Join(wt, "link"))
@@ -230,7 +203,7 @@ func TestRemoveTaskStaysInsideTheTask(t *testing.T) {
 		t.Error("the worktree is still there")
 	}
 	// The worktree itself a link: the link goes, not its target.
-	name, _ = c.ClaimTask()
+	name = claimN(t, c, 2)
 	os.Symlink(outside, c.TaskWorktree(name))
 	if err := c.RemoveTask(name); err != nil {
 		t.Fatal(err)
@@ -246,7 +219,7 @@ func TestRemoveTaskStaysInsideTheTask(t *testing.T) {
 // One agent in a task at a time; a task with an agent is not removed.
 func TestATaskLocksWhileAnAgentRuns(t *testing.T) {
 	c := taskConfig(t)
-	name, _ := c.ClaimTask()
+	name := claimN(t, c, 3)
 	l1, err := c.LockTask(name)
 	if err != nil {
 		t.Fatal(err)
