@@ -28,8 +28,8 @@ reviewer（[ADR-029](./029-the-gate-passes-on-the-reviewers-and-the-users-approv
 - 2 回目からのレビューでは、前の止める指摘が直ったかと、前にレビューしたコミットからの差分だけを見る。変わっていない場所で新しく見つけたものは、止めないものに回す。
 - 人に上げるのは、方針や守りの範囲の判断だけにする。同じ種類の指摘が続き、ふさいでも次が出ると reviewer が判断したら、Request changes の代わりに、決まった印（`<!-- cage:ask-user -->`）で始まるコメントを出し、ユーザーにレビューを依頼する。依頼は、既存の `reviewer_requested_user` として gate に効く。
 - gate は変えない。reviewer の Approve を求めるのも、今のままである。
-- 止めない指摘は、cage のタスク（[ADR-014](./014-tasks-live-in-cage-not-in-github-issues.md)）ができるまで、レビューの本文の、決まった印（`<!-- cage:follow-ups -->`）の付いた節に、1 行に 1 つずつ並べる。`cage review follow-ups` が、PR から集めて並べる（[internal/review](../../internal/review/)）。
-- 安全装置として、`cage review` は往復を決まった規則で数える。reviewer の Approve かユーザーの言葉（コメントかレビュー）のあとで、reviewer が Request changes を出した、違う最新のコミットの数である。却下されたレビューは、数えも 0 に戻しもしない（GitHub は、もとが Approve だったかを残さない）。数が 3 に達したら、`cage review` は reviewer を起動せず、`<!-- cage:ask-user -->` で始まるコメントを出して、ユーザーにレビューを依頼する。この印のあとは、ユーザーがコメントするかレビューするまで、reviewer を起動しない。安全装置は、レビューの判断をしない。止めて、人に渡すだけである。
+- 止めない指摘は、cage のタスク（[ADR-014](./014-tasks-live-in-cage-not-in-github-issues.md)）ができるまで、レビューの本文の、決まった印（`<!-- cage:follow-ups -->`）の付いた節に、1 行に 1 つずつ並べる。reviewer は、レビューのたびに、まだ残っているものを並べ直す。数えるのは、PR ごとに、reviewer のいちばん新しい節だけである。`cage review follow-ups` が、PR から集めて並べる（[internal/review](../../internal/review/)）。
+- 安全装置として、`cage review` は往復を決まった規則で数える。reviewer の Approve かユーザーの言葉（コメントかレビュー）のあとで、reviewer が Request changes を出した、違う最新のコミットの数である。却下されたレビューは、数えも 0 に戻しもしない（GitHub は、もとが Approve だったかを残さない）。数が 3 に達したら、`cage review` は reviewer を起動せず、`<!-- cage:ask-user -->` で始まるコメントを出して、ユーザーにレビューを依頼する。この印のあとは、ユーザーがコメントするかレビューするまで、reviewer を起動しない。安全装置は、レビューの判断をしない。止めて、人に渡すだけである。ユーザーへの依頼は、reviewer が上げたときと同じく、gate に `reviewer_requested_user` として効く。その PR は、reviewer の Approve に加えて、ユーザーの Approve でマージされる。
 - developer は、PR の本文の `## Scope` に、「Does」（やること）と「Does not」（やらないこと、守らないもの）を書く（[.github/pull_request_template.md](../../.github/pull_request_template.md)）。reviewer は、それを物差しにする。守りの境目を変える PR では、守るものと守らないものを、ここではっきりさせる。
 
 ## Alternatives

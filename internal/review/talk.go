@@ -55,7 +55,8 @@ func ProgressOf(pr gate.PullRequest, reviewer, user string) Progress {
 }
 
 // FollowUps returns the items listed under FollowUpsMarker in body: the
-// lines that start with "- " after the marker, up to the next heading.
+// lines that start with "- " after the marker, up to the first line that
+// is neither blank nor an item (the next heading, or "(none)").
 func FollowUps(body string) []string {
 	_, rest, ok := strings.Cut(body, FollowUpsMarker)
 	if !ok {
@@ -64,15 +65,29 @@ func FollowUps(body string) []string {
 	var items []string
 	for _, line := range strings.Split(rest, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "#") && len(items) > 0 {
+		if line == "" {
+			continue
+		}
+		item, ok := strings.CutPrefix(line, "- ")
+		if !ok {
 			break
 		}
-		if item, ok := strings.CutPrefix(line, "- "); ok {
-			item = strings.TrimPrefix(item, "[ ] ")
-			if item != "" {
-				items = append(items, item)
-			}
+		if item = strings.TrimPrefix(item, "[ ] "); item != "" {
+			items = append(items, item)
 		}
 	}
 	return items
+}
+
+// LatestFollowUps returns the follow-ups of the reviewer's latest review
+// or comment that lists them: each review repeats the ones still open, so
+// only the latest counts.
+func LatestFollowUps(pr gate.PullRequest, reviewer string) []string {
+	var latest []string
+	for _, t := range pr.Talk {
+		if strings.EqualFold(t.Login, reviewer) && strings.Contains(t.Body, FollowUpsMarker) {
+			latest = FollowUps(t.Body)
+		}
+	}
+	return latest
 }

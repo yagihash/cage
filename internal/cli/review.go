@@ -87,7 +87,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		Reviewer:     cfg.Reviewer,
 		User:         cfg.User,
 		HandOver: func(ctx context.Context, t review.Target) error {
-			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request (ADR-031). The user decides how to go on: a comment or a review of the user's starts the reviewer again.\n\n🤖 Posted by cage review"); err != nil {
+			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request (ADR-031). The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for (ADR-029).\n\n🤖 Posted by cage review"); err != nil {
 				return err
 			}
 			// The user's own pull request cannot be asked about; the
@@ -294,14 +294,9 @@ func runFollowUps(ctx context.Context, env Env, args []string) error {
 			if err != nil {
 				return fmt.Errorf("%s#%d: %w", repo, n, err)
 			}
-			for _, t := range pr.Talk {
-				if !strings.EqualFold(t.Login, cfg.Reviewer) {
-					continue
-				}
-				for _, item := range review.FollowUps(t.Body) {
-					fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", repo, n, item)
-					total++
-				}
+			for _, item := range review.LatestFollowUps(pr, cfg.Reviewer) {
+				fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", repo, n, item)
+				total++
 			}
 		}
 	}

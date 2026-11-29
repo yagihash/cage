@@ -40,6 +40,9 @@ func TestFollowUps(t *testing.T) {
 	if got, want := FollowUps(body), []string{"gitcheck: follow links into .git", "case variants of .git paths"}; !slices.Equal(got, want) {
 		t.Errorf("FollowUps = %q, want %q", got, want)
 	}
+	if got := FollowUps("## Follow-ups\n" + FollowUpsMarker + "\n(none)\n## Checked\n- go test\n"); got != nil {
+		t.Errorf("an empty list took another section's items: %q", got)
+	}
 	if got := FollowUps("- no marker\n"); got != nil {
 		t.Errorf("without the marker: %q", got)
 	}
@@ -70,5 +73,24 @@ func TestTheSafetyCatchHandsOverAndWaits(t *testing.T) {
 	w.Round(context.Background())
 	if launched != 1 {
 		t.Errorf("after the user's comment: launched %d", launched)
+	}
+}
+
+func TestLatestFollowUps(t *testing.T) {
+	list := func(items ...string) string {
+		b := "## Follow-ups\n" + FollowUpsMarker + "\n"
+		for _, i := range items {
+			b += "- " + i + "\n"
+		}
+		return b
+	}
+	pr := gate.PullRequest{Talk: []gate.Talk{
+		{Login: reviewer, State: "CHANGES_REQUESTED", Body: list("a", "b")},
+		{Login: "yagihash-cage-developer[bot]", Body: list("x")},
+		{Login: reviewer, State: "APPROVED", Body: list("a")},
+		{Login: reviewer, State: "COMMENTED", Body: "Fixed in abc"},
+	}}
+	if got := LatestFollowUps(pr, reviewer); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("LatestFollowUps = %q", got)
 	}
 }
