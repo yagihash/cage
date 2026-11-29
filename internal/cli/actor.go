@@ -80,7 +80,7 @@ func (a *AgentActor) track(name string, d int) {
 // task's lock, or when it has ended without (an error).
 //
 // A task that has started before (it has a worktree: it came back from a
-// design question, ADR-20261129T095528Z-8e4b9d95) is not started from nothing: its session is
+// design question, ADR-048) is not started from nothing: its session is
 // resumed, told that the task was revised, and with no session a new one is
 // started in the same worktree.
 func (a *AgentActor) Start(ctx context.Context, t task.Task) error {

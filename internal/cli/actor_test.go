@@ -192,7 +192,7 @@ func TestAgentActorWakeWithoutASession(t *testing.T) {
 	}
 }
 
-// ADR-20261129T095528Z-8e4b9d95: a task that started before (it has a worktree) is not started
+// ADR-048: a task that started before (it has a worktree) is not started
 // from nothing: the recorded session is resumed with the revised task.
 func TestAgentActorStartResumesARevisedTask(t *testing.T) {
 	r := newActorRig(t, `echo '{"session_id":"sess-1"}'`, true)

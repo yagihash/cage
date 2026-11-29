@@ -679,7 +679,7 @@ func (s *Store) Move(ctx context.Context, name string, to Place) error {
 }
 
 // Revise rewrites the task, which waits for a design decision or waits to be
-// started (ADR-20261129T095528Z-8e4b9d95: a design question is answered by revising the
+// started (ADR-048: a design question is answered by revising the
 // task). A nil title or body is kept. A task that waits for a design decision
 // goes back to waiting in the same transaction, at the place it had in the
 // queue or at "at", and its wakes are forgotten, so that the counts start

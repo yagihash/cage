@@ -28,6 +28,7 @@ jobs:
       id-token: write # ghmint
     outputs:
       tag: ${{ steps.tagpr.outputs.tag }}
+      pull_request: ${{ steps.tagpr.outputs.pull_request }}
 
     steps:
       - id: token
@@ -45,6 +46,110 @@ jobs:
         uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+
+  # Only when tagpr made or updated the release pull request: gives the draft ADRs (docs/adr/draft) their numbers on the release
+  # branch, with tools/adrnumber, which rewrites every reference in the repository (.claude/rules/adr.md). Drafts stay
+  # drafts on main until the release merges; numbering them at the release keeps pull requests from taking the same number.
+  # regomark checks the result in the release pull request's CI. Renaming and rewriting ADRs that exist is a key place, so
+  # a release that numbers drafts needs the user's approval, which is when the user reads them.
+  #
+  # The commit is made with the Git Data API under the ghmint token, so it is Verified and starts the pull request's CI. tagpr
+  # remakes the release branch from main at each run, and this job numbers it again; with no drafts it changes nothing.
+  # The token cannot change workflows (it has no workflows permission, and should not), so no file under .github/workflows may
+  # cite a draft ADR: the job stops and names the file.
+  number-adrs:
+    needs: tagpr
+    if: needs.tagpr.outputs.tag == '' && needs.tagpr.outputs.pull_request != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # ghmint
+    steps:
+      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
+
+      - id: pr
+        env:
+          PULL_REQUEST: ${{ needs.tagpr.outputs.pull_request }}
+        run: |
+          set -euo pipefail
+          branch=$(jq -r '.head.ref // empty' <<<"$PULL_REQUEST")
+          case "$branch" in
+            tagpr-*) ;;
+            *) echo "the release pull request's branch is ${branch:-unknown}, not tagpr-*" >&2; exit 1 ;;
+          esac
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - id: token
+        uses: yagihash/ghmint-action@be57533eef7f69550d06f0c93eede5589158281a # v1.0.0
+        with:
+          scope: ${{ github.repository }}
+          policy: tagpr
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.branch }}
+          persist-credentials: false
+
+      # No cache: a shared Actions cache can be poisoned.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Number the draft ADRs
+        id: number
+        run: |
+          set -euo pipefail
+          go run ./tools/adrnumber | tee "$RUNNER_TEMP/mapping.txt"
+          git add -A
+          workflows=$(git diff --cached --name-only HEAD -- .github/workflows)
+          if [ -n "$workflows" ]; then
+            echo "these workflows cite a draft ADR, and the token cannot change workflows; cite .claude/rules/adr.md or the ADR's topic instead:" >&2
+            echo "$workflows" >&2
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit to the release branch
+        if: steps.number.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ steps.pr.outputs.branch }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          remote=$(gh api "repos/${REPO}/git/ref/heads/${BRANCH}" --jq .object.sha)
+          if [ "$remote" != "$head" ]; then
+            echo "the release branch moved (${remote}, checked out ${head}); the next tagpr run numbers it again" >&2
+            exit 1
+          fi
+          base_tree=$(gh api "repos/${REPO}/git/commits/${head}" --jq .tree.sha)
+          entries='[]'
+          while IFS=$'\t' read -r status path; do
+            if [ "$status" = D ]; then
+              entries=$(jq --arg p "$path" '. + [{path: $p, mode: "100644", type: "blob", sha: null}]' <<<"$entries")
+            else
+              # The mode git staged for the file: the tool keeps each file's mode, so an executable stays executable.
+              mode=$(git ls-files -s -- "$path" | cut -d' ' -f1)
+              case "$mode" in
+                100644|100755) ;;
+                *) echo "${path} has mode ${mode:-unknown}, not a plain or executable file" >&2; exit 1 ;;
+              esac
+              blob=$(base64 -w0 "$path" | jq -Rs '{content: ., encoding: "base64"}' | gh api "repos/${REPO}/git/blobs" --input - --jq .sha)
+              entries=$(jq --arg p "$path" --arg m "$mode" --arg s "$blob" '. + [{path: $p, mode: $m, type: "blob", sha: $s}]' <<<"$entries")
+            fi
+          done < <(git diff --cached --name-status --no-renames HEAD)
+          tree=$(jq -n --arg b "$base_tree" --argjson e "$entries" '{base_tree: $b, tree: $e}' | gh api "repos/${REPO}/git/trees" --input - --jq .sha)
+          message=$(printf 'docs(adr): number the draft ADRs for the release\n\n%s\n' "$(cat "$RUNNER_TEMP/mapping.txt")")
+          commit=$(jq -n --arg m "$message" --arg t "$tree" --arg p "$head" '{message: $m, tree: $t, parents: [$p]}' | gh api "repos/${REPO}/git/commits" --input - --jq .sha)
+          gh api -X PATCH "repos/${REPO}/git/refs/heads/${BRANCH}" -f sha="$commit" -F force=false >/dev/null
+          echo "numbered the drafts in ${commit}"
 
   # Only when a tag was made: builds the archives (scripts/build-release-archives.sh; on pull requests ci.yml's release-build runs
   # the same script), puts them on the draft Release that tagpr made, and publishes it.

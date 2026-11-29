@@ -24,7 +24,7 @@ test_draft_bad_names if {
 	}
 }
 
-# The draft that was written with 4 digits (ADR-20261129T073402Z-8243) keeps its ID.
+# The draft that was written with 4 digits (ADR-045) keeps its ID.
 test_draft_four_digit_id_is_accepted if {
 	id := "20261129T073402Z-8243"
 	count(deny_of([draft_doc(id, "Accepted")])) == 0

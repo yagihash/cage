@@ -1,5 +1,22 @@
 # Changelog
 
+## [v0.1.15](https://github.com/yagihash/cage/compare/v0.1.14...v0.1.15) - 2026-11-29
+
+## [v0.1.14](https://github.com/yagihash/cage/compare/v0.1.13...v0.1.14) - 2026-11-29
+
+### Features
+- feat(tools): add adrnumber, which numbers draft ADRs at release by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/112
+- feat(regomark): make the random part of a draft ID 8 hex digits by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/115
+- feat(task): keep review tasks apart from developer tasks by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/104
+- feat(dispatch): keep task states in step with GitHub each round by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/124
+- feat(dispatch): wake the developer for the user's change requests by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/125
+- feat(dispatch): wake a developer once per head commit, and log every wake by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/126
+- feat(adr): keep the draft ID of a numbered ADR by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/122
+- feat(task): answer a design question by revising the task by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/128
+### Bug Fixes
+- fix(agent): tell whether a developer runs without refusing a starting agent by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/127
+- fix(tools): adrnumber accepts 8-digit draft IDs by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/131
+
 ## [v0.1.13](https://github.com/yagihash/cage/compare/v0.1.12...v0.1.13) - 2026-11-29
 
 ### Features
