@@ -214,7 +214,7 @@ func New(ctx context.Context, who Who, project *policy.Module) (*Gate, error) {
 	// Patterns are checked only when they are matched: match each once now,
 	// so that a bad one fails here and not in every decision.
 	if _, err := q.Eval(ctx, input{Files: []string{"x"}, Changes: []change{{Path: "x"}}, UnmergedDependencies: []int{}, UnreadableDependencies: []string{}, Stops: []stop{}}); err != nil {
-		return nil, fmt.Errorf("gate: a trial decision failed (the project's policy, its key_paths patterns?): %w", err)
+		return nil, fmt.Errorf("gate: a trial decision failed (the project's policy, its key_paths or key_paths_existing patterns?): %w", err)
 	}
 	return &Gate{who: who, q: q}, nil
 }
