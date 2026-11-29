@@ -29,8 +29,10 @@ Accepted | Rejected | Deprecated | Superseded by ADR-NNN
 ## Consequences
 ```
 
-- ファイル名は `docs/adr/{NNN}-{kebab-case}.md`。番号は欠番も再利用もなく順に振る。ファイル名は英語の kebab-case で、話題ではなく決定を表す（`008-merges-are-decided-by-the-gate.md`。`008-merge.md` ではない）。
-- H1 は `ADR-NNN:` で始め、番号はファイル名と一致させる。タイトルは日本語でよい。
+- ファイル名は `docs/adr/{NNN}.md`（番号だけ）。番号は欠番も再利用もなく順に振る。番号は、開いている PR が取っているものも数えて、次の空いている番号にする（ADR-040）。
+- ADR のパスでコンフリクトしたら、ほかの PR が先にその番号を取ったということである。main を取り込み、次の空いている番号に付け直す（ファイル名、H1、その ADR を指すリンクと参照）。
+- H1 は `ADR-NNN:` で始め、番号はファイル名と一致させる。タイトルは日本語でよく、話題ではなく決定を表す（「ADR-008: マージは gate が決める」。「ADR-008: マージ」ではない）。
+- 題名の一覧は commit しない（別の ADR を足す PR どうしが、毎回ぶつかるため）。一覧は `grep -h '^# ' docs/adr/*.md` で出す。
 - 必須の H2 は Status、Context、Decision、Consequences で、この順に置く。見出しは英語のまま書く（検査が名前で照合する）。ほかの見出しも置いてよい（`## Alternatives`、`## Not decided here`、`## History`）。
 - Status は次のどれか。
   - `Accepted`: 有効。
