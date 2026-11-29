@@ -207,6 +207,63 @@ func (g *GitHub) OpenPulls(ctx context.Context, repo string) ([]int, error) {
 	return out, nil
 }
 
+// Pulls lists pull requests of repo in state (open, closed or all), the
+// latest first, at most limit of them.
+func (g *GitHub) Pulls(ctx context.Context, repo, state string, limit int) ([]int, error) {
+	pulls, err := list[ghPull](ctx, g, repo, "/repos/"+repo+"/pulls?state="+url.QueryEscape(state)+"&sort=updated&direction=desc")
+	if err != nil {
+		return nil, err
+	}
+	out := []int{}
+	for _, p := range pulls {
+		if len(out) == limit {
+			break
+		}
+		out = append(out, p.Number)
+	}
+	return out, nil
+}
+
+// Comment posts a comment on pull request n's head sha, as a review that
+// decides nothing.
+func (g *GitHub) Comment(ctx context.Context, repo string, n int, sha, body string) error {
+	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews", map[string]any{"commit_id": sha, "event": "COMMENT", "body": body}, nil)
+}
+
+// LineComment is a review's comment on a line of the diff.
+type LineComment struct {
+	Path string
+	Line int
+	Body string
+}
+
+// ReviewComments reads review id's line comments on pull request n.
+func (g *GitHub) ReviewComments(ctx context.Context, repo string, n int, id int64) ([]LineComment, error) {
+	cs, err := list[struct {
+		Path         string `json:"path"`
+		Line         int    `json:"line"`
+		OriginalLine int    `json:"original_line"`
+		Body         string `json:"body"`
+	}](ctx, g, repo, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews/"+strconv.FormatInt(id, 10)+"/comments")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LineComment, 0, len(cs))
+	for _, c := range cs {
+		line := c.Line
+		if line == 0 { // outdated: the line it was made on
+			line = c.OriginalLine
+		}
+		out = append(out, LineComment{Path: c.Path, Line: line, Body: c.Body})
+	}
+	return out, nil
+}
+
+// RequestReview asks login for a review of pull request n.
+func (g *GitHub) RequestReview(ctx context.Context, repo string, n int, login string) error {
+	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/requested_reviewers", map[string]any{"reviewers": []string{login}}, nil)
+}
+
 // Head returns pull request n's head commit.
 func (g *GitHub) Head(ctx context.Context, repo string, n int) (string, error) {
 	p, err := g.pull(ctx, repo, n)
@@ -276,6 +333,11 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		DismissedReview   struct {
 			ReviewID int64 `json:"review_id"`
 		} `json:"dismissed_review"`
+		ID       int64  `json:"id"`
+		User     ghUser `json:"user"` // of a reviewed event
+		State    string `json:"state"`
+		CommitID string `json:"commit_id"`
+		Body     string `json:"body"`
 	}](ctx, g, repo, "/repos/"+repo+"/issues/"+strconv.Itoa(n)+"/timeline")
 	if err != nil {
 		return PullRequest{}, err
@@ -286,6 +348,12 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 			pr.Requests = append(pr.Requests, ReviewRequest{Actor: e.Actor.Login, Requested: e.RequestedReviewer.Login})
 		case "review_dismissed":
 			pr.Dismissals = append(pr.Dismissals, Dismissal{Actor: e.Actor.Login, ReviewID: e.DismissedReview.ReviewID})
+		case "reviewed":
+			if !strings.EqualFold(e.State, "pending") {
+				pr.Talk = append(pr.Talk, Talk{Login: e.User.Login, State: strings.ToUpper(e.State), CommitID: e.CommitID, Body: e.Body, ReviewID: e.ID})
+			}
+		case "commented":
+			pr.Talk = append(pr.Talk, Talk{Login: e.Actor.Login, Body: e.Body})
 		}
 	}
 	if pr.CIOK, err = g.ciPassed(ctx, repo, pr.HeadSHA); err != nil {

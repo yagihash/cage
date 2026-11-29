@@ -71,7 +71,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		emptyAfterFirst([]map[string]any{
 			{"event": "review_requested", "actor": map[string]any{"login": reviewer}, "requested_reviewer": map[string]any{"login": user}},
 			{"event": "review_dismissed", "actor": map[string]any{"login": user}, "dismissed_review": map[string]any{"review_id": 2}},
-			{"event": "commented", "actor": map[string]any{"login": dev}},
+			{"event": "commented", "actor": map[string]any{"login": dev}, "body": "a note"},
+			{"event": "reviewed", "user": map[string]any{"login": reviewer}, "state": "changes_requested", "commit_id": head, "body": "fix X"},
+			{"event": "reviewed", "user": map[string]any{"login": user}, "state": "pending"},
 		})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/o/r/commits/") && strings.HasSuffix(path, "/check-runs"):
 		var out []map[string]any
@@ -136,6 +138,9 @@ func TestReadAPullRequest(t *testing.T) {
 	}
 	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
 		t.Errorf("requests %v, dismissals %v, reviews %v", pr.Requests, pr.Dismissals, pr.Reviews)
+	}
+	if len(pr.Talk) != 2 || pr.Talk[0] != (Talk{Login: dev, Body: "a note"}) || pr.Talk[1] != (Talk{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: head, Body: "fix X"}) {
+		t.Errorf("talk = %+v", pr.Talk)
 	}
 	if merged, err := pr.Merged(5); err != nil || !merged {
 		t.Errorf("#5 merged = %v, %v", merged, err)
@@ -328,5 +333,26 @@ func TestPassesAreWithdrawnAtStart(t *testing.T) {
 	// Waiting already: nothing to withdraw.
 	if err := r.Withdraw(ctx); err != nil || len(f.runs) != 2 {
 		t.Errorf("a second withdrawal: %v, runs %d", err, len(f.runs))
+	}
+}
+
+func TestReviewComments(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/"+repo+"/pulls/7/reviews/9/comments" {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"path": "a.go", "line": 3, "body": "off by one"},
+			{"path": "b.go", "line": nil, "original_line": 5, "body": "outdated"},
+			{"path": "c.go", "body": "the whole file"},
+		})
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	got, err := g.ReviewComments(context.Background(), repo, 7, 9)
+	want := []LineComment{{"a.go", 3, "off by one"}, {"b.go", 5, "outdated"}, {"c.go", 0, "the whole file"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("ReviewComments = %+v, %v; want %+v", got, err, want)
 	}
 }

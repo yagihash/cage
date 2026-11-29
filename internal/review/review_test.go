@@ -120,8 +120,19 @@ func TestLoadConfig(t *testing.T) {
 	if c.Role != "review" || c.TokenPolicy != "cage-reviewer" || c.TimeoutDuration().Minutes() != 30 || c.IntervalDuration().Seconds() != 60 || c.Agent != filepath.Join(dir, "agent-review.yaml") {
 		t.Errorf("config = %+v", c)
 	}
-	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}); !strings.Contains(task, "pull request 7 of o/r") || !strings.Contains(task, "abc") || !strings.Contains(task, "login is u") {
+	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}, nil); !strings.Contains(task, "pull request 7 of o/r") || !strings.Contains(task, "abc") || !strings.Contains(task, "login is u") || !strings.Contains(task, "first review") {
 		t.Errorf("task = %q", task)
+	}
+	later := Target{Repo: "o/r", N: 7, Head: "abc", HasPrevious: true, Previous: Previous{CommitID: "p01", State: "CHANGES_REQUESTED", Body: "fix the loop"}}
+	task := c.Task(later, []gate.LineComment{{Path: "a.go", Line: 3, Body: "off by one"}})
+	for _, want := range []string{"later review", "git diff p01 HEAD", "compare/p01...abc", "fix the loop", `path="a.go" line="3"`, "off by one"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("a later review's task lacks %q: %q", want, task)
+		}
+	}
+	later.Previous.State = "APPROVED"
+	if task := c.Task(later, nil); !strings.Contains(task, "git diff p01 HEAD") || strings.Contains(task, "<previous-review>") {
+		t.Errorf("after an Approve: %q", task)
 	}
 	for name, body := range map[string]string{
 		"no agent":        strings.Replace(good, "agent: agent-review.yaml\n", "", 1),
