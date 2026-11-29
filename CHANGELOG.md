@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.1.5](https://github.com/yagihash/cage/compare/v0.1.4...v0.1.5) - 2026-11-29
+
+### Features
+- feat(review): review against what makes main worse, and hand a looping review to the user by @yagihash in https://github.com/yagihash/cage/pull/63
+### Bug Fixes
+- fix(agent): let git write .git, and check that the worktree stays a plain clone by @yagihash in https://github.com/yagihash/cage/pull/60
+
 ## [v0.1.4](https://github.com/yagihash/cage/compare/v0.1.3...v0.1.4) - 2026-11-28
 
 ### Features
