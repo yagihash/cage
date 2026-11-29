@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.1.11](https://github.com/yagihash/cage/compare/v0.1.10...v0.1.11) - 2026-11-29
+
+### Features
+- refactor(github): move the CI and timeline reads out of internal/gate, and forbid the gate importing internal/github by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/109
+### Bug Fixes
+- fix(task): -- ends the flags of cage task by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/110
+
 ## [v0.1.10](https://github.com/yagihash/cage/compare/v0.1.9...v0.1.10) - 2026-11-29
 
 ### Features
