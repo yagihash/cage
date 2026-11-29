@@ -54,6 +54,10 @@ type Config struct {
 	} `yaml:"ci"`
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
+	// Parallel is how many reviewers run at once, each on its own pull
+	// request (ADR-036). 0 means 1. cage review reads it again at every
+	// round.
+	Parallel int `yaml:"parallel"`
 
 	timeout, interval time.Duration
 }
@@ -106,6 +110,12 @@ func LoadConfig(path string) (Config, error) {
 		c.Interval = "60s"
 	}
 	var errs []error
+	if c.Parallel == 0 {
+		c.Parallel = 1
+	}
+	if c.Parallel < 1 {
+		errs = append(errs, fmt.Errorf("parallel %d must be 1 or more", c.Parallel))
+	}
 	if c.timeout, err = time.ParseDuration(c.Timeout); err != nil || c.timeout < time.Minute {
 		errs = append(errs, fmt.Errorf("timeout %q must be a duration of 1m or more", c.Timeout))
 	}

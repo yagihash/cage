@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,6 +58,11 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Each pull request is reviewed in a worktree of its own, made like a
+	// task's (ADR-036).
+	if !ac.HasTasks() {
+		return fmt.Errorf("%s has no tasks: section (repository and base), which the reviewer's worktrees are made from (ADR-036)", cfg.Agent)
+	}
 	// The prompt is read at each launch, so a change takes effect without
 	// starting cage review again; reading it here finds a bad path at start.
 	if _, err := os.ReadFile(cfg.Prompt); err != nil {
@@ -87,6 +94,8 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
 		CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
 	}
+	var made sync.Mutex // the base clone takes one fetch at a time
+	parallel := cfg.Parallel
 	w := &review.Watcher{
 		GitHub:       gh,
 		Repositories: cfg.GitHub.Repositories,
@@ -104,9 +113,28 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			return nil
 		},
 		Interval: cfg.IntervalDuration(),
-		Log:      log,
-		DryRun:   *dryRun,
-		Out:      env.Stdout,
+		// review.yaml is read again for it at every round; a file that
+		// does not load keeps the number in use.
+		Parallel: func() int {
+			c, err := review.LoadConfig(path)
+			if err != nil {
+				log.Warn("cannot read review.yaml again; keeping the number of reviewers", "parallel", parallel, "err", err)
+				return parallel
+			}
+			if c.Parallel != parallel {
+				log.Info("the number of reviewers changed", "was", parallel, "now", c.Parallel)
+				parallel = c.Parallel
+			}
+			return parallel
+		},
+		Cleanup: func(ctx context.Context, repo string, keep func(int) bool) {
+			if err := cleanReviews(ctx, ac, gh, repo, keep, log); err != nil {
+				log.Warn("cannot remove the worktrees of ended pull requests", "repo", repo, "err", err)
+			}
+		},
+		Log:    log,
+		DryRun: *dryRun,
+		Out:    env.Stdout,
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
 			prompt, err := os.ReadFile(cfg.Prompt)
 			if err != nil {
@@ -118,10 +146,16 @@ func runReview(ctx context.Context, env Env, args []string) error {
 					return false, err // a read: tried again next round
 				}
 			}
-			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
+			made.Lock()
+			name, err := reviewTask(ctx, ac, t, tok)
+			made.Unlock()
+			if err != nil {
 				return false, err
 			}
-			logPath, err := launchReviewer(ctx, self, cfg, string(prompt), cfg.Task(t, blocking), t, env)
+			if err := checkOut(ctx, ac.TaskWorktree(name), t, tok); err != nil {
+				return false, err
+			}
+			logPath, err := launchReviewer(ctx, self, cfg, name, string(prompt), cfg.Task(t, blocking), t, env)
 			if err != nil {
 				return true, err
 			}
@@ -216,15 +250,16 @@ var (
 	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 )
 
-// launchReviewer runs cage agent run for the reviewer's role, as a child
-// process, and keeps its result in the log directory. It ends the agent
+// launchReviewer runs cage agent run for the reviewer's role, in the task
+// that is the pull request's (its worktree and generated files, apart from
+// every other pull request's), as a child process, and keeps its result in the log directory. It ends the agent
 // when the review takes longer than the timeout.
-func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt, task string, t review.Target, env Env) (string, error) {
+func launchReviewer(ctx context.Context, self string, cfg review.Config, taskName, prompt, task string, t review.Target, env Env) (string, error) {
 	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s-%d-%.12s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, time.Now().UTC().Format("20060102T150405Z"))
-	logPath := filepath.Join(cfg.LogDir, name)
+	file := fmt.Sprintf("%s-%d-%.12s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, time.Now().UTC().Format("20060102T150405Z"))
+	logPath := filepath.Join(cfg.LogDir, file)
 	out, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
@@ -232,7 +267,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt,
 	defer out.Close()
 	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--",
+	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--task", taskName, "--",
 		"--append-system-prompt", prompt, "--output-format", "json", "-p", task)
 	// Its own process group: on the timeout, SIGTERM goes to claude as well,
 	// and whatever is left of the group after the run is killed, so no
@@ -325,4 +360,72 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 	}
 	fmt.Fprintf(env.Stderr, "%d follow-ups\n", len(items))
 	return nil
+}
+
+// pullKey names a pull request for the task that reviews it.
+func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
+
+// reviewTask returns the task that reviews t's pull request, and makes its
+// worktree when there is none: the way a developer's task is made (ADR-035),
+// from the base clone, with the same guarded git and checks. The next head
+// of the pull request finds it there (ADR-036). The caller makes one at a
+// time, as the base clone is fetched into.
+func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(context.Context, string) (string, error)) (string, error) {
+	if !repoPattern.MatchString(t.Repo) || t.N <= 0 {
+		return "", fmt.Errorf("%s: not a pull request to review", t)
+	}
+	name, err := ac.ClaimTaskFor(pullKey(t.Repo, t.N))
+	if err != nil {
+		return "", err
+	}
+	if fi, err := os.Lstat(ac.TaskWorktree(name)); err == nil && fi.IsDir() {
+		return name, nil
+	}
+	if err := createTask(ctx, ac, name, func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
+		return "", fmt.Errorf("worktree of %s: %w", t.String(), err)
+	}
+	return name, nil
+}
+
+// cleanReviews removes the worktree and generated files of each review task
+// of repo whose pull request is merged or closed, and that keep does not
+// name (ADR-036). It runs no git (ADR-030), and leaves a task an agent runs
+// in. A pull request whose state cannot be read is left.
+func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo string, keep func(int) bool, log interface{ Info(string, ...any) }) error {
+	tasks, err := ac.PullTasks()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for name, pull := range tasks {
+		r, num, ok := strings.Cut(pull, "#")
+		n, nerr := strconv.Atoi(num)
+		if !ok || r != repo || nerr != nil || keep(n) || !ac.TaskPresent(name) {
+			continue
+		}
+		state, err := gh.State(ctx, repo, n)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if state != gate.StateMerged && state != gate.StateClosed {
+			continue
+		}
+		lock, err := ac.LockTask(name)
+		if errors.Is(err, agent.ErrTaskBusy) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		err = ac.RemoveTask(name)
+		lock.Close()
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		log.Info("removed the worktree of an ended pull request", "pr", pull, "task", name, "state", state)
+	}
+	return errors.Join(errs...)
 }

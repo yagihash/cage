@@ -264,3 +264,38 @@ func TestATaskLocksWhileAnAgentRuns(t *testing.T) {
 		t.Error("a task that was never claimed was locked")
 	}
 }
+
+// ADR-036: a pull request keeps one task, and two pull requests never share
+// one.
+func TestAPullRequestKeepsItsTask(t *testing.T) {
+	c := taskConfig(t)
+	a, err := c.ClaimTaskFor("o/r#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := c.ClaimTaskFor("o/r#2")
+	again, _ := c.ClaimTaskFor("o/r#1")
+	if a == b || a != again {
+		t.Errorf("o/r#1 got %s and then %s, o/r#2 got %s", a, again, b)
+	}
+	// o/r#1 must not match o/r#12.
+	if twelve, _ := c.ClaimTaskFor("o/r#12"); twelve == a {
+		t.Errorf("o/r#12 got the task of o/r#1")
+	}
+	tasks, err := c.PullTasks()
+	if err != nil || tasks[a] != "o/r#1" || tasks[b] != "o/r#2" || len(tasks) != 3 {
+		t.Errorf("tasks %v, err %v", tasks, err)
+	}
+	// A task of another kind (a developer's) is not a pull request's.
+	dev, _ := c.ClaimTask()
+	if tasks, _ := c.PullTasks(); tasks[dev] != "" {
+		t.Errorf("%s has a pull request: %v", dev, tasks)
+	}
+	// Removing the task's files keeps the claim, and so the name.
+	if err := c.RemoveTask(a); err != nil {
+		t.Fatal(err)
+	}
+	if name, _ := c.ClaimTaskFor("o/r#1"); name != a {
+		t.Errorf("o/r#1 got %s after its task was removed, want %s", name, a)
+	}
+}
