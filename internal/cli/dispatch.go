@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
+	"github.com/yagihash/cage/internal/task"
 )
 
 // runDispatch is cage dispatch: a thin entry to internal/dispatch, which
@@ -46,32 +48,50 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	if ac.HasTasks() && ac.Tasks.Repository != cfg.Repository {
 		return fmt.Errorf("%s: repository %s is not the agent's tasks.repository, %s", path, cfg.Repository, ac.Tasks.Repository)
 	}
-	// The prompt is read at each start of a developer (a later part), so a
-	// change takes effect without a restart; reading it here finds a bad
-	// path at start.
+	// The prompt is read at each start of a developer, so a change of its
+	// text takes effect without a restart; reading it here finds a bad path
+	// at start.
 	if _, err := os.ReadFile(cfg.Prompt); err != nil {
 		return err
 	}
-	if !*dryRun {
-		lock, err := dispatch.TakeLock(ac.StateDir())
-		if err != nil {
+	var store *task.Store
+	if *dryRun {
+		// A dry run changes nothing: it does not make or upgrade the store.
+		store, err = task.OpenReadOnly(ac.StateDir())
+	} else {
+		var lock *dispatch.Lock
+		if lock, err = dispatch.TakeLock(ac.StateDir()); err != nil {
 			return err
 		}
 		defer lock.Release()
+		store, err = openStore(ac)
 	}
-	store, err := openStore(ac)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	log := newLogger(env.Stderr).With("component", "dispatch")
+	// The log and the developers' stderr go to one writer, one at a time.
+	stderr := &lockedWriter{w: env.Stderr}
+	log := newLogger(stderr).With("component", "dispatch")
+	busy := func(name string) (bool, error) { return developerRuns(ac, name) }
+	var actor dispatch.Actor = dispatch.LogActor{Log: log}
+	if !*dryRun {
+		a := &AgentActor{
+			LogActor: dispatch.LogActor{Log: log}, Store: store, Agent: ac,
+			AgentYAML: cfg.Agent, Prompt: cfg.Prompt, Cage: env.Cage, Stderr: stderr, Busy: busy,
+		}
+		// The developers started end, and their sessions are kept, before
+		// the store is closed.
+		defer a.Wait()
+		actor = a
+	}
 	d := &dispatch.Dispatcher{
 		Store:   store,
 		Config:  func() (dispatch.Config, error) { return dispatch.LoadConfig(path) },
 		Reasons: []dispatch.Reason{dispatch.Noop{}, dispatch.CIFailed{}, dispatch.Conflict{}, dispatch.ChangesRequested{}},
-		Actor:   dispatch.LogActor{Log: log},
+		Actor:   actor,
 		Notify:  dispatch.LogNotifier{Log: log},
-		Busy:    func(name string) (bool, error) { return developerRuns(ac, name) },
+		Busy:    busy,
 		GitHub: github.New(&gate.GitHub{
 			Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
 			CIApp: "github-actions", CICheck: "ci-ok",
@@ -122,4 +142,16 @@ func ghLoginToken(env Env) func(context.Context, string) (string, error) {
 		tok, at = strings.TrimSpace(string(out)), time.Now()
 		return tok, nil
 	}
+}
+
+// lockedWriter makes the writes of many goroutines one at a time.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

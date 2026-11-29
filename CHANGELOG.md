@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.1.10](https://github.com/yagihash/cage/compare/v0.1.9...v0.1.10) - 2026-11-29
+
+### Features
+- feat(dispatch): add the changes-requested reason by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/102
+- feat(gate): stop a pull request whose code changes too many lines by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/105
+- feat(dispatch): start a developer on a waiting task, and keep its session by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/106
+### Bug Fixes
+- fix(dispatch): fix the conflict and ci-failed reasons, from the review of #97 and #98 by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/103
+
 ## [v0.1.9](https://github.com/yagihash/cage/compare/v0.1.8...v0.1.9) - 2026-11-29
 
 ### Features

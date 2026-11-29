@@ -98,6 +98,9 @@ type Task struct {
 	Position int `json:"position,omitempty"`
 	// DependsOn are the tasks this one waits for, in the order of the queue.
 	DependsOn []Dependency `json:"depends_on"`
+	// Session is the id of the developer's conversation, kept so that the
+	// developer can be resumed (ADR-037). Empty until it is known.
+	Session string `json:"session,omitempty"`
 }
 
 // Dependency is a task another one depends on, as it is now.
@@ -137,7 +140,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -200,6 +203,32 @@ func (s *Store) useWAL() error {
 	return err
 }
 
+// OpenReadOnly opens the store of the state directory to read it, and
+// changes nothing: it makes no file and does not upgrade the form. A store
+// that is missing or not of this cage's form is refused. It is what a dry
+// run reads.
+func OpenReadOnly(stateDir string) (*Store, error) {
+	path := filepath.Join(stateDir, DBFile)
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("task store %s: %w (a dry run does not make it)", path, err)
+	}
+	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?mode=ro&_pragma=busy_timeout(15000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("task store %s: %w", path, err)
+	}
+	if v != schemaVersion {
+		db.Close()
+		return nil, fmt.Errorf("task store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
+	}
+	return &Store{db}, nil
+}
+
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
@@ -250,6 +279,12 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 		if v < 3 {
 			// Form 3 (ADR-039) adds the order and the dependencies.
 			if err := addOrder(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if v < 4 {
+			// Form 4 (ADR-037) adds the developer's session.
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN session TEXT NOT NULL DEFAULT ''"); err != nil {
 				return err
 			}
 		}
@@ -624,7 +659,7 @@ func reaches(edges map[string][]string, from, to string) bool {
 // listQuery reads the tasks in the order of their ranks. The position is
 // the count of the tasks that wait up to and including the row.
 const listQuery = "SELECT number, name, title, body, state, created_at, updated_at, " +
-	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank FROM tasks"
+	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank, session FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
@@ -632,7 +667,7 @@ func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
 	var rank string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank); err != nil {
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank, &t.Session); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -793,6 +828,23 @@ func mustBeStartable(ctx context.Context, tx *sql.Tx, name string) error {
 		return fmt.Errorf("%s depends on %s: %w", name, strings.Join(not, ", "), ErrBlocked)
 	}
 	return nil
+}
+
+// SetSession records the id of the developer's conversation on the task.
+func (s *Store) SetSession(ctx context.Context, name, session string) error {
+	if session == "" || len(session) > MaxTitle || strings.ContainsFunc(session, unicode.IsControl) {
+		return errors.New("the session id is empty, too long, or has control characters")
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE tasks SET session = ?, updated_at = ? WHERE name = ?", session, stamp(time.Now()), name)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		return nil
+	})
 }
 
 // Start moves the task to running: cage agent run makes it, for a task that

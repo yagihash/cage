@@ -107,7 +107,8 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
   - 5-1（[ADR-036](./adr/036.md)）: 済み。SQLite のデータベース（`internal/task`）、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
   - 残り: エージェントの口（MCP サーバー）。
   - 5-3（[ADR-037](./adr/037.md)）: dispatcher の骨組み。`cage dispatch --config dispatch.yaml [--once] [--dry-run]`、ループ（`internal/dispatch`）、起こす理由のインタフェース（実装は何もしない 1 つだけ）、ロック、並行数の設定（既定 2）、設計の相談待ちの状態、起こした回数の数え。動作は、ログに書くだけ。
-  - 5-3 の残り（1 つずつ小さな PR で差す）: 待っているタスクの着手（`cage agent run --task` と developer のプロンプト）、起こす理由（main とのコンフリクト、`ci-ok` の失敗、reviewer の止める指摘、設計の問いへの答え、親 PR のマージ）、長くなった会話の作り直し、GitHub から `pr_open` への移動、見回りごとの `cage agent clean`、dispatcher が `Startable` を使うこと（`--after` の口は、ADR-039 で `--depends-on` と `Startable` になった）。
+  - 5-3 の着手（`AgentActor`、`internal/cli/actor.go`）: 待っているタスクのうち `Startable` が返すものを、空きの数だけ、キューの順に、`cage agent run --task NAME`（developer のプロンプトと、タスクのタイトルと本文）で背景で起動する。developer がタスクのロックを取ったら `Start` は戻る。developer が終わると、JSON の結果を `state/sessions/` に残し、`session_id` をタスクに記録する（データベースの形 4）。`--dry-run` はデータベースを作らず、上げず、読むだけ。`Ready` のフックはなくした。
+  - 5-3 の残り（1 つずつ小さな PR で差す）: 起こす（`Wake`。記録した session を `--resume` する）、起こす理由（main とのコンフリクト、`ci-ok` の失敗、reviewer の止める指摘、設計の問いへの答え、親 PR のマージ）、長くなった会話の作り直し、GitHub から `pr_open` への移動、見回りごとの `cage agent clean`。
   - 5-3 の残りがそろって dispatcher が実際に developer を起動し、起こすようになったら、利用者がその振る舞いをしっかりレビューする（何を着手し、いつ何の理由で起こし、いつ止めて相談待ちにしたか。ログとタスクのデータベースで追う）。それまでは、`cage/task.sh` と利用者のセッションの見回りを残し、developer の同時の数も上げない。レビューで出た直しは、5-3 の続きとして積む。
   - developer の最後の報告から、自分ではできないことや決めてほしいことを書いた節（印を付ける。reviewer の止めない指摘と同じ形）を読み取り、タスクを設計の相談待ちにする（MCP のサーバーができるまでの差し戻しの口）。今は、報告を読むのが利用者のセッションだけで、dispatcher に任せると誰にも読まれない。
   - 5-4（[ADR-039](./adr/039.md)）: 済み。タスクの全体で 1 つの順番（`cage task move`）と、依存関係（`cage task depend`）。`internal/task` が、着手してよいタスクを順番に返す。
@@ -143,6 +144,8 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 - `cage review`（reviewer を sandbox の中で起動する）と、reviewer の App の ghmint のポリシー（`.github/ghmint/cage-reviewer.rego`）。
 - yagihash/.github の ruleset: main で `cage/gate`（gate の App に限る）と `ci-ok` を必須にし、承認の数の要件を 0 にした（yagihash/.github#132）。大事な場所に触らない PR は、reviewer の Approve で gate が通すと、auto-merge で入る。
 - 残り: 止める信号の出どころ（Mac のテスト、scheduled workflow）。見回りをイベントに置き換えることは、下の「GitHub のイベントで動かす」でする（`gh event listen` は、まだ使えない）。
+- PR の大きさ（[ADR-041](./adr/041.md)）: 済み。コード（テストと docs を除く）の行数を、プロジェクトのポリシーの上限（cage 自身は 400）で止める。
+  - 残り: 行数に加えて、コードの複雑さの増え方を見る。変えた関数の複雑さ（cognitive complexity など）を CI で測って gate に渡し、上限を超えたら止める。行数はレビューの手間を、複雑さは保守のしにくさを測るので、置き換えずに両方を見る（利用者と決めた方向、2026-11-29。ADR は作るときに書く）。ドキュメント（ADR）の重さは行数で測らず、1 つの ADR の決定の数などを regomark で見ることを考える。
 
 ## GitHub のイベントで動かす
 

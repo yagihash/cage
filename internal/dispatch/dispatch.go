@@ -3,9 +3,8 @@
 // request needs it. It is a loop over the task store, with the context and
 // the logger from the caller, so that cage up can run it with the others.
 //
-// This is the frame. What acts (Actor) only logs, and the one reason
-// (Noop) never holds; the parts that start a developer, the reasons to
-// wake it and the hook for dependencies plug in later.
+// What acts is the Actor: cage dispatch starts developers with it; waking
+// them is a later part, and until then it only logs.
 package dispatch
 
 import (
@@ -37,10 +36,6 @@ type Dispatcher struct {
 	Notify  Notifier
 	// Busy reports whether a developer runs in the task now.
 	Busy func(name string) (bool, error)
-	// Ready is the hook for dependencies: a task that waits is started only
-	// if it says so. Nil means every task is ready. why says what it waits
-	// for, for the log.
-	Ready func(ctx context.Context, t task.Task) (ok bool, why string, err error)
 	// GitHub is given to the reasons.
 	GitHub *github.Client
 	// Repo is the repository the tasks are for, owner/name.
@@ -154,21 +149,12 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			slots--
 		}
 	}
-	for _, t := range tasks {
-		if t.State != task.Waiting {
-			continue
-		}
-		if d.Ready != nil {
-			ok, why, err := d.Ready(ctx, t)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", t.Name, err))
-				continue
-			}
-			if !ok {
-				d.Log.Debug("not ready to start", "task", t.Name, "why", why)
-				continue
-			}
-		}
+	// The tasks that wait and may start (ADR-039), in the order of the queue.
+	startable, err := d.Store.Startable(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, t := range startable {
 		if slots <= 0 {
 			d.Log.Debug("no free developer", "task", t.Name)
 			continue
