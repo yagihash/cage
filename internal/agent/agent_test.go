@@ -569,3 +569,20 @@ func TestRunKillsWhatIgnoresSIGTERM(t *testing.T) {
 		t.Error("a process that ignores SIGTERM is still running")
 	}
 }
+
+func TestRunReturnsWhenALeftoverHoldsTheOutput(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\nsleep 60 &\nexit 0\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder // not a file: Wait copies from a pipe the leftover holds
+	start := time.Now()
+	code, err := Run(context.Background(), l, strings.NewReader(""), &out, io.Discard)
+	if err != nil || code != 0 || time.Since(start) > 30*time.Second {
+		t.Errorf("Run = %d, %v after %v", code, err, time.Since(start))
+	}
+}

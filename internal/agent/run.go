@@ -152,6 +152,9 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	// stopped. On a terminal the group takes the foreground: Ctrl-C and
 	// the keyboard belong to the agent, as before.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A leftover that keeps the agent's output open must not keep Wait from
+	// returning: the group is stopped after it.
+	cmd.WaitDelay = 5 * time.Second
 	tty, onTTY := stdin.(*os.File)
 	if onTTY {
 		if _, ok := foreground(tty); ok {
@@ -181,6 +184,9 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	}()
 	err = cmd.Wait()
 	close(done)
+	if errors.Is(err, exec.ErrWaitDelay) { // a leftover held the output; it is stopped below
+		err = nil
+	}
 	stopGroup(cmd.Process.Pid)
 	if onTTY {
 		takeBack(tty)
