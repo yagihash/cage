@@ -93,7 +93,7 @@ $ cage agent run --config agent.yaml --role dev --task new      # タスクを�
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
 $ cage agent clean --config agent.yaml                         # PR が終わったタスクの作業場所と生成物を消し、タスクの状態に書く
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける。ADR-036）
-$ cage task list|show NAME [--json] --config agent.yaml        # タスクを読む
+$ cage task list [--kind review | --all]|show NAME [--json] --config agent.yaml  # タスクを読む（既定は developer のタスク。ADR-041）
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える（ADR-039）
 $ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある（ADR-039）

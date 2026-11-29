@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,7 +61,7 @@ func TestTaskCommands(t *testing.T) {
 		t.Errorf("list %q, want %q", out, want)
 	}
 	out, _, code = cageTask(t, dir, "", "show", agent.TaskName(1))
-	if code != 0 || !strings.HasPrefix(out, "name: "+agent.TaskName(1)+"\nstate: waiting\ntitle: first task\n") || !strings.HasSuffix(out, "\n\nDo the thing.\n\nCarefully.\n") {
+	if code != 0 || !strings.HasPrefix(out, "name: "+agent.TaskName(1)+"\nkind: dev\nstate: waiting\ntitle: first task\n") || !strings.HasSuffix(out, "\n\nDo the thing.\n\nCarefully.\n") {
 		t.Errorf("show %q", out)
 	}
 	out, _, code = cageTask(t, dir, "", "cancel", agent.TaskName(2))
@@ -440,5 +441,90 @@ func TestTaskMoveAtOnce(t *testing.T) {
 	}
 	if len(seen) != 5 {
 		t.Errorf("list %q", out)
+	}
+}
+
+// ADR-041 (2), (3): cage task list shows the dev tasks; --kind review and
+// --all show the review tasks; --json has the kind; a review task cannot be
+// moved or depended on, and nothing can depend on it.
+func TestTaskKinds(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	c := loadTaskConfig(t, dir)
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dev, _ := s.Add(ctx, "work", "")
+	rev, err := s.AddReview(ctx, reviewTitle("o/r", 5), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	out, _, _ := cageTask(t, dir, "", "list")
+	if out != "1\t"+dev.Name+"\twaiting\twork\n" {
+		t.Errorf("list %q", out)
+	}
+	out, _, _ = cageTask(t, dir, "", "list", "--kind", "review")
+	if out != "-\t"+rev.Name+"\trunning\tcage review: o/r#5\n" {
+		t.Errorf("list --kind review %q", out)
+	}
+	out, _, _ = cageTask(t, dir, "", "list", "--all")
+	if strings.Count(out, "\n") != 2 || !strings.Contains(out, dev.Name) || !strings.Contains(out, rev.Name) {
+		t.Errorf("list --all %q", out)
+	}
+	if _, _, code := cageTask(t, dir, "", "list", "--kind", "nope"); code == 0 {
+		t.Error("an unknown kind was listed")
+	}
+	out, _, _ = cageTask(t, dir, "", "list", "--all", "--json")
+	var got []task.Task
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 2 || got[0].Kind != task.Dev || got[1].Kind != task.Review {
+		t.Errorf("json %q, %v", out, err)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", rev.Name); !strings.Contains(out, "kind: review\n") {
+		t.Errorf("show %q", out)
+	}
+	for _, args := range [][]string{
+		{"move", rev.Name, "--top"},
+		{"move", dev.Name, "--after", rev.Name},
+		{"depend", rev.Name, "--on", dev.Name},
+		{"depend", dev.Name, "--on", rev.Name},
+		{"add", "x", "--depends-on", rev.Name},
+	} {
+		if _, _, code := cageTask(t, dir, "", args...); code == 0 {
+			t.Errorf("%v was allowed", args)
+		}
+	}
+}
+
+// ADR-041 (5): cage agent run --task new that cannot make the worktree
+// cancels its placeholder task, and does not leave it waiting.
+func TestAgentRunNewTaskCancelledWhenTheWorktreeFails(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	old := fetchBase
+	fetchBase = func(*safeGit, string, string) error { return io.ErrUnexpectedEOF }
+	defer func() { fetchBase = old }()
+	if e, code := runAgentTask(t, dir, "--task", "new"); code == 0 {
+		t.Fatalf("ran: %s", e)
+	}
+	out, _, _ := cageTask(t, dir, "", "show", agent.TaskName(1))
+	if !strings.Contains(out, "state: cancelled\n") {
+		t.Errorf("show %q", out)
+	}
+	if st, _ := task.Open(loadTaskConfig(t, dir).StateDir(), ""); st != nil {
+		defer st.Close()
+		if ts, _ := st.Startable(context.Background()); len(ts) != 0 {
+			t.Errorf("startable %v", ts)
+		}
+	}
+	// A task the user named is not cancelled by a failed start.
+	name, _, _ := cageTask(t, dir, "", "add", "mine")
+	name = strings.TrimSpace(name)
+	if _, code := runAgentTask(t, dir, "--task", name); code == 0 {
+		t.Fatal("ran")
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", name); !strings.Contains(out, "state: waiting\n") {
+		t.Errorf("show %q", out)
 	}
 }

@@ -415,7 +415,8 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	}
 	defer s.Close()
 	var t task.Task
-	if name == agent.TaskNew {
+	made := name == agent.TaskNew
+	if made {
 		t, err = s.Add(ctx, "(started with cage agent run --task new)", "")
 	} else {
 		t, err = s.Get(ctx, name)
@@ -449,8 +450,16 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 			return strings.TrimSpace(string(out)), nil
 		}
 		if err := createTask(ctx, c, name, token); err != nil {
+			err = fmt.Errorf("task %s: %w", name, err)
+			// A placeholder made for this run is not left waiting for a
+			// developer to take: it has no worktree.
+			if made {
+				if cerr := s.Cancel(context.WithoutCancel(ctx), name); cerr != nil {
+					err = errors.Join(err, fmt.Errorf("cancelling %s: %w", name, cerr))
+				}
+			}
 			lock.Close()
-			return c, nil, fmt.Errorf("task %s: %w", name, err)
+			return c, nil, err
 		}
 	}
 	// The move to running is the one that wins against a cancel made at
