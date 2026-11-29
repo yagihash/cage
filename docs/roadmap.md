@@ -104,6 +104,8 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 
 - `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。
 - タスクのデータベースと、ユーザーとエージェントがタスクを読み書きする口を作る（ADR-014）。上限の制御を作る。
+  - 5-1（[ADR-036](./adr/036-the-task-store-gives-task-numbers-and-holds-their-state.md)）: 済み。SQLite のデータベース（`internal/task`）、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
+  - 残り: エージェントの口（MCP サーバー）、設計の相談待ちの状態、依存関係、上限の制御。
 - reviewer の止めない指摘（ADR-031 の `<!-- cage:follow-ups -->`）を、タスクのデータベースに積む処理に組み込む（仕分けは auditor。Phase 7）。それまでは、利用者のセッションが `cage review follow-ups` を見て、cage の代わりに仕分ける。
 - base clone と、タスクごとの worktree を管理する。
   - 5-2（[ADR-035](./adr/035-each-task-has-a-name-cage-gives-and-its-own-worktree.md)）: タスクの名前（`00042-brave-otter`）、作業場所、ブランチ（`cage/<名前>`）、生成物を、cage がタスクごとに作る。`cage agent run --task new|<名前>`、PR が終わったタスクを消す `cage agent clean`。ブランチの名前は、エージェントに決めさせない。cage が、sandbox の外で作業場所を作り、ブランチを切ってから渡す（守りは ADR-028、ADR-030）。

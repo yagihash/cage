@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"syscall"
 )
 
@@ -57,10 +56,10 @@ var nouns = []string{"albatross", "badger", "beaver", "bison", "condor", "coyote
 	"otter", "owl", "panda", "parrot", "pelican", "puffin", "quail", "raven", "salmon", "seal", "sparrow", "stork",
 	"swan", "tapir", "toucan", "turtle", "viper", "walrus", "weasel", "wolf", "wombat", "yak", "zebra"}
 
-// taskName makes the name of task number n. The words follow from the
-// number, so that the number alone decides the name: two cage agent run that
-// pick one number make one name, and only one can create it.
-func taskName(n int) string {
+// TaskName makes the name of task number n. The words follow from the
+// number, so that the number alone decides the name. The task store gives
+// the numbers (ADR-036).
+func TaskName(n int) string {
 	h := sha256.Sum256([]byte(strconv.Itoa(n)))
 	a := binary.BigEndian.Uint32(h[0:4])
 	b := binary.BigEndian.Uint32(h[4:8])
@@ -76,11 +75,16 @@ func (c Config) dataRoot() string {
 	return c.dir
 }
 
-// taskClaims is the directory of the claimed task names. It is under
-// state/, where the sandbox cannot read (ADR-012). A name stays there after
-// the task is removed, so that no number is used twice: a branch name that
-// comes back would reach an old pull request (ADR-035).
-func (c Config) taskClaims() string { return filepath.Join(c.dataRoot(), "state", "tasks") }
+// StateDir is where cage keeps what agents must not see (ADR-012): the task
+// store's database (ADR-036) and the claims of the tasks' names.
+func (c Config) StateDir() string { return filepath.Join(c.dataRoot(), "state") }
+
+// TaskClaims is the directory with one directory per task, named as the
+// task. A task's lock is in it (LockTask), and it stays after the task is
+// removed. Before the task store (ADR-036) it was also where the numbers
+// were taken; the store imports what is in it when it is made, so that no
+// number is used twice.
+func (c Config) TaskClaims() string { return filepath.Join(c.StateDir(), "tasks") }
 
 // worktreesDir is the directory of the tasks' worktrees.
 func (c Config) worktreesDir() string {
@@ -113,54 +117,25 @@ func (c Config) ForTask(name string) (Config, error) {
 // Task is the task name c is for, or "".
 func (c Config) Task() string { return c.task }
 
-// ClaimTask takes the next free task number and returns the task's name.
-// The claim is making the directory of the name, which only one process can
-// do: two that pick one number make one name, and the one that fails takes
-// the next number.
-func (c Config) ClaimTask() (string, error) {
-	if !c.HasTasks() {
-		return "", errors.New("agent.yaml has no tasks: section (repository and base)")
+// EnsureClaim makes the directory that holds the lock of the task name,
+// which the task store has named (ADR-036).
+func (c Config) EnsureClaim(name string) error {
+	if !ValidTaskName(name) {
+		return fmt.Errorf("%q is not a task name", name)
 	}
-	dir := c.taskClaims()
-	if err := ensurePrivateDir(dir); err != nil {
-		return "", err
+	if err := ensurePrivateDir(c.TaskClaims()); err != nil {
+		return err
 	}
-	for {
-		n, err := nextTaskNumber(dir)
-		if err != nil {
-			return "", err
-		}
-		name := taskName(n)
-		err = os.Mkdir(filepath.Join(dir, name), 0o700)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		return name, nil
+	err := os.Mkdir(filepath.Join(c.TaskClaims(), name), 0o700)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
 	}
-}
-
-// nextTaskNumber is one more than the highest number in dir.
-func nextTaskNumber(dir string) (int, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0, err
-	}
-	max := 0
-	for _, e := range entries {
-		num, _, _ := strings.Cut(e.Name(), "-")
-		if n, err := strconv.Atoi(num); err == nil && n > max {
-			max = n
-		}
-	}
-	return max + 1, nil
+	return nil
 }
 
 // TaskNames lists the claimed task names, the oldest first.
 func (c Config) TaskNames() ([]string, error) {
-	entries, err := os.ReadDir(c.taskClaims())
+	entries, err := os.ReadDir(c.TaskClaims())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -189,9 +164,9 @@ func (c Config) LockTask(name string) (*os.File, error) {
 	if !ValidTaskName(name) {
 		return nil, fmt.Errorf("%q is not a task name", name)
 	}
-	dir := filepath.Join(c.taskClaims(), name)
+	dir := filepath.Join(c.TaskClaims(), name)
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("no task %s (cage names tasks itself: use --task new)", name)
+		return nil, fmt.Errorf("no task %s (cage names tasks itself: use --task new, or cage task add)", name)
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {

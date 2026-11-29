@@ -142,7 +142,7 @@ func TestCreateTaskSharesTheBase(t *testing.T) {
 	dir, base, newMain := taskFixture(t, "/nonexistent/claude")
 	cloneArgs = []string{"--shared"}
 	c := loadTaskConfig(t, dir)
-	name, _ := c.ClaimTask()
+	name := claimTask(t, c)
 	if err := createTask(context.Background(), c, name, func(context.Context) (string, error) { return "tok", nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAgentRunTaskNeedsASection(t *testing.T) {
 func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	dir, base, _ := taskFixture(t, "/nonexistent/claude")
 	c := loadTaskConfig(t, dir)
-	name, _ := c.ClaimTask()
+	name := claimTask(t, c)
 	git(t, base, "config", "core.fsmonitor", "touch /tmp/pwned")
 	tok := func(context.Context) (string, error) { return "tok", nil }
 	if err := createTask(context.Background(), c, name, tok); err == nil || !strings.Contains(err.Error(), "refused") && !strings.Contains(err.Error(), "not a plain clone") {
@@ -403,4 +403,23 @@ func TestAgentClean(t *testing.T) {
 	if code == 0 || !c.TaskPresent(open) || !strings.Contains(e, open) {
 		t.Errorf("failure: %d %s", code, e)
 	}
+}
+
+// claimTask adds a task to the store of c and makes its claim, as cage agent
+// run does for a task that waits.
+func claimTask(t *testing.T, c agent.Config) string {
+	t.Helper()
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tk, err := s.Add(context.Background(), "a task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EnsureClaim(tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	return tk.Name
 }
