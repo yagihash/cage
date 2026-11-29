@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+	"unsafe"
 
 	"github.com/yagihash/cage/internal/remotehelper"
 )
@@ -146,6 +148,18 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	cmd.Env = l.Env
 	cmd.Dir = l.Worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	// Its own process group (ADR-034), so what the agent leaves can be
+	// stopped. On a terminal the group takes the foreground: Ctrl-C and
+	// the keyboard belong to the agent, as before.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	tty, onTTY := stdin.(*os.File)
+	if onTTY {
+		if _, ok := foreground(tty); ok {
+			cmd.SysProcAttr.Foreground, cmd.SysProcAttr.Ctty = true, int(tty.Fd())
+		} else {
+			onTTY = false
+		}
+	}
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sig)
@@ -158,7 +172,7 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 			select {
 			case s := <-sig:
 				if s == syscall.SIGTERM || s == syscall.SIGHUP {
-					_ = cmd.Process.Signal(s)
+					_ = syscall.Kill(-cmd.Process.Pid, s.(syscall.Signal))
 				}
 			case <-done:
 				return
@@ -167,6 +181,10 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	}()
 	err = cmd.Wait()
 	close(done)
+	stopGroup(cmd.Process.Pid)
+	if onTTY {
+		takeBack(tty)
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
@@ -176,4 +194,42 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 		return exit.ExitCode(), nil
 	}
 	return 0, err
+}
+
+// GroupGrace is how long what the agent left may take to end after SIGTERM
+// before it gets SIGKILL. A variable for tests.
+var GroupGrace = 2 * time.Second
+
+// stopGroup stops what is left of the process group pgid after its leader
+// ended: SIGTERM, then SIGKILL for what is still there after GroupGrace.
+// What left the group (setpgid, setsid) is not reached (ADR-034).
+func stopGroup(pgid int) {
+	if syscall.Kill(-pgid, syscall.SIGTERM) != nil { // nothing left
+		return
+	}
+	deadline := time.Now().Add(GroupGrace)
+	for time.Now().Before(deadline) {
+		if syscall.Kill(-pgid, 0) != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+}
+
+// foreground returns the foreground process group of the terminal f, and
+// whether f is a terminal.
+func foreground(f *os.File) (int, bool) {
+	var pgid int32
+	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgid)))
+	return int(pgid), e == 0
+}
+
+// takeBack makes cage's own group the foreground of the terminal f again.
+// From the background that raises SIGTTOU, which is ignored for the call.
+func takeBack(f *os.File) {
+	signal.Ignore(syscall.SIGTTOU)
+	defer signal.Reset(syscall.SIGTTOU)
+	pgid := int32(syscall.Getpgrp())
+	syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCSPGRP, uintptr(unsafe.Pointer(&pgid)))
 }

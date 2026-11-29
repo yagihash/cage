@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/proxy"
 )
@@ -509,5 +512,60 @@ func TestGitConfigAsksNoRefsOfTheAlternate(t *testing.T) {
 	// git repository" after every fetch.
 	if !strings.Contains(string(l.GitConfig), "\talternateRefsCommand = true\n") {
 		t.Errorf("gitconfig:\n%s", l.GitConfig)
+	}
+}
+
+// leftover runs a fake agent that starts a background process and ends; it
+// returns the process's pid.
+func leftover(t *testing.T, bg string) int {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	fake := filepath.Join(dir, "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\n("+bg+") >/dev/null 2>&1 </dev/null &\necho $! > "+pidFile+"\nexit 0\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := GroupGrace
+	GroupGrace = 300 * time.Millisecond
+	defer func() { GroupGrace = old }()
+	if code, err := Run(context.Background(), l, strings.NewReader(""), io.Discard, io.Discard); err != nil || code != 0 {
+		t.Fatalf("Run = %d, %v", code, err)
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func gone(pid int) bool {
+	for i := 0; i < 100; i++ {
+		if syscall.Kill(pid, 0) == syscall.ESRCH {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+func TestRunStopsWhatTheAgentLeaves(t *testing.T) {
+	if pid := leftover(t, "exec sleep 60"); !gone(pid) {
+		syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("a process the agent left is still running")
+	}
+}
+
+func TestRunKillsWhatIgnoresSIGTERM(t *testing.T) {
+	if pid := leftover(t, "trap '' TERM; while :; do sleep 1; done"); !gone(pid) {
+		syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("a process that ignores SIGTERM is still running")
 	}
 }
