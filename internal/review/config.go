@@ -40,6 +40,10 @@ type Config struct {
 	Prompt string `yaml:"prompt"`
 	// LogDir keeps each review's result (claude's JSON output).
 	LogDir string `yaml:"log_dir"`
+	// FollowUps is the file the reviewer's follow-ups are appended to (JSON
+	// lines). Empty means state/follow-ups.jsonl next to LogDir, which is
+	// layout.Layout.FollowUps for the usual logs/ directory.
+	FollowUps string `yaml:"follow_ups"`
 	// Timeout is how long one review may take. Empty means 30m.
 	Timeout string `yaml:"timeout"`
 	// CI is the check run that must pass before a review, and the App that
@@ -65,7 +69,7 @@ func LoadConfig(path string) (Config, error) {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	dir := filepath.Dir(path)
-	for _, p := range []*string{&c.Agent, &c.Prompt, &c.LogDir, &c.GitHub.KeyBlob} {
+	for _, p := range []*string{&c.Agent, &c.Prompt, &c.LogDir, &c.FollowUps, &c.GitHub.KeyBlob} {
 		if *p == "" {
 			continue
 		}
@@ -79,6 +83,9 @@ func LoadConfig(path string) (Config, error) {
 		if !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)
 		}
+	}
+	if c.FollowUps == "" && c.LogDir != "" {
+		c.FollowUps = filepath.Join(filepath.Dir(c.LogDir), "state", "follow-ups.jsonl")
 	}
 	if c.Role == "" {
 		c.Role = "review"

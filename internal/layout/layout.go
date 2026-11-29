@@ -56,6 +56,10 @@ func (l Layout) CA() string    { return filepath.Join(l.Base, "ca") }
 func (l Layout) Logs() string  { return filepath.Join(l.Base, "logs") }
 func (l Layout) State() string { return filepath.Join(l.Base, "state") }
 
+// FollowUps is the file (JSON lines) where cage review appends the
+// reviewer's follow-ups. It is under State(), so hidden from agents.
+func (l Layout) FollowUps() string { return filepath.Join(l.State(), "follow-ups.jsonl") }
+
 // Used by agents: their git config and hooks, toolchains and caches.
 func (l Layout) Agent() string { return filepath.Join(l.Base, "agent") }
 

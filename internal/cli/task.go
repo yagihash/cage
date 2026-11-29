@@ -62,7 +62,7 @@ func createTask(ctx context.Context, c agent.Config, name string, token func(con
 	}()
 	// The base clone is not the agent's to write, but it is the source of
 	// everything: it too must be a plain clone.
-	bg, err := newSafeGit(ctx, base)
+	bg, err := newSafeGitBase(ctx, base)
 	if err != nil {
 		return fmt.Errorf("base clone: %w", err)
 	}
