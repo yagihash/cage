@@ -586,3 +586,65 @@ func TestRunReturnsWhenALeftoverHoldsTheOutput(t *testing.T) {
 		t.Errorf("Run = %d, %v after %v", code, err, time.Since(start))
 	}
 }
+
+// runFake runs Run with a fake agent made of script, calls send once the
+// fake has created its ready file, and returns Run's result.
+func runFake(t *testing.T, script string, send func()) (code int, err error) {
+	t.Helper()
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	fake := filepath.Join(dir, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+strings.ReplaceAll(script, "READY", ready)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		code int
+		err  error
+	}
+	res := make(chan result, 1)
+	go func() {
+		code, err := Run(context.Background(), l, strings.NewReader(""), io.Discard, io.Discard)
+		res <- result{code, err}
+	}()
+	for i := 0; i < 500; i++ {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	send()
+	select {
+	case r := <-res:
+		return r.code, r.err
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not return")
+		return 0, nil
+	}
+}
+
+func TestRunKillsAnAgentThatIgnoresSIGTERM(t *testing.T) {
+	old := KillAfter
+	KillAfter = 300 * time.Millisecond
+	defer func() { KillAfter = old }()
+	code, err := runFake(t, "trap '' TERM\ntouch READY\nwhile :; do sleep 0.1; done\n", func() {
+		syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	})
+	if err != nil || code != 128+int(syscall.SIGKILL) {
+		t.Errorf("Run = %d, %v; want the agent ended by SIGKILL", code, err)
+	}
+}
+
+func TestRunPassesInterruptOnWhenStdinIsNotATerminal(t *testing.T) {
+	code, err := runFake(t, "trap 'exit 7' INT\ntouch READY\nwhile :; do sleep 0.1; done\n", func() {
+		syscall.Kill(os.Getpid(), syscall.SIGINT)
+	})
+	if err != nil || code != 7 {
+		t.Errorf("Run = %d, %v; want the agent's exit 7 after SIGINT", code, err)
+	}
+}

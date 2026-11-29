@@ -132,10 +132,15 @@ func Executable(l Launch) (string, error) {
 }
 
 // Run starts the agent in the foreground with l.Env as its whole
-// environment, waits for it, and removes its temp directory. The terminal
-// sends Ctrl-C to the agent as well; cage ignores it and lets the agent
-// decide. SIGTERM and SIGHUP are passed on, and cage still waits and cleans
-// up. It returns the agent's exit code, 128+n when signal n ended it.
+// environment, waits for it, and removes its temp directory. The agent runs
+// in its own process group (ADR-034). SIGTERM and SIGHUP are passed on to
+// the group, and cage still waits and cleans up; when the agent has not
+// ended KillAfter after that, the group gets SIGKILL, so nothing depends on
+// cage being killed to stop the agent. When stdin is a terminal, the group
+// is its foreground, the terminal sends Ctrl-C and Ctrl-\ to the agent
+// itself, and cage ignores them. When it is not, the group is in the
+// background and the terminal's signals reach only cage, so they are passed
+// on too. It returns the agent's exit code, 128+n when signal n ended it.
 func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	defer os.RemoveAll(l.TmpDir)
 	exe, err := Executable(l)
@@ -170,13 +175,26 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 		return 0, err
 	}
 	done := make(chan struct{})
+	killAfter := KillAfter
 	go func() {
+		var kill <-chan time.Time
 		for {
 			select {
 			case s := <-sig:
-				if s == syscall.SIGTERM || s == syscall.SIGHUP {
+				switch {
+				case s == syscall.SIGTERM || s == syscall.SIGHUP:
+					_ = syscall.Kill(-cmd.Process.Pid, s.(syscall.Signal))
+					if kill == nil {
+						t := time.NewTimer(killAfter)
+						defer t.Stop()
+						kill = t.C
+					}
+				case !onTTY: // the terminal's Ctrl-C and Ctrl-\ went to cage only
 					_ = syscall.Kill(-cmd.Process.Pid, s.(syscall.Signal))
 				}
+			case <-kill:
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				kill = nil
 			case <-done:
 				return
 			}
@@ -201,6 +219,12 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	}
 	return 0, err
 }
+
+// KillAfter is how long the agent may take to end after SIGTERM or SIGHUP
+// was passed on before its group gets SIGKILL. It is shorter than the time
+// cage review waits before killing cage agent run (ADR-034). A variable for
+// tests.
+var KillAfter = 30 * time.Second
 
 // GroupGrace is how long what the agent left may take to end after SIGTERM
 // before it gets SIGKILL. A variable for tests.
