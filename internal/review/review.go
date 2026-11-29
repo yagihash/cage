@@ -64,6 +64,9 @@ type Watcher struct {
 	// start of every round, so a change takes effect without a restart. Nil,
 	// or less than 1, means 1.
 	Parallel func() int
+	// Hold says which pull requests wait for no review until they carry a
+	// label. It is asked at the start of every round. Nil means none.
+	Hold func() []Hold
 	// Cleanup is called once for each repository whose open pull requests
 	// were read, to remove what a pull request that is no longer open left
 	// (its worktree, ADR-038). keep says which pull requests it must leave:
@@ -152,6 +155,10 @@ func (w *Watcher) round(ctx context.Context) error {
 	if w.Parallel != nil {
 		parallel = max2(w.Parallel(), 1)
 	}
+	var holds []Hold
+	if w.Hold != nil {
+		holds = w.Hold()
+	}
 	current := map[Target]bool{}
 	unread := map[string]bool{} // repo#n whose pull request could not be read: keep its tries
 	var errs []error
@@ -182,7 +189,7 @@ func (w *Watcher) round(ctx context.Context) error {
 			key := Target{Repo: repo, N: n, Head: pr.HeadSHA}
 			current[key] = true
 			t := key
-			if !Waits(pr, w.Reviewer) {
+			if !Waits(pr, w.Reviewer) || Held(pr, holds) {
 				continue
 			}
 			progress := ProgressOf(pr, w.Reviewer, w.User)

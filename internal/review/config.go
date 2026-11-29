@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,8 +60,31 @@ type Config struct {
 	// request (ADR-038). 0 means 1. cage review reads it again at every
 	// round.
 	Parallel int `yaml:"parallel"`
+	// Hold names pull requests the reviewer leaves alone until they carry
+	// a label. cage review reads it again at every round.
+	Hold []Hold `yaml:"hold"`
 
 	timeout, interval time.Duration
+}
+
+// Hold names the pull requests that wait for no review until they carry a
+// label.
+type Hold struct {
+	// Branch is a glob (pathpkg.Match) on the head branch.
+	Branch string `yaml:"branch"`
+	// UntilLabel is the label that ends the hold.
+	UntilLabel string `yaml:"until_label"`
+}
+
+// Held reports whether pr is held back by one of holds: its head branch
+// matches a hold's Branch, and it does not carry that hold's UntilLabel.
+func Held(pr gate.PullRequest, holds []Hold) bool {
+	for _, h := range holds {
+		if ok, _ := pathpkg.Match(h.Branch, pr.HeadRef); ok && !slices.Contains(pr.Labels, h.UntilLabel) {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadConfig reads review.yaml. Relative paths are relative to it.
@@ -115,6 +140,14 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if c.Parallel < 1 {
 		errs = append(errs, fmt.Errorf("parallel %d must be 1 or more", c.Parallel))
+	}
+	for i, h := range c.Hold {
+		if _, err := pathpkg.Match(h.Branch, ""); err != nil || h.Branch == "" {
+			errs = append(errs, fmt.Errorf("hold[%d].branch %q must be a glob", i, h.Branch))
+		}
+		if h.UntilLabel == "" {
+			errs = append(errs, fmt.Errorf("hold[%d].until_label is required", i))
+		}
 	}
 	if c.timeout, err = time.ParseDuration(c.Timeout); err != nil || c.timeout < time.Minute {
 		errs = append(errs, fmt.Errorf("timeout %q must be a duration of 1m or more", c.Timeout))

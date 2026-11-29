@@ -86,7 +86,12 @@ type PullRequest struct {
 	Base          string
 	DefaultBranch string
 	HeadSHA       string
-	Body          string
+	// HeadRef is the head branch's name, and Labels the labels the pull
+	// request carries. cage review reads them; the gate does not decide on
+	// them.
+	HeadRef string
+	Labels  []string
+	Body    string
 	// Files are the paths the pull request changes (renames: both paths),
 	// as listed at FilesAt, which must be HeadSHA.
 	Files   []string

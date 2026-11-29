@@ -97,6 +97,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	}
 	var made sync.Mutex // the base clone takes one fetch at a time
 	parallel := cfg.Parallel
+	holds := cfg.Hold
 	w := &review.Watcher{
 		GitHub:       gh,
 		Repositories: cfg.GitHub.Repositories,
@@ -127,6 +128,17 @@ func runReview(ctx context.Context, env Env, args []string) error {
 				parallel = c.Parallel
 			}
 			return parallel
+		},
+		// Read again at every round, as Parallel is; a file that does not
+		// load keeps the holds in use.
+		Hold: func() []review.Hold {
+			c, err := review.LoadConfig(path)
+			if err != nil {
+				log.Warn("cannot read review.yaml again; keeping the holds", "err", err)
+				return holds
+			}
+			holds = c.Hold
+			return holds
 		},
 		Cleanup: func(ctx context.Context, repo string, keep func(int) bool) {
 			if err := cleanReviews(ctx, ac, gh, repo, keep, log); err != nil {
