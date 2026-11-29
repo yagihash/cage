@@ -30,21 +30,26 @@ func (CIFailed) Check(ctx context.Context, in Input) (*Finding, error) {
 	if n == 0 {
 		return nil, nil
 	}
-	fail, err := in.GitHub.CIFailed(ctx, in.Repo, head)
-	if err != nil || fail == nil {
+	fails, err := in.GitHub.CIFailed(ctx, in.Repo, head)
+	if err != nil || len(fails) == 0 {
 		return nil, err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "CI failed on pull request #%d, at head commit %s.", n, head)
-	if fail.RunURL != "" {
-		fmt.Fprintf(&b, " The workflow run: %s", fail.RunURL)
-		if fail.RunID != 0 {
-			fmt.Fprintf(&b, " (run id %d; `gh run view %d --log-failed` reads the logs)", fail.RunID, fail.RunID)
+	for _, fail := range fails {
+		if len(fails) > 1 {
+			b.WriteString("\n\n-")
 		}
-		b.WriteString(".")
-	}
-	if len(fail.FailedJobs) > 0 {
-		fmt.Fprintf(&b, " Jobs that did not succeed: %s.", strings.Join(fail.FailedJobs, ", "))
+		if fail.RunURL != "" {
+			fmt.Fprintf(&b, " The workflow run: %s", fail.RunURL)
+			if fail.RunID != 0 {
+				fmt.Fprintf(&b, " (run id %d; `gh run view %d --log-failed` reads the logs)", fail.RunID, fail.RunID)
+			}
+			b.WriteString(".")
+		}
+		if len(fail.FailedJobs) > 0 {
+			fmt.Fprintf(&b, " Jobs that did not succeed: %s.", strings.Join(fail.FailedJobs, ", "))
+		}
 	}
 	b.WriteString("\n\nFind the cause and fix it; do not just re-run. Then push, and wait for CI again.")
 	return &Finding{Kind: Fix, Message: b.String()}, nil

@@ -1,6 +1,10 @@
 # The gate's built-in rules (ADR-029). A project adds the places where a
 # change needs the user's approval in package cage.project
-# (key_paths := {"docs/adr/**"}); it cannot take any away.
+# (key_paths := {"docs/adr/**"}); it cannot take any away. It may also
+# set a limit on the size of the code a pull request changes (ADR-041):
+# max_code_lines := 400, and not_code := {"*_test.go", "**/*_test.go"}, the
+# globs of the files that are not code (a glob with "**/" does not match a
+# file at the root: give both).
 package cage.gate
 
 # Changes here always need the user's approval: ghmint's policies,
@@ -18,6 +22,24 @@ key_files contains f if {
 key_change if count(key_files) > 0
 
 needs_user if key_change
+
+# The lines (additions plus deletions) of the changed files that are not
+# in not_code. Without a max_code_lines in the project's policy there is
+# no limit.
+not_code := {p | some p in data.cage.project.not_code}
+
+is_not_code(path) if {
+	some p in not_code
+	glob.match(p, ["/"], path)
+}
+
+code_lines := sum([n | some c in input.changes; not is_not_code(c.path); n := c.additions + c.deletions])
+
+missing contains msg if {
+	limit := data.cage.project.max_code_lines
+	code_lines > limit
+	msg := sprintf("the code changes %d lines; the limit is %d", [code_lines, limit])
+}
 
 needs_user if input.reviewer_requested_user
 

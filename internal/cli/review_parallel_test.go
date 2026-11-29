@@ -180,7 +180,7 @@ func TestTheReviewerStartsInThePullRequestsTask(t *testing.T) {
 	}
 }
 
-// ADR-041 (2): a review task is added started, and a worktree that cannot
+// ADR-043 (2): a review task is added started, and a worktree that cannot
 // be made cancels it; a retry makes a new one.
 func TestReviewTaskWhoseWorktreeFailsIsCancelled(t *testing.T) {
 	dir, _, _ := taskFixture(t, "claude")

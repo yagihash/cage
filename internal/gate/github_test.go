@@ -62,7 +62,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/repos/o/r/pulls/5":
 		json.NewEncoder(w).Encode(map[string]any{"number": 5, "merged": true})
 	case path == "/repos/o/r/pulls/7/files":
-		emptyAfterFirst([]map[string]any{{"filename": "a.go"}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml"}})
+		emptyAfterFirst([]map[string]any{{"filename": "a.go", "status": "modified", "additions": 3, "deletions": 1}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml", "status": "renamed"}})
 	case path == "/repos/o/r/pulls/7/reviews":
 		emptyAfterFirst([]map[string]any{
 			{"id": 3, "user": map[string]any{"login": user}, "state": "PENDING", "commit_id": head},
@@ -140,6 +140,9 @@ func TestReadAPullRequest(t *testing.T) {
 	}
 	if want := []string{"a.go", ".github/new.yml", "docs/old.yml"}; !slices.Equal(pr.Files, want) {
 		t.Errorf("files = %v, want %v (a rename counts both paths)", pr.Files, want)
+	}
+	if want := []FileChange{{"a.go", "", "modified", 3, 1}, {".github/new.yml", "docs/old.yml", "renamed", 0, 0}}; !slices.Equal(pr.Changes, want) {
+		t.Errorf("changes = %v, want %v", pr.Changes, want)
 	}
 	if !Requested(pr.Requests, reviewer, user) || len(pr.Dismissals) != 1 || pr.Dismissals[0].ReviewID != 2 || pr.Dismissals[0].WasState != "approved" || len(pr.Reviews) != 2 || pr.Reviews[1].ID != 2 {
 		t.Errorf("requests %v, dismissals %v, reviews %v", pr.Requests, pr.Dismissals, pr.Reviews)
@@ -414,21 +417,26 @@ func TestPullMergeableAndWhatMergedSince(t *testing.T) {
 			w.Write([]byte(`{"number":7,` + c.body + `}`))
 		}))
 		g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
-		got, state, err := g.PullMergeable(context.Background(), repo, 7)
+		got, state, _, err := g.PullMergeable(context.Background(), repo, 7)
 		srv.Close()
 		if err != nil || state != c.state || (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
 			t.Errorf("%s: got %v, %q, %v", name, got, state, err)
 		}
 	}
 
+	var escaped []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escaped = append(escaped, r.URL.EscapedPath())
 		switch r.URL.Path {
 		case "/repos/o/r/compare/main...cage/x":
-			w.Write([]byte(`{"merge_base_commit":{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}}`))
+			w.Write([]byte(`{"merge_base_commit":{"sha":"mb"}}`))
+		case "/repos/o/r/compare/mb...main":
+			w.Write([]byte(`{"ahead_by":2,"commits":[{"sha":"c9"},{"sha":"c8"}]}`))
 		case "/repos/o/r/pulls":
-			w.Write([]byte(`[{"number":9,"title":"new","merged_at":"2026-01-03T00:00:00Z"},
-				{"number":8,"title":"closed unmerged","merged_at":null},
-				{"number":5,"title":"old","merged_at":"2026-01-01T00:00:00Z"}]`))
+			w.Write([]byte(`[{"number":9,"title":"new","merged_at":"2026-01-03T00:00:00Z","merge_commit_sha":"c9"},
+				{"number":8,"title":"closed unmerged","merged_at":null,"merge_commit_sha":"c8"},
+				{"number":10,"title":"newer","merged_at":"2026-01-04T00:00:00Z","merge_commit_sha":"c8"},
+				{"number":5,"title":"old","merged_at":"2026-01-01T00:00:00Z","merge_commit_sha":"c5"}]`))
 		default:
 			t.Errorf("unexpected %s", r.URL)
 		}
@@ -436,7 +444,35 @@ func TestPullMergeableAndWhatMergedSince(t *testing.T) {
 	defer srv.Close()
 	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
 	got, err := g.MergedSinceMergeBase(context.Background(), repo, "main", "cage/x", 10)
-	if err != nil || len(got) != 1 || got[0].Number != 9 {
-		t.Errorf("got %+v, %v; want only #9", got, err)
+	if err != nil || len(got) != 2 || got[0].Number != 10 || got[1].Number != 9 {
+		t.Errorf("got %+v, %v; want #10 then #9 (not the unmerged #8, nor #5, which is before the merge base)", got, err)
+	}
+	if escaped[0] != "/repos/o/r/compare/main...cage%2Fx" {
+		t.Errorf("branch name with a slash sent as %q", escaped[0])
+	}
+}
+
+func TestPullMergeableSkipsTheETagCache(t *testing.T) {
+	testenv.NeedsPorts(t)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("If-None-Match") != "" {
+			t.Errorf("call %d sent If-None-Match", calls)
+		}
+		w.Header().Set("ETag", `"same"`)
+		if calls == 1 {
+			w.Write([]byte(`{"number":7,"mergeable":null}`))
+			return
+		}
+		w.Write([]byte(`{"number":7,"mergeable":false,"mergeable_state":"dirty","base":{"ref":"main"}}`))
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	if m, _, _, err := g.PullMergeable(context.Background(), repo, 7); err != nil || m != nil {
+		t.Fatalf("first: %v, %v", m, err)
+	}
+	if m, state, base, err := g.PullMergeable(context.Background(), repo, 7); err != nil || m == nil || *m || state != "dirty" || base != "main" {
+		t.Errorf("second: %v, %q, %q, %v", m, state, base, err)
 	}
 }

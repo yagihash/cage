@@ -77,7 +77,7 @@ func canMove(from, to State) bool {
 	return false
 }
 
-// Kind is what a task is for (ADR-041). Review tasks are made by cage review
+// Kind is what a task is for (ADR-043). Review tasks are made by cage review
 // for the pull requests it reviews; they are not work for a developer, so
 // they are not in the order and the dispatcher does not see them.
 type Kind string
@@ -115,7 +115,7 @@ type Task struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Position is the place among the dev tasks that wait, from 1; a task
-	// that does not wait, and a review task, has none (ADR-039, ADR-041). The stored rank is not shown.
+	// that does not wait, and a review task, has none (ADR-039, ADR-043). The stored rank is not shown.
 	Position int `json:"position,omitempty"`
 	// DependsOn are the tasks this one waits for, in the order of the queue.
 	DependsOn []Dependency `json:"depends_on"`
@@ -151,7 +151,7 @@ var (
 	// ErrBlocked means a task the task depends on is not merged.
 	ErrBlocked = errors.New("the task depends on a task that is not merged")
 	// ErrKind means the task is of a kind the call does not take: a review
-	// task is not in the order and has no dependencies (ADR-041).
+	// task is not in the order and has no dependencies (ADR-043).
 	ErrKind = errors.New("the task is of the wrong kind")
 	// ErrCycle means the dependency would make a task wait for itself.
 	ErrCycle = errors.New("the dependency would make a cycle")
@@ -278,7 +278,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 4 {
-			// Form 4 (ADR-041) adds the kind.
+			// Form 4 (ADR-043) adds the kind.
 			if err := addKind(ctx, tx); err != nil {
 				return err
 			}
@@ -335,7 +335,7 @@ func addOrder(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// addKind is form 4 (ADR-041): every task has a kind. The tasks that cage
+// addKind is form 4 (ADR-043): every task has a kind. The tasks that cage
 // review made (by their titles) are review tasks, which are not in the
 // order: they lose their rank and their dependencies, and the rank is UNIQUE
 // among the dev tasks only.
@@ -441,7 +441,7 @@ func (p Place) check() error {
 
 // nextNumber is the number the next task gets: above every number the store
 // has had, deleted or not. Review tasks and dev tasks share the sequence, so
-// a number means one task, and the dev tasks' numbers have gaps (ADR-041).
+// a number means one task, and the dev tasks' numbers have gaps (ADR-043).
 func nextNumber(ctx context.Context, tx *sql.Tx) (int, error) {
 	var n int
 	err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'tasks'").Scan(&n)
@@ -449,7 +449,7 @@ func nextNumber(ctx context.Context, tx *sql.Tx) (int, error) {
 }
 
 // AddReview adds a review task, started: it is added and running in one
-// step, so it is never left waiting for a developer to take (ADR-041). It is
+// step, so it is never left waiting for a developer to take (ADR-043). It is
 // not in the order. The title starts with ReviewTitlePrefix.
 func (s *Store) AddReview(ctx context.Context, title, body string) (Task, error) {
 	if err := CheckText(title, body); err != nil {
@@ -836,7 +836,7 @@ func (s *Store) read(ctx context.Context, where string, args ...any) ([]Task, er
 }
 
 // List returns the dev tasks in the order of the queue (ADR-039). Each task
-// that waits has its position. Review tasks are not in it (ADR-041): the
+// that waits has its position. Review tasks are not in it (ADR-043): the
 // dispatcher, which reads this, has no business with them.
 func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "WHERE kind = 'dev'") }
 
@@ -866,7 +866,7 @@ func (s *Store) ListAll(ctx context.Context) ([]Task, error) {
 // Startable returns the tasks that may be started now, in the order of the
 // queue: they wait, and every task they depend on is merged. It is what the
 // dispatcher asks for (ADR-039). A task whose dependency ended without a
-// merge is not in it, and a review task never is (ADR-041).
+// merge is not in it, and a review task never is (ADR-043).
 func (s *Store) Startable(ctx context.Context) ([]Task, error) {
 	ts, err := s.read(ctx, "WHERE state = 'waiting' AND kind = 'dev'")
 	if err != nil {

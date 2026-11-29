@@ -269,6 +269,7 @@ func TestEveryChangedFileMustBeListed(t *testing.T) {
 		t.Error("a partial file list was decided on")
 	}
 	pr.ChangedFiles = 1
+	pr.Changes = []FileChange{{Path: "internal/cli/cli.go", Status: "modified", Additions: 1}}
 	if _, err := newGate(t, nil).Decide(context.Background(), pr, nil); err != nil {
 		t.Errorf("a full list: %v", err)
 	}
@@ -278,6 +279,61 @@ func TestAnUnknownBaseIsSaidSo(t *testing.T) {
 	pr := ready()
 	pr.Base = ""
 	if d := decide(t, newGate(t, nil), pr); d.Pass || !slices.Contains(d.Missing, "the base branch is unknown") {
+		t.Errorf("missing = %v", d.Missing)
+	}
+}
+
+const sizeLimit = `package cage.project
+
+max_code_lines := 400
+not_code := {"*_test.go", "**/*_test.go", "testdata/**", "**/testdata/**", "docs/**", "*.md", "**/*.md", "go.sum", "CHANGELOG.md"}
+`
+
+func TestSizeOfTheCode(t *testing.T) {
+	big := func(path string, n int) FileChange {
+		return FileChange{Path: path, Status: "modified", Additions: n - 1, Deletions: 1}
+	}
+	for name, c := range map[string]struct {
+		changes []FileChange
+		limit   bool // the project sets a limit
+		reason  string
+	}{
+		"at the limit":            {[]FileChange{big("a.go", 400)}, true, ""},
+		"over the limit":          {[]FileChange{big("a.go", 300), big("b/c.go", 512)}, true, "the code changes 812 lines; the limit is 400"},
+		"tests are not code":      {[]FileChange{big("a.go", 100), big("a_test.go", 900), big("x/y/b_test.go", 900), big("x/testdata/f.json", 900)}, true, ""},
+		"docs are not code":       {[]FileChange{big("docs/adr/041.md", 900), big("README.md", 900), big("docs/x.txt", 900), big("go.sum", 900), big("CHANGELOG.md", 900)}, true, ""},
+		"a rename with no change": {[]FileChange{{Path: "b.go", Previous: "a.go", Status: "renamed"}, big("c.go", 400)}, true, ""},
+		"a removed file counts":   {[]FileChange{{Path: "a.go", Status: "removed", Deletions: 500}}, true, "the code changes 500 lines; the limit is 400"},
+		"no limit in the project": {[]FileChange{big("a.go", 5000)}, false, ""},
+	} {
+		src := sizeLimit
+		if !c.limit {
+			src = "package cage.project\n\nkey_paths := set()\n"
+		}
+		pr := ready()
+		pr.Changes, pr.Files, pr.ChangedFiles = c.changes, nil, len(c.changes)
+		for _, ch := range c.changes {
+			pr.Files = append(pr.Files, ch.Path)
+		}
+		d := decide(t, newGate(t, &policy.Module{Name: "p.rego", Source: src}), pr)
+		got := ""
+		for _, m := range d.Missing {
+			if strings.HasPrefix(m, "the code changes") {
+				got = m
+			}
+		}
+		if got != c.reason || d.Pass != (c.reason == "") {
+			t.Errorf("%s: missing = %v, want %q (pass %v)", name, d.Missing, c.reason, d.Pass)
+		}
+	}
+}
+
+func TestSizeAppliesToTheUsersPullRequest(t *testing.T) {
+	pr := ready()
+	pr.Author = user
+	pr.Changes, pr.Files, pr.ChangedFiles = []FileChange{{Path: "a.go", Status: "added", Additions: 401}}, []string{"a.go"}, 1
+	d := decide(t, newGate(t, &policy.Module{Name: "p.rego", Source: sizeLimit}), pr)
+	if d.Pass || !slices.Contains(d.Missing, "the code changes 401 lines; the limit is 400") {
 		t.Errorf("missing = %v", d.Missing)
 	}
 }

@@ -143,6 +143,8 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 - `cage review`（reviewer を sandbox の中で起動する）と、reviewer の App の ghmint のポリシー（`.github/ghmint/cage-reviewer.rego`）。
 - yagihash/.github の ruleset: main で `cage/gate`（gate の App に限る）と `ci-ok` を必須にし、承認の数の要件を 0 にした（yagihash/.github#132）。大事な場所に触らない PR は、reviewer の Approve で gate が通すと、auto-merge で入る。
 - 残り: 止める信号の出どころ（Mac のテスト、scheduled workflow）。見回りをイベントに置き換えることは、下の「GitHub のイベントで動かす」でする（`gh event listen` は、まだ使えない）。
+- PR の大きさ（[ADR-041](./adr/041.md)）: 済み。コード（テストと docs を除く）の行数を、プロジェクトのポリシーの上限（cage 自身は 400）で止める。
+  - 残り: 行数に加えて、コードの複雑さの増え方を見る。変えた関数の複雑さ（cognitive complexity など）を CI で測って gate に渡し、上限を超えたら止める。行数はレビューの手間を、複雑さは保守のしにくさを測るので、置き換えずに両方を見る（利用者と決めた方向、2026-11-29。ADR は作るときに書く）。ドキュメント（ADR）の重さは行数で測らず、1 つの ADR の決定の数などを regomark で見ることを考える。
 
 ## GitHub のイベントで動かす
 

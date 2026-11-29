@@ -293,7 +293,7 @@ func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 	checkRanksAreOne(t, s, total)
 }
 
-// ADR-039 (1), ADR-041 (1): a store made by ADR-036 (form 1), ADR-037 (form
+// ADR-039 (1), ADR-043 (1): a store made by ADR-036 (form 1), ADR-037 (form
 // 2, with the wakes) or ADR-039 (form 3, with the order) is taken to form 4:
 // the tasks have ranks in the order of their numbers, the tasks whose title
 // is a review's are review tasks and have left the order (and any
@@ -436,7 +436,7 @@ func testUpgrade(t *testing.T, form int) {
 	wantOrder(t, s2, agent.TaskName(1), agent.TaskName(5), tk.Name, agent.TaskName(7))
 }
 
-// ADR-041 (2): a review task is added started and is not in the order: it
+// ADR-043 (2): a review task is added started and is not in the order: it
 // has no position, cannot be moved or depended on, has no dependency, and
 // the dispatcher's calls never return it. It shares the numbers with the dev
 // tasks.
@@ -499,7 +499,7 @@ func TestReviewTasksAreApartFromTheOrder(t *testing.T) {
 	}
 }
 
-// ADR-041 (2): a review task whose worktree could not be made is cancelled,
+// ADR-043 (2): a review task whose worktree could not be made is cancelled,
 // and a dev task is not cancelled this way.
 func TestAbandonReview(t *testing.T) {
 	s, _, _ := open(t)
