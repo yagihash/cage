@@ -73,6 +73,13 @@ func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
 	t, msg := w.Task, w.Message()
 	return a.background(t.Name, func() (string, error) {
 		log := a.Log.With("task", t.Name, "reasons", w.Reasons())
+		// Every wake is logged: nothing else says why a developer started.
+		pull, head := w.Pull()
+		if t.Session != "" {
+			log.Info("waking the developer", "pull", pull, "head", head, "session", t.Session)
+		} else {
+			log.Info("waking the developer in a new session", "pull", pull, "head", head)
+		}
 		if t.Session != "" {
 			path, err := a.exec(t.Name, a.resumeArgs(t.Session, msg))
 			if a.resumable(path) {

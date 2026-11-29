@@ -114,7 +114,7 @@ func (c ChangesRequested) Check(ctx context.Context, in Input) (*Finding, error)
 		sha = sha[:7]
 	}
 	fmt.Fprintf(&b, "\nFix what is asked: the reviewer's blocking findings (those that request changes; the `## Follow-ups` section is for later tasks) and everything the user asked for. Reply to each of the reviewer's and the user's threads with \"Fixed in <sha>\" (the SHA of your fix, not %s), push, and wait for CI.", sha)
-	return &Finding{Reason: c.Name(), Kind: Fix, Message: b.String()}, nil
+	return &Finding{Reason: c.Name(), Kind: Fix, Pull: n, Head: head, Message: b.String()}, nil
 }
 
 // ask is one party's change request to be fixed.

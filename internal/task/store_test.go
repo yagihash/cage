@@ -385,20 +385,20 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if err := s.Start(ctx, tk.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordWake(ctx, tk.Name, []string{"a", "b"}); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, map[string]string{"a": "h1", "b": "h1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordWake(ctx, tk.Name, []string{"a"}); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, map[string]string{"a": "h2"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != 2 || got["b"] != 1 || len(got) != 2 {
+	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) || got["b"] != (WakeCount{1, "h1"}) || len(got) != 2 {
 		t.Errorf("wakes = %v", got)
 	}
 	// Fixed causes are forgotten; the others keep their count.
 	if err := s.KeepWakes(ctx, tk.Name, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != 2 || len(got) != 1 {
+	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) || len(got) != 1 {
 		t.Errorf("wakes after KeepWakes = %v", got)
 	}
 	// The counts survive the store being opened again.
@@ -408,7 +408,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	if got, _ := s2.Wakes(ctx, tk.Name); got["a"] != 2 {
+	if got, _ := s2.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) {
 		t.Errorf("wakes after reopening = %v", got)
 	}
 	if err := s2.AskDesign(ctx, tk.Name); err != nil {
@@ -423,7 +423,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if err := s2.Start(ctx, tk.Name); err != nil {
 		t.Errorf("the decision came and the task did not start: %v", err)
 	}
-	if err := s2.RecordWake(ctx, "00099-brave-otter", []string{"a"}); !errors.Is(err, ErrNotFound) {
+	if err := s2.RecordWake(ctx, "00099-brave-otter", map[string]string{"a": "h"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
 	}
 }
@@ -538,5 +538,44 @@ func TestOpenReadOnly(t *testing.T) {
 	db.QueryRow("PRAGMA user_version").Scan(&v)
 	if v != 3 {
 		t.Errorf("the dry run's open changed the form to %d", v)
+	}
+}
+
+// A store of form 5 is taken to form 6: its wakes are kept, with no head
+// commit, which matches no head, so that the first wake after the upgrade is
+// not taken for a repeat.
+func TestUpgradeFromForm5(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	s, err := Open(state, filepath.Join(state, "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := s.Add(ctx, "t", "")
+	if err := s.RecordWake(ctx, tk.Name, map[string]string{"ci": "h1"}); err != nil {
+		t.Fatal(err)
+	}
+	// Make the store the form 5 left: the wakes have no head.
+	for _, q := range []string{"ALTER TABLE wakes DROP COLUMN head", "PRAGMA user_version = 5"} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if _, err := OpenReadOnly(state); err == nil || !strings.Contains(err.Error(), "form 5") {
+		t.Errorf("a dry run read a store of form 5: %v", err)
+	}
+	s, err = Open(state, filepath.Join(state, "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, _ := s.Wakes(ctx, tk.Name); got["ci"] != (WakeCount{1, ""}) {
+		t.Fatalf("wakes after the upgrade = %v", got)
+	}
+	if err := s.RecordWake(ctx, tk.Name, map[string]string{"ci": "h2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got["ci"] != (WakeCount{2, "h2"}) {
+		t.Errorf("wakes = %v", got)
 	}
 }
