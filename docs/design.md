@@ -272,7 +272,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gat
 
 ## 自律ループ
 
-- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
+- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033-tasks-are-kept-in-sqlite-and-reached-through-mcp.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
   - タスクを作れるのは、ユーザーと planner / auditor だけ。GitHub の issue からは着手しない。
   - エージェントはデータベースに直接触れず、cage が用意する口を通して読み書きする。
 - **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。
@@ -318,7 +318,6 @@ yagihash/.github（gh-infra）で管理するもの:
 - 確かめ終わったこと（2026-11-28）:
   - ruleset の必須 check で、出してよい App を指定できる。gate の App が出した `cage/gate` だけが認められ、同じ名前の status をリポジトリの管理者が出してもマージは拒否された（「was not set by the expected GitHub app」）。既存の `Required checks` の ruleset も、同じ仕組み（`integration_id`）で gh-infra から管理している。
   - GitHub App は issue の assignee にできない（ADR-014）。
-- タスクのデータベースの形式と、エージェントがタスクを読み書きする口の具体的な形（ADR-014）。
 - TUI（Phase 5 で決める）。たたき台は、左にタスクの一覧（役割と状態）と「人の判断が要るもの」、右に選んだタスクのエージェントの動き、下に proxy、トークン、ghmint、gate の状態とキーの案内を出す形。ほしい機能:
   - cage の設定を編集するための Claude Code のセッションを、cage の外（sandbox の外、ユーザーの権限）で、cages リポジトリのプロジェクトのディレクトリに立ち上げる。
   - 設定を読み直す。動いているエージェントの設定は起動したときのままで、次に起動するエージェントから効く。proxy のポートや役割が変わるときは、proxy を立て直す。

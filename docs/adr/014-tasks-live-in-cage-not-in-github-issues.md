@@ -41,6 +41,6 @@ GitHub の issue で着手の合図を出す代わりの方法（ラベルなど
 
 ## Not decided here
 
-- データベースの形式と、エージェントがタスクを読み書きする口の具体的な形。
+- データベースの形式と、エージェントがタスクを読み書きする口の具体的な形。[ADR-033](./033-tasks-are-kept-in-sqlite-and-reached-through-mcp.md) で決めた。
 - 公開してよいタスクを、GitHub の issue に写すかどうか。
 - 脆弱性の修正の進め方。
