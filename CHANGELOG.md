@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.1.9](https://github.com/yagihash/cage/compare/v0.1.8...v0.1.9) - 2026-11-29
+
+### Features
+- feat(dispatch): wake the developer when CI failed on the task's pull request by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/98
+- feat(dispatch): add the conflict reason by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/97
+- feat(task): give the task store one order and dependencies, with ADR-039 by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/95
+
 ## [v0.1.8](https://github.com/yagihash/cage/compare/v0.1.7...v0.1.8) - 2026-11-29
 
 ### Features
