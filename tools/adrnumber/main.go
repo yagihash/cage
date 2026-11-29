@@ -19,7 +19,10 @@ import (
 	"strings"
 )
 
-const idPattern = `[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4}`
+// idPattern must stay the same as id_pattern in .regomark/policy/lib/adrlib.rego:
+// the random part is 8 lowercase hex digits, or 4 for the IDs written before
+// (ADR-20261129T08...-c98d2be6 explains why both are valid).
+const idPattern = `[0-9]{8}T[0-9]{6}Z-([0-9a-f]{8}|[0-9a-f]{4})`
 
 var (
 	idRe       = regexp.MustCompile(`^` + idPattern + `$`)
@@ -197,7 +200,7 @@ func withDraftID(s, id string) string {
 // In a moved draft, "](../x" becomes "](./x" and "](../../x" becomes "](../x".
 var relativeUp = regexp.MustCompile(`\]\(\.\./(\.\./)?`)
 
-// findDrafts validates docs/adr/draft and returns the drafts ordered by ID.
+// findDrafts validates docs/adr/draft and returns the drafts ordered by ID as text (time first; the random part breaks ties).
 func findDrafts(adrDir string) ([]draft, error) {
 	dir := filepath.Join(adrDir, "draft")
 	entries, err := os.ReadDir(dir)
@@ -213,7 +216,7 @@ func findDrafts(adrDir string) ([]draft, error) {
 		name := e.Name()
 		id, ok := strings.CutSuffix(name, ".md")
 		if e.IsDir() || !ok || !idRe.MatchString(id) {
-			return nil, fmt.Errorf("docs/adr/draft/%s: not a draft ADR file name (want <YYYYMMDDTHHMMSSZ-xxxx>.md)", name)
+			return nil, fmt.Errorf("docs/adr/draft/%s: not a draft ADR file name (want <YYYYMMDDTHHMMSSZ-xxxxxxxx>.md, or 4 hex digits)", name)
 		}
 		if seen[strings.ToLower(id)] {
 			return nil, fmt.Errorf("docs/adr/draft/%s: duplicate ID", name)
