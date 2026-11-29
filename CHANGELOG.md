@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.1.13](https://github.com/yagihash/cage/compare/v0.1.12...v0.1.13) - 2026-11-29
+
+### Features
+- feat(dispatch): wake the developer for real by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/116
+
 ## [v0.1.12](https://github.com/yagihash/cage/compare/v0.1.11...v0.1.12) - 2026-11-29
 
 ### Features
