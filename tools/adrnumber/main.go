@@ -19,7 +19,7 @@ import (
 	"strings"
 )
 
-const idPattern = `[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}`
+const idPattern = `[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4}`
 
 var (
 	idRe       = regexp.MustCompile(`^` + idPattern + `$`)
@@ -172,7 +172,7 @@ func findDrafts(adrDir string) ([]draft, error) {
 		name := e.Name()
 		id, ok := strings.CutSuffix(name, ".md")
 		if e.IsDir() || !ok || !idRe.MatchString(id) {
-			return nil, fmt.Errorf("docs/adr/draft/%s: not a draft ADR file name (want <YYYYMMDDTHHMMSSZ-xxxxxxxx>.md)", name)
+			return nil, fmt.Errorf("docs/adr/draft/%s: not a draft ADR file name (want <YYYYMMDDTHHMMSSZ-xxxx>.md)", name)
 		}
 		if seen[strings.ToLower(id)] {
 			return nil, fmt.Errorf("docs/adr/draft/%s: duplicate ID", name)

@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	idA = "20261129T162530Z-a3f9c21e"
-	idB = "20261130T010203Z-0b1c5d7a"
+	idA = "20261129T162530Z-a3f9"
+	idB = "20261130T010203Z-0b1c"
 )
 
 func write(t *testing.T, root, rel, s string) {
@@ -56,7 +56,7 @@ func TestNumbersDrafts(t *testing.T) {
 		"docs/adr/002.md":               "# ADR-002: two\n\nSee [ADR-" + idA + "](./draft/" + idA + ".md).\n",
 		"docs/adr/draft/" + idB + ".md": "# ADR-" + idB + ": b\n\nAfter [ADR-" + idA + "](./" + idA + ".md), [ADR-002](../002.md), [rule](../../../.claude/rules/adr.md).\n",
 		"docs/adr/draft/" + idA + ".md": "# ADR-" + idA + ": a\n",
-		"docs/design.md":                "See ADR-" + idB + " ([x](docs/adr/draft/" + idB + ".md)).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffffffff stays.\n",
+		"docs/design.md":                "See ADR-" + idB + " ([x](docs/adr/draft/" + idB + ".md)).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffff stays.\n",
 		"internal/x.go":                 "// ADR-" + idA + " explains this.\n",
 		"bin.dat":                       "ADR-" + idA + "\x00",
 	})
@@ -77,7 +77,7 @@ func TestNumbersDrafts(t *testing.T) {
 	if got := read(t, root, "docs/adr/002.md"); got != "# ADR-002: two\n\nSee [ADR-003](./003.md).\n" {
 		t.Errorf("002 = %q", got)
 	}
-	wantD := "See ADR-004 ([x](docs/adr/004.md)).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffffffff stays.\n"
+	wantD := "See ADR-004 ([x](docs/adr/004.md)).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffff stays.\n"
 	if got := read(t, root, "docs/design.md"); got != wantD {
 		t.Errorf("design = %q, want %q", got, wantD)
 	}
@@ -126,10 +126,9 @@ func TestDryRunChangesNothing(t *testing.T) {
 
 func TestRefuses(t *testing.T) {
 	cases := map[string]map[string]string{
-		"H1 mismatch":    {"docs/adr/draft/" + idA + ".md": "# ADR-" + idB + ": a\n"},
-		"bad ID":         {"docs/adr/draft/foo.md": "# ADR-foo: a\n"},
-		"old 4-digit ID": {"docs/adr/draft/20261129T162530Z-a3f9.md": "# ADR-20261129T162530Z-a3f9: a\n"},
-		"bad ID case":    {"docs/adr/draft/20261129T162530Z-A3F9C21E.md": "# ADR-20261129T162530Z-A3F9C21E: a\n"},
+		"H1 mismatch": {"docs/adr/draft/" + idA + ".md": "# ADR-" + idB + ": a\n"},
+		"bad ID":      {"docs/adr/draft/foo.md": "# ADR-foo: a\n"},
+		"bad ID case": {"docs/adr/draft/20261129T162530Z-A3F9.md": "# ADR-20261129T162530Z-A3F9: a\n"},
 		"good one and bad one": {
 			"docs/adr/draft/" + idA + ".md": "# ADR-" + idA + ": a\n",
 			"docs/adr/draft/notes.txt":      "x",
