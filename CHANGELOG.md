@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.1.6](https://github.com/yagihash/cage/compare/v0.1.5...v0.1.6) - 2026-11-29
+
+### Features
+- test(testenv): skip the tests that open ports where the sandbox refuses them by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/70
+- ci: tests that open ports must run in CI (CAGE_REQUIRE_PORTS=1) by @yagihash in https://github.com/yagihash/cage/pull/69
+- ci: lint and test in one macOS job, with a 10-minute timeout by @yagihash in https://github.com/yagihash/cage/pull/78
+- feat(agent): stop the processes the agent leaves when it ends by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/76
+### Bug Fixes
+- fix(review): clean up the follow-ups that #63's reviews left for later by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/64
+- fix(agent): stop git printing "not a git repository" after a fetch by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/67
+- fix(review): retry a failed hand-over, and stop follow-ups at the rate limit by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/72
+- fix(review): small nits in testenv and the hand-over retry from the reviews by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/74
+
 ## [v0.1.5](https://github.com/yagihash/cage/compare/v0.1.4...v0.1.5) - 2026-11-29
 
 ### Features
