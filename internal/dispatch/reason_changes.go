@@ -17,16 +17,20 @@ const (
 	DefaultUser     = "yagihash"
 )
 
-// ChangesRequested holds when the reviewer's latest review of the task's
-// open pull request is CHANGES_REQUESTED on its current head commit. It is
-// Fix: the developer fixes the blocking findings.
+// ChangesRequested holds when the reviewer's or the user's latest review of
+// the task's open pull request is CHANGES_REQUESTED on its current head
+// commit. It is Fix: the developer fixes what was asked; when both asked,
+// one message has both, each under its own heading. It is one reason for
+// both, not two: the wakes are one fix loop, and counting them together
+// stops the loop when the two parties between them are never satisfied.
 //
 // It does not hold when the request is on an older commit (the developer
 // has pushed since, and the reviewer reviews the new head), when the latest
 // review approves, or when there is none. A dismissed review counts as no
 // review. It is Waiting, not Fix, when the reviewer has handed the pull
 // request to the user (ADR-031) and the user has not spoken since, or when
-// the user's own change request stands: only the user can lift those.
+// the user's change request is on an older commit (the developer has pushed;
+// the user will look again): only the user can lift those.
 type ChangesRequested struct {
 	// Reviewer is the reviewer App's login; empty means DefaultReviewer.
 	Reviewer string
@@ -64,47 +68,59 @@ func (c ChangesRequested) Check(ctx context.Context, in Input) (*Finding, error)
 		pr.Talk = append(pr.Talk, t)
 	}
 
-	if userHolds(pr.Talk, user) {
-		return &Finding{Reason: c.Name(), Kind: Waiting, Message: fmt.Sprintf("The user %s requested changes on pull request #%d. Only the user can lift that: it waits for the user's new review. Do nothing.", user, n)}, nil
+	// The user's latest review (a comment is none), and the reviewer's.
+	var asks []ask
+	userPrev, userOK := review.PreviousOf(pr, user)
+	userHolds := userOK && userPrev.State == "CHANGES_REQUESTED"
+	if userHolds && userPrev.CommitID == head {
+		asks = append(asks, ask{"The user's review", userPrev})
 	}
-	if review.ProgressOf(pr, reviewer, user).WaitsForUser {
+	if len(asks) == 0 && review.ProgressOf(pr, reviewer, user).WaitsForUser {
 		return &Finding{Reason: c.Name(), Kind: Waiting, Message: fmt.Sprintf("The reviewer handed pull request #%d to the user (ADR-031) and the user has not answered. It waits for the user's comment or review. Do nothing.", n)}, nil
 	}
-	prev, ok := review.PreviousOf(pr, reviewer)
-	if !ok || prev.State != "CHANGES_REQUESTED" || prev.CommitID != head {
+	if prev, ok := review.PreviousOf(pr, reviewer); ok && prev.State == "CHANGES_REQUESTED" && prev.CommitID == head &&
+		(len(asks) > 0 || !review.ProgressOf(pr, reviewer, user).WaitsForUser) {
+		asks = append([]ask{{"The reviewer's review", prev}}, asks...)
+	}
+	if len(asks) == 0 {
+		if userHolds {
+			// The developer has pushed since: the gate still waits for the
+			// user's approval, but there is nothing to fix until they look.
+			return &Finding{Reason: c.Name(), Kind: Waiting, Message: fmt.Sprintf("The user %s requested changes on pull request #%d, on an older commit than its head. The user will look again; it waits for the user's new review. Do nothing.", user, n)}, nil
+		}
 		return nil, nil
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "The reviewer requested changes on pull request #%d, at head commit %s.\nThe review: %s\n", n, head, reviewURL(in.Repo, n, prev.ReviewID))
-	if body := strings.TrimSpace(prev.Body); body != "" {
-		fmt.Fprintf(&b, "\nReview:\n\n%s\n", body)
-	}
-	// The line comments are a help: the review body stands without them.
-	if cs, err := in.GitHub.ReviewComments(ctx, in.Repo, n, prev.ReviewID); err == nil && len(cs) > 0 {
-		b.WriteString("\nLine comments:\n")
-		for _, lc := range cs {
-			fmt.Fprintf(&b, "\n- %s:%d\n  %s\n", lc.Path, lc.Line, strings.ReplaceAll(strings.TrimSpace(lc.Body), "\n", "\n  "))
+	fmt.Fprintf(&b, "Changes were requested on pull request #%d, at head commit %s.\n", n, head)
+	for _, a := range asks {
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n", a.heading, reviewURL(in.Repo, n, a.prev.ReviewID))
+		if body := strings.TrimSpace(a.prev.Body); body != "" {
+			fmt.Fprintf(&b, "\nReview:\n\n%s\n", body)
 		}
+		// The line comments are a help: the review body stands without them.
+		if cs, err := in.GitHub.ReviewComments(ctx, in.Repo, n, a.prev.ReviewID); err == nil && len(cs) > 0 {
+			b.WriteString("\nLine comments:\n")
+			for _, lc := range cs {
+				fmt.Fprintf(&b, "\n- %s:%d\n  %s\n", lc.Path, lc.Line, strings.ReplaceAll(strings.TrimSpace(lc.Body), "\n", "\n  "))
+			}
+		}
+	}
+	if userHolds && userPrev.CommitID != head {
+		fmt.Fprintf(&b, "\nThe user's earlier change request (on an older commit) is not for you to fix now: the user will look again.\n")
 	}
 	sha := head
 	if len(sha) > 7 {
 		sha = sha[:7]
 	}
-	fmt.Fprintf(&b, "\nFix only the blocking findings (those that request changes); the `## Follow-ups` section is for later tasks. Reply to each thread with \"Fixed in <sha>\" (the SHA of your fix, not %s), push, and wait for CI.", sha)
+	fmt.Fprintf(&b, "\nFix what is asked: the reviewer's blocking findings (those that request changes; the `## Follow-ups` section is for later tasks) and everything the user asked for. Reply to each of the reviewer's and the user's threads with \"Fixed in <sha>\" (the SHA of your fix, not %s), push, and wait for CI.", sha)
 	return &Finding{Reason: c.Name(), Kind: Fix, Pull: n, Head: head, Message: b.String()}, nil
 }
 
-// userHolds reports whether the user's latest review (a comment is none) is
-// a change request. Dismissed reviews are already left out of talk.
-func userHolds(talk []gate.Talk, user string) bool {
-	state := ""
-	for _, t := range talk {
-		if strings.EqualFold(t.Login, user) && (t.State == "APPROVED" || t.State == "CHANGES_REQUESTED") {
-			state = t.State
-		}
-	}
-	return state == "CHANGES_REQUESTED"
+// ask is one party's change request to be fixed.
+type ask struct {
+	heading string
+	prev    review.Previous
 }
 
 func reviewURL(repo string, n int, id int64) string {
