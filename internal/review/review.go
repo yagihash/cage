@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -42,6 +43,16 @@ type Watcher struct {
 	// Attempts is how many times the reviewer is started on one head
 	// commit that it leaves without a review. 0 means 2.
 	Attempts int
+	// User is the user's login.
+	User string
+	// StopAfter is the safety catch (ADR-031): after the reviewer has
+	// requested changes on that many head commits in a row, it is not
+	// started again, and the pull request is handed to the user until the
+	// user comments or reviews. 0 means 3.
+	StopAfter int
+	// HandOver posts, on t's head, a review starting with AskUserMarker
+	// and asks the user for a review.
+	HandOver func(ctx context.Context, t Target) error
 	Interval time.Duration
 	Log      *slog.Logger
 	// DryRun prints what would be reviewed and starts nothing.
@@ -116,6 +127,28 @@ func (w *Watcher) Round(ctx context.Context) error {
 			if !Waits(pr, w.Reviewer) {
 				continue
 			}
+			progress := ProgressOf(pr, w.Reviewer, w.User)
+			if progress.WaitsForUser {
+				continue // the user's word starts the reviewer again
+			}
+			stopAfter := w.StopAfter
+			if stopAfter == 0 {
+				stopAfter = 3
+			}
+			if progress.Rounds >= stopAfter {
+				if w.DryRun {
+					fmt.Fprintf(w.Out, "%s goes to the user after %d rounds\n", t, progress.Rounds)
+					continue
+				}
+				if w.HandOver == nil {
+					continue
+				}
+				w.Log.Warn("the review goes back and forth; handing it to the user", "pr", t.String(), "rounds", progress.Rounds)
+				if err := w.HandOver(ctx, t); err != nil {
+					w.Log.Warn("cannot hand the pull request to the user", "pr", t.String(), "err", err)
+				}
+				continue
+			}
 			if w.DryRun {
 				fmt.Fprintf(w.Out, "%s waits for the reviewer\n", t)
 				continue
@@ -153,7 +186,7 @@ func Waits(pr gate.PullRequest, reviewer string) bool {
 		return false
 	}
 	for _, r := range pr.Reviews {
-		if r.Login == reviewer && r.CommitID == pr.HeadSHA && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") {
+		if strings.EqualFold(r.Login, reviewer) && r.CommitID == pr.HeadSHA && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") {
 			return false
 		}
 	}

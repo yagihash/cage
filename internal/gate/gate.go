@@ -40,6 +40,19 @@ type Review struct {
 	ID int64
 }
 
+// Talk is a review or a comment in the pull request's timeline.
+type Talk struct {
+	// Login is who reviewed or commented.
+	Login string
+	// State is the review's state (APPROVED, CHANGES_REQUESTED,
+	// COMMENTED, DISMISSED), or empty for a comment.
+	State string
+	// CommitID is the commit a review was made on.
+	CommitID string
+	// Body is the review's or the comment's text.
+	Body string
+}
+
 // ReviewRequest is a review_requested event in the pull request's timeline.
 type ReviewRequest struct {
 	// Actor is who asked for the review.
@@ -72,6 +85,10 @@ type PullRequest struct {
 	Reviews    []Review
 	Requests   []ReviewRequest
 	Dismissals []Dismissal
+	// Talk is the reviews and comments in the timeline, in order: what
+	// cage review reads to tell how the review is going (ADR-031). The
+	// gate does not decide on it.
+	Talk []Talk
 	// ChangedFiles is GitHub's count of changed files: Files must hold at
 	// least that many (the files API stops at 3000).
 	ChangedFiles int

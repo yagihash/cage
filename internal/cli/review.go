@@ -24,7 +24,10 @@ import (
 // on each pull request that waits for its review (ADR-029). It is a process
 // apart from cage gate.
 func runReview(ctx context.Context, env Env, args []string) error {
-	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run]")
+	if sub, rest := subcommand(args); sub == "follow-ups" {
+		return runFollowUps(ctx, env, rest)
+	}
+	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run] | cage review follow-ups [--config review.yaml] [--state open|closed|all] [--limit N]")
 	configPath := fs.String("config", "review.yaml", "the review configuration file")
 	once := fs.Bool("once", false, "do one round and exit")
 	dryRun := fs.Bool("dry-run", false, "print the pull requests that wait for the reviewer and start nothing; read with the user's gh login")
@@ -47,8 +50,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	prompt, err := os.ReadFile(cfg.Prompt)
-	if err != nil {
+	// The prompt is read at each launch, so a change takes effect without
+	// starting cage review again; reading it here finds a bad path at start.
+	if _, err := os.ReadFile(cfg.Prompt); err != nil {
 		return err
 	}
 	var tok func(context.Context, string) (string, error)
@@ -73,18 +77,35 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	log := newLogger(env.Stderr).With("component", "review")
+	gh := &gate.GitHub{
+		Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
+		CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
+	}
 	w := &review.Watcher{
-		GitHub: &gate.GitHub{
-			Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
-			CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
-		},
+		GitHub:       gh,
 		Repositories: cfg.GitHub.Repositories,
 		Reviewer:     cfg.Reviewer,
-		Interval:     cfg.IntervalDuration(),
-		Log:          log,
-		DryRun:       *dryRun,
-		Out:          env.Stdout,
+		User:         cfg.User,
+		HandOver: func(ctx context.Context, t review.Target) error {
+			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request (ADR-031). The user decides how to go on: a comment or a review of the user's starts the reviewer again.\n\n🤖 Posted by cage review"); err != nil {
+				return err
+			}
+			// The user's own pull request cannot be asked about; the
+			// comment above is enough.
+			if err := gh.RequestReview(ctx, t.Repo, t.N, cfg.User); err != nil {
+				log.Warn("cannot ask the user for a review", "pr", t.String(), "err", err)
+			}
+			return nil
+		},
+		Interval: cfg.IntervalDuration(),
+		Log:      log,
+		DryRun:   *dryRun,
+		Out:      env.Stdout,
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
+			prompt, err := os.ReadFile(cfg.Prompt)
+			if err != nil {
+				return true, err // counted as a try: it will not mend itself
+			}
 			if err := checkOut(ctx, ac.Worktree, t, tok); err != nil {
 				return false, err
 			}
@@ -230,5 +251,60 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, prompt 
 		}
 		return err
 	}
+	return nil
+}
+
+// runFollowUps is cage review follow-ups: the findings the reviewer left
+// for later on the repositories' pull requests (ADR-031), until cage's
+// tasks hold them (ADR-014). It reads with the user's gh login.
+func runFollowUps(ctx context.Context, env Env, args []string) error {
+	fs := newFlagSet(env, "review", "cage review follow-ups", "usage: cage review follow-ups [--config review.yaml] [--state open|closed|all] [--limit N]")
+	configPath := fs.String("config", "review.yaml", "the review configuration file")
+	state := fs.String("state", "all", "which pull requests: open, closed or all")
+	limit := fs.Int("limit", 30, "how many pull requests per repository, the latest updated first")
+	if err := parseAll(fs, args); err != nil {
+		return err
+	}
+	path := *configPath
+	if !filepath.IsAbs(path) {
+		wd, err := env.Getwd()
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(wd, path)
+	}
+	cfg, err := review.LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
+	if err != nil {
+		return fmt.Errorf("gh auth token: %w", err)
+	}
+	user := strings.TrimSpace(string(out))
+	gh := &gate.GitHub{Base: "https://api.github.com", Token: func(context.Context, string) (string, error) { return user, nil }, HTTPClient: env.httpClient(), CIApp: cfg.CI.App, CICheck: cfg.CI.Check}
+	total := 0
+	for _, repo := range cfg.GitHub.Repositories {
+		pulls, err := gh.Pulls(ctx, repo, *state, *limit)
+		if err != nil {
+			return err
+		}
+		for _, n := range pulls {
+			pr, err := gh.PullRequest(ctx, repo, n)
+			if err != nil {
+				return fmt.Errorf("%s#%d: %w", repo, n, err)
+			}
+			for _, t := range pr.Talk {
+				if !strings.EqualFold(t.Login, cfg.Reviewer) {
+					continue
+				}
+				for _, item := range review.FollowUps(t.Body) {
+					fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", repo, n, item)
+					total++
+				}
+			}
+		}
+	}
+	fmt.Fprintf(env.Stderr, "%d follow-ups\n", total)
 	return nil
 }
