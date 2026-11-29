@@ -9,13 +9,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/task"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME   (each takes --config agent.yaml)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)...   (each takes --config agent.yaml)"
+
+// stringList is a flag that may be given again and again.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 // loadAgentConfig reads the agent.yaml at path, which is relative to the
 // current directory.
@@ -56,7 +63,7 @@ func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
 func runTask(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	switch sub {
-	case "add", "list", "show", "cancel":
+	case "add", "list", "show", "cancel", "move", "depend":
 	default:
 		// Without a subcommand, only the help is answered.
 		if err := parseAll(newFlagSet(env, "task", "cage task", taskUsage), args); err != nil {
@@ -68,8 +75,24 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	configPath := fs.String("config", "agent.yaml", "the agent configuration file (its data_dir is where the tasks are kept)")
 	var body *string
 	var asJSON *bool
+	var before, after *string
+	var top, bottom *bool
+	var dependsOn, on, remove stringList
+	if sub == "add" || sub == "move" {
+		before = fs.String("before", "", "put the task just before this task (which waits)")
+		after = fs.String("after", "", "put the task just after this task (which waits)")
+		top = fs.Bool("top", false, "put the task at the top of the queue")
+	}
+	if sub == "move" {
+		bottom = fs.Bool("bottom", false, "put the task at the bottom of the queue")
+	}
 	if sub == "add" {
 		body = fs.String("body", "", "a file with the task's text")
+		fs.Var(&dependsOn, "depends-on", "a task this one waits for until it is merged (may be given again)")
+	}
+	if sub == "depend" {
+		fs.Var(&on, "on", "a task to depend on (may be given again)")
+		fs.Var(&remove, "remove", "a task to stop depending on (may be given again)")
 	}
 	if sub == "list" || sub == "show" {
 		asJSON = fs.Bool("json", false, "print JSON")
@@ -84,6 +107,19 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	}
 	if len(pos) != want {
 		return errors.New(taskUsage)
+	}
+	var place task.Place
+	if before != nil {
+		place = task.Place{Before: *before, After: *after, Top: *top}
+		if bottom != nil {
+			place.Bottom = *bottom
+		}
+	}
+	if sub == "move" && place == (task.Place{}) {
+		return errors.New("cage task move needs one of --before, --after, --top, --bottom")
+	}
+	if sub == "depend" && len(on)+len(remove) == 0 {
+		return errors.New("cage task depend needs --on or --remove")
 	}
 	c, err := loadAgentConfig(env, *configPath)
 	if err != nil {
@@ -102,7 +138,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	defer s.Close()
 	switch sub {
 	case "add":
-		t, err := s.Add(ctx, pos[0], text)
+		t, err := s.AddAt(ctx, pos[0], text, place, dependsOn)
 		if err != nil {
 			return err
 		}
@@ -117,11 +153,35 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		if *asJSON {
 			return printJSON(env.Stdout, t)
 		}
-		fmt.Fprintf(env.Stdout, "name: %s\nstate: %s\ntitle: %s\ncreated: %s\nupdated: %s\n", t.Name, t.State, printable(t.Title),
+		fmt.Fprintf(env.Stdout, "name: %s\nstate: %s\n", t.Name, t.State)
+		fmt.Fprintf(env.Stdout, "title: %s\n", printable(t.Title))
+		if t.Position > 0 {
+			fmt.Fprintf(env.Stdout, "position: %d\n", t.Position)
+		}
+		fmt.Fprintf(env.Stdout, "created: %s\nupdated: %s\n",
 			t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
+		showDeps(env.Stdout, t)
 		if t.Body != "" {
 			fmt.Fprintf(env.Stdout, "\n%s\n", strings.TrimRight(printable(t.Body), "\n"))
 		}
+	case "move":
+		if err := s.Move(ctx, pos[0], place); err != nil {
+			return err
+		}
+		t, err := s.Get(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "%s\tposition %d\n", t.Name, t.Position)
+	case "depend":
+		if err := s.Depend(ctx, pos[0], on, remove); err != nil {
+			return err
+		}
+		t, err := s.Get(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "%s\tdepends on %d\n", t.Name, len(t.DependsOn))
 	case "cancel":
 		if err := s.Cancel(ctx, pos[0]); err != nil {
 			return err
@@ -143,9 +203,36 @@ func listTasks(ctx context.Context, env Env, s *task.Store, asJSON bool) error {
 		return printJSON(env.Stdout, ts)
 	}
 	for _, t := range ts {
-		fmt.Fprintf(env.Stdout, "%s\t%s\t%s\n", t.Name, t.State, strings.ReplaceAll(printable(t.Title), "\t", " "))
+		// The position is among the tasks that wait; the others have "-".
+		pos, state := "-", string(t.State)
+		if t.Position > 0 {
+			pos = strconv.Itoa(t.Position)
+		}
+		if t.Blocked() {
+			state += " (blocked)"
+		}
+		fmt.Fprintf(env.Stdout, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
 	}
 	return nil
+}
+
+// showDeps says what a task waits for, and which of it will never come.
+func showDeps(w io.Writer, t task.Task) {
+	if len(t.DependsOn) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "depends on:")
+	for _, d := range t.DependsOn {
+		switch {
+		case d.Lost && t.State == task.Waiting:
+			fmt.Fprintf(w, "  %s\t%s: ended without a merge, so this task does not start until the dependency is removed (cage task depend %s --remove %s)\n", d.Name, d.State, t.Name, d.Name)
+		default:
+			fmt.Fprintf(w, "  %s\t%s\n", d.Name, d.State)
+		}
+	}
+	if t.Blocked() {
+		fmt.Fprintln(w, "blocked: not every dependency is merged")
+	}
 }
 
 func printJSON(w io.Writer, v any) error {

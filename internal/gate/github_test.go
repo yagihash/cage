@@ -394,3 +394,49 @@ func TestPullsReadsOnlyAsManyPagesAsTheLimitNeeds(t *testing.T) {
 		t.Errorf("limit 250: %d pulls, %v, queries %v", len(got), err, queries)
 	}
 }
+
+func TestPullMergeableAndWhatMergedSince(t *testing.T) {
+	testenv.NeedsPorts(t)
+	no, yes := false, true
+	for name, c := range map[string]struct {
+		body  string
+		want  *bool
+		state string
+	}{
+		"conflict": {`"mergeable":false,"mergeable_state":"dirty"`, &no, "dirty"},
+		"not yet":  {`"mergeable":null,"mergeable_state":"unknown"`, nil, "unknown"},
+		"behind":   {`"mergeable":true,"mergeable_state":"behind"`, &yes, "behind"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/repos/o/r/pulls/7" {
+				t.Errorf("%s: unexpected %s", name, r.URL)
+			}
+			w.Write([]byte(`{"number":7,` + c.body + `}`))
+		}))
+		g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+		got, state, err := g.PullMergeable(context.Background(), repo, 7)
+		srv.Close()
+		if err != nil || state != c.state || (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: got %v, %q, %v", name, got, state, err)
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/compare/main...cage/x":
+			w.Write([]byte(`{"merge_base_commit":{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}}`))
+		case "/repos/o/r/pulls":
+			w.Write([]byte(`[{"number":9,"title":"new","merged_at":"2026-01-03T00:00:00Z"},
+				{"number":8,"title":"closed unmerged","merged_at":null},
+				{"number":5,"title":"old","merged_at":"2026-01-01T00:00:00Z"}]`))
+		default:
+			t.Errorf("unexpected %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	got, err := g.MergedSinceMergeBase(context.Background(), repo, "main", "cage/x", 10)
+	if err != nil || len(got) != 1 || got[0].Number != 9 {
+		t.Errorf("got %+v, %v; want only #9", got, err)
+	}
+}

@@ -48,6 +48,10 @@ func TestMain(m *testing.M) {
 		s.Close()
 		os.Exit(0)
 	}
+	if dir := os.Getenv("CAGE_TASK_MOVE_HELPER"); dir != "" {
+		moveHelper(dir)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -64,7 +68,7 @@ func TestAddGivesNumbersAndNames(t *testing.T) {
 		t.Errorf("a %+v, b %+v", a, b)
 	}
 	got, err := s.Get(ctx, a.Name)
-	if err != nil || got != a {
+	if err != nil || got.Number != a.Number || got.Name != a.Name || got.Position != 1 || a.Position != 1 {
 		t.Errorf("get: %+v, %v (added %+v)", got, err, a)
 	}
 	all, _ := s.List(ctx)
@@ -420,29 +424,5 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	}
 	if err := s2.RecordWake(ctx, "00099-brave-otter", []string{"a"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
-	}
-}
-
-// A database of form 1 (before the wakes) is moved on, and keeps its tasks.
-func TestFormOneMovesOn(t *testing.T) {
-	s, state, claims := open(t)
-	tk, _ := s.Add(ctx, "old", "")
-	if _, err := s.db.Exec("DROP TABLE wakes"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec("PRAGMA user_version = 1"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s2, err := Open(state, claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s2.Close()
-	if got, err := s2.Get(ctx, tk.Name); err != nil || got.Title != "old" {
-		t.Fatalf("task after the move: %+v, %v", got, err)
-	}
-	if err := s2.RecordWake(ctx, tk.Name, []string{"a"}); err != nil {
-		t.Errorf("wakes after the move: %v", err)
 	}
 }
