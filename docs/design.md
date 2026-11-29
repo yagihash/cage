@@ -95,6 +95,8 @@ $ cage agent clean --config agent.yaml                         # PR が終わっ
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける。ADR-036）
 $ cage task list|show NAME [--json] --config agent.yaml        # タスクを読む
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す
+$ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える（ADR-039）
+$ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある（ADR-039）
 $ cage jwks export                    # JWKS と OIDC discovery の文書を出す
 git-remote-cage                        # git が push のときに呼ぶ remote helper
 ```
@@ -278,7 +280,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gat
 
 ## 自律ループ
 
-- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033-tasks-are-kept-in-sqlite-and-reached-through-mcp.md)）。タスクの番号と名前と状態はこのデータベースが持ち、ユーザーは `cage task` で読み書きする（[ADR-036](./adr/036-the-task-store-gives-task-numbers-and-holds-their-state.md)。MCP サーバーはまだない）。GitHub App を issue の assignee にできないことを、実機で確かめた。
+- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033-tasks-are-kept-in-sqlite-and-reached-through-mcp.md)）。タスクの番号と名前と状態はこのデータベースが持ち、ユーザーは `cage task` で読み書きする（[ADR-036](./adr/036-the-task-store-gives-task-numbers-and-holds-their-state.md)。MCP サーバーはまだない）。タスクには全体で 1 つの順番と依存関係がある（[ADR-039](./adr/039-tasks-have-one-order-and-dependencies.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
   - タスクを作れるのは、ユーザーと planner / auditor だけ。GitHub の issue からは着手しない。
   - エージェントはデータベースに直接触れず、cage が用意する口を通して読み書きする。
 - **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。
