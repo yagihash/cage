@@ -55,7 +55,7 @@ func TestConflictReason(t *testing.T) {
 			[]string{"#7", "conflicts with main", "#9 add x", "step 6", "origin/main"}, "#4"},
 		"conflict, another base": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty","base":{"ref":"dev"}}`, true, true,
 			[]string{"conflicts with dev", "#9 add x", "origin/dev"}, "origin/main"},
-		"conflict, merged list unreadable": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty"}`, false, true,
+		"conflict, merged list unreadable": {open, `{"number":7,"mergeable":false,"mergeable_state":"dirty","base":{"ref":"main"}}`, false, true,
 			[]string{"#7", "step 6"}, "#9"},
 		"not computed yet": {open, `{"number":7,"mergeable":null,"mergeable_state":"unknown"}`, true, false, nil, ""},
 		"behind only":      {open, `{"number":7,"mergeable":true,"mergeable_state":"behind"}`, true, false, nil, ""},
