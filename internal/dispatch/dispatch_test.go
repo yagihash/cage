@@ -1,0 +1,522 @@
+package dispatch
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/task"
+)
+
+var ctx = context.Background()
+
+type fakeActor struct {
+	mu     sync.Mutex
+	starts []string
+	wakes  []Wake
+	err    error
+}
+
+func (a *fakeActor) Start(_ context.Context, t task.Task) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.starts = append(a.starts, t.Name)
+	return a.err
+}
+
+func (a *fakeActor) Wake(_ context.Context, w Wake) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.wakes = append(a.wakes, w)
+	return a.err
+}
+
+type fakeNotifier struct{ told []string }
+
+func (n *fakeNotifier) Notify(_ context.Context, t task.Task, _ string) {
+	n.told = append(n.told, t.Name)
+}
+
+// reasonOf is a reason whose answer the test sets.
+type reasonOf struct {
+	name string
+	kind Kind
+	on   map[string]bool // by task name
+	err  error
+}
+
+func (r *reasonOf) Name() string { return r.name }
+func (r *reasonOf) Check(_ context.Context, in Input) (*Finding, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	if !r.on[in.Task.Name] {
+		return nil, nil
+	}
+	return &Finding{Kind: r.kind, Message: "message of " + r.name + " for " + in.Branch}, nil
+}
+
+type rig struct {
+	d      *Dispatcher
+	store  *task.Store
+	actor  *fakeActor
+	notify *fakeNotifier
+	logs   *bytes.Buffer
+	cfg    Config
+	busy   map[string]bool
+}
+
+func newRig(t *testing.T, developers int, reasons ...Reason) *rig {
+	t.Helper()
+	root := t.TempDir()
+	st, err := task.Open(filepath.Join(root, "state"), filepath.Join(root, "state", "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	r := &rig{store: st, actor: &fakeActor{}, notify: &fakeNotifier{}, logs: &bytes.Buffer{}, busy: map[string]bool{}}
+	r.cfg = Config{Developers: &developers, interval: time.Second}
+	r.d = &Dispatcher{
+		Store:   st,
+		Config:  func() (Config, error) { return r.cfg, nil },
+		Reasons: reasons,
+		Actor:   r.actor,
+		Notify:  r.notify,
+		Busy:    func(name string) (bool, error) { return r.busy[name], nil },
+		Repo:    "o/r",
+		Log:     slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	}
+	return r
+}
+
+// add makes a task and moves it to state.
+func (r *rig) add(t *testing.T, state task.State) string {
+	t.Helper()
+	tk, err := r.store.Add(ctx, "a task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch state {
+	case task.Waiting:
+	case task.Running, task.PROpen:
+		// Nothing moves a task to pr_open yet (a later part does, from
+		// GitHub); the dispatcher treats the two alike.
+		if err := r.store.Start(ctx, tk.Name); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatalf("state %s", state)
+	}
+	return tk.Name
+}
+
+func (r *rig) state(t *testing.T, name string) task.State {
+	t.Helper()
+	tk, err := r.store.Get(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk.State
+}
+
+// ADR-037 (2): the number of developers is the setting, and tasks that
+// wait for a review or for the user do not count; the setting is read again
+// each round.
+func TestStartsAsManyAsTheSettingAllows(t *testing.T) {
+	r := newRig(t, 2)
+	a, b, c := r.add(t, task.Waiting), r.add(t, task.Waiting), r.add(t, task.Waiting)
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.actor.starts; len(got) != 2 || got[0] != a || got[1] != b {
+		t.Fatalf("started %v, want %s and %s, the oldest", got, a, b)
+	}
+	// The setting grows without a restart.
+	n := 3
+	r.cfg.Developers = &n
+	r.actor.starts = nil
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.starts) != 3 {
+		t.Errorf("after the setting grew, started %v", r.actor.starts)
+	}
+	_ = c
+}
+
+func TestRunningDevelopersTakeSlotsAndWaitingOnesDoNot(t *testing.T) {
+	r := newRig(t, 2)
+	running := r.add(t, task.Running)
+	r.busy[running] = true
+	waitsForReview := r.add(t, task.PROpen) // no developer runs in it
+	waiting := r.add(t, task.Waiting)
+	other := r.add(t, task.Waiting)
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.actor.starts; len(got) != 1 || got[0] != waiting {
+		t.Errorf("started %v, want only %s (one developer runs; %s and %s do not count)", got, waiting, waitsForReview, other)
+	}
+	zero := 0
+	r.cfg.Developers = &zero
+	r.actor.starts = nil
+	if err := r.d.Round(ctx); err != nil || len(r.actor.starts) != 0 {
+		t.Errorf("developers: 0 started %v, %v", r.actor.starts, err)
+	}
+}
+
+func TestBusyThatCannotBeToldTakesTheSlot(t *testing.T) {
+	r := newRig(t, 1)
+	r.add(t, task.Running)
+	r.d.Busy = func(string) (bool, error) { return false, errors.New("boom") }
+	r.add(t, task.Waiting)
+	if err := r.d.Round(ctx); err != nil || len(r.actor.starts) != 0 {
+		t.Errorf("started %v on a guess, %v", r.actor.starts, err)
+	}
+}
+
+// ADR-037: the hook for dependencies.
+func TestReadyHookHoldsATaskBack(t *testing.T) {
+	r := newRig(t, 2)
+	held, free := r.add(t, task.Waiting), r.add(t, task.Waiting)
+	r.d.Ready = func(_ context.Context, tk task.Task) (bool, string, error) {
+		return tk.Name != held, "its parent has not merged", nil
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.actor.starts; len(got) != 1 || got[0] != free {
+		t.Errorf("started %v, want only %s", got, free)
+	}
+}
+
+// ADR-037 (5): each reason has its own message; several found at once go
+// in one message; a reason the developer cannot mend wakes nobody.
+func TestWakeMessages(t *testing.T) {
+	conflict := &reasonOf{name: "conflict", on: map[string]bool{}}
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	approval := &reasonOf{name: "approval", kind: Waiting, on: map[string]bool{}}
+	r := newRig(t, 2, conflict, ci, approval)
+	both, onlyWaiting := r.add(t, task.PROpen), r.add(t, task.PROpen)
+	conflict.on[both], ci.on[both], approval.on[both] = true, true, true
+	approval.on[onlyWaiting] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.wakes) != 1 {
+		t.Fatalf("woke %d developers, want 1 (a reason of waiting wakes nobody)", len(r.actor.wakes))
+	}
+	w := r.actor.wakes[0]
+	if w.Task.Name != both {
+		t.Errorf("woke %s", w.Task.Name)
+	}
+	msg := w.Message()
+	for _, want := range []string{"## conflict", "message of conflict for cage/" + both, "## ci", "message of ci for"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the message lacks %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "approval") {
+		t.Errorf("the message has a reason the developer cannot mend:\n%s", msg)
+	}
+	if strings.Count(msg, "You are woken") != 1 {
+		t.Errorf("the reasons are not in one message:\n%s", msg)
+	}
+}
+
+func TestAWakeNeedsAFreeDeveloper(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	r := newRig(t, 1, ci)
+	busy := r.add(t, task.Running)
+	r.busy[busy] = true
+	idle := r.add(t, task.PROpen)
+	ci.on[idle] = true
+	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 0 {
+		t.Fatalf("woke %v with no free developer, %v", r.actor.wakes, err)
+	}
+	r.busy[busy] = false
+	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
+		t.Fatalf("woke %v with a free developer, %v", r.actor.wakes, err)
+	}
+}
+
+// ADR-037 (4): a reason that is not mended after MaxWakes wakes stops the
+// waking, and the task waits for a design decision; the counts are in the
+// store, so a new dispatcher goes on from them.
+func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	for i := range MaxWakes {
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.actor.wakes) != i+1 {
+			t.Fatalf("round %d: woke %d times", i+1, len(r.actor.wakes))
+		}
+		if i == 1 {
+			// A restart loses nothing: a new dispatcher, the same store.
+			d := *r.d
+			d.last = nil
+			r.d = &d
+		}
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.wakes) != MaxWakes {
+		t.Errorf("woke %d times, want %d and then stop", len(r.actor.wakes), MaxWakes)
+	}
+	if got := r.state(t, name); got != task.DesignQuestion {
+		t.Errorf("the task is %s, want design_question", got)
+	}
+	if len(r.notify.told) != 1 || r.notify.told[0] != name {
+		t.Errorf("the user was told %v", r.notify.told)
+	}
+	// Nobody is woken for a task that waits for a decision.
+	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != MaxWakes || len(r.notify.told) != 1 {
+		t.Errorf("a design question was woken again: %d wakes, %v", len(r.actor.wakes), err)
+	}
+}
+
+func TestACountStartsAgainWhenTheReasonIsMended(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	for range MaxWakes - 1 {
+		ci.on[name] = true
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ci.on[name] = false // mended
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ci.on[name] = true // comes back
+	for range MaxWakes - 1 {
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.state(t, name); got != task.Running {
+		t.Errorf("the task is %s: a count was not forgotten when the reason was mended", got)
+	}
+}
+
+func TestAReasonThatCannotBeToldLeavesTheTask(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ci.err = errors.New("GitHub is down")
+	err := r.d.Round(ctx)
+	if err == nil || !strings.Contains(err.Error(), "GitHub is down") {
+		t.Fatalf("Round = %v", err)
+	}
+	if got, _ := r.store.Wakes(ctx, name); got["ci"] != 1 {
+		t.Errorf("wakes = %v: a failed read changed the count", got)
+	}
+}
+
+func TestDryRunChangesNothing(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	r := newRig(t, 2, ci)
+	r.d.DryRun = true
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	for range MaxWakes + 2 {
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.state(t, name); got != task.Running {
+		t.Errorf("a dry run moved the task to %s", got)
+	}
+	if got, _ := r.store.Wakes(ctx, name); len(got) != 0 {
+		t.Errorf("a dry run counted wakes: %v", got)
+	}
+	// Nothing was counted, so the reason is never "not mended".
+	if len(r.notify.told) != 0 || len(r.actor.wakes) != MaxWakes+2 {
+		t.Errorf("told %v; woke %d times", r.notify.told, len(r.actor.wakes))
+	}
+}
+
+func TestAFailedStartOrWakeDoesNotStopTheRound(t *testing.T) {
+	r := newRig(t, 3)
+	r.add(t, task.Waiting)
+	r.add(t, task.Waiting)
+	r.actor.err = errors.New("cannot start")
+	err := r.d.Round(ctx)
+	if err == nil || len(r.actor.starts) != 2 {
+		t.Errorf("Round = %v after %d starts, want both tried", err, len(r.actor.starts))
+	}
+}
+
+// The config: a bad file leaves the last good one in force, and what is
+// fixed at start is not changed by it.
+func TestConfigIsReadEachRound(t *testing.T) {
+	r := newRig(t, 1)
+	r.add(t, task.Waiting)
+	r.add(t, task.Waiting)
+	good := r.d.Config
+	r.d.Config = func() (Config, error) { return Config{}, errors.New("half written") }
+	if err := r.d.Round(ctx); err == nil {
+		t.Fatal("the first config was not read, and Round did not fail")
+	}
+	r.d.Config = good
+	if err := r.d.Round(ctx); err != nil || len(r.actor.starts) != 1 {
+		t.Fatalf("Round = %v, started %v", err, r.actor.starts)
+	}
+	r.d.Config = func() (Config, error) { return Config{}, errors.New("half written") }
+	r.actor.starts = nil
+	if err := r.d.Round(ctx); err != nil || len(r.actor.starts) != 1 {
+		t.Errorf("with a broken file: %v, started %v; want the last config's 1", err, r.actor.starts)
+	}
+	if !strings.Contains(r.logs.String(), "using the last one") {
+		t.Errorf("log:\n%s", r.logs)
+	}
+	r.d.Config = func() (Config, error) {
+		c := r.cfg
+		c.Repository = "o/other"
+		return c, nil
+	}
+	_ = r.d.Round(ctx)
+	_ = r.d.Round(ctx)
+	if n := strings.Count(r.logs.String(), "restart to apply it"); n != 1 {
+		t.Errorf("warned %d times of a change of what is fixed, want once", n)
+	}
+}
+
+// ADR-037 (2): GitHub's rate limit makes the loop wait and log, not fail.
+func TestRunWaitsForTheRateLimit(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	limited := &funcReason{name: "limited", check: func(context.Context, Input) (*Finding, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return nil, &gate.RateLimitError{Reset: time.Now().Add(50 * time.Millisecond)}
+		}
+		return nil, nil
+	}}
+	r := newRig(t, 1, limited)
+	r.cfg.interval = time.Hour // only the limit's reset can start the next round
+	r.add(t, task.PROpen)
+	c, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.d.Run(c) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		n := calls
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the loop did not try again after the limit's reset")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v, want nil at the end of ctx", err)
+	}
+	if !strings.Contains(r.logs.String(), "waiting for GitHub's rate limit") {
+		t.Errorf("log:\n%s", r.logs)
+	}
+}
+
+type funcReason struct {
+	name  string
+	check func(context.Context, Input) (*Finding, error)
+}
+
+func (f *funcReason) Name() string                                        { return f.name }
+func (f *funcReason) Check(c context.Context, in Input) (*Finding, error) { return f.check(c, in) }
+
+func TestRunFailsIfTheFirstConfigCannotBeRead(t *testing.T) {
+	r := newRig(t, 1)
+	r.d.Config = func() (Config, error) { return Config{}, errors.New("no file") }
+	if err := r.d.Run(ctx); err == nil || !strings.Contains(err.Error(), "no file") {
+		t.Errorf("Run = %v", err)
+	}
+}
+
+// The whole frame once: a file, the real store, the one no-op reason, the
+// logging actor. It starts as many as the file says and wakes nobody.
+func TestEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dispatch.yaml")
+	write := func(developers int) {
+		t.Helper()
+		y := fmt.Sprintf("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\ndevelopers: %d\ninterval: 5s\n", developers)
+		if err := os.WriteFile(path, []byte(y), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(1)
+	st, err := task.Open(filepath.Join(dir, "state"), filepath.Join(dir, "state", "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var names []string
+	for range 3 {
+		tk, err := st.Add(ctx, "work", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, tk.Name)
+	}
+	if err := st.Start(ctx, names[0]); err != nil { // a task in review: no developer runs
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	d := &Dispatcher{
+		Store:   st,
+		Config:  func() (Config, error) { return LoadConfig(path) },
+		Reasons: []Reason{Noop{}},
+		Actor:   LogActor{log},
+		Notify:  LogNotifier{log},
+		Busy:    func(string) (bool, error) { return false, nil },
+		Repo:    "o/r",
+		Log:     log,
+	}
+	if err := d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if strings.Count(out, "would start the developer") != 1 || !strings.Contains(out, names[1]) || strings.Contains(out, names[2]) {
+		t.Errorf("one developer was to start, on %s:\n%s", names[1], out)
+	}
+	if strings.Contains(out, "would wake") {
+		t.Errorf("the no-op reason woke a developer:\n%s", out)
+	}
+	// The file is read again: two developers now.
+	write(2)
+	logs.Reset()
+	if err := d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(logs.String(), "would start the developer"); n != 2 {
+		t.Errorf("after the setting changed, %d starts:\n%s", n, logs.String())
+	}
+}
