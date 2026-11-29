@@ -12,7 +12,15 @@ order[name] := i if some i, name in required
 deny contains {"rule": "file-name", "path": doc.path, "line": 1, "message": msg} if {
 	msg := "the file name must be NNN.md"
 	some doc in input.documents
+	not adrlib.draft(doc)
 	not regex.match(`^\d{3}\.md$`, doc.name)
+}
+
+deny contains {"rule": "file-name", "path": doc.path, "line": 1, "message": msg} if {
+	msg := "the file name of a draft must be <ID>.md, with an ID like 20261129T162530Z-a3f9"
+	some doc in input.documents
+	adrlib.draft(doc)
+	not adrlib.draft_id(doc)
 }
 
 deny contains {"rule": "title", "path": doc.path, "line": 1, "message": msg} if {
@@ -25,8 +33,8 @@ deny contains {"rule": "title", "path": doc.path, "line": 1, "message": msg} if 
 deny contains {"rule": "title", "path": doc.path, "line": h.line, "message": msg} if {
 	some doc in input.documents
 	some h in adrlib.headings(doc, 1)
-	not regex.match(sprintf(`^ADR-%03d: \S`, [adrlib.number(doc)]), h.text)
-	msg := sprintf("the H1 must be \"ADR-%03d: Title\"", [adrlib.number(doc)])
+	not regex.match(sprintf(`^ADR-%s: \S`, [adrlib.key(doc)]), h.text)
+	msg := sprintf("the H1 must be \"ADR-%s: Title\"", [adrlib.key(doc)])
 }
 
 deny contains {"rule": "required-sections", "path": doc.path, "line": 1, "message": msg} if {

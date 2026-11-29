@@ -9,30 +9,41 @@ numbered := [{"path": doc.path, "number": adrlib.number(doc)} | some doc in inpu
 
 numbers_present contains d.number if some d in numbered
 
+# What "ADR-..." can name: a number (as 001) or the ID of a draft.
+keys_present contains adrlib.key(doc) if some doc in input.documents
+
+drafts := [{"path": doc.path, "id": adrlib.draft_id(doc)} | some doc in input.documents]
+
 # The replacement graph, keyed by path so that duplicate numbers do not
 # make the object conflict.
-replacement_graph[doc.path] := {d.path | some r in adrlib.refs(doc); some d in numbered; d.number == r.target} if {
+replacement_graph[doc.path] := {d.path | some r in adrlib.refs(doc); some d in input.documents; adrlib.key(d) == r.target} if {
 	some doc in input.documents
 }
 
 deny contains {"rule": "reference-target", "path": doc.path, "line": r.line, "message": msg} if {
 	some doc in input.documents
 	some r in adrlib.refs(doc)
-	not r.target in numbers_present
-	msg := sprintf("%s ADR-%03d, which does not exist", [r.kind, r.target])
+	not r.target in keys_present
+	msg := sprintf("%s ADR-%s, which does not exist", [r.kind, r.target])
 }
 
 deny contains {"rule": "reference-direction", "path": doc.path, "line": r.line, "message": msg} if {
 	some doc in input.documents
 	some r in adrlib.refs(doc)
-	r.target <= adrlib.number(doc)
-	msg := sprintf("%s ADR-%03d must point to a later ADR", [r.kind, r.target])
+	adrlib.rank(r.target) <= adrlib.rank(adrlib.key(doc))
+	msg := sprintf("%s ADR-%s must point to a later ADR", [r.kind, r.target])
 }
 
 deny contains {"rule": "duplicate-number", "path": d.path, "line": 1, "message": msg} if {
 	some d in numbered
 	count([x | some x in numbered; x.number == d.number]) > 1
 	msg := sprintf("ADR number %03d is used by more than one file", [d.number])
+}
+
+deny contains {"rule": "duplicate-id", "path": d.path, "line": 1, "message": msg} if {
+	some d in drafts
+	count([x | some x in drafts; x.id == d.id]) > 1
+	msg := $"draft ID {d.id} is used by more than one file"
 }
 
 deny contains {"rule": "number-sequence", "path": d.path, "line": 1, "message": msg} if {
@@ -56,7 +67,7 @@ deny contains {"rule": "replacement-cycle", "path": doc.path, "line": r.line, "m
 	msg := "this ADR is in a cycle of replacements"
 	some doc in input.documents
 	some r in adrlib.refs(doc)
-	some d in numbered
-	d.number == r.target
+	some d in input.documents
+	adrlib.key(d) == r.target
 	doc.path in graph.reachable(replacement_graph, {d.path})
 }
