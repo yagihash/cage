@@ -302,8 +302,8 @@ func runFollowUps(ctx context.Context, env Env, args []string) error {
 		}
 		for _, n := range pulls {
 			pr, err := gh.PullRequest(ctx, repo, n)
-			var limit *gate.RateLimitError
-			if errors.As(err, &limit) {
+			var rl *gate.RateLimitError
+			if errors.As(err, &rl) {
 				fmt.Fprintf(env.Stderr, "cage review follow-ups: stopped at %s#%d: %v\n", repo, n, err)
 				return err
 			}

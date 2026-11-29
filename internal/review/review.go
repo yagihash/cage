@@ -161,6 +161,11 @@ func (w *Watcher) Round(ctx context.Context) error {
 				}
 				w.handed[key]++
 				w.Log.Warn("the review goes back and forth; handing it to the user", "pr", t.String(), "rounds", progress.Rounds)
+				// A failed HandOver is tried again, so a second ask-user comment
+				// can appear when Comment succeeded on GitHub but returned an
+				// error (a 502 after the create). That is accepted and not
+				// checked for: the hand-over reads the same either way, and
+				// ProgressOf needs only one marker.
 				if err := w.HandOver(ctx, t); err != nil {
 					w.Log.Warn("cannot hand the pull request to the user", "pr", t.String(), "attempt", w.handed[key], "err", err)
 				} else {
