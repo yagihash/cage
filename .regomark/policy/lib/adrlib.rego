@@ -80,3 +80,21 @@ refs(doc) := {{"kind": m[1], "target": m[2], "line": status_paragraph(doc).line 
 	some i, l in status_lines(doc)
 	some m in regex.find_all_string_submatch_n(ref_pattern, l, 1)
 }
+
+# The draft IDs a numbered ADR was written under: the lines "Draft ID: <ID>"
+# in its History section (tools/adrnumber writes them when it numbers a draft).
+draft_ids_of(doc) := {m[1] |
+	not draft(doc)
+	some b in section(doc, "History")
+	some m in regex.find_all_string_submatch_n(concat("", [`(?m)^Draft ID: (`, id_pattern, `)[ \t]*$`]), b.text, -1)
+}
+
+# The draft IDs a document names, as ADR-<ID> in the text or as a link to
+# draft/<ID>.md, with the line of the mention.
+mentioned_ids(doc) := {{"id": m[1], "line": b.line} |
+	some b in doc.blocks
+	some m in regex.find_all_string_submatch_n(concat("", [`ADR-(`, id_pattern, `)\b`]), b.text, -1)
+} | {{"id": m[1], "line": l.line} |
+	some l in doc.links
+	some m in regex.find_all_string_submatch_n(concat("", [`draft/(`, id_pattern, `)\.md`]), l.dest, -1)
+}

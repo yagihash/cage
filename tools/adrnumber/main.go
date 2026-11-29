@@ -85,6 +85,10 @@ func run(root string, args []string, out io.Writer) error {
 	for _, d := range drafts {
 		moved[filepath.ToSlash(filepath.Join("docs/adr/draft", d.id+".md"))] = fmt.Sprintf("docs/adr/%03d.md", d.num)
 	}
+	idOf := map[string]string{} // old relative path -> draft ID
+	for _, d := range drafts {
+		idOf[filepath.ToSlash(filepath.Join("docs/adr/draft", d.id+".md"))] = d.id
+	}
 	files, err := textFiles(root, moved)
 	if err != nil {
 		return err
@@ -116,6 +120,9 @@ func run(root string, args []string, out io.Writer) error {
 			})
 		}
 		s = rewrite(s)
+		if isDraft {
+			s = withDraftID(s, idOf[f])
+		}
 		if !isDraft && s == string(data) {
 			continue
 		}
@@ -151,6 +158,40 @@ func run(root string, args []string, out io.Writer) error {
 	// Remove the draft directory when it is empty; ignore "not empty".
 	_ = os.Remove(filepath.Join(adrDir, "draft"))
 	return nil
+}
+
+// withDraftID records the draft's provisional ID as a line "Draft ID: <id>" in
+// the "## History" section, which it adds at the end when the ADR has none.
+// References outside the repository keep using the ID, so that
+// grep -r <id> docs/adr finds the number.
+func withDraftID(s, id string) string {
+	line := "Draft ID: " + id
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	start := -1
+	for i, l := range lines {
+		if strings.TrimRight(l, " \t") == line {
+			return s
+		}
+		if start < 0 && strings.TrimRight(l, " \t") == "## History" {
+			start = i
+		}
+	}
+	if start < 0 {
+		return strings.Join(lines, "\n") + "\n\n## History\n\n" + line + "\n"
+	}
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "## ") || strings.HasPrefix(lines[i], "# ") {
+			end = i
+			break
+		}
+	}
+	section := strings.TrimRight(strings.Join(lines[start:end], "\n"), "\n") + "\n\n" + line + "\n"
+	out := strings.Join(lines[:start], "\n") + "\n" + section
+	if end < len(lines) {
+		out += "\n" + strings.Join(lines[end:], "\n") + "\n"
+	}
+	return out
 }
 
 // In a moved draft, "](../x" becomes "](./x" and "](../../x" becomes "](../x".
