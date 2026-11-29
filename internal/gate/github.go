@@ -175,14 +175,19 @@ type ghUser struct {
 }
 
 type ghPull struct {
-	Number       int    `json:"number"`
-	State        string `json:"state"`
-	Draft        bool   `json:"draft"`
-	Merged       bool   `json:"merged"`
-	Body         string `json:"body"`
-	ChangedFiles int    `json:"changed_files"`
-	User         ghUser `json:"user"`
-	Base         struct {
+	Number   int    `json:"number"`
+	State    string `json:"state"`
+	Draft    bool   `json:"draft"`
+	Merged   bool   `json:"merged"`
+	Title    string `json:"title"`
+	MergedAt string `json:"merged_at"`
+	// Mergeable is null while GitHub has not computed it yet.
+	Mergeable      *bool  `json:"mergeable"`
+	MergeableState string `json:"mergeable_state"`
+	Body           string `json:"body"`
+	ChangedFiles   int    `json:"changed_files"`
+	User           ghUser `json:"user"`
+	Base           struct {
 		Ref  string `json:"ref"`
 		Repo struct {
 			FullName      string `json:"full_name"`
@@ -547,4 +552,76 @@ func clip(s string, n int) string {
 		cut--
 	}
 	return s[:cut] + "..."
+}
+
+// BranchPull is the open pull request of a branch, with whether it merges.
+type BranchPull struct {
+	Number int
+	// Mergeable is nil while GitHub has not computed it (it does so lazily).
+	Mergeable *bool
+	// MergeableState is GitHub's word: dirty is a conflict, behind is not.
+	MergeableState string
+}
+
+// OpenPullOfBranch reads the open pull request whose head is branch of
+// repo itself. It returns nil, nil when there is none.
+func (g *GitHub) OpenPullOfBranch(ctx context.Context, repo, branch string) (*BranchPull, error) {
+	owner, _, _ := strings.Cut(repo, "/")
+	var found []ghPull
+	path := "/repos/" + repo + "/pulls?state=open&per_page=1&head=" + url.QueryEscape(owner+":"+branch)
+	if err := g.do(ctx, repo, http.MethodGet, path, nil, &found); err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+	// The list does not carry mergeable; the single pull does.
+	p, err := g.pull(ctx, repo, found[0].Number)
+	if err != nil {
+		return nil, err
+	}
+	return &BranchPull{Number: p.Number, Mergeable: p.Mergeable, MergeableState: p.MergeableState}, nil
+}
+
+// MergedPull is a pull request that was merged.
+type MergedPull struct {
+	Number int
+	Title  string
+}
+
+// MergedSinceMergeBase lists the pull requests merged into base after the
+// merge base of base and head (a branch of repo), the latest first, at
+// most limit of them. It reads the comparison and one page of the latest
+// closed pull requests into base.
+func (g *GitHub) MergedSinceMergeBase(ctx context.Context, repo, base, head string, limit int) ([]MergedPull, error) {
+	var cmp struct {
+		MergeBase struct {
+			Commit struct {
+				Committer struct {
+					Date time.Time `json:"date"`
+				} `json:"committer"`
+			} `json:"commit"`
+		} `json:"merge_base_commit"`
+	}
+	if err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/compare/"+url.PathEscape(base)+"..."+url.PathEscape(head)+"?per_page=1", nil, &cmp); err != nil {
+		return nil, err
+	}
+	since := cmp.MergeBase.Commit.Committer.Date
+	if since.IsZero() {
+		return nil, errors.New("the comparison has no merge base date")
+	}
+	var closed []ghPull
+	path := "/repos/" + repo + "/pulls?state=closed&sort=updated&direction=desc&per_page=100&base=" + url.QueryEscape(base)
+	if err := g.do(ctx, repo, http.MethodGet, path, nil, &closed); err != nil {
+		return nil, err
+	}
+	out := []MergedPull{}
+	for _, p := range closed {
+		at, err := time.Parse(time.RFC3339, p.MergedAt)
+		if err != nil || !at.After(since) || len(out) == limit {
+			continue
+		}
+		out = append(out, MergedPull{Number: p.Number, Title: p.Title})
+	}
+	return out, nil
 }

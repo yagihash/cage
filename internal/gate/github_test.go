@@ -394,3 +394,57 @@ func TestPullsReadsOnlyAsManyPagesAsTheLimitNeeds(t *testing.T) {
 		t.Errorf("limit 250: %d pulls, %v, queries %v", len(got), err, queries)
 	}
 }
+
+func TestOpenPullOfBranchAndWhatMergedSince(t *testing.T) {
+	testenv.NeedsPorts(t)
+	for name, c := range map[string]struct {
+		list      string
+		mergeable string
+		want      *BranchPull
+	}{
+		"conflict": {`[{"number":7}]`, `"mergeable":false,"mergeable_state":"dirty"`, &BranchPull{Number: 7, MergeableState: "dirty"}},
+		"not yet":  {`[{"number":7}]`, `"mergeable":null,"mergeable_state":"unknown"`, &BranchPull{Number: 7, MergeableState: "unknown"}},
+		"no pull":  {`[]`, ``, nil},
+	} {
+		var gotHead string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/o/r/pulls":
+				gotHead = r.URL.Query().Get("head")
+				w.Write([]byte(c.list))
+			case "/repos/o/r/pulls/7":
+				w.Write([]byte(`{"number":7,` + c.mergeable + `}`))
+			default:
+				t.Errorf("%s: unexpected %s", name, r.URL)
+			}
+		}))
+		g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+		got, err := g.OpenPullOfBranch(context.Background(), repo, "cage/x")
+		srv.Close()
+		if err != nil || gotHead != "o:cage/x" {
+			t.Fatalf("%s: %v, head %q", name, err, gotHead)
+		}
+		if (got == nil) != (c.want == nil) || got != nil && (got.Number != c.want.Number || got.MergeableState != c.want.MergeableState || got.Mergeable != nil && *got.Mergeable) {
+			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/compare/main...cage/x":
+			w.Write([]byte(`{"merge_base_commit":{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}}`))
+		case "/repos/o/r/pulls":
+			w.Write([]byte(`[{"number":9,"title":"new","merged_at":"2026-01-03T00:00:00Z"},
+				{"number":8,"title":"closed unmerged","merged_at":null},
+				{"number":5,"title":"old","merged_at":"2026-01-01T00:00:00Z"}]`))
+		default:
+			t.Errorf("unexpected %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
+	got, err := g.MergedSinceMergeBase(context.Background(), repo, "main", "cage/x", 10)
+	if err != nil || len(got) != 1 || got[0].Number != 9 {
+		t.Errorf("got %+v, %v; want only #9", got, err)
+	}
+}
