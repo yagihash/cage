@@ -8,7 +8,7 @@ issuer := "https://yagihash.github.io/cages"
 # approve them (ADR-002).
 app := "yagihash-cage-developer"
 
-# No checks and no statuses: only the gate App may report the cage/gate check (ADR-009, ADR-019). No workflows: a change
+# No checks and no statuses: only the gate App may report the cage/gate check (ADR-009, ADR-019, ADR-032). No workflows: a change
 # to .github/workflows goes through the user (ADR-006).
 permissions := {
 	"contents": "write",

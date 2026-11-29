@@ -10,7 +10,8 @@ issuer := "https://yagihash.github.io/cages"
 app := "yagihash-cage-reviewer"
 
 # Reviews and review requests need pull_requests: write. Nothing that changes code or settings: no contents: write, so the
-# reviewer cannot push, and no checks: the gate's check is the gate's (ADR-019). It cannot merge either: merging needs
+# reviewer cannot push, and no checks write: the gate's check is the gate's (ADR-019, ADR-032). checks: read lets it
+# read whether CI passed. It cannot merge either: merging needs
 # contents: write.
 permissions := {
 	"pull_requests": "write",

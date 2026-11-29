@@ -125,7 +125,7 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 - `cage gate`（PR を見回り、`cage/gate` の check を出す。`--once`、`--dry-run`）と、gate の App の ghmint のポリシー（#55）、auto-merge のワークフロー（#56）: 済み。
 - `cage review`（reviewer を sandbox の中で起動する）と、reviewer の App の ghmint のポリシー（`.github/ghmint/cage-reviewer.rego`）。
 - yagihash/.github の ruleset: main で `cage/gate`（gate の App に限る）と `ci-ok` を必須にし、承認の数の要件を 0 にした（yagihash/.github#132）。大事な場所に触らない PR は、reviewer の Approve で gate が通すと、auto-merge で入る。
-- 残り: ruleset を `cage/gate` に切り替えること、止める信号の出どころ（Mac のテスト、scheduled workflow）、`gh event listen` で見回りを早めること。
+- 残り: 止める信号の出どころ（Mac のテスト、scheduled workflow）、`gh event listen` で見回りを早めること。
 
 ## Phase 7: review（B）と auditor
 
