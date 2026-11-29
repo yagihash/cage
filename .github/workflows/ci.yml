@@ -109,7 +109,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # About 1.5 minutes at most so far (2026-11-29): twice that and a little, so a hang shows up soon.
+    timeout-minutes: 4
     permissions:
       contents: read
 
@@ -153,7 +154,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: macos-26
-    timeout-minutes: 15
+    # About 3 minutes at most so far (2026-11-29): twice that, so a hang (#76) shows up soon.
+    timeout-minutes: 6
     permissions:
       contents: read
       # octocov: comment on the pull request
