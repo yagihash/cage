@@ -23,9 +23,9 @@ section(doc, name) := [b |
 	j < end
 ]
 
-# The number in the file name (1 for 001-foo.md).
+# The number in the file name (1 for 001.md).
 number(doc) := to_number(m[0][1]) if {
-	m := regex.find_all_string_submatch_n(`^(\d{3})-`, doc.name, 1)
+	m := regex.find_all_string_submatch_n(`^(\d{3})\.md$`, doc.name, 1)
 	count(m) == 1
 }
 

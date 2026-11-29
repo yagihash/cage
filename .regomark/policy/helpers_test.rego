@@ -35,7 +35,7 @@ adr_blocks(n, status) := [
 	block("paragraph", 31, "The cost."),
 ]
 
-name_of(n) := sprintf("%03d-title.md", [n])
+name_of(n) := sprintf("%03d.md", [n])
 
 path_of(n) := $"docs/adr/{name_of(n)}"
 
@@ -88,3 +88,8 @@ hits(docs) := {[v.rule, v.path, v.line] | some v in deny_of(docs)}
 rules_of(docs) := {v.rule | some v in deny_of(docs)}
 
 messages_of(docs, rule) := {v.message | some v in deny_of(docs); v.rule == rule}
+
+# A document numbered n at another path, as if two files carried the same
+# number. With NNN.md names the file system forbids this inside docs/adr, so
+# the policy guards the case where a file sits in a subdirectory.
+elsewhere(n, blocks) := object.union(document(sprintf("%03d.md", [n]), blocks, []), {"path": sprintf("docs/adr/other/%03d.md", [n])})

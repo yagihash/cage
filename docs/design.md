@@ -83,7 +83,7 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 
 ### パーツを単体で使う
 
-パーツは、ハーネスの設定なしで動くサブコマンドとしても使える（[ADR-015](./adr/015-parts-run-on-their-own.md)）。ハーネス（`cage up`）は、`cage.yaml` から各パーツの設定を作り、パーツを起動して組み合わせる。
+パーツは、ハーネスの設定なしで動くサブコマンドとしても使える（[ADR-015](./adr/015.md)）。ハーネス（`cage up`）は、`cage.yaml` から各パーツの設定を作り、パーツを起動して組み合わせる。
 
 ```
 $ cage proxy --config proxy.yaml      # MITM proxy（ログ、トークンの差し込み）
@@ -103,7 +103,7 @@ git-remote-cage                        # git が push のときに呼ぶ remote 
 
 ## 配布とパッケージ構成
 
-- Go のバイナリは `cage` 1 つにする。`git-remote-cage` は `cage` への symlink で、起動されたときの名前で remote helper として動く。Secure Enclave の補助バイナリ `cage-se`（Swift）は別にする（[ADR-016](./adr/016-one-go-binary-with-a-remote-helper-link.md)）。
+- Go のバイナリは `cage` 1 つにする。`git-remote-cage` は `cage` への symlink で、起動されたときの名前で remote helper として動く。Secure Enclave の補助バイナリ `cage-se`（Swift）は別にする（[ADR-016](./adr/016.md)）。
 - Homebrew の formula を 1 つにし（yagihash/homebrew-tap）、3 つを一緒に入れる。
 
 ```
@@ -171,11 +171,11 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - クレーム名は GitHub Actions の OIDC に合わせる。
 - `sub` は `cage:machine:<hex>` にする。`<hex>` は、マシンのハードウェア UUID（IOPlatformUUID）に `cage-machine:` を前に付けた文字列の SHA-256 である。UUID そのものは公開しない。`cage key show` が、このマシンの `sub` を出力する。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。`sub` は自己申告で、JWKS に複数のマシンの鍵が並ぶと、あるマシンがほかのマシンの UUID を書けてしまう（ADR-022）。
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
-- 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、`proxy.yaml` の `github.repositories` の最初のリポジトリのトークンを使う。トークンは、トンネルの宛先が GitHub のホストと完全に一致するときだけ付ける（[ADR-025](./adr/025-tokens-go-only-where-the-tunnel-goes.md)）。
+- 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、`proxy.yaml` の `github.repositories` の最初のリポジトリのトークンを使う。トークンは、トンネルの宛先が GitHub のホストと完全に一致するときだけ付ける（[ADR-025](./adr/025.md)）。
 
 ### トークンの引き換えとキャッシュ
 
-- ghmint の `/token` を RFC 7523 の形で呼ぶ（`grant_type=jwt-bearer`、`assertion=<ID Token>`、`scope=<owner>/<repo>:<policy>`）。答えの `expires_in` から期限を決める（[ADR-024](./adr/024-github-app-tokens-stay-in-the-proxy.md)）。
+- ghmint の `/token` を RFC 7523 の形で呼ぶ（`grant_type=jwt-bearer`、`assertion=<ID Token>`、`scope=<owner>/<repo>:<policy>`）。答えの `expires_in` から期限を決める（[ADR-024](./adr/024.md)）。
 - トークンは cage のメモリの中だけに置き、ログ、エラー、端末に出さない。役割、リポジトリ、ポリシーの組ごとに 1 つ持ち、期限の 10 分前を過ぎたら取り直す。同じ組を同時に求められたら、ghmint には 1 回だけ問い合わせる。
 - `cage token mint` で、ghmint で引き換えられるかを確かめられる（トークンは出さず、期限だけを出す）。実装は `internal/token`。
 
@@ -195,7 +195,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 再起動後、一度もログインしていない間は署名できない。これは受け入れる（`cage up` し直す運用）。
 - CryptoKit の `rawRepresentation` が、そのまま ES256 の r‖s（64 バイト）になる。
 - Go 側は `crypto.Signer` を境目にして、将来 Keychain 方式に移れるようにする。
-- `cage-se` は SHA-256 の digest に署名する（`create` / `public-key` / `sign`）。Go の側は、返った署名を公開鍵で検証してから使う。鍵は作り直さない（[ADR-021](./adr/021-cage-se-signs-digests-and-never-replaces-a-key.md)）。
+- `cage-se` は SHA-256 の digest に署名する（`create` / `public-key` / `sign`）。Go の側は、返った署名を公開鍵で検証してから使う。鍵は作り直さない（[ADR-021](./adr/021.md)）。
 - `cage key create` で鍵を作り、`cage key show` で公開鍵の JWK（kid は RFC 7638 の thumbprint）を出力する。鍵の blob は `~/.local/share/cage/keys/id-token.blob` に置く。
 - リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる（識別子の違う別のバイナリや、別の場所にコピーした blob でも署名できることを試作で確かめた）。そのため、エージェントの sandbox で blob の置き場所の読み取りを禁止する。
 - sandbox の中からは、blob を読める場所に置いても署名できなかった（Secure Enclave を仲介する `com.apple.ctkd.token-client` への接続を sandbox が拒否する）。この二重の守りを保つため、sandbox の分離を弱める設定は有効にしない（ADR-012）。
@@ -205,12 +205,12 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 ## proxy
 
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
-- WebSocket などの Upgrade は通さない。内側のアドレスは、IANA の特殊用途の範囲、IPv4 を埋め込んだ IPv6、この Mac のアドレスとリンクのプレフィックスまで含めて判定する（[ADR-027](./adr/027-the-proxy-refuses-upgrades-and-reads-internal-widely.md)）。
-- proxy は、宛先の許可と拒否のポリシーを持たない（[ADR-020](./adr/020-the-proxy-has-no-destination-policy-for-now.md)。試作は見送った）。止めるのは、内側のアドレスへの接続（ADR-017）と、宛先のすり替え（SNI と Host の食い違い）だけである。
-- エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する（[ADR-019](./adr/019-github-operations-are-guarded-on-github.md)）。
-- アクセスログは JSON Lines で出力する（[ADR-018](./adr/018-the-access-log-keeps-only-metadata.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
+- WebSocket などの Upgrade は通さない。内側のアドレスは、IANA の特殊用途の範囲、IPv4 を埋め込んだ IPv6、この Mac のアドレスとリンクのプレフィックスまで含めて判定する（[ADR-027](./adr/027.md)）。
+- proxy は、宛先の許可と拒否のポリシーを持たない（[ADR-020](./adr/020.md)。試作は見送った）。止めるのは、内側のアドレスへの接続（ADR-017）と、宛先のすり替え（SNI と Host の食い違い）だけである。
+- エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する（[ADR-019](./adr/019.md)）。
+- アクセスログは JSON Lines で出力する（[ADR-018](./adr/018.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
 - GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
-- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`。[ADR-023](./adr/023-the-role-of-a-request-is-the-port-it-came-in-on.md)）。役割のない `listen` のポートの通信には、トークンを差し込まない。
+- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`。[ADR-023](./adr/023.md)）。役割のない `listen` のポートの通信には、トークンを差し込まない。
 
 ### ポリシーの層
 
@@ -227,14 +227,14 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 ## 閉じ込め
 
 - エージェントは Claude Code を headless（`claude -p --output-format stream-json`）で子プロセスとして起動する。sandbox を有効にする。
-- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json を生成し、決めた環境変数だけで Claude Code を起動する（`cage agent run`。[ADR-026](./adr/026-agents-start-with-only-what-cage-sets.md)）。
-- エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012-agents-get-only-what-cage-provides.md)）。
+- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json を生成し、決めた環境変数だけで Claude Code を起動する（`cage agent run`。[ADR-026](./adr/026.md)）。
+- エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012.md)）。
   - 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する（ADR-026）。
   - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
 - 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
-- タスクの作業場所は、土台の clone から `git clone --shared` で作る（[ADR-028](./adr/028-each-task-works-in-its-own-shared-clone.md)）。`.git` は作業場所の中にあり、土台の objects は読むだけで共有する。`git worktree` は使わない（common dir への書き込みを許すと、土台の `.git/config` を書かれ、sandbox の外の git で任意のコマンドが動くため）。土台では objects を消さない。タスクの名前、作業場所、ブランチは cage が決め、エージェントはブランチを選ばない（[ADR-035](./adr/035-each-task-has-a-name-cage-gives-and-its-own-worktree.md)）。
+- タスクの作業場所は、土台の clone から `git clone --shared` で作る（[ADR-028](./adr/028.md)）。`.git` は作業場所の中にあり、土台の objects は読むだけで共有する。`git worktree` は使わない（common dir への書き込みを許すと、土台の `.git/config` を書かれ、sandbox の外の git で任意のコマンドが動くため）。土台では objects を消さない。タスクの名前、作業場所、ブランチは cage が決め、エージェントはブランチを選ばない（[ADR-035](./adr/035.md)）。
 - cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ（ADR-028）。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
 - ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
@@ -244,7 +244,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 
 ## コミット
 
-- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API でコミットを作り直して、GitHub に署名させる（[ADR-008](./adr/008-commits-are-verified-by-github.md)、[ADR-013](./adr/013-the-remote-helper-replays-commits-as-the-app.md)）。
+- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API でコミットを作り直して、GitHub に署名させる（[ADR-008](./adr/008.md)、[ADR-013](./adr/013.md)）。
 - git の remote helper（`git-remote-cage`）を作り、`url."cage::https://github.com/".pushInsteadOf` で push だけを差し替える。fetch は通常の HTTPS のまま。
   - エージェントは普段どおり `git push` する（新しいブランチ、追加の push、force push、stacked PR を試作で確かめた）。
   - remote helper は、REST の Git Data API（blob、tree、commit）で、作者を指定せずにコミットを作り直す。作者を指定すると署名されない。
@@ -258,14 +258,14 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 
 ## gate とマージ
 
-gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gate-passes-on-the-reviewers-and-the-users-approvals.md)）。
+gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）。
 
 - main の ruleset:
   - 必須の check は `cage/gate` で、出してよい App は `yagihash-cage-gate` だけにする。
   - 承認の数の要件は 0 にする。
   - bypass は、admin の PR からのマージ（ユーザーの名義で大事な場所を変える PR のため）と、gh-infra の App に限る。
 - gate は、ユーザーの Mac の上で `cage gate` として動かし続け、開いている PR を決まった間隔で見る。
-- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038-reviews-run-in-parallel-each-pull-request-in-its-own-worktree.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
+- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
 - gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ）。
@@ -280,13 +280,13 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029-the-gat
 
 ## 自律ループ
 
-- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014-tasks-live-in-cage-not-in-github-issues.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033-tasks-are-kept-in-sqlite-and-reached-through-mcp.md)）。タスクの番号と名前と状態はこのデータベースが持ち、ユーザーは `cage task` で読み書きする（[ADR-036](./adr/036-the-task-store-gives-task-numbers-and-holds-their-state.md)。MCP サーバーはまだない）。タスクには全体で 1 つの順番と依存関係がある（[ADR-039](./adr/039-tasks-have-one-order-and-dependencies.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
+- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033.md)）。タスクの番号と名前と状態はこのデータベースが持ち、ユーザーは `cage task` で読み書きする（[ADR-036](./adr/036.md)。MCP サーバーはまだない）。タスクには全体で 1 つの順番と依存関係がある（[ADR-039](./adr/039.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
   - タスクを作れるのは、ユーザーと planner / auditor だけ。GitHub の issue からは着手しない。
   - エージェントはデータベースに直接触れず、cage が用意する口を通して読み書きする。
 - **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。
   - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
-  - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため。[ADR-037](./adr/037-the-dispatcher-is-a-loop-over-the-task-store.md)）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
+  - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため。[ADR-037](./adr/037.md)）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
   - `cage dispatch` が、タスクのデータベースを読んで回るループとして動かす。同じ理由が直らないときは、起こすのをやめ、タスクを設計の相談待ちにする（ADR-037）。
 - **planner**: `goals.md` を読み取り専用で受け取って、タスクを切り出し、依存関係を登録する。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
