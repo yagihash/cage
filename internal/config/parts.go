@@ -26,11 +26,13 @@ const (
 	GatePolicy = "policy/gate.rego"
 )
 
-// The roles in the project's proxy. The dispatcher starts developers with
-// DeveloperRole; review.yaml names ReviewerRole.
+// The roles' names in ID tokens (cage_role) and in the project's proxy.
+// The dispatcher starts developers with DeveloperRole; review.yaml names
+// ReviewerRole.
 const (
 	DeveloperRole = "dev"
 	ReviewerRole  = "review"
+	GateRole      = "gate"
 )
 
 // The ghmint policies of the roles' tokens in the target repositories
@@ -40,6 +42,39 @@ const (
 	reviewerPolicy  = "cage-reviewer"
 	gatePolicy      = "cage-gate"
 )
+
+// Role is one of cage's roles that has a GitHub App.
+type Role struct {
+	// Name is the role as cage.yaml's github.apps names it.
+	Name string
+	// CageRole is the role in its ID tokens (cage_role).
+	CageRole string
+	// Policy is the ghmint policy of its tokens in a target repository.
+	Policy string
+	// Agent says whether the role is an agent's, which may not write
+	// checks or statuses (ADR-019): only the gate reports cage/gate.
+	Agent bool
+}
+
+// Roles are cage's roles that have a GitHub App, in a fixed order.
+var Roles = []Role{
+	{"developer", DeveloperRole, developerPolicy, true},
+	{"reviewer", ReviewerRole, reviewerPolicy, true},
+	{"gate", GateRole, gatePolicy, false},
+}
+
+// Of returns the App of role (a Role's Name).
+func (a Apps) Of(role string) App {
+	switch role {
+	case "developer":
+		return a.Developer
+	case "reviewer":
+		return a.Reviewer
+	case "gate":
+		return a.Gate
+	}
+	return App{}
+}
 
 // Parts are the parts' configuration files that cage up writes, in the
 // parts' own formats (ADR-015). The paths are absolute.
@@ -110,7 +145,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		}
 	}
 	reviewCfg := review.Config{
-		GitHub: gh, Reviewer: who.Apps.Reviewer, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
+		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
 		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
 		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(),
 	}
@@ -134,12 +169,12 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		{ps.Developer, agentFor(DeveloperRole, p.Developer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Reviewer, agentFor(ReviewerRole, p.Reviewer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Gate, gate.Config{
-			GitHub: gh, User: who.User, Reviewer: who.Apps.Reviewer, App: who.Apps.Gate, TokenPolicy: gatePolicy, Policy: policyPath,
+			GitHub: gh, User: who.User, Reviewer: who.Apps.Reviewer.Slug, App: who.Apps.Gate.Slug, TokenPolicy: gatePolicy, Policy: policyPath,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
 		{ps.Dispatch, dispatch.Config{
 			Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
-			Repository: repo, Reviewer: who.Apps.Reviewer, User: who.User, Developers: p.Developer.Parallel,
+			Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
 		}, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
 	}
 

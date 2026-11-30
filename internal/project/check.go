@@ -1,0 +1,357 @@
+package project
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/yagihash/cage/internal/policy"
+)
+
+// State is the answer of one check. A check that cannot decide says so,
+// and never passes for one that holds (ADR-053): cage up starts only when
+// every check holds.
+type State string
+
+const (
+	Holds     State = "holds"
+	Fails     State = "fails"
+	Undecided State = "undecided"
+)
+
+// Result is one check on one repository ("" for the cages repository).
+type Result struct {
+	Repository string `json:"repository,omitempty"`
+	Check      string `json:"check"`
+	State      State  `json:"state"`
+	Reason     string `json:"reason"`
+}
+
+// GateCheck is the check run the gate reports, which main requires.
+const GateCheck = "cage/gate"
+
+// Mint asks ghmint for role's token on repo, with policy. It says only
+// whether ghmint gave one: an error that wraps ErrRefused is ghmint's no;
+// any other (ghmint not reached, no key) cannot tell.
+type Mint func(ctx context.Context, cageRole, repo, policy string) error
+
+// ErrRefused is ghmint refusing a token.
+var ErrRefused = errors.New("ghmint refused")
+
+// Check checks the GitHub side of info's project against ADR-009 and
+// ADR-019: what cage up refuses to start without.
+func Check(ctx context.Context, gh *GitHub, info Info, mint Mint) []Result {
+	var rs []Result
+	for _, repo := range info.Repositories {
+		add := func(check string, s State, format string, a ...any) {
+			rs = append(rs, Result{Repository: repo.Name, Check: check, State: s, Reason: fmt.Sprintf(format, a...)})
+		}
+		r, err := gh.Repository(ctx, repo.Name)
+		if err != nil {
+			add("repository", Undecided, "%v", err)
+			continue
+		}
+		checkGateRequired(ctx, gh, info, r, add)
+		checkSignatures(ctx, gh, info, repo.Name, add)
+		if r.AllowAutoMerge {
+			add("auto-merge", Holds, "auto-merge is allowed")
+		} else {
+			add("auto-merge", Fails, "auto-merge is not allowed (allow_auto_merge)")
+		}
+		for _, role := range info.Roles {
+			checkPolicy(ctx, gh, info, role, repo, add)
+			if err := mint(ctx, role.CageRole, repo.Name, role.Policy); errors.Is(err, ErrRefused) {
+				add("token-"+role.Role, Fails, "ghmint gave no %s token with %s: %v", role.CageRole, role.Policy, err)
+			} else if err != nil {
+				add("token-"+role.Role, Undecided, "cannot ask ghmint for the %s token with %s: %v", role.CageRole, role.Policy, err)
+			} else {
+				add("token-"+role.Role, Holds, "ghmint gives the %s token with %s", role.CageRole, role.Policy)
+			}
+		}
+	}
+	rs = append(rs, checkCagesRepository(ctx, gh, info))
+	return rs
+}
+
+// Ready reports whether every result holds.
+func Ready(rs []Result) bool {
+	return !slices.ContainsFunc(rs, func(r Result) bool { return r.State != Holds })
+}
+
+type addFunc func(check string, s State, format string, a ...any)
+
+// checkGateRequired: the default branch requires cage/gate from the gate
+// App (ADR-009), as the rules in effect on it say, from every ruleset.
+func checkGateRequired(ctx context.Context, gh *GitHub, info Info, r Repository, add addFunc) {
+	const check = "gate-required"
+	gate := roleOf(info, "gate")
+	rules, err := gh.BranchRules(ctx, r.FullName, r.DefaultBranch)
+	if err != nil {
+		add(check, Undecided, "%v", err)
+		return
+	}
+	for _, rule := range rules {
+		if rule.Type != "required_status_checks" {
+			continue
+		}
+		var p struct {
+			Checks []struct {
+				Context       string `json:"context"`
+				IntegrationID *int64 `json:"integration_id"`
+			} `json:"required_status_checks"`
+		}
+		if err := json.Unmarshal(rule.Parameters, &p); err != nil {
+			add(check, Undecided, "a required_status_checks rule: %v", err)
+			return
+		}
+		for _, c := range p.Checks {
+			if c.Context != GateCheck || c.IntegrationID == nil || *c.IntegrationID != gate.AppID {
+				continue
+			}
+			// An agent's App that may bypass the ruleset could merge
+			// without the gate (ADR-009).
+			rs, err := gh.Ruleset(ctx, r.FullName, rule.RulesetID)
+			if err != nil {
+				add(check, Undecided, "the ruleset that requires %s: %v", GateCheck, err)
+				return
+			}
+			if s, why := agentBypass(info, rs); s != Holds {
+				add(check, s, "%s", why)
+				return
+			}
+			add(check, Holds, "%s requires %s from %s (ruleset %q)", r.DefaultBranch, GateCheck, gate.App, rs.Name)
+			return
+		}
+	}
+	add(check, Fails, "%s does not require %s from %s (integration_id %d)", r.DefaultBranch, GateCheck, gate.App, gate.AppID)
+}
+
+// checkSignatures: every branch requires signed commits (ADR-019), and no
+// agent's App may bypass it. It holds when one active ruleset requires
+// them on ~ALL branches, with no exclusion, and lets no agent's App by.
+func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, add addFunc) {
+	const check = "signatures-required"
+	rulesets, err := gh.Rulesets(ctx, repo)
+	if err != nil {
+		add(check, Undecided, "%v", err)
+		return
+	}
+	for _, rs := range rulesets {
+		if rs.Target != "branch" || rs.Enforcement != "active" || !slices.ContainsFunc(rs.Rules, func(r Rule) bool { return r.Type == "required_signatures" }) {
+			continue
+		}
+		rn := rs.Conditions.RefName
+		if rn == nil || !slices.Contains(rn.Include, "~ALL") || len(rn.Exclude) > 0 {
+			continue
+		}
+		if s, why := agentBypass(info, rs); s != Holds {
+			add(check, s, "%s", why)
+			return
+		}
+		add(check, Holds, "ruleset %q requires signed commits on all branches", rs.Name)
+		return
+	}
+	add(check, Fails, "no active ruleset requires signed commits on all branches (~ALL, nothing excluded)")
+}
+
+// checkPolicy evaluates the role's ghmint policy in repo as ghmint would,
+// for a token of this machine: it must take cages.yaml's issuer, give the
+// role's App, allow this machine, and give an agent's role no write on
+// checks or statuses (ADR-019).
+func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo RepositoryInfo, add addFunc) {
+	check := "ghmint-" + role.Policy
+	path := ".github/ghmint/" + role.Policy + ".rego"
+	src, err := gh.File(ctx, repo.Name, path)
+	if errors.Is(err, ErrNotFound) {
+		add(check, Fails, "%s is not on %s", path, repo.DefaultBranch)
+		return
+	}
+	if err != nil {
+		add(check, Undecided, "%v", err)
+		return
+	}
+	input, err := info.claims(role, repo, time.Now())
+	if err != nil {
+		add(check, Undecided, "%v", err)
+		return
+	}
+	v, err := evalGhmint(ctx, path, src, input)
+	if err != nil {
+		add(check, Undecided, "%s: %v", path, err)
+		return
+	}
+	var bad []string
+	if v.Issuer != info.Issuer {
+		bad = append(bad, fmt.Sprintf("its issuer is %q, not %q", v.Issuer, info.Issuer))
+	}
+	if v.App != role.App {
+		bad = append(bad, fmt.Sprintf("its app is %q, not %q", v.App, role.App))
+	}
+	if !v.Allow {
+		bad = append(bad, "it does not allow this machine's "+role.CageRole+" token")
+	}
+	if role.Agent {
+		for _, p := range []string{"checks", "statuses"} {
+			if lvl, ok := v.Permissions[p]; ok && lvl != "read" {
+				bad = append(bad, fmt.Sprintf("it gives %s: %s", p, lvl))
+			}
+		}
+	}
+	if len(bad) > 0 {
+		add(check, Fails, "%s: %s", path, strings.Join(bad, "; "))
+		return
+	}
+	add(check, Holds, "%s gives %s to this machine's %s token", path, role.App, role.CageRole)
+}
+
+// checkCagesRepository: the cages repository has no ghmint policy that
+// takes cage's ID tokens (ADR-019): an agent must not get a token for it.
+func checkCagesRepository(ctx context.Context, gh *GitHub, info Info) Result {
+	r := Result{Check: "cages-repository-closed"}
+	if info.CagesRepositoryError != "" {
+		r.State, r.Reason = Undecided, "cannot tell where the cages repository is on GitHub: "+info.CagesRepositoryError
+		return r
+	}
+	if info.CagesRepository == "" {
+		r.State, r.Reason = Holds, "the cages repository is not on GitHub"
+		return r
+	}
+	names, err := gh.Dir(ctx, info.CagesRepository, ".github/ghmint")
+	if errors.Is(err, ErrNotFound) {
+		r.State, r.Reason = Holds, info.CagesRepository+" has no .github/ghmint"
+		return r
+	}
+	if err != nil {
+		r.State, r.Reason = Undecided, err.Error()
+		return r
+	}
+	for _, n := range names {
+		if !strings.HasSuffix(n, ".rego") {
+			continue
+		}
+		path := ".github/ghmint/" + n
+		src, err := gh.File(ctx, info.CagesRepository, path)
+		if err != nil {
+			r.State, r.Reason = Undecided, err.Error()
+			return r
+		}
+		iss, err := evalString(ctx, path, src, "data.ghmint.issuer")
+		if err != nil {
+			r.State, r.Reason = Undecided, fmt.Sprintf("%s: %v", path, err)
+			return r
+		}
+		if iss == info.Issuer {
+			r.State, r.Reason = Fails, fmt.Sprintf("%s in %s takes cage's ID tokens (issuer %s)", path, info.CagesRepository, iss)
+			return r
+		}
+	}
+	r.State, r.Reason = Holds, info.CagesRepository+" has no ghmint policy for cage's ID tokens"
+	return r
+}
+
+func roleOf(info Info, name string) RoleInfo {
+	for _, r := range info.Roles {
+		if r.Role == name {
+			return r
+		}
+	}
+	return RoleInfo{}
+}
+
+// agentBypass says whether an agent's App may bypass rs: Fails if one may,
+// Undecided if GitHub does not show who may.
+func agentBypass(info Info, rs Ruleset) (State, string) {
+	if rs.BypassActors == nil {
+		return Undecided, fmt.Sprintf("GitHub does not show who may bypass ruleset %q (only to who may edit it)", rs.Name)
+	}
+	for _, b := range *rs.BypassActors {
+		if b.ActorType != "Integration" {
+			continue
+		}
+		for _, role := range info.Roles {
+			if role.Agent && role.AppID == b.ActorID {
+				return Fails, fmt.Sprintf("ruleset %q lets %s bypass it", rs.Name, role.App)
+			}
+		}
+	}
+	return Holds, ""
+}
+
+// ghmintValues are what a ghmint policy decides.
+type ghmintValues struct {
+	Issuer      string
+	App         string
+	Allow       bool
+	Permissions map[string]string
+}
+
+// evalGhmint evaluates a ghmint policy (package ghmint) for input.
+func evalGhmint(ctx context.Context, name, src string, input map[string]any) (ghmintValues, error) {
+	var v ghmintValues
+	pkg, err := policy.Package(policy.Module{Name: name, Source: src})
+	if err != nil {
+		return v, err
+	}
+	if pkg != "ghmint" {
+		return v, fmt.Errorf("its package is %s, not ghmint", pkg)
+	}
+	if v.Issuer, err = evalString(ctx, name, src, "data.ghmint.issuer"); err != nil {
+		return v, err
+	}
+	// Without app, ghmint gives its default App: never one of cage's.
+	if v.App, err = evalString(ctx, name, src, "data.ghmint.app"); errors.Is(err, policy.ErrUndefined) {
+		v.App = ""
+	} else if err != nil {
+		return v, err
+	}
+	allow, err := eval(ctx, name, src, "data.ghmint.allow", input)
+	switch {
+	case errors.Is(err, policy.ErrUndefined):
+		v.Allow = false
+	case err != nil:
+		return v, err
+	default:
+		v.Allow = allow == true
+	}
+	perms, err := eval(ctx, name, src, "data.ghmint.permissions", input)
+	if err != nil {
+		return v, fmt.Errorf("permissions: %w", err)
+	}
+	m, ok := perms.(map[string]any)
+	if !ok {
+		return v, errors.New("permissions is not an object")
+	}
+	v.Permissions = map[string]string{}
+	for k, lvl := range m {
+		s, ok := lvl.(string)
+		if !ok {
+			return v, fmt.Errorf("permissions.%s is not a string", k)
+		}
+		v.Permissions[k] = s
+	}
+	return v, nil
+}
+
+func eval(ctx context.Context, name, src, query string, input any) (any, error) {
+	q, err := policy.Prepare(ctx, query, policy.Module{Name: name, Source: src})
+	if err != nil {
+		return nil, err
+	}
+	return q.Eval(ctx, input)
+}
+
+func evalString(ctx context.Context, name, src, query string) (string, error) {
+	v, err := eval(ctx, name, src, query, map[string]any{})
+	if err != nil {
+		return "", err
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", fmt.Errorf("%s is not a string", query)
+	}
+	return s, nil
+}
