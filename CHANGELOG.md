@@ -1,5 +1,7 @@
 # Changelog
 
+## [v0.1.17](https://github.com/yagihash/cage/compare/v0.1.16...v0.1.17) - 2026-11-30
+
 ## [v0.1.16](https://github.com/yagihash/cage/compare/v0.1.15...v0.1.16) - 2026-11-30
 
 ### Bug Fixes
