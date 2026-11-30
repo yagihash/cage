@@ -140,7 +140,9 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 				return "", err // nothing ran (the prompt, the state directory)
 			}
 			gone := sessionGone(path, t.Session)
-			os.Remove(stderrOf(path)) // decided: nothing reads it again
+			if err == nil {
+				os.Remove(stderrOf(path)) // decided, and it went well: nothing needs it
+			}
 			if !gone {
 				a.keepSession(t.Name, path, err)
 				r, _ := readResult(path)
