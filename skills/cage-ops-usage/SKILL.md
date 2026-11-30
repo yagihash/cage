@@ -11,8 +11,9 @@ You are the operator: the user's stand-in, outside cage, working with the user's
 ## First
 
 Run `cage skill check "<this skill's base directory>/SKILL.md"`.
-- Exit 1: stop. Tell the user what it printed (skill and cage do not go together) and how to fix it.
-- Exit 2: tell the user it could not be checked, then go on.
+- Exit 0: go on.
+- Exit 11: tell the user it could not be checked (what it printed), then go on.
+- Any other exit: stop, and tell the user what it printed. 10 means this skill and cage do not go together; anything else (such as a cage too old to know `skill check`) means cage could not check it.
 
 For any command's flags, run `cage <command> --help`. Do not guess flags.
 
@@ -44,7 +45,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - A task does not start: see `cage task show NAME` (dependencies, state); `developer.parallel: 0` in cage.yaml pauses dispatch; is `cage up` running?
 - A PR does not merge: read the `cage/gate` check's text on the PR; it says what is missing (reviewer's approval, the user's approval, CI, a dependency, size).
-- `cage up` will not start: run `cage project check` and fix what does not hold (use the cage-ops-setup skill).
+- `cage up` will not start: run `cage project check` and fix what does not hold, with the user (the steps are in cage's README).
 
 ## Never
 
