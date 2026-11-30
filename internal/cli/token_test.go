@@ -274,3 +274,45 @@ func TestTokenMintShowsOnlyThatItWorked(t *testing.T) {
 		t.Errorf("without --policy: code %d, stderr %q", code, errb.String())
 	}
 }
+
+// In a cages repository's root, the issuer comes from cages.yaml.
+func TestJWKSExportIssuerFromCagesYAML(t *testing.T) {
+	withKey(t)
+	root := t.TempDir()
+	write := func(issuer string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "cages.yaml"), []byte("version: 1\ngithub:\n  issuer: "+issuer+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	export := func(dir string, args ...string) (int, string) {
+		env, _, errb := testEnv(dir)
+		return Main(context.Background(), append([]string{"cage", "jwks", "export", "--out", ".pages"}, args...), env), errb.String()
+	}
+
+	write("https://example.github.io/cages")
+	if code, e := export(root); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, e)
+	}
+	d, err := os.ReadFile(filepath.Join(root, ".pages", ".well-known", "openid-configuration"))
+	var disc identity.Discovery
+	if err != nil || json.Unmarshal(d, &disc) != nil || disc.Issuer != "https://example.github.io/cages" {
+		t.Errorf("discovery = %s (%v)", d, err)
+	}
+	// The same issuer given again is fine; another is refused.
+	if code, e := export(root, "--issuer", "https://example.github.io/cages"); code != 0 {
+		t.Errorf("same issuer: code %d, stderr %q", code, e)
+	}
+	if code, e := export(root, "--issuer", "https://other.github.io/cages"); code != 1 || !strings.Contains(e, "is not github.issuer") {
+		t.Errorf("other issuer: code %d, stderr %q", code, e)
+	}
+	// A broken cages.yaml is not passed over.
+	write("http://example.github.io/cages")
+	if code, e := export(root); code != 1 || !strings.Contains(e, "must be an https URL") {
+		t.Errorf("broken cages.yaml: code %d, stderr %q", code, e)
+	}
+	// Outside a cages repository, --issuer is needed.
+	if code, e := export(t.TempDir()); code != 1 || !strings.Contains(e, "no --issuer") {
+		t.Errorf("no cages.yaml: code %d, stderr %q", code, e)
+	}
+}

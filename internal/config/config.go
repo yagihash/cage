@@ -166,12 +166,25 @@ func Load(dir string) (*Workspace, error) {
 	return w, nil
 }
 
-func (w *Workspace) validate() error {
-	var errs []error
-	if w.Root.Version != 1 {
-		errs = append(errs, fmt.Errorf("%s: version must be 1, got %d", RootFile, w.Root.Version))
+// LoadRoot reads the cages.yaml in dir, a cages repository's root, on its
+// own: for what needs only the root, such as the issuer.
+func LoadRoot(dir string) (*Root, error) {
+	var r Root
+	if err := decodeFile(filepath.Join(dir, RootFile), &r); err != nil {
+		return nil, err
 	}
-	g := w.Root.GitHub
+	if err := errors.Join(r.errors()...); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (r Root) errors() []error {
+	var errs []error
+	if r.Version != 1 {
+		errs = append(errs, fmt.Errorf("%s: version must be 1, got %d", RootFile, r.Version))
+	}
+	g := r.GitHub
 	if !strings.HasPrefix(g.Issuer, "https://") {
 		errs = append(errs, fmt.Errorf("%s: github.issuer %q must be an https URL", RootFile, g.Issuer))
 	}
@@ -180,7 +193,11 @@ func (w *Workspace) validate() error {
 	}
 	// The defaults are only copied, so they may be left out; what is
 	// there must still be a login or a slug.
-	errs = append(errs, checkWho(RootFile, "defaults.github", w.Root.Defaults.GitHub, true)...)
+	return append(errs, checkWho(RootFile, "defaults.github", r.Defaults.GitHub, true)...)
+}
+
+func (w *Workspace) validate() error {
+	errs := w.Root.errors()
 	p := w.Project
 	errs = append(errs, checkWho(ProjectFile, "github", p.GitHub, false)...)
 	switch {

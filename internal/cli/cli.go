@@ -21,6 +21,7 @@ import (
 	"unicode"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
@@ -149,19 +150,21 @@ var commands map[string]command
 
 func init() {
 	commands = map[string]command{
-		"up":       {"run the harness for the project in the current directory", runUp},
-		"setup":    {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
-		"proxy":    {"run the MITM proxy on its own", runProxy},
-		"gate":     {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
-		"review":   {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
-		"dispatch": {"start developers on the tasks that wait, and wake them when a pull request needs them (ADR-037)", runDispatch},
-		"project":  {"print the facts a project's setup fills in (project info), or check its GitHub side (project check; ADR-053)", runProject},
-		"agent":    {"run Claude Code for a role in its sandbox (agent run)", runAgent},
-		"task":     {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
-		"key":      {"create or show the machine's Secure Enclave key for ID tokens", runKey},
-		"token":    {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
-		"jwks":     {"export the JWKS and the OIDC discovery document", runJWKS},
-		"version":  {"print the version", runVersion},
+		"up":         {"run the harness for the project in the current directory", runUp},
+		"setup":      {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
+		"proxy":      {"run the MITM proxy on its own", runProxy},
+		"gate":       {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
+		"review":     {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
+		"dispatch":   {"start developers on the tasks that wait, and wake them when a pull request needs them (ADR-037)", runDispatch},
+		"skill":      {"check that an operator's skill (its SKILL.md) goes with this cage (skill check)", runSkill},
+		"project":    {"print the facts a project's setup fills in (project info), or check its GitHub side (project check; ADR-053)", runProject},
+		"agent":      {"run Claude Code for a role in its sandbox (agent run)", runAgent},
+		"task":       {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
+		"key":        {"create or show the machine's Secure Enclave key for ID tokens", runKey},
+		"token":      {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
+		"jwks":       {"export the JWKS and the OIDC discovery document", runJWKS},
+		"version":    {"print the version", runVersion},
+		"completion": {"print the shell completion script (bash, zsh or fish)", runCompletion},
 	}
 }
 
@@ -218,6 +221,10 @@ func Main(ctx context.Context, args []string, env Env) int {
 		return 0
 	}
 	name := args[1]
+	if name == completeCommand {
+		runComplete(ctx, env, args[2:])
+		return 0
+	}
 	cmd, ok := commands[name]
 	if !ok {
 		fmt.Fprintf(env.Stderr, "cage: unknown command %q\n\n", name)
@@ -828,21 +835,49 @@ func lookupRepository(ctx context.Context, env Env, repo string) (name, repoID, 
 // runJWKS writes the JWKS and the OIDC discovery document for the issuer
 // into a directory to publish (cage jwks export). An existing jwks.json
 // keeps its keys: the machine's key is added, never replacing another.
+// jwksIssuer fills in the issuer from cages.yaml in wd, a cages repository's
+// root, when --issuer is left out. With both, they must agree: the files
+// would otherwise publish an issuer the projects do not use.
+func jwksIssuer(wd string, issuer *string) error {
+	root, err := config.LoadRoot(wd)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if *issuer == "" {
+			return fmt.Errorf("no --issuer, and no %s in %s to read it from", config.RootFile, wd)
+		}
+		return nil
+	case err != nil:
+		return err
+	case *issuer == "":
+		*issuer = root.GitHub.Issuer
+	case *issuer != root.GitHub.Issuer:
+		return fmt.Errorf("--issuer %s is not github.issuer of %s (%s)", printable(*issuer), config.RootFile, printable(root.GitHub.Issuer))
+	}
+	return nil
+}
+
 func runJWKS(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage jwks export --issuer URL [--out dir] [--blob path]"
+	const usageLine = "usage: cage jwks export [--issuer URL] [--out dir] [--blob path]   (--issuer may be left out in a cages repository's root: cages.yaml's github.issuer)"
 	sub, rest := subcommand(args)
 	if sub != "" && sub != "export" {
 		return errors.New(usageLine)
 	}
 	fs := newFlagSet(env, "jwks", "cage jwks export", usageLine)
-	issuer := fs.String("issuer", "", "the issuer URL, where the files are served (required)")
+	issuer := fs.String("issuer", "", "the issuer URL, where the files are served (default: github.issuer of cages.yaml in the current directory)")
 	out := fs.String("out", ".", "the directory to write jwks.json and .well-known/openid-configuration into")
 	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
 	if err := parseAll(fs, rest); err != nil {
 		return err
 	}
-	if sub == "" || *issuer == "" {
+	if sub == "" {
 		return errors.New(usageLine)
+	}
+	wd, err := env.Getwd()
+	if err != nil {
+		return err
+	}
+	if err := jwksIssuer(wd, issuer); err != nil {
+		return err
 	}
 	disc, err := identity.NewDiscovery(*issuer)
 	if err != nil {
@@ -850,10 +885,6 @@ func runJWKS(ctx context.Context, env Env, args []string) error {
 	}
 	dir := *out
 	if !filepath.IsAbs(dir) {
-		wd, err := env.Getwd()
-		if err != nil {
-			return err
-		}
 		dir = filepath.Join(wd, dir)
 	}
 	blob, err := keyBlob(env, *blobFlag)
