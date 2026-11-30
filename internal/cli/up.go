@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ var upCheck = func(ctx context.Context, env Env, w *config.Workspace) ([]project
 // configuration, and runs the proxy, the gate, the reviewer's and the
 // dispatcher's loops in this one process until ctx is done (Ctrl-C) or one
 // of them stops (ADR-052).
-func runUp(ctx context.Context, env Env, args []string) error {
+func runUp(ctx context.Context, env Env, args []string) (err error) {
 	if err := parseAll(newFlagSet(env, "up", "cage up", "usage: cage up"), args); err != nil {
 		return err
 	}
@@ -68,15 +69,38 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	if err := l.Ensure(); err != nil {
 		return err
 	}
+	// Everything cage up prints also goes to logs/up.log, rotated by cage.
+	// The log is best effort: one that cannot be opened or written never
+	// stops the parts nor what the terminal shows; it is tried again.
+	upLog, err := openUpLog(l.Logs())
+	if err != nil {
+		newLogger(env.Stderr).Warn("cannot open the log; going on, and trying it again", "component", "up", "err", err)
+	}
+	defer upLog.Close()
+	// Main prints the error cage up ends with on the terminal; the log
+	// keeps it too, in the same form as the rest.
+	defer func() {
+		if err != nil {
+			newLogger(upLog).Error("cage up ended", "component", "up", "err", err)
+		}
+	}()
+	// The log comes first: a terminal that fails (gone, a full disk) stops
+	// MultiWriter at it, and the log is then the only record left.
+	env.Stdout = io.MultiWriter(bestEffort{upLog}, env.Stdout)
+	env.Stderr = io.MultiWriter(bestEffort{upLog}, env.Stderr)
+	// The parts write at once: their lines must not mix, and a writer that
+	// is not safe for that (a test's buffer) must not see two at a time.
+	env.Stdout, env.Stderr = &lockedWriter{w: env.Stdout}, &lockedWriter{w: env.Stderr}
+	// cage up logs as the parts do (logfmt on stderr), so that the terminal
+	// and up.log read alike. Each run starts with this line.
+	ulog := newLogger(env.Stderr).With("component", "up")
+	ulog.Info("cage up started", "version", Version, "project", w.Project.Name)
 	ps, err := w.WriteParts(l)
 	if err != nil {
 		return err
 	}
-	// The parts write at once: their lines must not mix, and a writer that
-	// is not safe for that (a test's buffer) must not see two at a time.
-	env.Stdout, env.Stderr = &lockedWriter{w: env.Stdout}, &lockedWriter{w: env.Stderr}
 	stopped := func() error {
-		fmt.Fprintln(env.Stdout, "cage: stopped")
+		ulog.Info("stopped")
 		return nil
 	}
 	// The GitHub side must hold, all of it (ADR-019): a check that cannot
@@ -95,15 +119,13 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	if !project.Ready(rs) {
 		for _, r := range rs {
 			if r.State != project.Holds {
-				fmt.Fprintf(env.Stderr, "cage: %s %s %s: %s\n", r.State, r.Repository, r.Check, printable(r.Reason))
+				ulog.Error("a check does not hold", "state", r.State, "repository", r.Repository, "check", r.Check, "reason", r.Reason)
 			}
 		}
 		return errors.New("the GitHub side does not hold; set the project up again (see cage project check)")
 	}
 	repo := w.Project.Repositories[0] // WriteParts takes one only, for now
-	fmt.Fprintf(env.Stdout, "cage: project %s (%s)\n", w.Project.Name, strings.Join(w.Project.Repositories, ", "))
-	fmt.Fprintf(env.Stdout, "cage: runtime data in %s\n", l.Base)
-	fmt.Fprintf(env.Stdout, "cage: the parts' configuration in %s\n", ps.Dir)
+	ulog.Info("project", "repositories", strings.Join(w.Project.Repositories, ","), "runtime_data", l.Base, "log", upLog.path, "parts_config", ps.Dir)
 	if err := ensureBase(ctx, env, repo, filepath.Join(l.Repos(), filepath.FromSlash(repo))); err != nil {
 		if ctx.Err() != nil {
 			return stopped() // Ctrl-C while cloning
@@ -172,7 +194,7 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	start("gate", upParts.gate, ps.Gate)
 	start("review", upParts.review, ps.Review)
 	start("dispatch", upParts.dispatch, ps.Dispatch)
-	fmt.Fprintln(env.Stdout, "cage: running the proxy, the gate, review and dispatch; press Ctrl-C to stop")
+	ulog.Info("running the proxy, the gate, review and dispatch; press Ctrl-C to stop")
 	<-ctx.Done()
 	wg.Wait()
 	if err := failed(); err != nil {
@@ -276,7 +298,7 @@ func cloneBase(ctx context.Context, env Env, repo, base string) error {
 		}
 		return err
 	}
-	fmt.Fprintf(env.Stderr, "cage: made the base clone of %s in %s\n", repo, base)
+	newLogger(env.Stderr).Info("made the base clone", "component", "up", "repository", repo, "dir", base)
 	return nil
 }
 

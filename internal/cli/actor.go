@@ -371,7 +371,10 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	// stop the other copy, nor the developer, whose stderr would then break.
 	var stderr io.Writer = bestEffort{errFile}
 	if a.Stderr != nil {
-		stderr = io.MultiWriter(bestEffort{errFile}, bestEffort{a.Stderr})
+		// The dispatcher's log reads the developer's stderr a line a record.
+		lines := newLineLog(newLogger(a.Stderr).With("component", "developer", "task", name, "stream", "stderr"))
+		defer lines.Close()
+		stderr = io.MultiWriter(bestEffort{errFile}, bestEffort{lines})
 	}
 	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
 		"--", "--append-system-prompt", string(prompt), "--output-format", "json"}, claudeArgs...)

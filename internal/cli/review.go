@@ -93,7 +93,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	log := newLogger(env.Stderr).With("component", "review")
 	gh := &gate.GitHub{
 		Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
-		CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
+		CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Log: log,
 	}
 	var made sync.Mutex // the base clone takes one fetch at a time
 	parallel := cfg.Parallel
@@ -276,7 +276,10 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = reviewWaitDelay
-	cmd.Stdout, cmd.Stderr = out, env.Stderr
+	// The reviewer's stderr is logged a line a record, as cage's logs are.
+	lines := newLineLog(newLogger(env.Stderr).With("component", "reviewer", "task", taskName, "stream", "stderr"))
+	defer lines.Close()
+	cmd.Stdout, cmd.Stderr = out, lines
 	err = cmd.Run()
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

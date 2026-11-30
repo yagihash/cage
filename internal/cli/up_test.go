@@ -100,10 +100,24 @@ func TestUpRunsTheParts(t *testing.T) {
 	if len(*bases) != 1 || (*bases)[0] != "yagihash/rivus "+filepath.Join(dir, "repos", "yagihash", "rivus") {
 		t.Errorf("base clones = %q", *bases)
 	}
-	for _, want := range []string{"project rivus (yagihash/rivus)", "the parts' configuration in", "running the proxy", "cage: stopped"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("stdout = %q, want it to contain %q", out.String(), want)
+	log, err := os.ReadFile(filepath.Join(dir, "logs", "up.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// cage up logs as the parts do: logfmt on stderr, nothing on stdout.
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q", out.String())
+	}
+	for _, want := range []string{"msg=project component=up repositories=yagihash/rivus", "parts_config=" + filepath.Join(dir, "state", "config"), "log=" + filepath.Join(dir, "logs", "up.log"), `msg="running the proxy`, "msg=stopped component=up"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("stderr = %q, want it to contain %q", errb.String(), want)
 		}
+		if !strings.Contains(string(log), want) {
+			t.Errorf("up.log = %q, want it to contain %q", log, want)
+		}
+	}
+	if first, _, _ := strings.Cut(string(log), "\n"); !strings.HasPrefix(first, "time=") || !strings.Contains(first, `msg="cage up started" component=up version=`) || !strings.HasSuffix(first, "project=rivus") {
+		t.Errorf("up.log does not start with the run's line: %q", first)
 	}
 }
 
@@ -287,7 +301,7 @@ func TestUpStoppedWhileStarting(t *testing.T) {
 	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	env, out, errb := testEnv(writeProject(t))
-	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(out.String(), "cage: stopped") {
+	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(errb.String(), "msg=stopped") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 }
@@ -334,12 +348,60 @@ func TestUpRefusesTheGitHubSide(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", t.TempDir())
 		env, _, errb := testEnv(writeProject(t))
 		if code := Main(context.Background(), []string{"cage", "up"}, env); code != 1 ||
-			!strings.Contains(errb.String(), string(s)+" o/r gate-required: why") || !strings.Contains(errb.String(), "set the project up again") {
+			!strings.Contains(errb.String(), "state="+string(s)+" repository=o/r check=gate-required reason=why") || !strings.Contains(errb.String(), "set the project up again") {
 			t.Errorf("%s: code %d, stderr %q", s, code, errb.String())
 		}
 		if _, ok := f.started("proxy"); ok {
 			t.Errorf("%s: the proxy started", s)
 		}
+		// What went to stderr, and the error cage up ended with, are in the log.
+		log, _ := os.ReadFile(filepath.Join(os.Getenv("XDG_DATA_HOME"), "cage", "projects", "rivus", "logs", "up.log"))
+		if !strings.Contains(string(log), "state="+string(s)+" repository=o/r check=gate-required reason=why") || !strings.Contains(string(log), `msg="cage up ended" component=up err="the GitHub side does not hold`) {
+			t.Errorf("%s: up.log = %q", s, log)
+		}
+	}
+}
+
+func TestRotatingLog(t *testing.T) {
+	dir := t.TempDir()
+	r, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.max, r.keep = 10, 3
+	path := filepath.Join(dir, "up.log")
+	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+	for _, line := range []string{"aaaa\n", "bbbb\n", "cccc\n", "dddd\n", "eeee\n", "ffff\n", "gggg\n", "hhhh\n", "iiii\n"} {
+		if _, err := r.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two lines a file; one write is never split; three old files are kept.
+	for p, want := range map[string]string{path: "iiii\n", path + ".1": "gggg\nhhhh\n", path + ".2": "eeee\nffff\n", path + ".3": "cccc\ndddd\n"} {
+		if got := read(p); got != want {
+			t.Errorf("%s = %q, want %q", filepath.Base(p), got, want)
+		}
+	}
+	if _, err := os.Stat(path + ".4"); !os.IsNotExist(err) {
+		t.Errorf("up.log.4 is kept: %v", err)
+	}
+	// A line longer than the limit goes into a file of its own.
+	r.Write([]byte("a line longer than ten\n"))
+	if got := read(path); got != "a line longer than ten\n" {
+		t.Errorf("long line: up.log = %q", got)
+	}
+	// Opening it again appends, and counts what is there.
+	r.Close()
+	r2, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close()
+	if r2.size != int64(len("a line longer than ten\n")) {
+		t.Errorf("size after reopening = %d", r2.size)
+	}
+	if _, err := r.Write([]byte("x")); err == nil {
+		t.Error("a write after Close")
 	}
 }
 
@@ -415,10 +477,64 @@ func TestUpStoppedWhileChecking(t *testing.T) {
 	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	env, out, errb := testEnv(writeProject(t))
-	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(out.String(), "cage: stopped") || strings.Contains(errb.String(), "set the project up again") {
+	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(errb.String(), "msg=stopped") || strings.Contains(errb.String(), "set the project up again") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 	if _, ok := f.started("proxy"); ok {
 		t.Error("the proxy started")
+	}
+}
+
+// The log is best effort: a rotation that keeps failing is said once and
+// tried again only later; a log that cannot be opened is tried again.
+func TestRotatingLogFailures(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "up.log")
+	// up.log.1 cannot be replaced: a directory with something in it.
+	if err := os.MkdirAll(filepath.Join(path+".1", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.max, r.keep = 10, 1
+	for range 5 {
+		if _, err := r.Write([]byte("aaaa\n")); err != nil {
+			t.Fatalf("a write failed: %v", err)
+		}
+	}
+	b, _ := os.ReadFile(path)
+	// Two lines fill max; it fails at the third, and is tried again only
+	// after another max bytes (at the fifth), not on every write.
+	if n := strings.Count(string(b), "cannot rotate the log"); n != 2 {
+		t.Errorf("the failure was said %d times in 5 writes: %q", n, b)
+	}
+	if strings.Count(string(b), "aaaa\n") != 5 {
+		t.Errorf("lines were lost: %q", b)
+	}
+	r.Close()
+
+	// A log that is not a regular file is not opened (a FIFO would block),
+	// and is tried again on a later write.
+	dir = t.TempDir()
+	path = filepath.Join(dir, "up.log")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, err = openUpLog(dir)
+	if err == nil {
+		t.Fatal("a directory opened as the log")
+	}
+	if _, err := r.Write([]byte("lost\n")); err == nil {
+		t.Error("a write to a log that is a directory")
+	}
+	os.Remove(path)
+	if _, err := r.Write([]byte("kept\n")); err != nil {
+		t.Errorf("the log was not opened again: %v", err)
+	}
+	r.Close()
+	if b, _ := os.ReadFile(path); string(b) != "kept\n" {
+		t.Errorf("up.log = %q", b)
 	}
 }
