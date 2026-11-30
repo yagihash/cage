@@ -60,10 +60,10 @@ In the project directory (the operator can add tasks for you, too):
 
 ```sh
 cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
-cage up 2>&1 | tee /tmp/cage-<project>.log        # runs in the foreground; Ctrl-C stops it
+cage up                                            # runs in the foreground; Ctrl-C stops it
 ```
 
-`cage up` starts only when every line of `cage project check` reads `holds`. It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
+`cage up` starts only when every line of `cage project check` reads `holds`. What it prints also goes to `~/.local/share/cage/projects/<project>/logs/up.log` (rotated at 10 MB, five old files kept). It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 
 ## What the setup makes
 

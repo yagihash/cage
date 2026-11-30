@@ -100,10 +100,20 @@ func TestUpRunsTheParts(t *testing.T) {
 	if len(*bases) != 1 || (*bases)[0] != "yagihash/rivus "+filepath.Join(dir, "repos", "yagihash", "rivus") {
 		t.Errorf("base clones = %q", *bases)
 	}
-	for _, want := range []string{"project rivus (yagihash/rivus)", "the parts' configuration in", "running the proxy", "cage: stopped"} {
+	log, err := os.ReadFile(filepath.Join(dir, "logs", "up.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"project rivus (yagihash/rivus)", "the parts' configuration in", "the log in " + filepath.Join(dir, "logs", "up.log"), "running the proxy", "cage: stopped"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("stdout = %q, want it to contain %q", out.String(), want)
 		}
+		if !strings.Contains(string(log), want) {
+			t.Errorf("up.log = %q, want it to contain %q", log, want)
+		}
+	}
+	if !strings.HasPrefix(string(log), "--- cage up ") {
+		t.Errorf("up.log does not start with a header: %q", log)
 	}
 }
 
@@ -340,6 +350,54 @@ func TestUpRefusesTheGitHubSide(t *testing.T) {
 		if _, ok := f.started("proxy"); ok {
 			t.Errorf("%s: the proxy started", s)
 		}
+		// What went to stderr, and the error cage up ended with, are in the log.
+		log, _ := os.ReadFile(filepath.Join(os.Getenv("XDG_DATA_HOME"), "cage", "projects", "rivus", "logs", "up.log"))
+		if !strings.Contains(string(log), string(s)+" o/r gate-required: why") || !strings.Contains(string(log), "cage up: the GitHub side does not hold") {
+			t.Errorf("%s: up.log = %q", s, log)
+		}
+	}
+}
+
+func TestRotatingLog(t *testing.T) {
+	dir := t.TempDir()
+	r, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.max, r.keep = 10, 3
+	path := filepath.Join(dir, "up.log")
+	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+	for _, line := range []string{"aaaa\n", "bbbb\n", "cccc\n", "dddd\n", "eeee\n", "ffff\n", "gggg\n", "hhhh\n", "iiii\n"} {
+		if _, err := r.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two lines a file; one write is never split; three old files are kept.
+	for p, want := range map[string]string{path: "iiii\n", path + ".1": "gggg\nhhhh\n", path + ".2": "eeee\nffff\n", path + ".3": "cccc\ndddd\n"} {
+		if got := read(p); got != want {
+			t.Errorf("%s = %q, want %q", filepath.Base(p), got, want)
+		}
+	}
+	if _, err := os.Stat(path + ".4"); !os.IsNotExist(err) {
+		t.Errorf("up.log.4 is kept: %v", err)
+	}
+	// A line longer than the limit goes into a file of its own.
+	r.Write([]byte("a line longer than ten\n"))
+	if got := read(path); got != "a line longer than ten\n" {
+		t.Errorf("long line: up.log = %q", got)
+	}
+	// Opening it again appends, and counts what is there.
+	r.Close()
+	r2, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close()
+	if r2.size != int64(len("a line longer than ten\n")) {
+		t.Errorf("size after reopening = %d", r2.size)
+	}
+	if _, err := r.Write([]byte("x")); err == nil {
+		t.Error("a write after Close")
 	}
 }
 

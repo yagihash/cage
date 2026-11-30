@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ var upCheck = func(ctx context.Context, env Env, w *config.Workspace) ([]project
 // configuration, and runs the proxy, the gate, the reviewer's and the
 // dispatcher's loops in this one process until ctx is done (Ctrl-C) or one
 // of them stops (ADR-052).
-func runUp(ctx context.Context, env Env, args []string) error {
+func runUp(ctx context.Context, env Env, args []string) (err error) {
 	if err := parseAll(newFlagSet(env, "up", "cage up", "usage: cage up"), args); err != nil {
 		return err
 	}
@@ -68,6 +69,22 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	if err := l.Ensure(); err != nil {
 		return err
 	}
+	// Everything cage up prints also goes to logs/up.log, rotated by cage.
+	// A failing write there never stops the parts nor what the terminal shows.
+	upLog, err := openUpLog(l.Logs())
+	if err != nil {
+		return err
+	}
+	defer upLog.Close()
+	// Main prints the error cage up ends with; the log keeps it too.
+	defer func() {
+		if err != nil {
+			fmt.Fprintf(upLog, "cage up: %v\n", err)
+		}
+	}()
+	fmt.Fprintf(upLog, "--- cage up %s, cage %s ---\n", time.Now().UTC().Format(time.RFC3339), Version)
+	env.Stdout = io.MultiWriter(env.Stdout, bestEffort{upLog})
+	env.Stderr = io.MultiWriter(env.Stderr, bestEffort{upLog})
 	ps, err := w.WriteParts(l)
 	if err != nil {
 		return err
@@ -103,6 +120,7 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	repo := w.Project.Repositories[0] // WriteParts takes one only, for now
 	fmt.Fprintf(env.Stdout, "cage: project %s (%s)\n", w.Project.Name, strings.Join(w.Project.Repositories, ", "))
 	fmt.Fprintf(env.Stdout, "cage: runtime data in %s\n", l.Base)
+	fmt.Fprintf(env.Stdout, "cage: the log in %s\n", upLog.path)
 	fmt.Fprintf(env.Stdout, "cage: the parts' configuration in %s\n", ps.Dir)
 	if err := ensureBase(ctx, env, repo, filepath.Join(l.Repos(), filepath.FromSlash(repo))); err != nil {
 		if ctx.Err() != nil {
