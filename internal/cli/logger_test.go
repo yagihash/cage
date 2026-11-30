@@ -66,4 +66,12 @@ func TestLineLog(t *testing.T) {
 	if n := strings.Count(out.String(), "\n"); n != 3 {
 		t.Errorf("a long line made %d records", n)
 	}
+	// A credential across the limit is not cut: the line is cut at the
+	// space before it, so the record that holds it redacts it.
+	out.Reset()
+	tok := "ghp_" + strings.Repeat("b", 36)
+	l.Write([]byte(strings.Repeat("y", maxLogLine-10) + " " + tok + " tail\n"))
+	if strings.Contains(out.String(), "ghp_") || !strings.Contains(out.String(), "REDACTED") {
+		t.Errorf("a credential across the cut: %q", out.String()[len(out.String())-200:])
+	}
 }

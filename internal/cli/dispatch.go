@@ -76,7 +76,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	busy := func(name string) (bool, error) { return developerRuns(ac, name) }
 	gh := github.New(&gate.GitHub{
 		Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
-		CIApp: "github-actions", CICheck: "ci-ok",
+		CIApp: "github-actions", CICheck: "ci-ok", Log: log,
 	})
 	var actor dispatch.Actor = dispatch.LogActor{Log: log}
 	dispatchBusy := busy

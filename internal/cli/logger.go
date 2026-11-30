@@ -45,16 +45,27 @@ func (l *lineLog) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.buf = append(l.buf, p...)
+	// Walk the lines with an offset, and move what is left once.
+	off := 0
 	for {
-		i := bytes.IndexByte(l.buf, '\n')
+		rest := l.buf[off:]
+		i := bytes.IndexByte(rest, '\n')
 		switch {
 		case i >= 0 && i <= maxLogLine:
-			l.emit(l.buf[:i])
-			l.buf = append(l.buf[:0], l.buf[i+1:]...)
-		case len(l.buf) >= maxLogLine:
-			l.emit(l.buf[:maxLogLine])
-			l.buf = append(l.buf[:0], l.buf[maxLogLine:]...)
+			l.emit(rest[:i])
+			off += i + 1
+		case len(rest) >= maxLogLine:
+			// A line too long: cut it at its last space before the limit, so
+			// that a credential, which has none, stays in one record and is
+			// redacted there.
+			cut := bytes.LastIndexAny(rest[:maxLogLine], " \t")
+			if cut <= 0 {
+				cut = maxLogLine
+			}
+			l.emit(rest[:cut])
+			off += cut
 		default:
+			l.buf = append(l.buf[:0], rest...)
 			return len(p), nil
 		}
 	}

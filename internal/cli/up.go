@@ -70,10 +70,11 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		return err
 	}
 	// Everything cage up prints also goes to logs/up.log, rotated by cage.
-	// A failing write there never stops the parts nor what the terminal shows.
+	// The log is best effort: one that cannot be opened or written never
+	// stops the parts nor what the terminal shows; it is tried again.
 	upLog, err := openUpLog(l.Logs())
 	if err != nil {
-		return err
+		newLogger(env.Stderr).Warn("cannot open the log; going on, and trying it again", "component", "up", "err", err)
 	}
 	defer upLog.Close()
 	// Main prints the error cage up ends with on the terminal; the log
@@ -83,8 +84,10 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 			newLogger(upLog).Error("cage up ended", "component", "up", "err", err)
 		}
 	}()
-	env.Stdout = io.MultiWriter(env.Stdout, bestEffort{upLog})
-	env.Stderr = io.MultiWriter(env.Stderr, bestEffort{upLog})
+	// The log comes first: a terminal that fails (gone, a full disk) stops
+	// MultiWriter at it, and the log is then the only record left.
+	env.Stdout = io.MultiWriter(bestEffort{upLog}, env.Stdout)
+	env.Stderr = io.MultiWriter(bestEffort{upLog}, env.Stderr)
 	// The parts write at once: their lines must not mix, and a writer that
 	// is not safe for that (a test's buffer) must not see two at a time.
 	env.Stdout, env.Stderr = &lockedWriter{w: env.Stdout}, &lockedWriter{w: env.Stderr}

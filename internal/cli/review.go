@@ -93,7 +93,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	log := newLogger(env.Stderr).With("component", "review")
 	gh := &gate.GitHub{
 		Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
-		CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
+		CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Log: log,
 	}
 	var made sync.Mutex // the base clone takes one fetch at a time
 	parallel := cfg.Parallel
