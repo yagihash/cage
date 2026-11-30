@@ -287,8 +287,13 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	if err := l.Ensure(); err != nil {
 		return err
 	}
+	ps, err := w.WriteParts(l)
+	if err != nil {
+		return err
+	}
 	fmt.Fprintf(env.Stdout, "cage: project %s (%s)\n", w.Project.Name, strings.Join(w.Project.Repositories, ", "))
 	fmt.Fprintf(env.Stdout, "cage: runtime data in %s\n", l.Base)
+	fmt.Fprintf(env.Stdout, "cage: the parts' configuration in %s\n", ps.Dir)
 	fmt.Fprintln(env.Stdout, "cage: running; press Ctrl-C to stop")
 	<-ctx.Done()
 	fmt.Fprintln(env.Stdout, "cage: stopped")

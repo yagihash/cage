@@ -1,0 +1,221 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/goccy/go-yaml"
+
+	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/proxy"
+	"github.com/yagihash/cage/internal/review"
+)
+
+// The files in a project directory that the parts read, at fixed names
+// (ADR-20261130T090613Z-46307a0c).
+const (
+	DeveloperPrompt = "prompts/developer.md"
+	ReviewerPrompt  = "prompts/reviewer.md"
+	// GatePolicy is optional: without it, the gate has no project policy.
+	GatePolicy = "policy/gate.rego"
+)
+
+// The roles in the project's proxy. The dispatcher starts developers with
+// DeveloperRole; review.yaml names ReviewerRole.
+const (
+	DeveloperRole = "dev"
+	ReviewerRole  = "review"
+)
+
+// The ghmint policies of the roles' tokens in the target repositories
+// (.github/ghmint/<policy>.rego).
+const (
+	developerPolicy = "cage-developer"
+	reviewerPolicy  = "cage-reviewer"
+	gatePolicy      = "cage-gate"
+)
+
+// Parts are the parts' configuration files that cage up writes, in the
+// parts' own formats (ADR-015). The paths are absolute.
+type Parts struct {
+	Dir                                                string
+	Proxy, Developer, Reviewer, Gate, Review, Dispatch string
+}
+
+// PartsDir is where cage up writes the parts' configuration: under the
+// runtime data that agents do not see.
+func PartsDir(l layout.Layout) string { return filepath.Join(l.State(), "config") }
+
+// header starts every file WriteParts writes.
+const header = "# Written by cage up from cages.yaml and cage.yaml; edits are lost at the next start.\n"
+
+// WriteParts makes the parts' configuration from w and writes it into
+// PartsDir(l), replacing what an earlier start wrote as a whole. The files
+// are cage up's output, not to be edited by hand. Each is read back by its
+// part before WriteParts returns.
+func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
+	p := w.Project
+	// How tasks map to repositories is not decided yet
+	// (ADR-20261130T090613Z-46307a0c): one repository until then.
+	if len(p.Repositories) != 1 {
+		return Parts{}, fmt.Errorf("%s: cage up runs a project with one repository for now; this one has %d", ProjectFile, len(p.Repositories))
+	}
+	repo := p.Repositories[0]
+	for _, f := range []string{DeveloperPrompt, ReviewerPrompt} {
+		fi, err := os.Stat(filepath.Join(w.ProjectDir, f))
+		if err != nil {
+			return Parts{}, fmt.Errorf("%s is required in the project directory: %w", f, err)
+		}
+		if !fi.Mode().IsRegular() {
+			return Parts{}, fmt.Errorf("%s in the project directory is not a file", f)
+		}
+	}
+	policyPath, err := w.gatePolicy()
+	if err != nil {
+		return Parts{}, err
+	}
+	claude, err := w.claude()
+	if err != nil {
+		return Parts{}, err
+	}
+	dir := PartsDir(l)
+	ps := Parts{
+		Dir:       dir,
+		Proxy:     filepath.Join(dir, "proxy.yaml"),
+		Developer: filepath.Join(dir, "agent-developer.yaml"),
+		Reviewer:  filepath.Join(dir, "agent-reviewer.yaml"),
+		Gate:      filepath.Join(dir, "gate.yaml"),
+		Review:    filepath.Join(dir, "review.yaml"),
+		Dispatch:  filepath.Join(dir, "dispatch.yaml"),
+	}
+	g := w.Root.GitHub
+	gh := proxy.GitHubConfig{Repositories: []string{repo}, Issuer: g.Issuer, Audience: g.Audience, Endpoint: g.Endpoint}
+	reviewerLogin := g.Apps.Reviewer + "[bot]"
+	base := filepath.Join(l.Repos(), filepath.FromSlash(repo))
+	agentFor := func(role string, a Agents) agent.Config {
+		return agent.Config{
+			Proxy:     ps.Proxy,
+			Worktree:  filepath.Join(l.Worktrees(), role),
+			Claude:    claude,
+			Model:     a.Model,
+			DataDir:   l.Base,
+			Tasks:     agent.Tasks{Repository: repo, Base: base},
+			AllowRead: []string{filepath.Join(base, ".git", "objects")},
+		}
+	}
+	reviewCfg := review.Config{
+		GitHub: gh, Reviewer: reviewerLogin, User: g.User, Agent: ps.Reviewer, Role: ReviewerRole,
+		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
+		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(),
+	}
+	if p.Reviewer.Parallel != nil {
+		reviewCfg.Parallel = *p.Reviewer.Parallel
+	}
+	files := []struct {
+		path string
+		v    any
+		load func(string) error
+	}{
+		{ps.Proxy, proxy.Config{
+			CADir: l.CA(),
+			Roles: map[string]proxy.RoleConfig{
+				DeveloperRole: {Listen: fmt.Sprintf("127.0.0.1:%d", p.Developer.Port), Policy: developerPolicy},
+				ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: reviewerPolicy},
+			},
+			Log:    &proxy.LogConfig{Path: filepath.Join(l.Logs(), "access.jsonl")},
+			GitHub: &gh,
+		}, func(s string) error { _, err := proxy.LoadConfig(s); return err }},
+		{ps.Developer, agentFor(DeveloperRole, p.Developer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
+		{ps.Reviewer, agentFor(ReviewerRole, p.Reviewer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
+		{ps.Gate, gate.Config{
+			GitHub: gh, User: g.User, Reviewer: reviewerLogin, App: g.Apps.Gate, TokenPolicy: gatePolicy, Policy: policyPath,
+		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
+		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
+		{ps.Dispatch, dispatch.Config{
+			Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
+			Repository: repo, Developers: p.Developer.Parallel,
+		}, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
+	}
+
+	// Write the whole set into a fresh directory, then put it in place:
+	// a failure part way leaves the earlier set as it was.
+	if err := layout.EnsurePrivateDir(l.State()); err != nil {
+		return Parts{}, err
+	}
+	tmp, err := os.MkdirTemp(l.State(), ".config-")
+	if err != nil {
+		return Parts{}, err
+	}
+	defer os.RemoveAll(tmp)
+	for _, f := range files {
+		b, err := yaml.Marshal(f.v)
+		if err != nil {
+			return Parts{}, fmt.Errorf("%s: %w", f.path, err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, filepath.Base(f.path)), append([]byte(header), b...), 0o600); err != nil {
+			return Parts{}, err
+		}
+	}
+	old := tmp + ".old"
+	if err := os.Rename(dir, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Parts{}, err
+	}
+	if err := os.Rename(tmp, dir); err != nil {
+		return Parts{}, errors.Join(err, os.Rename(old, dir))
+	}
+	os.RemoveAll(old)
+	// A file its part refuses would only show when that part starts.
+	for _, f := range files {
+		if err := f.load(f.path); err != nil {
+			return Parts{}, fmt.Errorf("cage made a configuration its part refuses: %w", err)
+		}
+	}
+	return ps, nil
+}
+
+// gatePolicy returns the project's gate policy, or "" when the project has
+// none. A policy/gate.rego that is there but cannot be read is an error,
+// never "no policy": the gate would then pass what the policy stops.
+func (w *Workspace) gatePolicy() (string, error) {
+	path := filepath.Join(w.ProjectDir, GatePolicy)
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", GatePolicy, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a file", GatePolicy)
+	}
+	return path, nil
+}
+
+// claude resolves cage.yaml's claude: ~/ is the home directory, and a
+// relative path with a slash is relative to the project directory. A bare
+// name is looked up in PATH by the agent part.
+func (w *Workspace) claude() (string, error) {
+	c := w.Project.Claude
+	if rest, ok := strings.CutPrefix(c, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, rest), nil
+	}
+	if strings.HasPrefix(c, "~") {
+		return "", fmt.Errorf("%s: claude %q: only ~/ is expanded", ProjectFile, c)
+	}
+	if c != "" && strings.ContainsRune(c, '/') && !filepath.IsAbs(c) {
+		return filepath.Join(w.ProjectDir, c), nil
+	}
+	return c, nil
+}
