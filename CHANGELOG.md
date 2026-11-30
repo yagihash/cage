@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.2.0](https://github.com/yagihash/cage/compare/v0.1.17...v0.2.0) - 2026-11-30
+
+### Features
+- feat(config): write the parts' configuration from cages.yaml and cage.yaml by @yagihash in https://github.com/yagihash/cage/pull/143
+- feat: name the user and the Apps in cage.yaml, with no defaults in the parts by @yagihash in https://github.com/yagihash/cage/pull/144
+
 ## [v0.1.17](https://github.com/yagihash/cage/compare/v0.1.16...v0.1.17) - 2026-11-30
 
 ## [v0.1.16](https://github.com/yagihash/cage/compare/v0.1.15...v0.1.16) - 2026-11-30
