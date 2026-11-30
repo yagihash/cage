@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.1.16](https://github.com/yagihash/cage/compare/v0.1.15...v0.1.16) - 2026-11-30
+
+### Bug Fixes
+- fix(dispatch): count wakes until a reason is mended, from a code review by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/134
+- fix(dispatch): resume and fall back only when the session is gone, from a code review by @yagihash-cage-developer[bot] in https://github.com/yagihash/cage/pull/132
+
 ## [v0.1.15](https://github.com/yagihash/cage/compare/v0.1.14...v0.1.15) - 2026-11-29
 
 ## [v0.1.14](https://github.com/yagihash/cage/compare/v0.1.13...v0.1.14) - 2026-11-29
