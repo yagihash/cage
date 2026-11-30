@@ -81,7 +81,7 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	}
 	// The GitHub side must hold, all of it (ADR-019): a check that cannot
 	// decide stops cage up as one that fails does. The setup is made again
-	// until cage can tell (ADR-20261130T110923Z-060bf48f).
+	// until cage can tell (ADR-055).
 	rs, err := upCheck(ctx, env, w)
 	if err != nil {
 		if ctx.Err() != nil {

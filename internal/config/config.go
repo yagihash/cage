@@ -59,7 +59,7 @@ type Who struct {
 	Apps Apps `yaml:"apps"`
 }
 
-// App is one of cage's GitHub Apps (ADR-20261130T110923Z-060bf48f).
+// App is one of cage's GitHub Apps (ADR-055).
 type App struct {
 	// Slug is the App's name, without [bot]. The parts tell the App's check
 	// runs and reviews by it.
@@ -75,7 +75,7 @@ type App struct {
 func (a *App) UnmarshalYAML(b []byte) error {
 	var slug string
 	if err := yaml.Unmarshal(b, &slug); err == nil {
-		return fmt.Errorf("an App is written {slug: %s, id: <the App's ID>} (ADR-20261130T110923Z-060bf48f)", slug)
+		return fmt.Errorf("an App is written {slug: %s, id: <the App's ID>} (ADR-055)", slug)
 	}
 	type plain App
 	var p plain
