@@ -13,8 +13,7 @@ import (
 // GitHub computes mergeable lazily and may answer null. Then the reason
 // does not hold this round (no error, no wake); the next round asks again.
 // A pull request that is only behind its base does not hold it, and neither
-// does a task with no open pull request. A pull request that is mergeable
-// is Mended: its count of wakes starts again.
+// does a task with no open pull request.
 type Conflict struct{}
 
 func (Conflict) Name() string { return "conflict" }
@@ -28,11 +27,8 @@ func (Conflict) Check(ctx context.Context, in Input) (*Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mergeable == nil {
-		return nil, nil // not computed yet: neither holding nor mended
-	}
-	if *mergeable {
-		return &Finding{Kind: Mended}, nil
+	if mergeable == nil || *mergeable {
+		return nil, nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Pull request #%d conflicts with %s, so it cannot be merged.", n, base)

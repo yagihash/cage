@@ -185,7 +185,6 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, error) {
 	in := Input{Task: t, Repo: d.Repo, Branch: agent.TaskBranch(t.Name), GitHub: d.GitHub}
 	var fix []Finding
-	var mended []string
 	for _, r := range d.Reasons {
 		f, err := r.Check(ctx, in)
 		if err != nil {
@@ -197,10 +196,6 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 			continue
 		}
 		f.Reason = r.Name()
-		if f.Kind == Mended {
-			mended = append(mended, f.Reason)
-			continue
-		}
 		if f.Kind == Waiting {
 			d.Log.Debug("waiting for someone else", "task", t.Name, "reason", f.Reason, "message", f.Message)
 			continue // nobody is woken for it
@@ -211,14 +206,11 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	for i, f := range fix {
 		causes[i] = f.Reason
 	}
-	if !d.DryRun && len(mended) > 0 {
-		// Only what is mended starts its count again. What is absent for a
-		// while (CI is pending after a push, no review yet on the new head)
-		// keeps it, or MaxWakes would never be reached.
-		if err := d.Store.ForgetWakes(ctx, t.Name, mended); err != nil {
-			return false, err
-		}
-	}
+	// The counts of wakes are never forgotten here, whether a reason is
+	// absent for a while (CI pending after a push) or has gone. MaxWakes
+	// wakes for one reason over the task's life means the developer and the
+	// reviewer cannot settle it alone; the task's counts start again only
+	// when someone answers its design question and revises it.
 	if len(fix) == 0 {
 		return false, nil
 	}

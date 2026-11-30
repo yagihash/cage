@@ -28,18 +28,9 @@ const (
 	// Waiting: someone else's move (the user's approval, the gate). No
 	// developer can mend it, so nobody is woken.
 	Waiting
-	// Mended: the reason has been mended, not just gone for a while. It
-	// wakes nobody; the dispatcher forgets the reason's count of wakes
-	// (ADR-20261129T113403Z-792ee6fb, which partly replaces ADR-037). A reason that is only absent (CI still running, GitHub has
-	// not computed mergeable, no review yet on the new head) returns nil
-	// instead, and its count stays.
-	Mended
 )
 
-// Finding is what a reason answers when it has something to say: it holds
-// (Fix or Waiting), or it has been mended (Mended, which carries only Kind;
-// Reason, Pull, Head and Message are empty). A reason that neither holds nor
-// was mended answers nil.
+// Finding is a reason that holds now.
 type Finding struct {
 	// Reason is the reason's name, which counts the wakes (ADR-037).
 	Reason string
@@ -61,11 +52,8 @@ type Finding struct {
 type Reason interface {
 	// Name is stable: it keys the count of wakes in the store.
 	Name() string
-	// Check returns nil when the reason does not hold now, and a Finding of
-	// kind Mended when it does not hold because it is mended: the reason
-	// itself says which, as only it knows what mending is (CI passed on the
-	// head, the reviewer approved, the pull request is mergeable). An error
-	// means it could not be told: the task is left alone this round.
+	// Check returns nil when the reason does not hold. An error means it
+	// could not be told: the task is left alone this round.
 	Check(ctx context.Context, in Input) (*Finding, error)
 }
 

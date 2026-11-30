@@ -1157,17 +1157,3 @@ func (s *Store) RecordWake(ctx context.Context, name string, heads map[string]st
 		return nil
 	})
 }
-
-// ForgetWakes forgets the counts of the causes in causes: they are mended,
-// and a cause that comes back counts from the start. A cause that is only
-// absent for a while is not given here, and keeps its count.
-func (s *Store) ForgetWakes(ctx context.Context, name string, causes []string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range causes {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ? AND cause = ?", name, c); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}

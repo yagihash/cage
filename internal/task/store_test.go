@@ -394,13 +394,6 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) || got["b"] != (WakeCount{1, "h1"}) || len(got) != 2 {
 		t.Errorf("wakes = %v", got)
 	}
-	// Mended causes are forgotten; the others keep their count.
-	if err := s.ForgetWakes(ctx, tk.Name, []string{"b", "none"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) || len(got) != 1 {
-		t.Errorf("wakes after ForgetWakes = %v", got)
-	}
 	// The counts survive the store being opened again.
 	s.Close()
 	s2, err := Open(state, claims)

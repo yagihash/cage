@@ -57,22 +57,13 @@ func TestCIFailedDoesNotHold(t *testing.T) {
 	pull := []map[string]any{{"number": 7, "head": map[string]any{"sha": "abc123"}}}
 	for name, in := range map[string]Input{
 		"running":  ciInput(t, pull, ciOK("in_progress", "")),
+		"passed":   ciInput(t, pull, ciOK("completed", "success")),
 		"no check": ciInput(t, pull, nil),
 		"no pull":  ciInput(t, nil, ciOK("completed", "failure")),
 	} {
 		if f, err := (CIFailed{}).Check(context.Background(), in); f != nil || err != nil {
 			t.Errorf("%s: %+v, %v", name, f, err)
 		}
-	}
-}
-
-// A pass on the head is Mended, not just absent: the count of wakes is
-// forgotten only then.
-func TestCIFailedIsMendedWhenCIPassed(t *testing.T) {
-	pull := []map[string]any{{"number": 7, "head": map[string]any{"sha": "abc123"}}}
-	f, err := CIFailed{}.Check(context.Background(), ciInput(t, pull, ciOK("completed", "success")))
-	if err != nil || f == nil || f.Kind != Mended {
-		t.Errorf("got %+v, %v", f, err)
 	}
 }
 

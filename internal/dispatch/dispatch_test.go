@@ -52,7 +52,6 @@ type reasonOf struct {
 	kind Kind
 	on   map[string]bool // by task name
 	head string          // the head commit it saw
-	done map[string]bool // by task name: mended
 	err  error
 }
 
@@ -60,9 +59,6 @@ func (r *reasonOf) Name() string { return r.name }
 func (r *reasonOf) Check(_ context.Context, in Input) (*Finding, error) {
 	if r.err != nil {
 		return nil, r.err
-	}
-	if r.done[in.Task.Name] {
-		return &Finding{Kind: Mended}, nil
 	}
 	if !r.on[in.Task.Name] {
 		return nil, nil
@@ -298,36 +294,38 @@ func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
 	}
 }
 
-func TestACountStartsAgainWhenTheReasonIsMended(t *testing.T) {
+// A count is never forgotten by the dispatcher: a reason that goes away and
+// comes back adds to the same count, and the task asks for a design decision
+// once it reaches MaxWakes.
+func TestACountIsNeverForgotten(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, ci)
 	name := r.add(t, task.PROpen)
-	for range MaxWakes - 1 {
+	for i := range MaxWakes - 1 {
 		ci.on[name] = true
+		ci.head = fmt.Sprint("h", i)
 		if err := r.d.Round(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ci.on[name] = false // absent for a while: the count stays
+	ci.on[name] = false // gone: the count stays
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := r.store.Wakes(ctx, name); got["ci"].N != MaxWakes-1 {
-		t.Fatalf("wakes = %v: a reason that was only absent lost its count", got)
+		t.Fatalf("wakes = %v: the count changed while the reason was gone", got)
 	}
-	ci.done = map[string]bool{name: true} // mended
+	ci.on[name] = true // comes back
+	ci.head = "last-but-one"
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ci.done = nil
-	ci.on[name] = true // comes back
-	for range MaxWakes - 1 {
-		if err := r.d.Round(ctx); err != nil {
-			t.Fatal(err)
-		}
+	ci.head = "last"
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if got := r.state(t, name); got != task.Running {
-		t.Errorf("the task is %s: a count was not forgotten when the reason was mended", got)
+	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
 	}
 }
 
