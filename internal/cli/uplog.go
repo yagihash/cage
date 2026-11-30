@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 )
 
 // upLogName is the log cage up keeps in the project's logs directory:
@@ -24,26 +25,36 @@ const (
 
 // rotatingLog appends to a file and rotates it by size. It is safe for
 // writes from several goroutines; one write never splits across files.
+// It is best effort: a file it cannot open or rotate is tried again later,
+// and never stops the writer.
 type rotatingLog struct {
-	mu   sync.Mutex
-	path string
-	max  int64
-	keep int
-	f    *os.File
-	size int64
+	mu     sync.Mutex
+	path   string
+	max    int64
+	keep   int
+	f      *os.File
+	size   int64
+	closed bool
+	// retryAt is the size at which a rotation that failed is tried again,
+	// so that a rename that keeps failing is not tried on every write.
+	retryAt int64
 }
 
-// openUpLog opens dir's up.log to append to it.
+// openUpLog opens dir's up.log to append to it. The log it returns is
+// usable even with an error: it tries to open the file again on each write.
 func openUpLog(dir string) (*rotatingLog, error) {
 	r := &rotatingLog{path: filepath.Join(dir, upLogName), max: upLogMax, keep: upLogKeep}
-	if err := r.open(); err != nil {
-		return nil, err
-	}
-	return r, nil
+	return r, r.open()
 }
 
 func (r *rotatingLog) open() error {
-	f, err := os.OpenFile(r.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	// Not a FIFO, a directory or a link: an open of a FIFO would block.
+	if fi, err := os.Lstat(r.path); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", r.path)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(r.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
 	}
@@ -63,15 +74,25 @@ func (r *rotatingLog) open() error {
 func (r *rotatingLog) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.f == nil {
+	if r.closed {
 		return 0, errors.New("the log is closed")
 	}
-	if r.size > 0 && r.size+int64(len(p)) > r.max {
+	if r.f == nil {
+		if err := r.open(); err != nil {
+			return 0, err
+		}
+	}
+	if r.size > 0 && r.size+int64(len(p)) > r.max && r.size >= r.retryAt {
 		if err := r.rotate(); err != nil {
-			// Keep logging to whatever up.log is now, rather than to nothing.
-			if r.f == nil && r.open() != nil {
-				return 0, err
+			// Keep logging to whatever up.log is now, say so in it once, and
+			// try again only after another max bytes.
+			if r.f == nil {
+				if r.open() != nil {
+					return 0, err
+				}
 			}
+			r.retryAt = r.size + r.max
+			newLogger(r.f).Warn("cannot rotate the log; trying again later", "component", "up", "path", r.path, "err", err)
 		}
 	}
 	n, err := r.f.Write(p)
@@ -82,10 +103,12 @@ func (r *rotatingLog) Write(p []byte) (int, error) {
 // rotate moves up.log.N to up.log.N+1 (dropping the oldest), up.log to
 // up.log.1, and opens a new up.log.
 func (r *rotatingLog) rotate() error {
-	if err := r.f.Close(); err != nil {
-		return err
-	}
+	// The file is let go whatever Close says: a closed file is never written.
+	closeErr := r.f.Close()
 	r.f = nil
+	if closeErr != nil {
+		return closeErr
+	}
 	for i := r.keep - 1; i >= 1; i-- {
 		err := os.Rename(fmt.Sprintf("%s.%d", r.path, i), fmt.Sprintf("%s.%d", r.path, i+1))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -95,12 +118,14 @@ func (r *rotatingLog) rotate() error {
 	if err := os.Rename(r.path, r.path+".1"); err != nil {
 		return err
 	}
+	r.retryAt = 0
 	return r.open()
 }
 
 func (r *rotatingLog) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.closed = true
 	if r.f == nil {
 		return nil
 	}

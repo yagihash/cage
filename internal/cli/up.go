@@ -70,10 +70,11 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		return err
 	}
 	// Everything cage up prints also goes to logs/up.log, rotated by cage.
-	// A failing write there never stops the parts nor what the terminal shows.
+	// The log is best effort: one that cannot be opened or written never
+	// stops the parts nor what the terminal shows; it is tried again.
 	upLog, err := openUpLog(l.Logs())
 	if err != nil {
-		return err
+		fmt.Fprintf(env.Stderr, "cage up: cannot open the log, going on without it for now: %v\n", err)
 	}
 	defer upLog.Close()
 	// Main prints the error cage up ends with; the log keeps it too.
@@ -85,8 +86,10 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// Each run starts with a line in the parts' own form (logfmt), so that
 	// a reader of the log finds the runs as it reads the rest.
 	newLogger(upLog).Info("cage up started", "component", "up", "version", Version, "project", w.Project.Name)
-	env.Stdout = io.MultiWriter(env.Stdout, bestEffort{upLog})
-	env.Stderr = io.MultiWriter(env.Stderr, bestEffort{upLog})
+	// The log comes first: a terminal that fails (gone, a full disk) stops
+	// MultiWriter at it, and the log is then the only record left.
+	env.Stdout = io.MultiWriter(bestEffort{upLog}, env.Stdout)
+	env.Stderr = io.MultiWriter(bestEffort{upLog}, env.Stderr)
 	ps, err := w.WriteParts(l)
 	if err != nil {
 		return err

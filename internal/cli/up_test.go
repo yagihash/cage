@@ -480,3 +480,57 @@ func TestUpStoppedWhileChecking(t *testing.T) {
 		t.Error("the proxy started")
 	}
 }
+
+// The log is best effort: a rotation that keeps failing is said once and
+// tried again only later; a log that cannot be opened is tried again.
+func TestRotatingLogFailures(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "up.log")
+	// up.log.1 cannot be replaced: a directory with something in it.
+	if err := os.MkdirAll(filepath.Join(path+".1", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.max, r.keep = 10, 1
+	for range 5 {
+		if _, err := r.Write([]byte("aaaa\n")); err != nil {
+			t.Fatalf("a write failed: %v", err)
+		}
+	}
+	b, _ := os.ReadFile(path)
+	// Two lines fill max; it fails at the third, and is tried again only
+	// after another max bytes (at the fifth), not on every write.
+	if n := strings.Count(string(b), "cannot rotate the log"); n != 2 {
+		t.Errorf("the failure was said %d times in 5 writes: %q", n, b)
+	}
+	if strings.Count(string(b), "aaaa\n") != 5 {
+		t.Errorf("lines were lost: %q", b)
+	}
+	r.Close()
+
+	// A log that is not a regular file is not opened (a FIFO would block),
+	// and is tried again on a later write.
+	dir = t.TempDir()
+	path = filepath.Join(dir, "up.log")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, err = openUpLog(dir)
+	if err == nil {
+		t.Fatal("a directory opened as the log")
+	}
+	if _, err := r.Write([]byte("lost\n")); err == nil {
+		t.Error("a write to a log that is a directory")
+	}
+	os.Remove(path)
+	if _, err := r.Write([]byte("kept\n")); err != nil {
+		t.Errorf("the log was not opened again: %v", err)
+	}
+	r.Close()
+	if b, _ := os.ReadFile(path); string(b) != "kept\n" {
+		t.Errorf("up.log = %q", b)
+	}
+}
