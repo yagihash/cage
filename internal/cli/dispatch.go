@@ -79,6 +79,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		CIApp: "github-actions", CICheck: "ci-ok",
 	})
 	var actor dispatch.Actor = dispatch.LogActor{Log: log}
+	dispatchBusy := busy
 	if !*dryRun {
 		a := &AgentActor{
 			LogActor: dispatch.LogActor{Log: log}, Store: store, Agent: ac,
@@ -89,6 +90,14 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		// the store is closed.
 		defer a.Wait()
 		actor = a
+		// A task the actor has a run for is busy, even in the moment between
+		// two of its runs when no lock is held.
+		dispatchBusy = func(name string) (bool, error) {
+			if a.Running(name) {
+				return true, nil
+			}
+			return busy(name)
+		}
 	}
 	d := &dispatch.Dispatcher{
 		Store:   store,
@@ -96,7 +105,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Reasons: []dispatch.Reason{dispatch.Noop{}, dispatch.CIFailed{}, dispatch.Conflict{}, dispatch.ChangesRequested{}},
 		Actor:   actor,
 		Notify:  dispatch.LogNotifier{Log: log},
-		Busy:    busy,
+		Busy:    dispatchBusy,
 		Pulls:   gh,
 		Cleaner: taskCleaner{agent: ac, store: store},
 		GitHub:  gh,

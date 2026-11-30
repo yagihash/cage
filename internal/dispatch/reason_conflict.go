@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -19,6 +20,9 @@ type Conflict struct{}
 func (Conflict) Name() string { return "conflict" }
 
 func (Conflict) Check(ctx context.Context, in Input) (*Finding, error) {
+	if in.GitHub == nil {
+		return nil, errors.New("no GitHub to read")
+	}
 	n, head, err := in.GitHub.OpenPullOfBranch(ctx, in.Repo, in.Branch)
 	if err != nil || n == 0 {
 		return nil, err
