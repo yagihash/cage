@@ -166,6 +166,27 @@ func (g *GitHub) Ruleset(ctx context.Context, repo string, id int64) (Ruleset, e
 	return r, err
 }
 
+// withToken is g reading with tok instead of the user's token.
+func (g *GitHub) withToken(tok string) *GitHub {
+	c := *g
+	c.Token = func(context.Context) (string, error) { return tok, nil }
+	return &c
+}
+
+// App is what GitHub says of a GitHub App.
+type App struct {
+	ID   int64  `json:"id"`
+	Slug string `json:"slug"`
+}
+
+// App reads the App slug. A private App is seen only with an installation
+// token (or a classic personal token).
+func (g *GitHub) App(ctx context.Context, slug string) (App, error) {
+	var a App
+	err := g.getJSON(ctx, "apps/"+url.PathEscape(slug), &a)
+	return a, err
+}
+
 // File reads path on repo's default branch, as it is.
 func (g *GitHub) File(ctx context.Context, repo, path string) (string, error) {
 	b, err := g.get(ctx, "repos/"+repo+"/contents/"+path, "application/vnd.github.raw+json")

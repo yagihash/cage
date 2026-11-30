@@ -102,7 +102,7 @@ func projectInfo(ctx context.Context, env Env, w *config.Workspace) (project.Inf
 func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 	var cache *token.Cache
 	var cacheErr error
-	return func(ctx context.Context, role, repo, policy string) error {
+	return func(ctx context.Context, role, repo, policy string) (string, error) {
 		if cache == nil && cacheErr == nil {
 			repos := make([]string, 0, len(info.Repositories))
 			for _, r := range info.Repositories {
@@ -112,16 +112,16 @@ func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 			cache, cacheErr = newTokenCache(ctx, env, &proxy.GitHubConfig{Repositories: repos, Issuer: g.Issuer, Audience: g.Audience, Endpoint: g.Endpoint})
 		}
 		if cacheErr != nil {
-			return cacheErr
+			return "", cacheErr
 		}
-		_, err := cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: policy})
+		tok, err := cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: policy})
 		// Only ghmint's own no, for what was asked, says the setup is wrong:
 		// a 5xx or a failure to reach it says nothing of the policy.
 		var refused *token.RefusedError
 		if errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 {
-			return fmt.Errorf("%w: %v", project.ErrRefused, err)
+			return "", fmt.Errorf("%w: %v", project.ErrRefused, err)
 		}
-		return err
+		return tok, err
 	}
 }
 

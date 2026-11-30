@@ -34,10 +34,10 @@ type Result struct {
 // GateCheck is the check run the gate reports, which main requires.
 const GateCheck = "cage/gate"
 
-// Mint asks ghmint for role's token on repo, with policy. It says only
-// whether ghmint gave one: an error that wraps ErrRefused is ghmint's no;
-// any other (ghmint not reached, no key) cannot tell.
-type Mint func(ctx context.Context, cageRole, repo, policy string) error
+// Mint asks ghmint for role's token on repo, with policy, and gives it: an
+// error that wraps ErrRefused is ghmint's no; any other (ghmint not
+// reached, no key) cannot tell. Check uses a token only to read the Apps.
+type Mint func(ctx context.Context, cageRole, repo, policy string) (string, error)
 
 // ErrRefused is ghmint refusing a token.
 var ErrRefused = errors.New("ghmint refused")
@@ -62,16 +62,21 @@ func Check(ctx context.Context, gh *GitHub, info Info, mint Mint) []Result {
 		} else {
 			add("auto-merge", Fails, "auto-merge is not allowed (allow_auto_merge)")
 		}
+		appToken := ""
 		for _, role := range info.Roles {
 			checkPolicy(ctx, gh, info, role, repo, add)
-			if err := mint(ctx, role.CageRole, repo.Name, role.Policy); errors.Is(err, ErrRefused) {
+			if tok, err := mint(ctx, role.CageRole, repo.Name, role.Policy); errors.Is(err, ErrRefused) {
 				add("token-"+role.Role, Fails, "ghmint gave no %s token with %s: %v", role.CageRole, role.Policy, err)
 			} else if err != nil {
 				add("token-"+role.Role, Undecided, "cannot ask ghmint for the %s token with %s: %v", role.CageRole, role.Policy, err)
 			} else {
 				add("token-"+role.Role, Holds, "ghmint gives the %s token with %s", role.CageRole, role.Policy)
+				if appToken == "" {
+					appToken = tok
+				}
 			}
 		}
+		checkAppIDs(ctx, gh, info, appToken, add)
 	}
 	rs = append(rs, checkCagesRepository(ctx, gh, info))
 	return rs
@@ -83,6 +88,35 @@ func Ready(rs []Result) bool {
 }
 
 type addFunc func(check string, s State, format string, a ...any)
+
+// checkAppIDs: each role's App ID in cage.yaml is the ID GitHub gives its
+// slug. The IDs are copied by hand from the Apps' pages, and the other
+// checks only compare them with what was set up from the same copy: gate's
+// required check, and the bypass actors that must not be agents. GitHub
+// shows a private App only to an installation token (or a classic personal
+// token), so an App token ghmint gave reads them; with none, it cannot tell.
+func checkAppIDs(ctx context.Context, gh *GitHub, info Info, tok string, add addFunc) {
+	for _, role := range info.Roles {
+		check := "app-" + role.Role
+		if tok == "" {
+			add(check, Undecided, "no App token from ghmint to read %s with", role.App)
+			continue
+		}
+		app, err := gh.withToken(tok).App(ctx, role.App)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			add(check, Fails, "GitHub has no App %s that this installation can see", role.App)
+		case err != nil:
+			add(check, Undecided, "cannot read the App %s: %v", role.App, err)
+		case app.Slug != role.App:
+			add(check, Undecided, "GitHub answered %s for the App %s", app.Slug, role.App)
+		case app.ID != role.AppID:
+			add(check, Fails, "%s is App ID %d, but cage.yaml says %d", role.App, app.ID, role.AppID)
+		default:
+			add(check, Holds, "%s is App ID %d", role.App, app.ID)
+		}
+	}
+}
 
 // checkGateRequired: the default branch requires cage/gate from the gate
 // App (ADR-009), as the rules in effect on it say, from every ruleset.
