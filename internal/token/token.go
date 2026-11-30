@@ -150,7 +150,7 @@ func (m *Minter) Mint(ctx context.Context, r Request) (Token, error) {
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			msg = "a redirect, which cage does not follow"
 		}
-		return Token{}, fmt.Errorf("token: ghmint refused %s: %s (%s)", r, printable(resp.Status), printable(msg))
+		return Token{}, &RefusedError{Status: resp.StatusCode, msg: fmt.Sprintf("token: ghmint refused %s: %s (%s)", r, printable(resp.Status), printable(msg))}
 	}
 	var a struct {
 		AccessToken string `json:"access_token"`
@@ -229,3 +229,12 @@ func printable(s string) string {
 	}
 	return s
 }
+
+// RefusedError is ghmint's answer that was not a token: Status is its HTTP
+// status.
+type RefusedError struct {
+	Status int
+	msg    string
+}
+
+func (e *RefusedError) Error() string { return e.msg }

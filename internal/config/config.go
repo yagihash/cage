@@ -55,15 +55,42 @@ type Who struct {
 	// User is the user's GitHub login: whose approval key changes need, and
 	// whom the reviewer asks for a review.
 	User string `yaml:"user"`
-	// Apps are the slugs of cage's GitHub Apps, one per role, without [bot].
+	// Apps are cage's GitHub Apps, one per role.
 	Apps Apps `yaml:"apps"`
 }
 
-// Apps are the slugs of cage's GitHub Apps (ADR-002).
+// App is one of cage's GitHub Apps (ADR-20261130T110923Z-060bf48f).
+type App struct {
+	// Slug is the App's name, without [bot]. The parts tell the App's check
+	// runs and reviews by it.
+	Slug string `yaml:"slug"`
+	// ID is the App's ID: a ruleset's integration_id and bypass actor. The
+	// parts do not use it; the setup and its check do. A private App's ID
+	// cannot be read with the user's login, so it is written here.
+	ID int64 `yaml:"id"`
+}
+
+// UnmarshalYAML refuses the slug alone, the form before App IDs, with what
+// to write instead.
+func (a *App) UnmarshalYAML(b []byte) error {
+	var slug string
+	if err := yaml.Unmarshal(b, &slug); err == nil {
+		return fmt.Errorf("an App is written {slug: %s, id: <the App's ID>} (ADR-20261130T110923Z-060bf48f)", slug)
+	}
+	type plain App
+	var p plain
+	if err := yaml.UnmarshalWithOptions(b, &p, yaml.DisallowUnknownField()); err != nil {
+		return err
+	}
+	*a = App(p)
+	return nil
+}
+
+// Apps are cage's GitHub Apps (ADR-002).
 type Apps struct {
-	Developer string `yaml:"developer"`
-	Reviewer  string `yaml:"reviewer"`
-	Gate      string `yaml:"gate"`
+	Developer App `yaml:"developer"`
+	Reviewer  App `yaml:"reviewer"`
+	Gate      App `yaml:"gate"`
 }
 
 // Project is the content of cage.yaml: the values of one project.
@@ -202,21 +229,21 @@ func (w *Workspace) validate() error {
 func checkWho(file, prefix string, w Who, optional bool) []error {
 	var errs []error
 	// A slice, not a map: the errors come out in the same order every time.
+	if !(optional && w.User == "") && !loginPattern.MatchString(w.User) {
+		errs = append(errs, fmt.Errorf("%s: %s.user %q must be a GitHub login", file, prefix, w.User))
+	}
 	for _, f := range []struct {
-		name, v string
-		re      *regexp.Regexp
-		what    string
-	}{
-		{"user", w.User, loginPattern, "a GitHub login"},
-		{"apps.developer", w.Apps.Developer, slugPattern, "an App slug (lower case, without [bot])"},
-		{"apps.reviewer", w.Apps.Reviewer, slugPattern, "an App slug (lower case, without [bot])"},
-		{"apps.gate", w.Apps.Gate, slugPattern, "an App slug (lower case, without [bot])"},
-	} {
-		if optional && f.v == "" {
+		name string
+		app  App
+	}{{"developer", w.Apps.Developer}, {"reviewer", w.Apps.Reviewer}, {"gate", w.Apps.Gate}} {
+		if optional && f.app == (App{}) {
 			continue
 		}
-		if !f.re.MatchString(f.v) {
-			errs = append(errs, fmt.Errorf("%s: %s.%s %q must be %s", file, prefix, f.name, f.v, f.what))
+		if !slugPattern.MatchString(f.app.Slug) {
+			errs = append(errs, fmt.Errorf("%s: %s.apps.%s.slug %q must be an App slug (lower case, without [bot])", file, prefix, f.name, f.app.Slug))
+		}
+		if f.app.ID <= 0 {
+			errs = append(errs, fmt.Errorf("%s: %s.apps.%s.id must be the App's ID (on its settings page)", file, prefix, f.name))
 		}
 	}
 	return errs

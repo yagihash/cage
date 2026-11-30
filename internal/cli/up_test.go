@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gitcheck"
+	"github.com/yagihash/cage/internal/project"
 )
 
 // fakeParts stands in for the parts cage up runs: each records the config
@@ -48,8 +50,11 @@ func (f *fakeParts) started(name string) (string, bool) {
 func stubUp(t *testing.T, fail map[string]error, ready error, base error) (*fakeParts, *[]string) {
 	t.Helper()
 	f := &fakeParts{configs: map[string]string{}, fail: fail}
-	parts, eb, pr := upParts, ensureBase, proxyReady
-	t.Cleanup(func() { upParts, ensureBase, proxyReady = parts, eb, pr })
+	parts, eb, pr, uc := upParts, ensureBase, proxyReady, upCheck
+	t.Cleanup(func() { upParts, ensureBase, proxyReady, upCheck = parts, eb, pr, uc })
+	upCheck = func(context.Context, Env, *config.Workspace) ([]project.Result, error) {
+		return []project.Result{{Check: "all", State: project.Holds}}, nil
+	}
 	upParts.proxy, upParts.gate, upParts.review, upParts.dispatch = f.run("proxy"), f.run("gate"), f.run("review"), f.run("dispatch")
 	var bases []string
 	ensureBase = func(_ context.Context, _ Env, repo, dir string) error {
@@ -315,5 +320,105 @@ func TestLockBase(t *testing.T) {
 		t.Errorf("lock after release: %v", err)
 	} else {
 		b.Close()
+	}
+}
+
+// cage up starts nothing unless every check holds: undecided too stops it
+// (ADR-20261130T110923Z-060bf48f).
+func TestUpRefusesTheGitHubSide(t *testing.T) {
+	for _, s := range []project.State{project.Fails, project.Undecided} {
+		f, _ := stubUp(t, nil, nil, nil)
+		upCheck = func(context.Context, Env, *config.Workspace) ([]project.Result, error) {
+			return []project.Result{{Repository: "o/r", Check: "x", State: project.Holds}, {Repository: "o/r", Check: "gate-required", State: s, Reason: "why"}}, nil
+		}
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		env, _, errb := testEnv(writeProject(t))
+		if code := Main(context.Background(), []string{"cage", "up"}, env); code != 1 ||
+			!strings.Contains(errb.String(), string(s)+" o/r gate-required: why") || !strings.Contains(errb.String(), "set the project up again") {
+			t.Errorf("%s: code %d, stderr %q", s, code, errb.String())
+		}
+		if _, ok := f.started("proxy"); ok {
+			t.Errorf("%s: the proxy started", s)
+		}
+	}
+}
+
+func TestGitHubRemote(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://github.com/yagihash/cages.git":  "yagihash/cages",
+		"https://github.com/yagihash/cages":      "yagihash/cages",
+		"git@github.com:yagihash/cages.git":      "yagihash/cages",
+		"ssh://git@github.com/yagihash/cages":    "yagihash/cages",
+		"https://example.com/yagihash/cages":     "",
+		"https://user@GitHub.com/yagihash/cages": "yagihash/cages",
+		"/srv/cages":                             "",
+	} {
+		got := ""
+		if m := githubRemote.FindStringSubmatch(url); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", url, got, want)
+		}
+	}
+}
+
+func TestCagesRepository(t *testing.T) {
+	repo := func(t *testing.T, origin string) string {
+		t.Helper()
+		root := t.TempDir()
+		if out, err := exec.Command("git", "init", "--quiet", root).CombinedOutput(); err != nil {
+			t.Skipf("git init: %v %s", err, out)
+		}
+		if origin != "" {
+			if out, err := exec.Command("git", "-C", root, "remote", "add", "origin", origin).CombinedOutput(); err != nil {
+				t.Fatalf("git remote add: %v %s", err, out)
+			}
+		}
+		return root
+	}
+	for _, c := range []struct {
+		name, origin, want string
+		err                bool
+	}{
+		{"github", "https://github.com/o/cages.git", "o/cages", false},
+		{"no origin", "", "", false},
+		{"a local origin", "/srv/cages", "", false},
+		{"an ssh alias", "git@github-work:o/cages.git", "", true},
+		{"another host", "https://example.com/o/cages", "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := cagesRepository(context.Background(), repo(t, c.origin))
+			if got != c.want || (err != nil) != c.err {
+				t.Errorf("%q, %v; want %q, error %v", got, err, c.want, c.err)
+			}
+		})
+	}
+	if got, err := cagesRepository(context.Background(), t.TempDir()); got != "" || err != nil {
+		t.Errorf("not a repository: %q, %v", got, err)
+	}
+	wt := t.TempDir()
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /elsewhere\n"), 0o644)
+	if _, err := cagesRepository(context.Background(), wt); err == nil {
+		t.Error("a worktree's origin was taken as known")
+	}
+}
+
+// Ctrl-C while checking is a stop: the check's answers are then not the
+// GitHub side's.
+func TestUpStoppedWhileChecking(t *testing.T) {
+	f, _ := stubUp(t, nil, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	upCheck = func(context.Context, Env, *config.Workspace) ([]project.Result, error) {
+		cancel()
+		return []project.Result{{Check: "x", State: project.Undecided, Reason: "context canceled"}}, nil
+	}
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	env, out, errb := testEnv(writeProject(t))
+	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(out.String(), "cage: stopped") || strings.Contains(errb.String(), "set the project up again") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	if _, ok := f.started("proxy"); ok {
+		t.Error("the proxy started")
 	}
 }
