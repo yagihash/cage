@@ -33,10 +33,10 @@ cage key show       # 公開鍵と、このマシンの sub を表示する
 
 ```sh
 mkdir cages && cd cages && git init
-cage jwks export --issuer https://<owner>.github.io/<cages> --out pages
+cage jwks export --issuer https://<owner>.github.io/<cages> --out .pages
 ```
 
-`pages/` を GitHub Pages で公開します。ルートに `cages.yaml` を置きます。
+`.pages/` を GitHub Pages で公開します（Actions のワークフローで `.pages` をアップロードします）。公開したら、`<issuer>/.well-known/openid-configuration` と `<issuer>/jwks.json` が取れることを確かめます。ルートに `cages.yaml` を置きます。
 
 ```yaml
 version: 1
