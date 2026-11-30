@@ -37,8 +37,14 @@ allow if {
 func fakeGitHub(t *testing.T, routes map[string]string) *GitHub {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer user-token" {
-			t.Errorf("%s without the user's token", r.URL)
+		// Each App is read with its own role's token from ghmint; the rest
+		// with the user's.
+		want := "Bearer user-token"
+		if slug, ok := strings.CutPrefix(r.URL.Path, "/apps/a-"); ok {
+			want = "Bearer app-token-" + slug
+		}
+		if r.Header.Get("Authorization") != want {
+			t.Errorf("%s without %s", r.URL, want)
 		}
 		body, ok := routes[strings.TrimPrefix(r.URL.RequestURI(), "/")]
 		switch {
@@ -96,10 +102,13 @@ func goodRoutes() map[string]string {
 		"repos/o/r/contents/.github/ghmint/cage-developer.rego": ghmintPolicy("a-dev", "dev", `{"contents": "write", "checks": "read"}`),
 		"repos/o/r/contents/.github/ghmint/cage-reviewer.rego":  ghmintPolicy("a-review", "review", `{"pull_requests": "write"}`),
 		"repos/o/r/contents/.github/ghmint/cage-gate.rego":      ghmintPolicy("a-gate", "gate", `{"checks": "write"}`),
+		"apps/a-dev":    js(map[string]any{"id": 1, "slug": "a-dev"}),
+		"apps/a-review": js(map[string]any{"id": 2, "slug": "a-review"}),
+		"apps/a-gate":   js(map[string]any{"id": 3, "slug": "a-gate"}),
 	}
 }
 
-func mintOK(context.Context, string, string, string) error { return nil }
+func mintOK(_ context.Context, role, _, _ string) (string, error) { return "app-token-" + role, nil }
 
 func TestCheckHolds(t *testing.T) {
 	rs := Check(context.Background(), fakeGitHub(t, goodRoutes()), testInfo(), mintOK)
@@ -108,7 +117,7 @@ func TestCheckHolds(t *testing.T) {
 			t.Errorf("%s: %s (%s)", r.Check, r.State, r.Reason)
 		}
 	}
-	if len(rs) != 10 || !Ready(rs) {
+	if len(rs) != 13 || !Ready(rs) {
 		t.Errorf("%d results, ready %v", len(rs), Ready(rs))
 	}
 }
@@ -179,18 +188,31 @@ func TestCheckFindings(t *testing.T) {
 		{"a policy that does not compile", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = "package ghmint\nallow if {"
 		}, nil, "ghmint-cage-gate", Undecided, "cage-gate.rego"},
-		{"ghmint gives nothing", nil, func(_ context.Context, role, _, _ string) error {
+		{"ghmint gives nothing", nil, func(_ context.Context, role, _, _ string) (string, error) {
 			if role == "review" {
-				return fmt.Errorf("%w: denied", ErrRefused)
+				return "", fmt.Errorf("%w: denied", ErrRefused)
 			}
-			return nil
+			return "app-token-" + role, nil
 		}, "token-reviewer", Fails, "denied"},
-		{"ghmint not reached", nil, func(_ context.Context, role, _, _ string) error {
+		{"ghmint not reached", nil, func(_ context.Context, role, _, _ string) (string, error) {
 			if role == "gate" {
-				return errors.New("connection refused")
+				return "", errors.New("connection refused")
 			}
-			return nil
+			return "app-token-" + role, nil
 		}, "token-gate", Undecided, "connection refused"},
+		// The IDs of two Apps swapped in cage.yaml, and the ruleset set up from it.
+		{"an App ID that is another App's", func(r map[string]string) {
+			r["apps/a-gate"] = js(map[string]any{"id": 2, "slug": "a-gate"})
+			r["apps/a-review"] = js(map[string]any{"id": 3, "slug": "a-review"})
+		}, nil, "app-*", Fails, "cage.yaml says"},
+		{"an App GitHub does not show", func(r map[string]string) { delete(r, "apps/a-review") }, nil, "app-reviewer", Fails, "no App a-review"},
+		{"an empty token", nil, func(_ context.Context, role, _, _ string) (string, error) {
+			if role == "dev" {
+				return "", nil
+			}
+			return "app-token-" + role, nil
+		}, "token-developer", Undecided, "empty"},
+		{"an App GitHub cannot read", func(r map[string]string) { r["apps/a-gate"] = "500" }, nil, "app-gate", Undecided, "cannot read"},
 		{"signature bypass hidden", func(r map[string]string) {
 			r["repos/o/r/rulesets/7?includes_parents=true"] = ruleset(func(m map[string]any) { delete(m, "bypass_actors") })
 		}, nil, "signatures-required", Undecided, "does not show who may bypass"},
@@ -205,6 +227,9 @@ func TestCheckFindings(t *testing.T) {
 			r["repos/o/r/contents/.github/ghmint/cage-developer.rego"] = strings.Replace(ghmintPolicy("a-dev", "dev", `{"contents": "write"}`),
 				"permissions := {\"contents\": \"write\"}", "default permissions := {\"contents\": \"write\"}\npermissions := {\"checks\": \"write\"} if input.cage_host == \"mbp\"", 1)
 		}, nil, "ghmint-cage-developer", Fails, "checks: write"},
+		{"no App token from ghmint", nil, func(context.Context, string, string, string) (string, error) {
+			return "", errors.New("connection refused")
+		}, "*", Undecided, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			routes := goodRoutes()
@@ -217,11 +242,11 @@ func TestCheckFindings(t *testing.T) {
 			}
 			rs := Check(context.Background(), fakeGitHub(t, routes), testInfo(), mint)
 			for _, r := range rs {
-				if r.Check == c.check {
+				if r.Check == c.check || (strings.HasSuffix(c.check, "*") && strings.HasPrefix(r.Check, strings.TrimSuffix(c.check, "*")) && r.State != Holds) {
 					if r.State != c.want || !strings.Contains(r.Reason, c.reason) {
 						t.Errorf("%s: %s %q, want %s with %q", r.Check, r.State, r.Reason, c.want, c.reason)
 					}
-				} else if r.State != Holds {
+				} else if r.State != Holds && !(strings.HasPrefix(c.check, "token-") && r.Check == "app-"+strings.TrimPrefix(c.check, "token-") && r.State == Undecided) {
 					t.Errorf("%s also: %s %q", r.Check, r.State, r.Reason)
 				}
 			}

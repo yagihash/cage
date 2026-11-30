@@ -22,7 +22,8 @@ var githubAPI = "https://api.github.com"
 
 // runProject is cage project info|check, run in a project directory: the
 // facts a setup fills in, and whether the GitHub side holds (ADR-053). Both
-// read with the user's gh login and change nothing.
+// read with the user's gh login, except that check reads each role's App
+// with that role's token from ghmint; neither changes anything.
 func runProject(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage project info | cage project check [--json]"
 	sub, rest := subcommand(args)
@@ -98,11 +99,12 @@ func projectInfo(ctx context.Context, env Env, w *config.Workspace) (project.Inf
 }
 
 // projectMint asks ghmint for each role's token with the machine's key, as
-// the proxy and the gate do, and keeps nothing of it.
+// the proxy and the gate do. It gives the token to Check, which reads only
+// the role's own App with it, and keeps nothing.
 func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 	var cache *token.Cache
 	var cacheErr error
-	return func(ctx context.Context, role, repo, policy string) error {
+	return func(ctx context.Context, role, repo, policy string) (string, error) {
 		if cache == nil && cacheErr == nil {
 			repos := make([]string, 0, len(info.Repositories))
 			for _, r := range info.Repositories {
@@ -112,16 +114,16 @@ func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 			cache, cacheErr = newTokenCache(ctx, env, &proxy.GitHubConfig{Repositories: repos, Issuer: g.Issuer, Audience: g.Audience, Endpoint: g.Endpoint})
 		}
 		if cacheErr != nil {
-			return cacheErr
+			return "", cacheErr
 		}
-		_, err := cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: policy})
+		tok, err := cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: policy})
 		// Only ghmint's own no, for what was asked, says the setup is wrong:
 		// a 5xx or a failure to reach it says nothing of the policy.
 		var refused *token.RefusedError
 		if errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 {
-			return fmt.Errorf("%w: %v", project.ErrRefused, err)
+			return "", fmt.Errorf("%w: %v", project.ErrRefused, err)
 		}
-		return err
+		return tok, err
 	}
 }
 
@@ -168,7 +170,7 @@ func printResults(env Env, rs []project.Result) {
 	for _, r := range rs {
 		repo := r.Repository
 		if repo == "" {
-			repo = "(cages)"
+			repo = "(project)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.State, repo, r.Check, printable(r.Reason))
 	}
