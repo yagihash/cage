@@ -58,7 +58,7 @@ func TestChangesRequested(t *testing.T) {
 		"requested, then approved": {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), rv(22, rev, "approved", head, "")}, kindp(Mended), nil},
 		"older commit":             {true, []map[string]any{rv(21, rev, "changes_requested", "old", "")}, nil, nil},
 		"no review":                {true, nil, nil, nil},
-		"dismissed":                {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), dismissed}, nil, nil},
+		"dismissed":                {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), dismissed}, kindp(Mended), nil},
 		"no open pull":             {false, nil, nil, nil},
 		"handed to the user":       {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), rv(22, rev, "commented", head, "<!-- cage:ask-user -->\nwhy")}, kindp(Mended), nil},
 		"user answered the hand-over": {true, []map[string]any{rv(21, rev, "changes_requested", head, ""), rv(22, rev, "commented", head, "<!-- cage:ask-user -->"),
@@ -73,7 +73,11 @@ func TestChangesRequested(t *testing.T) {
 			rv(21, "yagihash", "changes_requested", head, "u body")}, kindp(Fix), []string{"The user's review", "u body"}},
 		"user comment is none": {true, []map[string]any{{"event": "commented", "actor": map[string]any{"login": "yagihash"}, "body": "hm"}}, nil, nil},
 		"user requested, dismissed": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, "no"),
+			{"event": "review_dismissed", "actor": map[string]any{"login": "yagihash"}, "dismissed_review": map[string]any{"review_id": 23}}}, kindp(Mended), nil},
+		"user's request dismissed, reviewer's on older stands": {true, []map[string]any{rv(20, rev, "changes_requested", "old", ""), rv(23, "yagihash", "changes_requested", head, "no"),
 			{"event": "review_dismissed", "actor": map[string]any{"login": "yagihash"}, "dismissed_review": map[string]any{"review_id": 23}}}, nil, nil},
+		"handed over, user's request on older stands": {true, []map[string]any{rv(23, "yagihash", "changes_requested", "old", "no"), rv(21, rev, "changes_requested", head, ""),
+			rv(22, rev, "commented", head, "<!-- cage:ask-user -->")}, kindp(Waiting), []string{"will look again"}},
 		"user requested, then approved": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, ""), rv(24, "yagihash", "approved", head, "")}, kindp(Mended), nil},
 	} {
 		f, err := ChangesRequested{}.Check(context.Background(), changesInput(t, c.open, c.timeline))

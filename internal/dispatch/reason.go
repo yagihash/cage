@@ -30,7 +30,7 @@ const (
 	Waiting
 	// Mended: the reason has been mended, not just gone for a while. It
 	// wakes nobody; the dispatcher forgets the reason's count of wakes
-	// (ADR-037). A reason that is only absent (CI still running, GitHub has
+	// (ADR-20261129T113403Z-792ee6fb, which partly replaces ADR-037). A reason that is only absent (CI still running, GitHub has
 	// not computed mergeable, no review yet on the new head) returns nil
 	// instead, and its count stays.
 	Mended
