@@ -43,7 +43,7 @@ type Config struct {
 	Repository string `yaml:"repository"`
 	// Reviewer is the reviewer App's slug, without [bot], and User the
 	// user's login: whose change requests wake a developer. Neither has a
-	// default (ADR-20261130T095312Z-ebd54e57).
+	// default (ADR-054).
 	Reviewer string `yaml:"reviewer"`
 	User     string `yaml:"user"`
 	// Developers is how many developers run at once. Tasks that wait for a

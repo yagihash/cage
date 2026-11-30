@@ -102,7 +102,7 @@ func TestChangesRequested(t *testing.T) {
 
 func kindp(k Kind) *Kind { return &k }
 
-// There is no default reviewer or user (ADR-20261130T095312Z-ebd54e57).
+// There is no default reviewer or user (ADR-054).
 func TestChangesRequestedNeedsWho(t *testing.T) {
 	for _, c := range []ChangesRequested{{}, {Reviewer: "r[bot]"}, {User: "u"}} {
 		if _, err := c.Check(context.Background(), Input{GitHub: &github.Client{}}); err == nil {

@@ -22,9 +22,9 @@ const (
 )
 
 // Root is the content of cages.yaml: the values every project in the cages
-// repository shares (ADR-20261130T090613Z-46307a0c), and the defaults that
+// repository shares (ADR-052), and the defaults that
 // setting up a project copies into its cage.yaml
-// (ADR-20261130T095312Z-ebd54e57).
+// (ADR-054).
 type Root struct {
 	Version int `yaml:"version"`
 	// GitHub is where the ID tokens come from.
@@ -74,7 +74,7 @@ type Project struct {
 	// Repositories are the GitHub repositories the project works on, as owner/name.
 	Repositories []string `yaml:"repositories"`
 	// GitHub are the user and the Apps of this project. Every part reads
-	// them from here (ADR-20261130T095312Z-ebd54e57).
+	// them from here (ADR-054).
 	GitHub Who `yaml:"github"`
 	// Claude is the claude executable the agents run. Empty means the one
 	// in PATH.
