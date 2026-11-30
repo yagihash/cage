@@ -155,6 +155,7 @@ func init() {
 		"gate":     {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
 		"review":   {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
 		"dispatch": {"start developers on the tasks that wait, and wake them when a pull request needs them (ADR-037)", runDispatch},
+		"skill":    {"check that an operator's skill (its SKILL.md) goes with this cage (skill check)", runSkill},
 		"project":  {"print the facts a project's setup fills in (project info), or check its GitHub side (project check; ADR-053)", runProject},
 		"agent":    {"run Claude Code for a role in its sandbox (agent run)", runAgent},
 		"task":     {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
