@@ -140,10 +140,15 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 				return "", err // nothing ran (the prompt, the state directory)
 			}
 			if !sessionGone(path, t.Session) {
-				if r, _ := readResult(path); (err == nil && !r.IsError) || r.SessionID == t.Session {
+				// A result that is not an error records its session, whatever
+				// the exit; an error result does not replace the recorded one.
+				r, _ := readResult(path)
+				if (r.SessionID != "" && !r.IsError) || r.SessionID == t.Session {
 					a.keepSession(t.Name, path, err)
-				} // a failed resume does not replace the recorded session
-				if err == nil && !hasSession(path) {
+				}
+				if err == nil && r.IsError {
+					err = errors.New("the resumed run ended with an error result")
+				} else if err == nil && r.SessionID == "" {
 					err = errors.New("the resumed run ended with no session id")
 				}
 				return path, err
@@ -297,7 +302,7 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 	}()
 	wait := a.LockWait
 	if wait == 0 {
-		wait = 5 * time.Minute // the worktree is made first, which fetches and clones
+		wait = 5 * time.Minute // a margin: the lock comes before the worktree, which fetches and clones
 	}
 	deadline := time.After(wait)
 	for {
@@ -307,9 +312,15 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		}
 		select {
 		case e := <-ended:
+			if e.err == nil {
+				return nil // it ran and ended between two looks at the lock
+			}
 			return endedErr(e.path, e.err)
 		case <-deadline:
 			if e := timedOut(); e != nil { // it ended just now: say that
+				if e.err == nil {
+					return nil
+				}
 				return endedErr(e.path, e.err)
 			}
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
@@ -358,15 +369,29 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		return "", err
 	}
 	defer result.Close()
-	var stderr io.Writer = errFile
+	// A failed write to the kept copy (a full disk) must not stop the
+	// copy to the log, nor the developer, whose stderr would then break.
+	var stderr io.Writer = bestEffort{errFile}
 	if a.Stderr != nil {
-		stderr = io.MultiWriter(errFile, a.Stderr)
+		stderr = io.MultiWriter(bestEffort{errFile}, a.Stderr)
 	}
 	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
 		"--", "--append-system-prompt", string(prompt), "--output-format", "json"}, claudeArgs...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
-	return resultPath, cmd.Run()
+	err = cmd.Run()
+	if hasSession(resultPath) {
+		os.Remove(stderrOf(resultPath)) // only a run with no session needs it (sessionGone)
+	}
+	return resultPath, err
+}
+
+// bestEffort writes to w and says it wrote all, whatever w answers.
+type bestEffort struct{ w io.Writer }
+
+func (b bestEffort) Write(p []byte) (int, error) {
+	b.w.Write(p)
+	return len(p), nil
 }
 
 // keepSession records the session id of a developer that has ended on its

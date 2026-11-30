@@ -339,3 +339,16 @@ func TestAgentActorWakeFailedResumeDoesNotReplaceTheSession(t *testing.T) {
 		t.Errorf("session = %q", got.Session)
 	}
 }
+
+// A resume that went on but exited non-zero records its new session.
+func TestAgentActorWakeKeepsANewSessionAfterANonZeroExit(t *testing.T) {
+	r := newActorRig(t, `echo '{"is_error":false,"session_id":"sess-2"}'; exit 1`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	r.store.SetSession(ctx0, tk.Name, "sess-1")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	r.a.Wake(ctx0, wakeOf(tk, "x"))
+	r.a.Wait()
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-2" {
+		t.Errorf("session = %q", got.Session)
+	}
+}
