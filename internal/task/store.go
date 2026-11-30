@@ -1134,7 +1134,7 @@ func (s *Store) ForgetWakeHeads(ctx context.Context, name string, causes []strin
 
 // Wakes returns, by cause, how many times the dispatcher has woken the
 // task's developer for it, and at which head commit it did last (ADR-037,
-// ADR-20261129T113403Z-792ee6fb). It is the store's, not the dispatcher's memory, so that a
+// ADR-049). It is the store's, not the dispatcher's memory, so that a
 // restart loses nothing.
 func (s *Store) Wakes(ctx context.Context, name string) (map[string]WakeCount, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT cause, n, head FROM wakes WHERE task = ?", name)
