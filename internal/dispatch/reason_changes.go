@@ -28,7 +28,7 @@ import (
 type ChangesRequested struct {
 	// Reviewer is the reviewer App's login (with [bot]), and User the
 	// user's. Both are required: there are no defaults
-	// (ADR-20261130T095312Z-ebd54e57).
+	// (ADR-054).
 	Reviewer string
 	User     string
 }

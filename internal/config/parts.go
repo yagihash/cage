@@ -18,7 +18,7 @@ import (
 )
 
 // The files in a project directory that the parts read, at fixed names
-// (ADR-20261130T090613Z-46307a0c).
+// (ADR-052).
 const (
 	DeveloperPrompt = "prompts/developer.md"
 	ReviewerPrompt  = "prompts/reviewer.md"
@@ -62,7 +62,7 @@ const header = "# Written by cage up from cages.yaml and cage.yaml; edits are lo
 func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	p := w.Project
 	// How tasks map to repositories is not decided yet
-	// (ADR-20261130T090613Z-46307a0c): one repository until then.
+	// (ADR-052): one repository until then.
 	if len(p.Repositories) != 1 {
 		return Parts{}, fmt.Errorf("%s: cage up runs a project with one repository for now; this one has %d", ProjectFile, len(p.Repositories))
 	}

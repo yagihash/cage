@@ -25,7 +25,7 @@ type Config struct {
 	// User is the login of the user, whose approval key changes need.
 	User string `yaml:"user"`
 	// Reviewer is the reviewer App's slug, without [bot]
-	// (ADR-20261130T095312Z-ebd54e57).
+	// (ADR-054).
 	Reviewer string `yaml:"reviewer"`
 	// App is the gate App's slug: its check runs are the gate's.
 	App string `yaml:"app"`
@@ -117,7 +117,7 @@ var (
 
 // CheckWho checks the user's login and the Apps' slugs (field name to
 // slug) of a part's configuration. The slugs are written without [bot], and
-// none has a default (ADR-20261130T095312Z-ebd54e57).
+// none has a default (ADR-054).
 func CheckWho(user string, apps map[string]string) []error {
 	var errs []error
 	if !loginPattern.MatchString(user) {

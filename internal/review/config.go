@@ -25,7 +25,7 @@ type Config struct {
 	// are the ones watched.
 	GitHub proxy.GitHubConfig `yaml:"github"`
 	// Reviewer is the reviewer App's slug, without [bot]
-	// (ADR-20261130T095312Z-ebd54e57).
+	// (ADR-054).
 	Reviewer string `yaml:"reviewer"`
 	// User is the user's login, whom the reviewer asks for a review.
 	User string `yaml:"user"`
