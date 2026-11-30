@@ -52,8 +52,8 @@ type Dispatcher struct {
 	DryRun bool
 
 	last   *Config   // the last config that was read well
-	first  [3]string // what the first one fixed (Config.fixed)
-	warned [3]string // what a change was last warned of
+	first  [5]string // what the first one fixed (Config.fixed)
+	warned [5]string // what a change was last warned of
 }
 
 // Run does a round every interval until ctx is done. A round that fails is
@@ -83,7 +83,8 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 }
 
 // config reads the config of this round. Of what it says, only developers
-// and interval take effect without a restart.
+// and interval take effect without a restart: the reasons are made with the
+// reviewer and the user at start.
 func (d *Dispatcher) config() (Config, error) {
 	cfg, err := d.Config()
 	if err != nil {
@@ -100,7 +101,7 @@ func (d *Dispatcher) config() (Config, error) {
 		d.warned = f // back to the start values: a new change is warned of again
 	} else if f != d.warned {
 		d.warned = f
-		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository); restart to apply it")
+		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, user); restart to apply it")
 	}
 	d.last = &cfg
 	return cfg, nil

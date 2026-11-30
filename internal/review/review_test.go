@@ -118,7 +118,7 @@ func TestDryRunStartsNothing(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "review.yaml")
-	good := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r[bot]\nuser: u\nagent: agent-review.yaml\nprompt: prompts/reviewer.md\nlog_dir: logs\n"
+	good := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r\nuser: u\nagent: agent-review.yaml\nprompt: prompts/reviewer.md\nlog_dir: logs\n"
 	os.WriteFile(p, []byte(good), 0o600)
 	c, err := LoadConfig(p)
 	if err != nil {
@@ -142,12 +142,12 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("after an Approve: %q", task)
 	}
 	for name, body := range map[string]string{
-		"no agent":        strings.Replace(good, "agent: agent-review.yaml\n", "", 1),
-		"a person":        strings.Replace(good, "reviewer: r[bot]", "reviewer: r", 1),
-		"a bot user":      strings.Replace(good, "user: u", "user: u[bot]", 1),
-		"too short":       good + "timeout: 10s\n",
-		"unknown field":   good + "merge: yes\n",
-		"no repositories": strings.Replace(good, "repositories: [o/r], ", "", 1),
+		"no agent":            strings.Replace(good, "agent: agent-review.yaml\n", "", 1),
+		"reviewer with [bot]": strings.Replace(good, "reviewer: r", "reviewer: r[bot]", 1),
+		"a bot user":          strings.Replace(good, "user: u", "user: u[bot]", 1),
+		"too short":           good + "timeout: 10s\n",
+		"unknown field":       good + "merge: yes\n",
+		"no repositories":     strings.Replace(good, "repositories: [o/r], ", "", 1),
 	} {
 		os.WriteFile(p, []byte(body), 0o600)
 		if _, err := LoadConfig(p); err == nil {

@@ -17,7 +17,7 @@ func writeConfig(t *testing.T, body string) string {
 	return p
 }
 
-const minimal = "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: yagihash\nreviewer: yagihash-cage-reviewer[bot]\n"
+const minimal = "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: yagihash\nreviewer: yagihash-cage-reviewer\napp: yagihash-cage-gate\n"
 
 func TestLoadConfigDefaults(t *testing.T) {
 	c, err := LoadConfig(writeConfig(t, minimal+"policy: policy/gate.rego\n"))
@@ -34,12 +34,14 @@ func TestLoadConfigDefaults(t *testing.T) {
 
 func TestLoadConfigRefuses(t *testing.T) {
 	for name, body := range map[string]string{
-		"no repositories":    "github: {issuer: https://example.com/i}\nuser: u\nreviewer: r[bot]\n",
-		"no issuer":          "github: {repositories: [o/r]}\nuser: u\nreviewer: r[bot]\n",
-		"a bot as the user":  "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: x[bot]\nreviewer: r[bot]\n",
-		"a person reviewing": "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: u\nreviewer: someone\n",
-		"too short a round":  minimal + "interval: 1s\n",
-		"an unknown field":   minimal + "merge: yes\n",
+		"no repositories":     "github: {issuer: https://example.com/i}\nuser: u\nreviewer: r\napp: g\n",
+		"no issuer":           "github: {repositories: [o/r]}\nuser: u\nreviewer: r\napp: g\n",
+		"a bot as the user":   "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: x[bot]\nreviewer: r\napp: g\n",
+		"reviewer with [bot]": "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: u\nreviewer: r[bot]\napp: g\n",
+		"a capital slug":      "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: U\nreviewer: r\napp: G\n",
+		"no app":              "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: u\nreviewer: r\n",
+		"too short a round":   minimal + "interval: 1s\n",
+		"an unknown field":    minimal + "merge: yes\n",
 	} {
 		if _, err := LoadConfig(writeConfig(t, body)); err == nil {
 			t.Errorf("%s: taken", name)

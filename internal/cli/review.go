@@ -100,7 +100,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 	w := &review.Watcher{
 		GitHub:       gh,
 		Repositories: cfg.GitHub.Repositories,
-		Reviewer:     cfg.Reviewer,
+		Reviewer:     cfg.ReviewerLogin(),
 		User:         cfg.User,
 		HandOver: func(ctx context.Context, t review.Target) error {
 			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request (ADR-031). The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for (ADR-029).\n\n🤖 Posted by cage review"); err != nil {

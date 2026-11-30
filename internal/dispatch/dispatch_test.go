@@ -481,7 +481,7 @@ func TestEndToEnd(t *testing.T) {
 	path := filepath.Join(dir, "dispatch.yaml")
 	write := func(developers int) {
 		t.Helper()
-		y := fmt.Sprintf("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\ndevelopers: %d\ninterval: 5s\n", developers)
+		y := fmt.Sprintf("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndevelopers: %d\ninterval: 5s\n", developers)
 		if err := os.WriteFile(path, []byte(y), 0o600); err != nil {
 			t.Fatal(err)
 		}

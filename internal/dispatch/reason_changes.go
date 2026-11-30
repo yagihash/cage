@@ -11,12 +11,6 @@ import (
 	"github.com/yagihash/cage/internal/review"
 )
 
-// Who the reviews are read for when ChangesRequested names none.
-const (
-	DefaultReviewer = "yagihash-cage-reviewer[bot]"
-	DefaultUser     = "yagihash"
-)
-
 // ChangesRequested holds when the reviewer's or the user's latest review of
 // the task's open pull request is CHANGES_REQUESTED on its current head
 // commit. It is Fix: the developer fixes what was asked; when both asked,
@@ -32,10 +26,11 @@ const (
 // the user's change request is on an older commit (the developer has pushed;
 // the user will look again): only the user can lift those.
 type ChangesRequested struct {
-	// Reviewer is the reviewer App's login; empty means DefaultReviewer.
+	// Reviewer is the reviewer App's login (with [bot]), and User the
+	// user's. Both are required: there are no defaults
+	// (ADR-20261130T095312Z-ebd54e57).
 	Reviewer string
-	// User is the user's login; empty means DefaultUser.
-	User string
+	User     string
 }
 
 func (ChangesRequested) Name() string { return "changes-requested" }
@@ -45,11 +40,8 @@ func (c ChangesRequested) Check(ctx context.Context, in Input) (*Finding, error)
 		return nil, errors.New("no GitHub to read")
 	}
 	reviewer, user := c.Reviewer, c.User
-	if reviewer == "" {
-		reviewer = DefaultReviewer
-	}
-	if user == "" {
-		user = DefaultUser
+	if reviewer == "" || user == "" {
+		return nil, errors.New("changes-requested needs the reviewer's and the user's logins")
 	}
 	n, head, err := in.GitHub.OpenPullOfBranch(ctx, in.Repo, in.Branch)
 	if err != nil || n == 0 {

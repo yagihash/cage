@@ -77,7 +77,7 @@ func TestChangesRequested(t *testing.T) {
 			{"event": "review_dismissed", "actor": map[string]any{"login": "yagihash"}, "dismissed_review": map[string]any{"review_id": 23}}}, nil, nil},
 		"user requested, then approved": {true, []map[string]any{rv(23, "yagihash", "changes_requested", head, ""), rv(24, "yagihash", "approved", head, "")}, nil, nil},
 	} {
-		f, err := ChangesRequested{}.Check(context.Background(), changesInput(t, c.open, c.timeline))
+		f, err := ChangesRequested{Reviewer: rev, User: "yagihash"}.Check(context.Background(), changesInput(t, c.open, c.timeline))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -101,3 +101,12 @@ func TestChangesRequested(t *testing.T) {
 }
 
 func kindp(k Kind) *Kind { return &k }
+
+// There is no default reviewer or user (ADR-20261130T095312Z-ebd54e57).
+func TestChangesRequestedNeedsWho(t *testing.T) {
+	for _, c := range []ChangesRequested{{}, {Reviewer: "r[bot]"}, {User: "u"}} {
+		if _, err := c.Check(context.Background(), Input{GitHub: &github.Client{}}); err == nil {
+			t.Errorf("%+v: no error", c)
+		}
+	}
+}

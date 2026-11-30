@@ -24,7 +24,8 @@ type Config struct {
 	// request for the user's review), as in proxy.yaml; its repositories
 	// are the ones watched.
 	GitHub proxy.GitHubConfig `yaml:"github"`
-	// Reviewer is the reviewer App's login (yagihash-cage-reviewer[bot]).
+	// Reviewer is the reviewer App's slug, without [bot]
+	// (ADR-20261130T095312Z-ebd54e57).
 	Reviewer string `yaml:"reviewer"`
 	// User is the user's login, whom the reviewer asks for a review.
 	User string `yaml:"user"`
@@ -61,6 +62,9 @@ type Config struct {
 
 	timeout, interval time.Duration
 }
+
+// ReviewerLogin is the reviewer App's login, as reviews name their author.
+func (c Config) ReviewerLogin() string { return gate.BotLogin(c.Reviewer) }
 
 // LoadConfig reads review.yaml. Relative paths are relative to it.
 func LoadConfig(path string) (Config, error) {
@@ -128,12 +132,7 @@ func LoadConfig(path string) (Config, error) {
 	if c.GitHub.Issuer == "" {
 		errs = append(errs, errors.New("github.issuer is required"))
 	}
-	if !strings.HasSuffix(c.Reviewer, "[bot]") {
-		errs = append(errs, errors.New("reviewer must be the reviewer App's login, ending in [bot]"))
-	}
-	if c.User == "" || strings.HasSuffix(c.User, "[bot]") {
-		errs = append(errs, errors.New("user must be the user's login"))
-	}
+	errs = append(errs, gate.CheckWho(c.User, map[string]string{"reviewer": c.Reviewer})...)
 	for name, v := range map[string]string{"agent": c.Agent, "prompt": c.Prompt, "log_dir": c.LogDir} {
 		if v == "" {
 			errs = append(errs, fmt.Errorf("%s is required", name))

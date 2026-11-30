@@ -103,7 +103,7 @@ func TestPlainScopes(t *testing.T) {
 
 func writeFollowUpsConfig(t *testing.T, dir string) {
 	t.Helper()
-	cfg := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r[bot]\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"
+	cfg := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"
 	if err := os.WriteFile(filepath.Join(dir, "review.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
