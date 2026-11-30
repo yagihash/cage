@@ -21,51 +21,58 @@ The design is in [docs/design.md](docs/design.md), and the decisions are in [doc
 
 ## Getting started
 
+cage is set up by an *operator*: Claude Code working in your cages repository with your own identity, guided by cage's operator skills. The skills ask you for what only you can decide (your Apps, ports, models), fill in the rest from `cage project info`, and open pull requests for the GitHub side; cage checks the result.
+
 ### 1. Install cage and create the machine's key
 
 ```sh
 brew install yagihash/tap/cage
-cage key create     # create a key in the Secure Enclave
-cage key show       # print the public key and this machine's sub
+cage key create     # create a key in the Secure Enclave (once per machine)
 ```
 
-### 2. Prepare the cages repository
+### 2. Install the operator skills in the cages repository
 
 ```sh
-mkdir cages && cd cages && git init
+mkdir cages && cd cages && git init   # or clone your existing cages repository
+gh skill install yagihash/cage --all --agent claude-code --pin "v$(cage version | cut -d' ' -f2)"
 ```
 
-Put `cages.yaml` at the root:
+The skills are released with cage's tags; `--pin` installs the ones that go with your cage. Each skill checks this itself first (`cage skill check`).
 
-```yaml
-version: 1
-github:
-  issuer: https://<owner>.github.io/<cages>   # where the JWKS will be published
-  # audience: sts.example.com                 # ghmint's host name; sts.yagihash.dev if omitted
-defaults:                                      # copied into each new project's cage.yaml
-  github:
-    user: <your login>
-    apps:
-      developer: {slug: <developer App>, id: <ID>}
-      reviewer:  {slug: <reviewer App>,  id: <ID>}
-      gate:      {slug: <gate App>,      id: <ID>}
-```
+| Skill | What it does |
+|---|---|
+| `cage-ops-init` | Once per cages repository: works out the issuer (the GitHub Pages URL), writes `cages.yaml` with the defaults new projects copy (your login and the three Apps), and exports the JWKS to `.pages/`. |
+| `cage-ops-setup` | Per project: writes `<project>/cage.yaml` and the agents' prompts, then brings the target repository's GitHub side to where `cage project check` holds: ghmint policies, CI and auto-merge by pull request on the target repository, and repository settings and rulesets by pull request on the repository you manage them in. Also used to fix a project whose `cage up` refuses to start. |
+| `cage-ops-usage` | How cage works and what an operator must never do; for questions and for working out why a task or a pull request is stuck. |
 
-Then export the JWKS and the OIDC discovery document. In the root, `cage jwks export` reads the issuer from `cages.yaml`:
+### 3. Set up with Claude Code
+
+Start Claude Code at the root of the cages repository, and ask it in your own words:
+
+1. "Initialize this cages repository for cage." (`cage-ops-init`) Publish `.pages/` on GitHub Pages when it asks you to.
+2. "Add a cage project named `practice` for `<owner>/<repo>`." (`cage-ops-setup`) Review and merge the pull requests it opens.
+
+It is done when `cage project check` reads `holds` on every line, in the project directory.
+
+### 4. Add tasks and run
+
+In the project directory (the operator can add tasks for you, too):
 
 ```sh
-cage jwks export --out .pages
+cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
+cage up 2>&1 | tee /tmp/cage-<project>.log        # runs in the foreground; Ctrl-C stops it
 ```
 
-Publish `.pages/` on GitHub Pages (upload `.pages` with an Actions workflow). Once published, check that `<issuer>/.well-known/openid-configuration` and `<issuer>/jwks.json` can be fetched.
+`cage up` starts only when every line of `cage project check` reads `holds`. It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 
-### 3. Create a project
+## What the setup makes
 
-Make one directory under the cages repository for each target repository:
+For reference, and for setting up without the skills:
 
 ```
 cages/
-  cages.yaml
+  cages.yaml               # the issuer, and the defaults new projects copy
+  .pages/                  # the JWKS and the OIDC discovery document, on GitHub Pages
   practice/
     cage.yaml
     prompts/developer.md   # instructions for the developer
@@ -74,82 +81,42 @@ cages/
 ```
 
 ```yaml
+# cages.yaml
+version: 1
+github:
+  issuer: https://<owner>.github.io/<cages>   # the GitHub Pages URL, without a trailing /
+  # audience: sts.example.com                 # ghmint's host name; sts.yagihash.dev if omitted
+defaults:
+  github:
+    user: <your login>
+    apps:
+      developer: {slug: <developer App>, id: <App ID>}
+      reviewer:  {slug: <reviewer App>,  id: <App ID>}
+      gate:      {slug: <gate App>,      id: <App ID>}
+```
+
+```yaml
 # practice/cage.yaml
 name: practice                       # same as the directory's name
 repositories: [<owner>/<repo>]       # exactly one, for now
-claude: ~/.local/bin/claude          # the real claude (see below)
-github:                              # copied from defaults in cages.yaml
-  user: <your login>
-  apps:
-    developer: {slug: <developer App>, id: <ID>}
-    reviewer:  {slug: <reviewer App>,  id: <ID>}
-    gate:      {slug: <gate App>,      id: <ID>}
-developer: {port: 18201, model: claude-sonnet-5-5, parallel: 2}   # parallel: 0 stops new tasks from starting
-reviewer:  {port: 18202, model: claude-opus-5-5,  parallel: 1}
+claude: ~/.local/bin/claude          # Claude Code itself (see below)
+github: {user: ..., apps: ...}       # as defaults in cages.yaml
+developer: {port: 18201, model: sonnet, parallel: 1}   # parallel: 0 stops new tasks from starting
+reviewer:  {port: 18202, model: opus,   parallel: 1}
 ```
 
-Give each project that runs at the same time ports of its own.
-
-Set `claude` to the path of Claude Code itself. Without it, cage looks `claude` up on PATH, and that may find a wrapper (a terminal's shim, for example) that looks for the real claude on PATH again and fails inside the sandbox. `type -a claude` lists every `claude` on PATH; pick Claude Code's own (usually `~/.local/bin/claude`, a link to the installed version, which follows updates).
-
-The prompts should at least fit cage's flow:
-- developer: open the pull request as a draft, and mark it ready (`gh pr ready`) once CI passes. When changes are requested, fix them in the same conversation.
-- reviewer: submit an Approve or a Request changes review on the latest commit. To have a human look at a pull request, request a review from the user.
-
-### 4. Set up the target repository on GitHub
-
-In the project directory, print the values to fill in:
-
-```sh
-cd practice
-cage project info    # repository and owner IDs, this machine's sub, the issuer, each role's App and ghmint policy name
-```
-
-Add these to the target repository. Examples are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
-
-- `.github/ghmint/cage-developer.rego`, `cage-reviewer.rego` and `cage-gate.rego`: the policies that mint each role's token. Fill in the issuer, the App, and the values from `cage project info` (sub, `cage_role`, repository and owner IDs). Do not give the developer or the reviewer write access to `checks` or `statuses`.
-- A CI that reports `ci-ok`: gate waits for `ci-ok` to pass.
-- Auto-merge: a workflow that enables auto-merge on pull requests that are not drafts, and the ghmint policy that mints its token (see `auto-merge.yml` and `auto-merge.rego`). Restrict the workflow's environment to the default branch.
-
-Set the repository's settings and rulesets like this:
-
-- Allow auto-merge, and merge with merge commits.
-- A ruleset on the default branch that requires the `cage/gate` check, with the gate App's ID as the only App allowed to report it.
-- Signed commits, required by one ruleset on all branches (`~ALL`, no exclusions).
-- Neither ruleset lets the developer or reviewer App bypass it.
-
-Check the result, and fix things until every line reads `holds`:
-
-```sh
-cage project check
-```
-
-### 5. Add tasks and run
-
-```sh
-cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
-cage task list
-cage up                                            # runs in the foreground; Ctrl-C stops it
-```
-
-`cage up` starts only when every line of `cage project check` reads `holds`. It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
+- Ports differ between projects that run at the same time.
+- `model` is passed to `claude --model`: an alias (`fable`, `opus`, `sonnet`) follows the latest model; a full model name stays fixed.
+- `claude` is the path of Claude Code itself. Without it, cage looks `claude` up on PATH, and that may find a wrapper (a terminal's shim, for example) that looks for the real claude on PATH again and fails inside the sandbox. `type -a claude` lists every `claude` on PATH.
+- `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
+- `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); examples of the policies and workflows are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
+- `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, and each App ID in `cage.yaml` being that App's.
 
 ## Shell completion
 
 ```sh
 source <(cage completion zsh)    # or bash; for fish: cage completion fish | source
 ```
-
-## Operator skills
-
-To let Claude Code work with cage in your cages repository, install the skill:
-
-```sh
-cd cages
-gh skill install yagihash/cage cage-ops-usage --agent claude-code
-```
-
-The skills are released with cage's tags. `cage skill check` tells whether a skill goes with the installed cage.
 
 ## License
 

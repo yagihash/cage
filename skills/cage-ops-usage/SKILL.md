@@ -45,7 +45,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - A task does not start: see `cage task show NAME` (dependencies, state); `developer.parallel: 0` in cage.yaml pauses dispatch; is `cage up` running?
 - A PR does not merge: read the `cage/gate` check's text on the PR; it says what is missing (reviewer's approval, the user's approval, CI, a dependency, size).
-- `cage up` will not start: run `cage project check` and fix what does not hold, with the user (the steps are in cage's README).
+- `cage up` will not start: run `cage project check` and fix what does not hold with the cage-ops-setup skill.
 
 ## Never
 
