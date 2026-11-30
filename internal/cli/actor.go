@@ -139,7 +139,7 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 			if path == "" {
 				return "", err // nothing ran (the prompt, the state directory)
 			}
-			if !sessionGone(path) {
+			if !sessionGone(path, t.Session) {
 				a.keepSession(t.Name, path, err)
 				if err == nil && !hasSession(path) {
 					err = errors.New("the resumed run ended with no session id")
@@ -224,8 +224,10 @@ func stderrOf(path string) string {
 // to stdout; an error field of a JSON result saying it is taken too. A run
 // that went on (its result has a session id) is never gone, and the
 // developer's own reply (result) is not looked at: it may quote the text.
-func sessionGone(path string) bool {
-	const gone = "no conversation found"
+func sessionGone(path, session string) bool {
+	// claude's own sentence about the session that was resumed, so that
+	// other lines on stderr do not count.
+	gone := "no conversation found with session id: " + strings.ToLower(session)
 	r, ok := readResult(path)
 	if ok && r.SessionID != "" && !r.IsError {
 		return false
@@ -292,13 +294,25 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		}
 		select {
 		case e := <-ended:
-			return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", e.err, e.path)
+			return endedErr(e.path, e.err)
 		case <-deadline:
+			select {
+			case e := <-ended: // it ended just now: say that, not the timeout
+				return endedErr(e.path, e.err)
+			default:
+			}
 			leave()
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func endedErr(path string, err error) error {
+	if path == "" {
+		return fmt.Errorf("the developer ended before it held the lock: %v", err)
+	}
+	return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", err, path)
 }
 
 // exec runs the developer for the task to its end, and keeps its result in

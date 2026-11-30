@@ -307,3 +307,19 @@ echo '{"session_id":"new-1"}'`
 		t.Errorf("session = %q\n%s", got.Session, r.logs)
 	}
 }
+
+// Only claude's sentence about the resumed session counts: another line on
+// stderr that says "no conversation found" is a crash, and keeps it.
+func TestAgentActorWakeKeepsTheSessionOnOtherStderr(t *testing.T) {
+	r := newActorRig(t, `echo 'no conversation found with session id: other' >&2; exit 1`, false)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	r.store.SetSession(ctx0, tk.Name, "sess-1")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err == nil {
+		t.Fatal("a crashed resume was not an error")
+	}
+	r.a.Wait()
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {
+		t.Errorf("session = %q", got.Session)
+	}
+}
