@@ -1,0 +1,62 @@
+---
+name: cage-ops-setup
+license: MIT
+description: Add a cage project to a cages repository (cage.yaml and prompts), and bring the target repository's GitHub side to where `cage project check` holds. Use when the user wants to create or re-create a cage project, or when `cage up` refuses to start. Needs cages.yaml (cage-ops-init makes it).
+---
+
+# Setting up a cage project
+
+You are the operator, working with the user's own identity. Ask the user one question at a time, with your recommendation, for anything that is the user's to decide. Never guess an ID, a slug or a login: read it from a command or ask.
+
+## First
+
+Run `cage skill check "<this skill's base directory>/SKILL.md"`.
+- Exit 0: go on.
+- Exit 11: tell the user it could not be checked (what it printed), then go on.
+- Any other exit: stop, and tell the user what it printed.
+
+Work in the cages repository's root. If it has no `cages.yaml`, stop and tell the user to run the cage-ops-init skill first. For any command's flags, run `cage <command> --help`.
+
+To re-set up a project whose `cage up` refuses to start, go straight to "The GitHub side".
+
+## A new project
+
+1. Ask the project's name (lowercase letters, digits, single hyphens) and its target repository (`owner/name`, exactly one). Confirm the repository exists: `gh repo view <owner/name> --json name`.
+2. Make `<name>/` and write `<name>/cage.yaml`:
+   ```yaml
+   name: <name>
+   repositories: [<owner/name>]
+   github: <copy of defaults.github from cages.yaml, unless the user says otherwise>
+   developer: {port: <port>, model: <model>, parallel: <n>}
+   reviewer:  {port: <port>, model: <model>, parallel: <n>}
+   ```
+   - Ports: 1024–65535, different from each other and from every other project's ports (read the other `*/cage.yaml`). Suggest the next free pair from 18201.
+   - Models: offer the aliases that `claude --help` names under `--model` (such as `fable`, `opus`, `sonnet`), with your recommendation for each role. Run the chosen alias once, `claude -p --model <alias> --max-turns 1 --output-format json "Reply with: ok"`, and tell the user the model it resolved to (the key of `modelUsage`), noting that an alias follows the latest model. Write the alias the user confirms.
+   - `parallel`: suggest developer 1, reviewer 1 for a first project.
+   - `claude`: always write the real claude's path, not a bare name. `type -a claude` may list a wrapper first (cmux's shim, for example) that looks for the real one on PATH and fails inside the sandbox. Pick the entry that is Claude Code itself (usually `~/.local/bin/claude`, a link to the installed version; keep the link so updates follow) and confirm it with the user.
+3. Write `<name>/prompts/developer.md` and `<name>/prompts/reviewer.md` from `templates/developer.md` and `templates/reviewer.md` in this skill's directory. Fill each `{{...}}`: `{{repo}}` is `owner/name`, `{{developer_app}}` and `{{reviewer_app}}` are the slugs, `{{user}}` is the login. Then ask the user what the project is and its rules (language, build and test commands, commit style) and write them into the `## Project` section of both. Leave the rest of the templates as they are: cage reads parts of what the agents write.
+4. Run `cage project info` in `<name>/`. It validates the configs; fix what it reports. Keep its JSON: it has every value the next step fills in.
+
+## The GitHub side
+
+Run `cage project check --json` in the project directory. For each check that does not hold, fix it as below, then run the check again. Stop when every check holds, and tell the user `cage up` can start.
+
+- **ghmint policies** (`.github/ghmint/<ghmint_policy>.rego` in the target repository, one per role in `roles`): write them from the examples in yagihash/cage's `.github/ghmint/`, at the tag of the installed cage (`cage version` prints `cage X.Y.Z`: read `gh api 'repos/yagihash/cage/contents/.github/ghmint/<file>?ref=vX.Y.Z' -q .content | base64 -d`; use `main` for a `dev` cage). Replace the issuer, App, repository and owner IDs, `machine_subject` (as `sub`), `cage_role` and `cage_host` with the values from `cage project info`; keep everything else, in particular: never give the developer or reviewer `checks` or `statuses` write. Open a pull request on the target repository with them (`gh` as the user) and ask the user to review and merge it.
+- **CI**: the target repository needs a check named `ci-ok` that passes when CI passes. If it has none, propose a workflow (see `.github/workflows/ci.yml` in yagihash/cage) in the same kind of pull request.
+- **Auto-merge**: a workflow that enables auto-merge on pull requests that are not drafts, and its ghmint policy (`.github/workflows/auto-merge.yml` and `.github/ghmint/auto-merge.rego` in yagihash/cage). Its environment is restricted to the default branch; that is a repository setting, so it goes in the settings repository's pull request below.
+- **Repository settings and rulesets** are managed as code, never changed with `gh api` or in the browser by you. Ask the user, once, which repository manages them (yagihash's is `yagihash/.github`, with gh-infra under `repos/`), read its conventions (`CLAUDE.md`, `README.md`, the comments in its files), and open a pull request there that the user reviews and merges. The target repository needs:
+  - Auto-merge allowed; merge commits allowed.
+  - A ruleset on the default branch that requires the `cage/gate` status check with `integration_id` set to the gate App's ID.
+  - One ruleset that requires signed commits on all branches (`~ALL`, no exclusions).
+  - Neither ruleset has the developer or reviewer App among its bypass actors.
+  If the user manages settings by hand, show the exact change and let the user make it.
+- **Files the settings repository distributes**: before adding a workflow (CI, auto-merge) to the target repository by pull request, check whether the settings repository already distributes it (for gh-infra, a `fileset-*.yaml`). If so, add the target repository to that file set in the settings repository's pull request instead.
+- **App IDs** (`app-developer`, `app-reviewer`, `app-gate`): cage read the App by its slug and its ID is not the one in `cage.yaml`. Show the user what cage found, ask them to confirm it on the App's settings page, and with their yes fix `cage.yaml` (and `cages.yaml`'s defaults, if they came from there). Anything set up from the wrong ID (the gate's required check in a ruleset) must be fixed too.
+- **undecided**: cage could not tell (for example, many rulesets, or bypass actors it cannot see). Read what it printed, look at the repository's rulesets with the user, and decide together whether the condition holds. `cage up` will not start until cage itself sees every check hold.
+
+## Never
+
+- Never change a ruleset or a repository setting directly (`gh api`, the browser); propose it as a pull request on the settings repository.
+- Never change a ghmint policy or `cage.yaml`'s Apps without the user's explicit yes for that change.
+- Never merge a pull request yourself.
+- Never edit `~/.local/share/cage/`.
