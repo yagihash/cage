@@ -154,7 +154,9 @@ func TestAgentActorWakeResumes(t *testing.T) {
 // When the session is not found, a new one is started with the task and the
 // wake message, and it is recorded.
 func TestAgentActorWakeStartsANewSession(t *testing.T) {
-	script := `case "$*" in *--resume*) echo '{"type":"result","is_error":true,"session_id":"x","errors":["No conversation found with session ID: old"]}'; exit 1;; esac
+	// What claude does (checked by hand): nothing on stdout, the text on
+	// stderr, exit 1.
+	script := `case "$*" in *--resume*) echo 'No conversation found with session ID: old' >&2; exit 1;; esac
 for a in "$@"; do printf '%s\n' "$a"; done > "$(dirname "$0")/args2.txt"
 echo '{"session_id":"new-1"}'`
 	r := newActorRig(t, script, true)
@@ -286,5 +288,22 @@ func TestAgentActorRunningWhileInFlight(t *testing.T) {
 	r.a.Wait()
 	if r.a.Running(tk.Name) {
 		t.Error("running after the run")
+	}
+}
+
+// A JSON result whose error field says the session is gone is taken too.
+func TestAgentActorWakeStartsANewSessionOnAJSONError(t *testing.T) {
+	script := `case "$*" in *--resume*) echo '{"type":"result","is_error":true,"session_id":"x","errors":["No conversation found with session ID: old"]}'; exit 1;; esac
+echo '{"session_id":"new-1"}'`
+	r := newActorRig(t, script, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	r.store.SetSession(ctx0, tk.Name, "old")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "new-1" {
+		t.Errorf("session = %q\n%s", got.Session, r.logs)
 	}
 }

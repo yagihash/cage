@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
@@ -29,7 +30,7 @@ const developerRole = "dev"
 // a loop over the store and the Actor it is given.
 //
 // Wake resumes the session that Start records, and starts a new one when it
-// is gone (ADR-20261129T120644Z-95d29fca, which partly replaces ADR-042).
+// is gone (ADR-20261129T120644Z-95d29fca, which partly replaces ADR-037).
 type AgentActor struct {
 	dispatch.LogActor
 	Store *task.Store
@@ -95,8 +96,8 @@ func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
 }
 
 // Wake resumes the task's session with the wake message, and returns when
-// the developer holds the lock. If no session is recorded, or the agent's
-// result says that the session is gone (sessionGone), a new session is
+// the developer holds the lock. If no session is recorded, or claude says
+// that the session is gone (sessionGone), a new session is
 // started in its place, with the task, the pull request and the same
 // message, and it is the one that is recorded. Any other end of a resume (a
 // crash, a kill, a refusal because the task is busy) is an error, and the
@@ -133,6 +134,9 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 		}
 		if t.Session != "" {
 			path, err := a.exec(t.Name, a.resumeArgs(t.Session, msg))
+			if path == "" {
+				return "", err // nothing ran (the prompt, the state directory)
+			}
 			if !sessionGone(path) {
 				a.keepSession(t.Name, path, err)
 				if err == nil && !hasSession(path) {
@@ -145,6 +149,9 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 			log.Warn("the task has no session; starting a new one")
 		}
 		path, err := a.exec(t.Name, a.startArgs(a.freshMessage(ctx, t, msg)))
+		if path == "" {
+			return "", err
+		}
 		a.keepSession(t.Name, path, err)
 		return path, err
 	})
@@ -204,15 +211,31 @@ func hasSession(path string) bool {
 	return ok && r.SessionID != ""
 }
 
-// sessionGone reports whether the result of a resumed run says, in its
-// error fields, that claude has no such conversation. The developer's own
-// reply (result) is not looked at: it may quote that text.
+// stderrOf is where exec keeps the stderr of the run whose result is at
+// path.
+func stderrOf(path string) string {
+	return strings.TrimSuffix(path, ".json") + ".stderr"
+}
+
+// sessionGone reports whether claude said, of a resumed run, that it has no
+// such conversation. claude writes that to stderr as plain text and nothing
+// to stdout; an error field of a JSON result saying it is taken too. A run
+// that went on (its result has a session id) is never gone, and the
+// developer's own reply (result) is not looked at: it may quote the text.
 func sessionGone(path string) bool {
+	const gone = "no conversation found"
 	r, ok := readResult(path)
-	if !ok || !r.IsError {
+	if ok && r.SessionID != "" && !r.IsError {
 		return false
 	}
-	return strings.Contains(strings.ToLower(string(r.Error)+string(r.Errors)), "no conversation found")
+	if ok && r.IsError && strings.Contains(strings.ToLower(string(r.Error)+string(r.Errors)), gone) {
+		return true
+	}
+	if ok && r.SessionID != "" {
+		return false
+	}
+	b, err := os.ReadFile(stderrOf(path))
+	return err == nil && strings.Contains(strings.ToLower(string(b)), gone)
 }
 
 // background runs steps in the background, and returns when the developer
@@ -224,15 +247,16 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		err  error
 	}
 	ended := make(chan end, 1)
+	var left atomic.Bool // the caller has returned, and will not say it
 	a.wg.Add(1)
 	a.track(name, 1)
 	go func() {
 		defer a.wg.Done()
 		defer a.track(name, -1)
 		p, err := steps()
-		if err != nil {
-			// The caller may have returned already (the first run held the
-			// lock); this is then the only place that says the run failed.
+		if err != nil && left.Load() {
+			// The caller has returned (the first run held the lock); this
+			// is the only place that says the run failed.
 			a.Log.Warn("the developer's run ended with an error", "task", name, "result", p, "err", err)
 		}
 		ended <- end{p, err}
@@ -244,12 +268,14 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 	deadline := time.After(wait)
 	for {
 		if busy, err := a.Busy(name); err == nil && busy {
+			left.Store(true)
 			return nil
 		}
 		select {
 		case e := <-ended:
 			return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", e.err, e.path)
 		case <-deadline:
+			left.Store(true)
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
 		case <-time.After(100 * time.Millisecond):
 		}
@@ -280,10 +306,21 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		return "", err
 	}
 	defer result.Close()
+	// claude says on stderr when a session is gone (sessionGone); it is
+	// kept next to the result, and still goes to the dispatcher's log.
+	errFile, err := os.OpenFile(stderrOf(resultPath), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer errFile.Close()
+	var stderr io.Writer = errFile
+	if a.Stderr != nil {
+		stderr = io.MultiWriter(errFile, a.Stderr)
+	}
 	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
 		"--", "--append-system-prompt", string(prompt), "--output-format", "json"}, claudeArgs...)
 	cmd := exec.Command(exe, args...)
-	cmd.Stdout, cmd.Stderr = result, a.Stderr // stdin is /dev/null
+	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
 	return resultPath, cmd.Run()
 }
 
