@@ -37,10 +37,11 @@ allow if {
 func fakeGitHub(t *testing.T, routes map[string]string) *GitHub {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The Apps are read with an App token from ghmint; the rest with the user's.
+		// Each App is read with its own role's token from ghmint; the rest
+		// with the user's.
 		want := "Bearer user-token"
-		if strings.HasPrefix(r.URL.Path, "/apps/") {
-			want = "Bearer app-token"
+		if slug, ok := strings.CutPrefix(r.URL.Path, "/apps/a-"); ok {
+			want = "Bearer app-token-" + slug
 		}
 		if r.Header.Get("Authorization") != want {
 			t.Errorf("%s without %s", r.URL, want)
@@ -107,7 +108,7 @@ func goodRoutes() map[string]string {
 	}
 }
 
-func mintOK(context.Context, string, string, string) (string, error) { return "app-token", nil }
+func mintOK(_ context.Context, role, _, _ string) (string, error) { return "app-token-" + role, nil }
 
 func TestCheckHolds(t *testing.T) {
 	rs := Check(context.Background(), fakeGitHub(t, goodRoutes()), testInfo(), mintOK)
@@ -191,13 +192,13 @@ func TestCheckFindings(t *testing.T) {
 			if role == "review" {
 				return "", fmt.Errorf("%w: denied", ErrRefused)
 			}
-			return "app-token", nil
+			return "app-token-" + role, nil
 		}, "token-reviewer", Fails, "denied"},
 		{"ghmint not reached", nil, func(_ context.Context, role, _, _ string) (string, error) {
 			if role == "gate" {
 				return "", errors.New("connection refused")
 			}
-			return "app-token", nil
+			return "app-token-" + role, nil
 		}, "token-gate", Undecided, "connection refused"},
 		// The IDs of two Apps swapped in cage.yaml, and the ruleset set up from it.
 		{"an App ID that is another App's", func(r map[string]string) {
@@ -205,6 +206,12 @@ func TestCheckFindings(t *testing.T) {
 			r["apps/a-review"] = js(map[string]any{"id": 3, "slug": "a-review"})
 		}, nil, "app-*", Fails, "cage.yaml says"},
 		{"an App GitHub does not show", func(r map[string]string) { delete(r, "apps/a-review") }, nil, "app-reviewer", Fails, "no App a-review"},
+		{"an empty token", nil, func(_ context.Context, role, _, _ string) (string, error) {
+			if role == "dev" {
+				return "", nil
+			}
+			return "app-token-" + role, nil
+		}, "token-developer", Undecided, "empty"},
 		{"an App GitHub cannot read", func(r map[string]string) { r["apps/a-gate"] = "500" }, nil, "app-gate", Undecided, "cannot read"},
 		{"signature bypass hidden", func(r map[string]string) {
 			r["repos/o/r/rulesets/7?includes_parents=true"] = ruleset(func(m map[string]any) { delete(m, "bypass_actors") })
@@ -239,7 +246,7 @@ func TestCheckFindings(t *testing.T) {
 					if r.State != c.want || !strings.Contains(r.Reason, c.reason) {
 						t.Errorf("%s: %s %q, want %s with %q", r.Check, r.State, r.Reason, c.want, c.reason)
 					}
-				} else if r.State != Holds {
+				} else if r.State != Holds && !(strings.HasPrefix(c.check, "token-") && r.Check == "app-"+strings.TrimPrefix(c.check, "token-") && r.State == Undecided) {
 					t.Errorf("%s also: %s %q", r.Check, r.State, r.Reason)
 				}
 			}

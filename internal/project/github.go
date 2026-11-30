@@ -18,7 +18,8 @@ import (
 // ErrNotFound is GitHub's 404.
 var ErrNotFound = errors.New("not found on GitHub")
 
-// GitHub reads GitHub's REST API with the user's own login.
+// GitHub reads GitHub's REST API with the user's own login (withToken
+// gives one that reads with another token).
 type GitHub struct {
 	// Base is the API's URL, https://api.github.com.
 	Base string

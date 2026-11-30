@@ -22,7 +22,8 @@ var githubAPI = "https://api.github.com"
 
 // runProject is cage project info|check, run in a project directory: the
 // facts a setup fills in, and whether the GitHub side holds (ADR-053). Both
-// read with the user's gh login and change nothing.
+// read with the user's gh login, except that check reads each role's App
+// with that role's token from ghmint; neither changes anything.
 func runProject(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage project info | cage project check [--json]"
 	sub, rest := subcommand(args)
@@ -98,7 +99,8 @@ func projectInfo(ctx context.Context, env Env, w *config.Workspace) (project.Inf
 }
 
 // projectMint asks ghmint for each role's token with the machine's key, as
-// the proxy and the gate do, and keeps nothing of it.
+// the proxy and the gate do. It gives the token to Check, which reads only
+// the role's own App with it, and keeps nothing.
 func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 	var cache *token.Cache
 	var cacheErr error
@@ -168,7 +170,7 @@ func printResults(env Env, rs []project.Result) {
 	for _, r := range rs {
 		repo := r.Repository
 		if repo == "" {
-			repo = "(cages)"
+			repo = "(project)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.State, repo, r.Check, printable(r.Reason))
 	}
