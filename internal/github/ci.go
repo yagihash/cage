@@ -15,17 +15,32 @@ import (
 // OpenPullOfBranch reads the open pull request of repo whose head is branch
 // (of repo itself, not a fork). It returns 0 and no head when there is none.
 func (g *Client) OpenPullOfBranch(ctx context.Context, repo, branch string) (int, string, error) {
+	p, err := g.OpenPull(ctx, repo, branch)
+	return p.Number, p.Head, err
+}
+
+// OpenPull is the open pull request of a branch: Number is 0 when there is
+// none.
+type OpenPull struct {
+	Number int
+	Head   string
+	Draft  bool
+}
+
+// OpenPull reads the open pull request of repo whose head is branch (of
+// repo itself, not a fork), with whether it is a draft.
+func (g *Client) OpenPull(ctx context.Context, repo, branch string) (OpenPull, error) {
 	owner, _, ok := strings.Cut(repo, "/")
 	if !ok {
-		return 0, "", fmt.Errorf("repository %q is not owner/name", repo)
+		return OpenPull{}, fmt.Errorf("repository %q is not owner/name", repo)
 	}
 	var pulls []pull
 	path := "/repos/" + repo + "/pulls?state=open&per_page=100&head=" + url.QueryEscape(owner+":"+branch)
 	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
-		return 0, "", err
+		return OpenPull{}, err
 	}
 	if len(pulls) == 0 {
-		return 0, "", nil
+		return OpenPull{}, nil
 	}
 	if len(pulls) > 1 {
 		// One task has one branch and one pull request: this is a mistake
@@ -37,7 +52,28 @@ func (g *Client) OpenPullOfBranch(ctx context.Context, repo, branch string) (int
 		g.Logger().Warn("more than one open pull request on one head branch; taking the first",
 			"repo", repo, "branch", branch, "pulls", nums)
 	}
-	return pulls[0].Number, pulls[0].Head.SHA, nil
+	return OpenPull{Number: pulls[0].Number, Head: pulls[0].Head.SHA, Draft: pulls[0].Draft}, nil
+}
+
+// BranchHead reads the head commit of branch on repo, "" when the branch
+// is not there.
+func (g *Client) BranchHead(ctx context.Context, repo, branch string) (string, error) {
+	var refs []struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	// matching-refs answers [] for none, where the ref itself answers 404.
+	if err := g.Do(ctx, repo, http.MethodGet, "/repos/"+repo+"/git/matching-refs/heads/"+escapeRef(branch), nil, &refs); err != nil {
+		return "", err
+	}
+	for _, r := range refs {
+		if r.Ref == "refs/heads/"+branch {
+			return r.Object.SHA, nil
+		}
+	}
+	return "", nil
 }
 
 // CIFailure is a CI check that concluded badly.
@@ -145,4 +181,13 @@ func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (Branch
 		}
 	}
 	return st, nil
+}
+
+// escapeRef escapes each part of a ref, keeping its slashes.
+func escapeRef(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }

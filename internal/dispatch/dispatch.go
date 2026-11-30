@@ -28,6 +28,9 @@ import (
 // waits for a design decision (ADR-037). A constant, not a setting.
 const MaxWakes = 5
 
+// ErrNotStarted is a wake whose developer ended before it took the task.
+var ErrNotStarted = errors.New("the developer ended before it held the lock")
+
 // Dispatcher runs rounds over the tasks of one store.
 type Dispatcher struct {
 	Store *task.Store
@@ -266,10 +269,15 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		return false, nil
 	}
 	if err := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix}); err != nil {
-		// A failed wake is not counted: the actor cannot yet tell a
-		// developer that never started from one that started late (a lock
-		// wait that timed out), nor a failure of the task from one outside
-		// it (an unreadable prompt). A later part counts it once it can.
+		// A developer that ended before it took the task (claude not found)
+		// is counted as a wake: it would fail the same way every round, and
+		// the count sends the task to the user (ADR-20261130T174424Z-f5b36006). Any other failure (a lock
+		// wait that timed out: it may have started late) is not counted.
+		if errors.Is(err, ErrNotStarted) && !d.DryRun {
+			if rerr := d.Store.RecordWake(ctx, t.Name, heads); rerr != nil {
+				return false, errors.Join(fmt.Errorf("wake: %w", err), rerr)
+			}
+		}
 		return false, fmt.Errorf("wake: %w", err)
 	}
 	if d.DryRun {

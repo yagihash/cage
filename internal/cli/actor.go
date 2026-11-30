@@ -329,9 +329,9 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 
 func endedErr(path string, err error) error {
 	if path == "" {
-		return fmt.Errorf("the developer ended before it held the lock: %v", err)
+		return fmt.Errorf("%w: %v", dispatch.ErrNotStarted, err)
 	}
-	return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", err, path)
+	return fmt.Errorf("%w: %v (see %s)", dispatch.ErrNotStarted, err, path)
 }
 
 // exec runs the developer for the task to its end, and keeps its result in
