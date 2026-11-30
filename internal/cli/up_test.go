@@ -112,8 +112,8 @@ func TestUpRunsTheParts(t *testing.T) {
 			t.Errorf("up.log = %q, want it to contain %q", log, want)
 		}
 	}
-	if !strings.HasPrefix(string(log), "--- cage up ") {
-		t.Errorf("up.log does not start with a header: %q", log)
+	if first, _, _ := strings.Cut(string(log), "\n"); !strings.HasPrefix(first, "time=") || !strings.Contains(first, `msg="cage up started" component=up version=`) || !strings.HasSuffix(first, "project=rivus") {
+		t.Errorf("up.log does not start with the run's line: %q", first)
 	}
 }
 

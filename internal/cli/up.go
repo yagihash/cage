@@ -82,7 +82,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 			fmt.Fprintf(upLog, "cage up: %v\n", err)
 		}
 	}()
-	fmt.Fprintf(upLog, "--- cage up %s, cage %s ---\n", time.Now().UTC().Format(time.RFC3339), Version)
+	// Each run starts with a line in the parts' own form (logfmt), so that
+	// a reader of the log finds the runs as it reads the rest.
+	newLogger(upLog).Info("cage up started", "component", "up", "version", Version, "project", w.Project.Name)
 	env.Stdout = io.MultiWriter(env.Stdout, bestEffort{upLog})
 	env.Stderr = io.MultiWriter(env.Stderr, bestEffort{upLog})
 	ps, err := w.WriteParts(l)
