@@ -324,7 +324,7 @@ func TestLockBase(t *testing.T) {
 }
 
 // cage up starts nothing unless every check holds: undecided too stops it
-// (ADR-20261130T110923Z-060bf48f).
+// (ADR-055).
 func TestUpRefusesTheGitHubSide(t *testing.T) {
 	for _, s := range []project.State{project.Fails, project.Undecided} {
 		f, _ := stubUp(t, nil, nil, nil)

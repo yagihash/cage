@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.3.0](https://github.com/yagihash/cage/compare/v0.2.0...v0.3.0) - 2026-11-30
+
+### Features
+- feat(cli): cage up runs the proxy, the gate, review and dispatch in one process by @yagihash in https://github.com/yagihash/cage/pull/145
+- feat: cage project info and check, and cage up starts only when the GitHub side holds by @yagihash in https://github.com/yagihash/cage/pull/147
+- feat(cli): cage task works on the project's tasks in a project directory by @yagihash in https://github.com/yagihash/cage/pull/148
+- feat: cage skill check, the cage-ops-usage skill, and a README by @yagihash in https://github.com/yagihash/cage/pull/149
+- feat(cli): cage completion for bash, zsh and fish by @yagihash in https://github.com/yagihash/cage/pull/150
+- feat(cli): cage jwks export reads the issuer from cages.yaml by @yagihash in https://github.com/yagihash/cage/pull/152
+- feat(project): check that each App ID in cage.yaml is the App's by @yagihash in https://github.com/yagihash/cage/pull/154
+- feat(skills): cage-ops-init and cage-ops-setup, and a README around them by @yagihash in https://github.com/yagihash/cage/pull/155
+
 ## [v0.2.0](https://github.com/yagihash/cage/compare/v0.1.17...v0.2.0) - 2026-11-30
 
 ### Features
