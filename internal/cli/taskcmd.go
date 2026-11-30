@@ -13,10 +13,12 @@ import (
 	"strings"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/task"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top]   (each takes --config agent.yaml)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top]   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -40,6 +42,54 @@ func loadAgentConfig(env Env, path string) (agent.Config, error) {
 // openStore opens the task store of the project c is for (ADR-036).
 func openStore(c agent.Config) (*task.Store, error) {
 	return task.Open(c.StateDir(), c.TaskClaims())
+}
+
+// openTaskStore opens the task store for cage task. With --config, it is
+// that agent.yaml's project's. Without, in a project directory, it is the
+// project's, where cage up keeps it (its runtime data, ADR-052): the same
+// store as the data_dir of the agent configuration cage up writes. Anywhere
+// else, it is agent.yaml's in the current directory, as before.
+func openTaskStore(env Env, configPath string, explicit bool) (*task.Store, error) {
+	if !explicit {
+		wd, err := env.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		_, err = os.Lstat(filepath.Join(wd, config.ProjectFile))
+		switch {
+		case err == nil:
+			// Both here: which store is meant cannot be told, and a task put
+			// in the other one would never be started.
+			if _, err := os.Lstat(filepath.Join(wd, configPath)); err == nil {
+				return nil, fmt.Errorf("%s and %s are both here: give --config %s for its tasks, or move it away for the project's", config.ProjectFile, configPath, configPath)
+			}
+			w, err := config.Load(wd)
+			if err != nil {
+				return nil, err
+			}
+			if err := layout.CheckRoot(); err != nil {
+				return nil, err
+			}
+			l, err := layout.For(w.Project.Name)
+			if err != nil {
+				return nil, err
+			}
+			// Only what the store needs: the store makes state/ itself.
+			for _, d := range []string{filepath.Dir(l.Base), l.Base} {
+				if err := layout.EnsurePrivateDir(d); err != nil {
+					return nil, err
+				}
+			}
+			return openStore(agent.Config{DataDir: config.AgentDataDir(l)})
+		case !errors.Is(err, os.ErrNotExist):
+			return nil, err
+		}
+	}
+	c, err := loadAgentConfig(env, configPath)
+	if err != nil {
+		return nil, err
+	}
+	return openStore(c)
 }
 
 // parseMixed parses flags and positional arguments in any order, as
@@ -90,7 +140,8 @@ func terminator(fs *flag.FlagSet, args []string) (int, []string) {
 }
 
 // runTask is cage task: the user's way to read and write the tasks. It
-// works while nothing else runs (ADR-033, ADR-036).
+// works while nothing else runs, and beside a running cage up, whose store
+// it is in a project directory (ADR-033, ADR-036).
 func runTask(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	switch sub {
@@ -103,7 +154,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		return errors.New(taskUsage)
 	}
 	fs := newFlagSet(env, "task", "cage task "+sub, taskUsage)
-	configPath := fs.String("config", "agent.yaml", "the agent configuration file (its data_dir is where the tasks are kept)")
+	configPath := fs.String("config", "agent.yaml", "the agent configuration file (its data_dir is where the tasks are kept); in a project directory, without it, the project's tasks")
 	var body *string
 	var kind *string
 	var all, asJSON *bool
@@ -163,17 +214,15 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if sub == "depend" && len(on)+len(remove) == 0 {
 		return errors.New("cage task depend needs --on or --remove")
 	}
-	c, err := loadAgentConfig(env, *configPath)
-	if err != nil {
-		return err
-	}
+	explicit := false
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "config" })
 	var text string
 	if (sub == "add" || sub == "revise") && *body != "" {
 		if text, err = readBody(*body); err != nil {
 			return err
 		}
 	}
-	s, err := openStore(c)
+	s, err := openTaskStore(env, *configPath, explicit)
 	if err != nil {
 		return err
 	}

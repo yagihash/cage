@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -595,5 +597,72 @@ func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
 	s.AskDesign(ctx0, tk2.Name)
 	if out, _, code := cageTask(t, dir, "", "cancel", tk2.Name); code != 0 || strings.TrimSpace(out) != tk2.Name+"\tcancelled" {
 		t.Errorf("cancel of a design question: %d %q", code, out)
+	}
+}
+
+// In a project directory, cage task works on the project's tasks without
+// --config: the store the agents cage up configures use (ADR-052).
+func TestTaskInAProjectDirectory(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dir := writeProject(t)
+	out, e, code := cageTask(t, dir, "", "add", "from the project")
+	if code != 0 || out != agent.TaskName(1)+"\n" {
+		t.Fatalf("add: %d %q %q", code, out, e)
+	}
+	// The developer's configuration cage up writes reads the same store.
+	w, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := layout.For("rivus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := agent.LoadConfig(ps.Developer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, err := s.Get(context.Background(), agent.TaskName(1))
+	if err != nil || got.Title != "from the project" {
+		t.Errorf("the developer's store has %+v, %v", got, err)
+	}
+	// --config still names another project's agent.yaml.
+	if _, e, code := cageTask(t, dir, "", "list", "--config", "agent.yaml"); code == 0 || !strings.Contains(e, "agent.yaml") {
+		t.Errorf("list --config agent.yaml in a project without one: %d %q", code, e)
+	}
+}
+
+// A cage.yaml that does not load is an error, not a quiet fall back to
+// agent.yaml.
+func TestTaskInABrokenProjectDirectory(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dir := writeProject(t)
+	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte("name: rivus\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, e, code := cageTask(t, dir, "", "list"); code == 0 || !strings.Contains(e, config.ProjectFile) {
+		t.Errorf("list: %d %q", code, e)
+	}
+}
+
+// With cage.yaml and agent.yaml side by side, which store is meant cannot
+// be told: cage task asks for --config rather than pick one.
+func TestTaskWithBothConfigs(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dir := writeProject(t)
+	if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte("proxy: proxy.yaml\nworktree: w\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, e, code := cageTask(t, dir, "", "add", "x"); code == 0 || !strings.Contains(e, "both here") {
+		t.Errorf("add: %d %q", code, e)
 	}
 }
