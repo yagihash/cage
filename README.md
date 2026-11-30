@@ -125,6 +125,12 @@ cage up                                            # runs in the foreground; Ctr
 
 `cage up` starts only when every line of `cage project check` reads `holds`. It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 
+## Shell completion
+
+```sh
+source <(cage completion zsh)    # or bash; for fish: cage completion fish | source
+```
+
 ## Operator skills
 
 To let Claude Code work with cage in your cages repository, install the skill:
