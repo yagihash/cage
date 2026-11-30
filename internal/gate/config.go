@@ -108,14 +108,19 @@ func (c Config) ReviewerLogin() string { return BotLogin(c.Reviewer) }
 // BotLogin is the login of the App with slug: the slug and [bot].
 func BotLogin(slug string) string { return slug + "[bot]" }
 
-var slugPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+var (
+	// GitHub gives App slugs in lower case, and the gate finds its own check
+	// runs by comparing the slug as it is.
+	slugPattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	loginPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+)
 
 // CheckWho checks the user's login and the Apps' slugs (field name to
 // slug) of a part's configuration. The slugs are written without [bot], and
 // none has a default (ADR-20261130T095312Z-ebd54e57).
 func CheckWho(user string, apps map[string]string) []error {
 	var errs []error
-	if !slugPattern.MatchString(user) {
+	if !loginPattern.MatchString(user) {
 		errs = append(errs, fmt.Errorf("user %q must be the user's GitHub login", user))
 	}
 	names := make([]string, 0, len(apps))
@@ -125,7 +130,7 @@ func CheckWho(user string, apps map[string]string) []error {
 	sort.Strings(names)
 	for _, n := range names {
 		if !slugPattern.MatchString(apps[n]) {
-			errs = append(errs, fmt.Errorf("%s %q must be the App's slug, without [bot]", n, apps[n]))
+			errs = append(errs, fmt.Errorf("%s %q must be the App's slug: lower case, without [bot]", n, apps[n]))
 		}
 	}
 	return errs

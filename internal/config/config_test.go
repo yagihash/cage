@@ -78,6 +78,7 @@ func TestLoadErrors(t *testing.T) {
 		{"no github in cage.yaml", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202}\n", "github.user"},
 		{"bot user", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "user: alice", "user: \"alice[bot]\"", 1), "github.user"},
 		{"reviewer with [bot]", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "reviewer: a-review", "reviewer: \"a-review[bot]\"", 1), "github.apps.reviewer"},
+		{"capital slug", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "gate: a-gate", "gate: A-Gate", 1), "github.apps.gate"},
 		{"no gate app", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, ", gate: a-gate", "", 1), "github.apps.gate"},
 		{"no ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + who, "developer.port"},
 		{"same ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18201}\n" + who, "must differ"},

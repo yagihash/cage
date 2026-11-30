@@ -38,6 +38,7 @@ func TestLoadConfigRefuses(t *testing.T) {
 		"no issuer":           "github: {repositories: [o/r]}\nuser: u\nreviewer: r\napp: g\n",
 		"a bot as the user":   "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: x[bot]\nreviewer: r\napp: g\n",
 		"reviewer with [bot]": "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: u\nreviewer: r[bot]\napp: g\n",
+		"a capital slug":      "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: U\nreviewer: r\napp: G\n",
 		"no app":              "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: u\nreviewer: r\n",
 		"too short a round":   minimal + "interval: 1s\n",
 		"an unknown field":    minimal + "merge: yes\n",

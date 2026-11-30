@@ -31,7 +31,7 @@ const DefaultDevelopers = 2
 //	interval: 60s              # optional; the time between rounds
 //
 // The file is read again each round. Of what it says, developers and
-// interval take effect at once; the rest is what the dispatcher started
+// interval take effect at once; the rest (reviewer and user too) is what the dispatcher started
 // with, and a change of it is logged and takes effect after a restart.
 type Config struct {
 	// Agent is the developer's agent.yaml.
@@ -124,4 +124,6 @@ func (c Config) MaxDevelopers() int {
 func (c Config) IntervalDuration() time.Duration { return c.interval }
 
 // fixed is what a change of the file does not change until a restart.
-func (c Config) fixed() [3]string { return [3]string{c.Agent, c.Prompt, c.Repository} }
+func (c Config) fixed() [5]string {
+	return [5]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User}
+}

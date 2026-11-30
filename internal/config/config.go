@@ -109,6 +109,8 @@ var (
 	// As the parts check it (dispatch, agent): the owner starts with a letter or digit.
 	repoPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 	loginPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+	// GitHub gives App slugs in lower case; the gate compares them as they are.
+	slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 )
 
 // Load reads the project in dir and the cages repository that contains it.
@@ -200,14 +202,21 @@ func (w *Workspace) validate() error {
 func checkWho(file, prefix string, w Who, optional bool) []error {
 	var errs []error
 	// A slice, not a map: the errors come out in the same order every time.
-	for _, f := range []struct{ name, v string }{
-		{"user", w.User}, {"apps.developer", w.Apps.Developer}, {"apps.reviewer", w.Apps.Reviewer}, {"apps.gate", w.Apps.Gate},
+	for _, f := range []struct {
+		name, v string
+		re      *regexp.Regexp
+		what    string
+	}{
+		{"user", w.User, loginPattern, "a GitHub login"},
+		{"apps.developer", w.Apps.Developer, slugPattern, "an App slug (lower case, without [bot])"},
+		{"apps.reviewer", w.Apps.Reviewer, slugPattern, "an App slug (lower case, without [bot])"},
+		{"apps.gate", w.Apps.Gate, slugPattern, "an App slug (lower case, without [bot])"},
 	} {
 		if optional && f.v == "" {
 			continue
 		}
-		if !loginPattern.MatchString(f.v) {
-			errs = append(errs, fmt.Errorf("%s: %s.%s %q must be a GitHub login or App slug (without [bot])", file, prefix, f.name, f.v))
+		if !f.re.MatchString(f.v) {
+			errs = append(errs, fmt.Errorf("%s: %s.%s %q must be %s", file, prefix, f.name, f.v, f.what))
 		}
 	}
 	return errs
