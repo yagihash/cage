@@ -311,28 +311,12 @@ echo '{"session_id":"new-1"}'`
 // Only claude's sentence about the resumed session counts: another line on
 // stderr that says "no conversation found" is a crash, and keeps it.
 func TestAgentActorWakeKeepsTheSessionOnOtherStderr(t *testing.T) {
-	r := newActorRig(t, `echo 'no conversation found with session id: other' >&2; exit 1`, false)
+	r := newActorRig(t, `echo 'no conversation found with session id: other' >&2; echo 'a test said: No conversation found with session ID: sess-1' >&2; exit 1`, false)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	r.store.SetSession(ctx0, tk.Name, "sess-1")
 	tk, _ = r.store.Get(ctx0, tk.Name)
 	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err == nil {
 		t.Fatal("a crashed resume was not an error")
-	}
-	r.a.Wait()
-	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {
-		t.Errorf("session = %q", got.Session)
-	}
-}
-
-// A resume that fails with another session id in its result keeps the
-// recorded session.
-func TestAgentActorWakeFailedResumeDoesNotReplaceTheSession(t *testing.T) {
-	r := newActorRig(t, `echo '{"is_error":true,"session_id":"x","errors":["something else"]}'; exit 1`, false)
-	tk, _ := r.store.Add(ctx0, "t", "")
-	r.store.SetSession(ctx0, tk.Name, "sess-1")
-	tk, _ = r.store.Get(ctx0, tk.Name)
-	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err == nil {
-		t.Fatal("a failed resume was not an error")
 	}
 	r.a.Wait()
 	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {

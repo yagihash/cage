@@ -65,10 +65,10 @@ func TestDispatchDryRunDoesNotTouchTheStore(t *testing.T) {
 // One dispatcher runs at a time; a round of a real one gives the lock back.
 func TestDispatchOnceTakesTheLock(t *testing.T) {
 	dir := dispatchFixture(t, "1")
-	// The cage that starts a developer is a script that fails at once: the
+	// The cage that starts a developer is a script that ends at once: the
 	// round fails (it never held the lock), and that is not what is tested.
 	fake := filepath.Join(dir, "fake-cage")
-	os.WriteFile(fake, []byte("#!/bin/sh\necho '{\"session_id\":\"s\"}'\nexit 1\n"), 0o700)
+	os.WriteFile(fake, []byte("#!/bin/sh\necho '{\"session_id\":\"s\"}'\n"), 0o700)
 	env, _, errb := testEnv(dir)
 	env.Cage = fake
 	if code := Main(context.Background(), []string{"cage", "dispatch", "--once"}, env); code == 0 || !strings.Contains(errb.String(), "before it held the lock") {

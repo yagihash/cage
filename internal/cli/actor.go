@@ -139,13 +139,11 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 			if path == "" {
 				return "", err // nothing ran (the prompt, the state directory)
 			}
-			if !sessionGone(path, t.Session) {
-				// A result that is not an error records its session, whatever
-				// the exit; an error result does not replace the recorded one.
+			gone := sessionGone(path, t.Session)
+			os.Remove(stderrOf(path)) // decided: nothing reads it again
+			if !gone {
+				a.keepSession(t.Name, path, err)
 				r, _ := readResult(path)
-				if (r.SessionID != "" && !r.IsError) || r.SessionID == t.Session {
-					a.keepSession(t.Name, path, err)
-				}
 				if err == nil && r.IsError {
 					err = errors.New("the resumed run ended with an error result")
 				} else if err == nil && r.SessionID == "" {
@@ -215,11 +213,6 @@ func readResult(path string) (result, bool) {
 	return r, true
 }
 
-func hasSession(path string) bool {
-	r, ok := readResult(path)
-	return ok && r.SessionID != ""
-}
-
 // stderrOf is where exec keeps the stderr of the run whose result is at
 // path.
 func stderrOf(path string) string {
@@ -246,7 +239,15 @@ func sessionGone(path, session string) bool {
 		return false
 	}
 	b, err := os.ReadFile(stderrOf(path))
-	return err == nil && strings.Contains(strings.ToLower(string(b)), gone)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(strings.ToLower(string(b)), "\n") {
+		if strings.TrimSpace(line) == gone {
+			return true
+		}
+	}
+	return false
 }
 
 // background runs steps in the background, and returns when the developer
@@ -312,15 +313,9 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		}
 		select {
 		case e := <-ended:
-			if e.err == nil {
-				return nil // it ran and ended between two looks at the lock
-			}
 			return endedErr(e.path, e.err)
 		case <-deadline:
 			if e := timedOut(); e != nil { // it ended just now: say that
-				if e.err == nil {
-					return nil
-				}
 				return endedErr(e.path, e.err)
 			}
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
@@ -369,19 +364,19 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		return "", err
 	}
 	defer result.Close()
-	// A failed write to the kept copy (a full disk) must not stop the
-	// copy to the log, nor the developer, whose stderr would then break.
+	// A failed write (a full disk, a log reader that went away) must not
+	// stop the other copy, nor the developer, whose stderr would then break.
 	var stderr io.Writer = bestEffort{errFile}
 	if a.Stderr != nil {
-		stderr = io.MultiWriter(bestEffort{errFile}, a.Stderr)
+		stderr = io.MultiWriter(bestEffort{errFile}, bestEffort{a.Stderr})
 	}
 	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
 		"--", "--append-system-prompt", string(prompt), "--output-format", "json"}, claudeArgs...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
 	err = cmd.Run()
-	if hasSession(resultPath) {
-		os.Remove(stderrOf(resultPath)) // only a run with no session needs it (sessionGone)
+	if len(claudeArgs) == 0 || claudeArgs[0] != "--resume" {
+		os.Remove(stderrOf(resultPath)) // only a resume needs it (sessionGone)
 	}
 	return resultPath, err
 }
