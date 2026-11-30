@@ -323,3 +323,19 @@ func TestAgentActorWakeKeepsTheSessionOnOtherStderr(t *testing.T) {
 		t.Errorf("session = %q", got.Session)
 	}
 }
+
+// A resume that fails with another session id in its result keeps the
+// recorded session.
+func TestAgentActorWakeFailedResumeDoesNotReplaceTheSession(t *testing.T) {
+	r := newActorRig(t, `echo '{"is_error":true,"session_id":"x","errors":["something else"]}'; exit 1`, false)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	r.store.SetSession(ctx0, tk.Name, "sess-1")
+	tk, _ = r.store.Get(ctx0, tk.Name)
+	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err == nil {
+		t.Fatal("a failed resume was not an error")
+	}
+	r.a.Wait()
+	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {
+		t.Errorf("session = %q", got.Session)
+	}
+}

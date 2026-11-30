@@ -140,7 +140,9 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg string,
 				return "", err // nothing ran (the prompt, the state directory)
 			}
 			if !sessionGone(path, t.Session) {
-				a.keepSession(t.Name, path, err)
+				if r, _ := readResult(path); (err == nil && !r.IsError) || r.SessionID == t.Session {
+					a.keepSession(t.Name, path, err)
+				} // a failed resume does not replace the recorded session
 				if err == nil && !hasSession(path) {
 					err = errors.New("the resumed run ended with no session id")
 				}
@@ -270,6 +272,17 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		left = true
 		report()
 	}
+	// timedOut is the caller's leaving at the deadline: when the run has
+	// ended already, its own error is returned instead, and nothing logged.
+	timedOut := func() *end {
+		mu.Lock()
+		defer mu.Unlock()
+		if done != nil {
+			return done
+		}
+		left = true
+		return nil
+	}
 	a.wg.Add(1)
 	a.track(name, 1)
 	go func() {
@@ -296,12 +309,9 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		case e := <-ended:
 			return endedErr(e.path, e.err)
 		case <-deadline:
-			select {
-			case e := <-ended: // it ended just now: say that, not the timeout
+			if e := timedOut(); e != nil { // it ended just now: say that
 				return endedErr(e.path, e.err)
-			default:
 			}
-			leave()
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
 		case <-time.After(100 * time.Millisecond):
 		}
