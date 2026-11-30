@@ -24,6 +24,7 @@ var subcommands = map[string][]string{
 	"token":   {"id", "mint"},
 	"jwks":    {"export"},
 	"project": {"info", "check"},
+	"skill":   {"check"},
 	"review":  {"follow-ups"},
 }
 
