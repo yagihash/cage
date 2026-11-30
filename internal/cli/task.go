@@ -74,7 +74,15 @@ func createTask(ctx context.Context, c agent.Config, name string, token func(con
 	if err != nil {
 		return err
 	}
-	if err := fetchBase(bg, repo, tok); err != nil {
+	// The reviewer and other developers fetch into the base clone too, from
+	// processes of their own: one git at a time.
+	lock, err := lockBase(ctx, base)
+	if err != nil {
+		return err
+	}
+	err = fetchBase(bg, repo, tok)
+	lock.Close()
+	if err != nil {
 		return err
 	}
 	sha, err := bg.run(nil, "rev-parse", "--verify", "refs/remotes/origin/"+taskBase+"^{commit}")

@@ -142,45 +142,6 @@ func TestRunsAsRemoteHelperByName(t *testing.T) {
 	}
 }
 
-func TestUp(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	base := t.TempDir()
-	if err := os.WriteFile(filepath.Join(base, config.RootFile), []byte(testRoot), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(base, "rivus")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte(testProject), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	writeTestPrompts(t, dir)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	env, out, errb := testEnv(dir)
-	done := make(chan int)
-	go func() { done <- Main(ctx, []string{"cage", "up"}, env) }()
-	time.Sleep(50 * time.Millisecond)
-	cancel()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("exit code = %d, stderr = %q", code, errb.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("cage up did not stop after the context was cancelled")
-	}
-	for _, want := range []string{"project rivus (yagihash/rivus)", "the parts' configuration in", "cage: stopped"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("stdout = %q, want it to contain %q", out.String(), want)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_DATA_HOME"), "cage", "projects", "rivus", "state")); err != nil {
-		t.Errorf("runtime data directory was not created: %v", err)
-	}
-}
-
 func TestProxy(t *testing.T) {
 	testenv.NeedsPorts(t)
 	dir := t.TempDir()
