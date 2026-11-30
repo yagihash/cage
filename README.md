@@ -1,141 +1,141 @@
 # cage
 
-cage は、ローカルの Mac で、AI のコーディングエージェントに開発を任せるハーネスです。エージェントは sandbox の中で、ユーザーとは別の GitHub App として動きます。
+cage is a harness that lets AI coding agents develop software on your Mac. Each agent runs in a sandbox, as a GitHub App of its own, separate from you.
 
-- **developer**：タスクを実装して PR を作ります。
-- **reviewer**：PR をレビューします。
-- **gate**：マージしてよいかを判定し、`cage/gate` の check を出します。LLM ではありません。
+- **developer**: implements a task and opens a pull request.
+- **reviewer**: reviews pull requests.
+- **gate**: decides whether a pull request may be merged, and reports the `cage/gate` check. It is not an LLM.
 
-GitHub の auto-merge は、`cage/gate` が通った PR だけをマージします。開発した AI が自分でマージすることはなく、ユーザーは AI の PR を自分のものとしてではなく、レビューする側として扱えます。
+GitHub's auto-merge merges only the pull requests that pass `cage/gate`. The AI that wrote a change never merges it itself, and you review the AI's pull requests as a reviewer, not as their author.
 
-設計は [docs/design.md](docs/design.md) に、決定は [docs/adr/](docs/adr/) にあります。
+The design is in [docs/design.md](docs/design.md), and the decisions are in [docs/adr/](docs/adr/) (both in Japanese).
 
-## 必要なもの
+## Requirements
 
-- Apple Silicon の macOS（鍵は Secure Enclave に置きます）、[Homebrew](https://brew.sh/)
-- [gh](https://cli.github.com/)（ユーザー本人の login で。準備と確かめに使います）
+- macOS on Apple Silicon (the key lives in the Secure Enclave), and [Homebrew](https://brew.sh/)
+- [gh](https://cli.github.com/), logged in as you (used for setup and checks)
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-- [ghmint](https://github.com/yagihash/ghmint)：ID Token を GitHub App のトークンに引き換えます。cage の 3 つの App を扱えるものを動かしておきます。
-- GitHub App を 3 つ（developer、reviewer、gate）。対象リポジトリにインストールしておきます。App の slug と ID（App の設定画面にあります）を控えておきます。
-- cages リポジトリ：cage の設定を置く git リポジトリです。GitHub Pages で JWKS を公開します。
+- [ghmint](https://github.com/yagihash/ghmint): exchanges ID tokens for GitHub App tokens. Run one that can mint tokens for cage's three Apps.
+- Three GitHub Apps (developer, reviewer, gate), installed on the target repository. Note each App's slug and ID (shown on the App's settings page).
+- A cages repository: a git repository that holds cage's configuration and publishes the JWKS on GitHub Pages.
 
-## 使い方
+## Getting started
 
-### 1. cage を入れて、マシンの鍵を作る
+### 1. Install cage and create the machine's key
 
 ```sh
 brew install yagihash/tap/cage
-cage key create     # Secure Enclave に鍵を作る
-cage key show       # 公開鍵と、このマシンの sub を表示する
+cage key create     # create a key in the Secure Enclave
+cage key show       # print the public key and this machine's sub
 ```
 
-### 2. cages リポジトリを用意する
+### 2. Prepare the cages repository
 
 ```sh
 mkdir cages && cd cages && git init
 cage jwks export --issuer https://<owner>.github.io/<cages> --out .pages
 ```
 
-`.pages/` を GitHub Pages で公開します（Actions のワークフローで `.pages` をアップロードします）。公開したら、`<issuer>/.well-known/openid-configuration` と `<issuer>/jwks.json` が取れることを確かめます。ルートに `cages.yaml` を置きます。
+Publish `.pages/` on GitHub Pages (upload `.pages` with an Actions workflow). Once published, check that `<issuer>/.well-known/openid-configuration` and `<issuer>/jwks.json` can be fetched. Then put `cages.yaml` at the root:
 
 ```yaml
 version: 1
 github:
-  issuer: https://<owner>.github.io/<cages>   # JWKS を公開した場所
-  # audience: sts.example.com                 # ghmint のホスト名。省くと sts.yagihash.dev
-defaults:                                      # 新しいプロジェクトの cage.yaml に写す値
+  issuer: https://<owner>.github.io/<cages>   # where the JWKS is published
+  # audience: sts.example.com                 # ghmint's host name; sts.yagihash.dev if omitted
+defaults:                                      # copied into each new project's cage.yaml
   github:
-    user: <あなたの login>
+    user: <your login>
     apps:
-      developer: {slug: <developer の App>, id: <ID>}
-      reviewer:  {slug: <reviewer の App>,  id: <ID>}
-      gate:      {slug: <gate の App>,      id: <ID>}
+      developer: {slug: <developer App>, id: <ID>}
+      reviewer:  {slug: <reviewer App>,  id: <ID>}
+      gate:      {slug: <gate App>,      id: <ID>}
 ```
 
-### 3. プロジェクトを作る
+### 3. Create a project
 
-対象リポジトリ 1 つにつき、cages の下にディレクトリを 1 つ作ります。
+Make one directory under the cages repository for each target repository:
 
 ```
 cages/
   cages.yaml
   practice/
     cage.yaml
-    prompts/developer.md   # developer への指示
-    prompts/reviewer.md    # reviewer への指示
-    policy/gate.rego       # 任意。gate のプロジェクトのポリシー
+    prompts/developer.md   # instructions for the developer
+    prompts/reviewer.md    # instructions for the reviewer
+    policy/gate.rego       # optional: the project's gate policy
 ```
 
 ```yaml
 # practice/cage.yaml
-name: practice                       # ディレクトリの名前と同じにする
-repositories: [<owner>/<repo>]       # 今は 1 つだけ
-claude: ~/.local/bin/claude          # 省くと PATH の claude
-github:                              # cages.yaml の defaults を写す
-  user: <あなたの login>
+name: practice                       # same as the directory's name
+repositories: [<owner>/<repo>]       # exactly one, for now
+claude: ~/.local/bin/claude          # claude on PATH if omitted
+github:                              # copied from defaults in cages.yaml
+  user: <your login>
   apps:
-    developer: {slug: <developer の App>, id: <ID>}
-    reviewer:  {slug: <reviewer の App>,  id: <ID>}
-    gate:      {slug: <gate の App>,      id: <ID>}
-developer: {port: 18201, model: claude-sonnet-5-5, parallel: 2}   # parallel: 0 で着手を止める
+    developer: {slug: <developer App>, id: <ID>}
+    reviewer:  {slug: <reviewer App>,  id: <ID>}
+    gate:      {slug: <gate App>,      id: <ID>}
+developer: {port: 18201, model: claude-sonnet-5-5, parallel: 2}   # parallel: 0 stops new tasks from starting
 reviewer:  {port: 18202, model: claude-opus-5-5,  parallel: 1}
 ```
 
-ポートは、同時に動かすプロジェクトごとに分けます。
+Give each project that runs at the same time ports of its own.
 
-プロンプトには、cage の流れに合わせて少なくとも次を書きます。
-- developer：PR は draft で作り、CI が通ったら `gh pr ready` で draft を外す。レビューで変更を求められたら、同じ会話の続きで直す。
-- reviewer：最新のコミットに Approve か Request changes のレビューを出す。人に見てほしいときは、ユーザーにレビューを依頼する。
+The prompts should at least fit cage's flow:
+- developer: open the pull request as a draft, and mark it ready (`gh pr ready`) once CI passes. When changes are requested, fix them in the same conversation.
+- reviewer: submit an Approve or a Request changes review on the latest commit. To have a human look at a pull request, request a review from the user.
 
-### 4. 対象リポジトリの GitHub の側をそろえる
+### 4. Set up the target repository on GitHub
 
-プロジェクトのディレクトリで、埋める値を出します。
+In the project directory, print the values to fill in:
 
 ```sh
 cd practice
-cage project info    # リポジトリとオーナーの ID、マシンの sub、issuer、役割ごとの App と ghmint のポリシー名
+cage project info    # repository and owner IDs, this machine's sub, the issuer, each role's App and ghmint policy name
 ```
 
-対象リポジトリに、次を用意します。例は、このリポジトリの [.github/ghmint/](.github/ghmint/) と [.github/workflows/](.github/workflows/) にあります。
+Add these to the target repository. Examples are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
 
-- `.github/ghmint/cage-developer.rego`、`cage-reviewer.rego`、`cage-gate.rego`：役割ごとのトークンを出すポリシー。issuer、App、`cage project info` の値（sub、`cage_role`、リポジトリとオーナーの ID）を埋めます。developer と reviewer には、`checks` と `statuses` の書き込みを渡しません。
-- `ci-ok` を出す CI：gate は、`ci-ok` が通るのを待ちます。
-- auto-merge：draft でない PR の auto-merge を有効にするワークフローと、そのトークンを出す ghmint のポリシー（例は `auto-merge.yml` と `auto-merge.rego`）。ワークフローの environment は、default branch だけが使えるようにします。
+- `.github/ghmint/cage-developer.rego`, `cage-reviewer.rego` and `cage-gate.rego`: the policies that mint each role's token. Fill in the issuer, the App, and the values from `cage project info` (sub, `cage_role`, repository and owner IDs). Do not give the developer or the reviewer write access to `checks` or `statuses`.
+- A CI that reports `ci-ok`: gate waits for `ci-ok` to pass.
+- Auto-merge: a workflow that enables auto-merge on pull requests that are not drafts, and the ghmint policy that mints its token (see `auto-merge.yml` and `auto-merge.rego`). Restrict the workflow's environment to the default branch.
 
-リポジトリの設定と ruleset を、次の形にします。
+Set the repository's settings and rulesets like this:
 
-- auto-merge を許し、マージは merge commit にする。
-- default branch の ruleset：必須の check に `cage/gate` を入れ、出してよい App を gate の App の ID にする。
-- 署名つきコミット：1 つの ruleset で、全部のブランチ（`~ALL`、除外なし）に求める。
-- どちらの ruleset も、developer と reviewer の App を bypass に入れない。
+- Allow auto-merge, and merge with merge commits.
+- A ruleset on the default branch that requires the `cage/gate` check, with the gate App's ID as the only App allowed to report it.
+- Signed commits, required by one ruleset on all branches (`~ALL`, no exclusions).
+- Neither ruleset lets the developer or reviewer App bypass it.
 
-そろったか確かめます。全部が `holds` になるまで直します。
+Check the result, and fix things until every line reads `holds`:
 
 ```sh
 cage project check
 ```
 
-### 5. タスクを積んで動かす
+### 5. Add tasks and run
 
 ```sh
-cage task add "README を書く" --body task.md   # 積む。--help で順番や依存も指定できる
+cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
 cage task list
-cage up                                         # 前面で動く。Ctrl-C で止まる
+cage up                                            # runs in the foreground; Ctrl-C stops it
 ```
 
-`cage up` は、`cage project check` が全部 `holds` でなければ起動しません。起動すると、proxy、gate、review、dispatch が動きます。dispatch は、待っているタスクで developer を起動します。PR ができると reviewer がレビューし、gate が判定し、auto-merge でマージされます。
+`cage up` starts only when every line of `cage project check` reads `holds`. It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 
-## operator の skill
+## Operator skills
 
-cages リポジトリで Claude Code に cage を扱わせるときは、skill を入れます。
+To let Claude Code work with cage in your cages repository, install the skill:
 
 ```sh
 cd cages
 gh skill install yagihash/cage cage-ops-usage --agent claude-code
 ```
 
-skill は cage と同じタグで配ります。`cage skill check` で、skill と cage のバージョンが合っているかを確かめられます。
+The skills are released with cage's tags. `cage skill check` tells whether a skill goes with the installed cage.
 
-## ライセンス
+## License
 
 MIT
