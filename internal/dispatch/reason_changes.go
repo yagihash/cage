@@ -27,15 +27,19 @@ const (
 // It does not hold when the request is on an older commit (the developer
 // has pushed since, and the reviewer reviews the new head), when the latest
 // review approves, or when there is none. A dismissed review counts as no
-// review. It is Waiting, not Fix, when the reviewer has handed the pull
-// request to the user (ADR-031) and the user has not spoken since, or when
-// the user's change request is on an older commit (the developer has pushed;
-// the user will look again): only the user can lift those.
+// review. It is Waiting, not Fix, when the user's change request is on an
+// older commit (the developer has pushed; the user will look again): only the
+// user can lift it.
 //
 // It is Mended when each party who has reviewed has approved in their latest
 // review (the reviewer, or the user for the user's own), so that no change
 // request stands: the count of wakes is one for both, so it starts again
-// only then. A new head the reviewer has not looked at yet is only absent.
+// then. It is Mended too when the reviewer has handed the pull request to the
+// user (ADR-031) and the user has not spoken since: nobody is woken, and the
+// user's answer starts the reviewer's rounds again, so the count of wakes
+// starts again with them. Otherwise a "go on" from the user would reach
+// MaxWakes a round or two later. A new head the reviewer has not looked at
+// yet is only absent.
 type ChangesRequested struct {
 	// Reviewer is the reviewer App's login; empty means DefaultReviewer.
 	Reviewer string
@@ -81,7 +85,9 @@ func (c ChangesRequested) Check(ctx context.Context, in Input) (*Finding, error)
 		asks = append(asks, ask{"The user's review", userPrev})
 	}
 	if len(asks) == 0 && review.ProgressOf(pr, reviewer, user).WaitsForUser {
-		return &Finding{Reason: c.Name(), Kind: Waiting, Message: fmt.Sprintf("The reviewer handed pull request #%d to the user (ADR-031) and the user has not answered. It waits for the user's comment or review. Do nothing.", n)}, nil
+		// Handed to the user: nobody is woken, and the count starts again
+		// with the reviewer's rounds once the user answers.
+		return &Finding{Kind: Mended}, nil
 	}
 	if prev, ok := review.PreviousOf(pr, reviewer); ok && prev.State == "CHANGES_REQUESTED" && prev.CommitID == head &&
 		(len(asks) > 0 || !review.ProgressOf(pr, reviewer, user).WaitsForUser) {

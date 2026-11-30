@@ -36,7 +36,10 @@ const (
 	Mended
 )
 
-// Finding is a reason that holds now.
+// Finding is what a reason answers when it has something to say: it holds
+// (Fix or Waiting), or it has been mended (Mended, which carries only Kind;
+// Reason, Pull, Head and Message are empty). A reason that neither holds nor
+// was mended answers nil.
 type Finding struct {
 	// Reason is the reason's name, which counts the wakes (ADR-037).
 	Reason string

@@ -18,7 +18,8 @@ import (
 // is only absent, and the count stays.
 //
 // Each new head that fails again is another wake of this reason (ADR-037),
-// so a flaky test uses the wakes up.
+// so a ci-ok that never passes uses the wakes up. A flaky one that passes on
+// some head in between starts the count again there: that head is mended.
 type CIFailed struct{}
 
 func (CIFailed) Name() string { return "ci-failed" }
