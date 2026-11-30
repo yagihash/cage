@@ -1109,16 +1109,32 @@ func (s *Store) AskDesign(ctx context.Context, name string) error {
 
 // WakeCount is what the store keeps of the wakes for one cause.
 type WakeCount struct {
-	// N is how many times in a row the developer was woken for it.
+	// N is how many times the developer was woken for it over the task's
+	// life, until the task goes to a design question.
 	N int
 	// Head is the head commit of the pull request at the last wake; empty
 	// if it is not known.
 	Head string
 }
 
-// Wakes returns, by cause, how many times in a row the dispatcher has woken
-// the task's developer for it, and at which head commit it did last
-// (ADR-037). It is the store's, not the dispatcher's memory, so that a
+// ForgetWakeHeads forgets the head commit of the last wake for each of
+// causes, and keeps their counts: the causes are gone or wait for someone
+// else now, so a later return on the same head is a new event, not a
+// developer that ended without a push.
+func (s *Store) ForgetWakeHeads(ctx context.Context, name string, causes []string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, c := range causes {
+			if _, err := tx.ExecContext(ctx, "UPDATE wakes SET head = '' WHERE task = ? AND cause = ? AND head != ''", name, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Wakes returns, by cause, how many times the dispatcher has woken the
+// task's developer for it, and at which head commit it did last (ADR-037,
+// ADR-20261129T113403Z-792ee6fb). It is the store's, not the dispatcher's memory, so that a
 // restart loses nothing.
 func (s *Store) Wakes(ctx context.Context, name string) (map[string]WakeCount, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT cause, n, head FROM wakes WHERE task = ?", name)
@@ -1151,43 +1167,6 @@ func (s *Store) RecordWake(ctx context.Context, name string, heads map[string]st
 		}
 		for c, head := range heads {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO wakes (task, cause, n, head) VALUES (?, ?, 1, ?) ON CONFLICT (task, cause) DO UPDATE SET n = n + 1, head = excluded.head", name, c, head); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// KeepWakes forgets the counts of the causes that are not in causes: they
-// are fixed, and a cause that comes back counts from the start.
-func (s *Store) KeepWakes(ctx context.Context, name string, causes []string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, "SELECT cause FROM wakes WHERE task = ?", name)
-		if err != nil {
-			return err
-		}
-		var have []string
-		for rows.Next() {
-			var c string
-			if err := rows.Scan(&c); err != nil {
-				rows.Close()
-				return err
-			}
-			have = append(have, c)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		keep := map[string]bool{}
-		for _, c := range causes {
-			keep[c] = true
-		}
-		for _, c := range have {
-			if keep[c] {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ? AND cause = ?", name, c); err != nil {
 				return err
 			}
 		}

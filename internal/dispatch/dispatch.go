@@ -3,8 +3,9 @@
 // request needs it. It is a loop over the task store, with the context and
 // the logger from the caller, so that cage up can run it with the others.
 //
-// What acts is the Actor: cage dispatch starts developers with it; waking
-// them is a later part, and until then it only logs.
+// What acts is the Actor: it starts developers on tasks that wait, and
+// wakes the developer of a task whose pull request needs it. cage dispatch
+// gives it the real one; the LogActor only logs.
 package dispatch
 
 import (
@@ -21,7 +22,8 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-// MaxWakes is how many times in a row a developer is woken for one reason.
+// MaxWakes is how many times a developer is woken for one reason over the
+// task's life, until the task goes to a design question.
 // A reason that still holds after that is not mended by waking: the task
 // waits for a design decision (ADR-037). A constant, not a setting.
 const MaxWakes = 5
@@ -94,7 +96,9 @@ func (d *Dispatcher) config() (Config, error) {
 	}
 	if d.last == nil {
 		d.first, d.warned = cfg.fixed(), cfg.fixed()
-	} else if f := cfg.fixed(); f != d.first && f != d.warned {
+	} else if f := cfg.fixed(); f == d.first {
+		d.warned = f // back to the start values: a new change is warned of again
+	} else if f != d.warned {
 		d.warned = f
 		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository); restart to apply it")
 	}
@@ -182,18 +186,21 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, error) {
 	in := Input{Task: t, Repo: d.Repo, Branch: agent.TaskBranch(t.Name), GitHub: d.GitHub}
 	var fix []Finding
+	var away []string // gone, or waiting for someone else
 	for _, r := range d.Reasons {
 		f, err := r.Check(ctx, in)
 		if err != nil {
-			// A reason that cannot be told leaves the task as it is: the
-			// counts are not reset on a guess.
+			// A reason that cannot be told leaves the task as it is: nothing
+			// in the store changes on a guess.
 			return false, fmt.Errorf("reason %s: %w", r.Name(), err)
 		}
 		if f == nil {
+			away = append(away, r.Name())
 			continue
 		}
 		f.Reason = r.Name()
 		if f.Kind == Waiting {
+			away = append(away, f.Reason)
 			d.Log.Debug("waiting for someone else", "task", t.Name, "reason", f.Reason, "message", f.Message)
 			continue // nobody is woken for it
 		}
@@ -203,10 +210,29 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	for i, f := range fix {
 		causes[i] = f.Reason
 	}
-	if !d.DryRun {
-		// What no longer holds is mended: its count starts again.
-		if err := d.Store.KeepWakes(ctx, t.Name, causes); err != nil {
+	// The counts of wakes are never forgotten here, whether a reason is
+	// absent for a while (CI pending after a push) or has gone. MaxWakes
+	// wakes for one reason over the task's life means the developer and the
+	// reviewer cannot settle it alone; the task's counts start again only
+	// when someone answers its design question and revises it. The head of
+	// the last wake is forgotten, though, for a reason that is away: when it
+	// comes back on the same head, that is a new event, not a developer
+	// that ended without a push.
+	if !d.DryRun && len(away) > 0 {
+		counts, err := d.Store.Wakes(ctx, t.Name)
+		if err != nil {
 			return false, err
+		}
+		var clear []string
+		for _, c := range away {
+			if counts[c].Head != "" {
+				clear = append(clear, c)
+			}
+		}
+		if len(clear) > 0 {
+			if err := d.Store.ForgetWakeHeads(ctx, t.Name, clear); err != nil {
+				return false, err
+			}
 		}
 	}
 	if len(fix) == 0 {
@@ -239,6 +265,10 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		return false, nil
 	}
 	if err := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix}); err != nil {
+		// A failed wake is not counted: the actor cannot yet tell a
+		// developer that never started from one that started late (a lock
+		// wait that timed out), nor a failure of the task from one outside
+		// it (an unreadable prompt). A later part counts it once it can.
 		return false, fmt.Errorf("wake: %w", err)
 	}
 	if d.DryRun {
