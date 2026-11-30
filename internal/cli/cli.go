@@ -149,19 +149,20 @@ var commands map[string]command
 
 func init() {
 	commands = map[string]command{
-		"up":       {"run the harness for the project in the current directory", runUp},
-		"setup":    {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
-		"proxy":    {"run the MITM proxy on its own", runProxy},
-		"gate":     {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
-		"review":   {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
-		"dispatch": {"start developers on the tasks that wait, and wake them when a pull request needs them (ADR-037)", runDispatch},
-		"project":  {"print the facts a project's setup fills in (project info), or check its GitHub side (project check; ADR-053)", runProject},
-		"agent":    {"run Claude Code for a role in its sandbox (agent run)", runAgent},
-		"task":     {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
-		"key":      {"create or show the machine's Secure Enclave key for ID tokens", runKey},
-		"token":    {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
-		"jwks":     {"export the JWKS and the OIDC discovery document", runJWKS},
-		"version":  {"print the version", runVersion},
+		"up":         {"run the harness for the project in the current directory", runUp},
+		"setup":      {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
+		"proxy":      {"run the MITM proxy on its own", runProxy},
+		"gate":       {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
+		"review":     {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
+		"dispatch":   {"start developers on the tasks that wait, and wake them when a pull request needs them (ADR-037)", runDispatch},
+		"project":    {"print the facts a project's setup fills in (project info), or check its GitHub side (project check; ADR-053)", runProject},
+		"agent":      {"run Claude Code for a role in its sandbox (agent run)", runAgent},
+		"task":       {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
+		"key":        {"create or show the machine's Secure Enclave key for ID tokens", runKey},
+		"token":      {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
+		"jwks":       {"export the JWKS and the OIDC discovery document", runJWKS},
+		"version":    {"print the version", runVersion},
+		"completion": {"print the shell completion script (bash, zsh or fish)", runCompletion},
 	}
 }
 
@@ -218,6 +219,10 @@ func Main(ctx context.Context, args []string, env Env) int {
 		return 0
 	}
 	name := args[1]
+	if name == completeCommand {
+		runComplete(ctx, env, args[2:])
+		return 0
+	}
 	cmd, ok := commands[name]
 	if !ok {
 		fmt.Fprintf(env.Stderr, "cage: unknown command %q\n\n", name)
