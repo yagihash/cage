@@ -48,6 +48,11 @@ type Parts struct {
 	Proxy, Developer, Reviewer, Gate, Review, Dispatch string
 }
 
+// AgentDataDir is the data_dir of the agents' configuration cage up
+// writes: where the project's task store is. cage task, run in the project
+// directory, opens the store there too.
+func AgentDataDir(l layout.Layout) string { return l.Base }
+
 // PartsDir is where cage up writes the parts' configuration: under the
 // runtime data that agents do not see.
 func PartsDir(l layout.Layout) string { return filepath.Join(l.State(), "config") }
@@ -104,7 +109,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Worktree:  filepath.Join(l.Worktrees(), role),
 			Claude:    claude,
 			Model:     a.Model,
-			DataDir:   l.Base,
+			DataDir:   AgentDataDir(l),
 			Tasks:     agent.Tasks{Repository: repo, Base: base},
 			AllowRead: []string{filepath.Join(base, ".git", "objects")},
 		}
