@@ -682,3 +682,29 @@ func TestWarnsAgainAfterTheConfigWentBack(t *testing.T) {
 		}
 	}
 }
+
+// A reason that went away and comes back on the same head is a new event:
+// the developer is woken again, not taken to have ended without a push.
+func TestAReasonBackOnTheSameHeadWakesAgain(t *testing.T) {
+	ch := &reasonOf{name: "changes", on: map[string]bool{}, head: "H"}
+	r := newRig(t, 2, ch)
+	name := r.add(t, task.PROpen)
+	ch.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ch.on[name] = false // approved on H
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ch.on[name] = true // a new request on H
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, name); got == task.DesignQuestion || len(r.actor.wakes) != 2 {
+		t.Errorf("the task is %s after %d wakes, want 2 wakes and no design question", got, len(r.actor.wakes))
+	}
+	if got, _ := r.store.Wakes(ctx, name); got["changes"] != (task.WakeCount{N: 2, Head: "H"}) {
+		t.Errorf("wakes = %v", got)
+	}
+}

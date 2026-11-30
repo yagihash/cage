@@ -1109,16 +1109,32 @@ func (s *Store) AskDesign(ctx context.Context, name string) error {
 
 // WakeCount is what the store keeps of the wakes for one cause.
 type WakeCount struct {
-	// N is how many times in a row the developer was woken for it.
+	// N is how many times the developer was woken for it over the task's
+	// life, until the task goes to a design question.
 	N int
 	// Head is the head commit of the pull request at the last wake; empty
 	// if it is not known.
 	Head string
 }
 
-// Wakes returns, by cause, how many times in a row the dispatcher has woken
-// the task's developer for it, and at which head commit it did last
-// (ADR-037). It is the store's, not the dispatcher's memory, so that a
+// ForgetWakeHeads forgets the head commit of the last wake for each of
+// causes, and keeps their counts: the causes are gone or wait for someone
+// else now, so a later return on the same head is a new event, not a
+// developer that ended without a push.
+func (s *Store) ForgetWakeHeads(ctx context.Context, name string, causes []string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, c := range causes {
+			if _, err := tx.ExecContext(ctx, "UPDATE wakes SET head = '' WHERE task = ? AND cause = ? AND head != ''", name, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Wakes returns, by cause, how many times the dispatcher has woken the
+// task's developer for it, and at which head commit it did last (ADR-037,
+// ADR-20261129T113403Z-792ee6fb). It is the store's, not the dispatcher's memory, so that a
 // restart loses nothing.
 func (s *Store) Wakes(ctx context.Context, name string) (map[string]WakeCount, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT cause, n, head FROM wakes WHERE task = ?", name)

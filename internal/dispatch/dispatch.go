@@ -22,7 +22,8 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-// MaxWakes is how many times in a row a developer is woken for one reason.
+// MaxWakes is how many times a developer is woken for one reason over the
+// task's life, until the task goes to a design question.
 // A reason that still holds after that is not mended by waking: the task
 // waits for a design decision (ADR-037). A constant, not a setting.
 const MaxWakes = 5
@@ -185,18 +186,21 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, error) {
 	in := Input{Task: t, Repo: d.Repo, Branch: agent.TaskBranch(t.Name), GitHub: d.GitHub}
 	var fix []Finding
+	var away []string // gone, or waiting for someone else
 	for _, r := range d.Reasons {
 		f, err := r.Check(ctx, in)
 		if err != nil {
-			// A reason that cannot be told leaves the task as it is: the
-			// counts are not reset on a guess.
+			// A reason that cannot be told leaves the task as it is: nothing
+			// in the store changes on a guess.
 			return false, fmt.Errorf("reason %s: %w", r.Name(), err)
 		}
 		if f == nil {
+			away = append(away, r.Name())
 			continue
 		}
 		f.Reason = r.Name()
 		if f.Kind == Waiting {
+			away = append(away, f.Reason)
 			d.Log.Debug("waiting for someone else", "task", t.Name, "reason", f.Reason, "message", f.Message)
 			continue // nobody is woken for it
 		}
@@ -210,7 +214,15 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	// absent for a while (CI pending after a push) or has gone. MaxWakes
 	// wakes for one reason over the task's life means the developer and the
 	// reviewer cannot settle it alone; the task's counts start again only
-	// when someone answers its design question and revises it.
+	// when someone answers its design question and revises it. The head of
+	// the last wake is forgotten, though, for a reason that is away: when it
+	// comes back on the same head, that is a new event, not a developer
+	// that ended without a push.
+	if !d.DryRun && len(away) > 0 {
+		if err := d.Store.ForgetWakeHeads(ctx, t.Name, away); err != nil {
+			return false, err
+		}
+	}
 	if len(fix) == 0 {
 		return false, nil
 	}
