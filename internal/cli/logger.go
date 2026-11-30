@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"regexp"
+	"strings"
+	"sync"
 
 	"github.com/m-mizutani/masq"
 )
@@ -22,4 +25,52 @@ func newLogger(w io.Writer) *slog.Logger {
 			masq.WithTag("secret"),
 		),
 	}))
+}
+
+// lineLog is an io.Writer that logs each line written to it as one record
+// of log, the line as the message: an agent's stderr, which is free text,
+// read as cage's logs are. A line longer than maxLogLine is logged in
+// parts; what is left without a newline is logged by Close.
+type lineLog struct {
+	mu  sync.Mutex
+	log *slog.Logger
+	buf []byte
+}
+
+const maxLogLine = 16 << 10
+
+func newLineLog(log *slog.Logger) *lineLog { return &lineLog{log: log} }
+
+func (l *lineLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, p...)
+	for {
+		i := bytes.IndexByte(l.buf, '\n')
+		switch {
+		case i >= 0 && i <= maxLogLine:
+			l.emit(l.buf[:i])
+			l.buf = append(l.buf[:0], l.buf[i+1:]...)
+		case len(l.buf) >= maxLogLine:
+			l.emit(l.buf[:maxLogLine])
+			l.buf = append(l.buf[:0], l.buf[maxLogLine:]...)
+		default:
+			return len(p), nil
+		}
+	}
+}
+
+func (l *lineLog) emit(line []byte) {
+	l.log.Info(strings.TrimSuffix(string(line), "\r"))
+}
+
+// Close logs what is left of a last line without a newline.
+func (l *lineLog) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.buf) > 0 {
+		l.emit(l.buf)
+		l.buf = nil
+	}
+	return nil
 }

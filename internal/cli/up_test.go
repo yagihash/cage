@@ -104,9 +104,13 @@ func TestUpRunsTheParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"project rivus (yagihash/rivus)", "the parts' configuration in", "the log in " + filepath.Join(dir, "logs", "up.log"), "running the proxy", "cage: stopped"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("stdout = %q, want it to contain %q", out.String(), want)
+	// cage up logs as the parts do: logfmt on stderr, nothing on stdout.
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q", out.String())
+	}
+	for _, want := range []string{"msg=project component=up repositories=yagihash/rivus", "parts_config=" + filepath.Join(dir, "state", "config"), "log=" + filepath.Join(dir, "logs", "up.log"), `msg="running the proxy`, "msg=stopped component=up"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("stderr = %q, want it to contain %q", errb.String(), want)
 		}
 		if !strings.Contains(string(log), want) {
 			t.Errorf("up.log = %q, want it to contain %q", log, want)
@@ -297,7 +301,7 @@ func TestUpStoppedWhileStarting(t *testing.T) {
 	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	env, out, errb := testEnv(writeProject(t))
-	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(out.String(), "cage: stopped") {
+	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(errb.String(), "msg=stopped") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 }
@@ -344,7 +348,7 @@ func TestUpRefusesTheGitHubSide(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", t.TempDir())
 		env, _, errb := testEnv(writeProject(t))
 		if code := Main(context.Background(), []string{"cage", "up"}, env); code != 1 ||
-			!strings.Contains(errb.String(), string(s)+" o/r gate-required: why") || !strings.Contains(errb.String(), "set the project up again") {
+			!strings.Contains(errb.String(), "state="+string(s)+" repository=o/r check=gate-required reason=why") || !strings.Contains(errb.String(), "set the project up again") {
 			t.Errorf("%s: code %d, stderr %q", s, code, errb.String())
 		}
 		if _, ok := f.started("proxy"); ok {
@@ -352,7 +356,7 @@ func TestUpRefusesTheGitHubSide(t *testing.T) {
 		}
 		// What went to stderr, and the error cage up ended with, are in the log.
 		log, _ := os.ReadFile(filepath.Join(os.Getenv("XDG_DATA_HOME"), "cage", "projects", "rivus", "logs", "up.log"))
-		if !strings.Contains(string(log), string(s)+" o/r gate-required: why") || !strings.Contains(string(log), "cage up: the GitHub side does not hold") {
+		if !strings.Contains(string(log), "state="+string(s)+" repository=o/r check=gate-required reason=why") || !strings.Contains(string(log), `msg="cage up ended" component=up err="the GitHub side does not hold`) {
 			t.Errorf("%s: up.log = %q", s, log)
 		}
 	}
@@ -473,7 +477,7 @@ func TestUpStoppedWhileChecking(t *testing.T) {
 	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	env, out, errb := testEnv(writeProject(t))
-	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(out.String(), "cage: stopped") || strings.Contains(errb.String(), "set the project up again") {
+	if code := Main(ctx, []string{"cage", "up"}, env); code != 0 || !strings.Contains(errb.String(), "msg=stopped") || strings.Contains(errb.String(), "set the project up again") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 	if _, ok := f.started("proxy"); ok {

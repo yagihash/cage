@@ -276,7 +276,10 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = reviewWaitDelay
-	cmd.Stdout, cmd.Stderr = out, env.Stderr
+	// The reviewer's stderr is logged a line a record, as cage's logs are.
+	lines := newLineLog(newLogger(env.Stderr).With("component", "reviewer", "task", taskName, "stream", "stderr"))
+	defer lines.Close()
+	cmd.Stdout, cmd.Stderr = out, lines
 	err = cmd.Run()
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
