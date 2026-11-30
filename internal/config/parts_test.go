@@ -1,0 +1,211 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/proxy"
+	"github.com/yagihash/cage/internal/review"
+)
+
+func writePrompts(t *testing.T, dir string, files ...string) {
+	t.Helper()
+	for _, f := range files {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Every file cage up writes is read back by its own part (ADR-015), with
+// the values of cages.yaml and cage.yaml in it.
+func TestWriteParts(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nclaude: ~/bin/claude\n"+
+		"developer: {port: 18201, model: m-dev, parallel: 3}\nreviewer: {port: 18202, model: m-review, parallel: 2}\n")
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt, GatePolicy)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The agent part resolves symbolic links (/var is /private/var on macOS).
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layout.Layout{Base: filepath.Join(tmp, "rivus")}
+	ps, err := w.WriteParts(l)
+	if err != nil {
+		t.Fatalf("WriteParts: %v", err)
+	}
+	if fi, err := os.Stat(ps.Dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("parts dir: %v, %v", fi, err)
+	}
+	// The agent part resolves symbolic links, in the home directory too.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := filepath.EvalSymlinks(home); err == nil {
+		home = h
+	}
+	base := filepath.Join(l.Repos(), "yagihash", "rivus")
+
+	p, err := proxy.LoadConfig(ps.Proxy)
+	if err != nil {
+		t.Fatalf("proxy: %v", err)
+	}
+	if p.Roles["dev"].Listen != "127.0.0.1:18201" || p.Roles["dev"].Policy != "cage-developer" ||
+		p.Roles["review"].Listen != "127.0.0.1:18202" || p.Roles["review"].Policy != "cage-reviewer" ||
+		p.CADir != l.CA() || p.GitHub.Issuer != "https://example.github.io/cages" || p.GitHub.Repositories[0] != "yagihash/rivus" {
+		t.Errorf("proxy = %+v", p)
+	}
+
+	for _, tt := range []struct{ path, model, worktree string }{
+		{ps.Developer, "m-dev", "dev"}, {ps.Reviewer, "m-review", "review"},
+	} {
+		a, err := agent.LoadConfig(tt.path)
+		if err != nil {
+			t.Fatalf("agent: %v", err)
+		}
+		if a.Proxy != ps.Proxy || a.Model != tt.model || a.Claude != filepath.Join(home, "bin", "claude") ||
+			a.DataDir != l.Base || a.Worktree != filepath.Join(l.Worktrees(), tt.worktree) ||
+			a.Tasks.Repository != "yagihash/rivus" || a.Tasks.Base != base ||
+			len(a.AllowRead) != 1 || a.AllowRead[0] != filepath.Join(base, ".git", "objects") {
+			t.Errorf("agent %s = %+v", tt.path, a)
+		}
+	}
+
+	g, err := gate.LoadConfig(ps.Gate)
+	if err != nil {
+		t.Fatalf("gate: %v", err)
+	}
+	if g.User != "alice" || g.Reviewer != "a-review[bot]" || g.App != "a-gate" || g.TokenPolicy != "cage-gate" ||
+		g.Policy != filepath.Join(dir, GatePolicy) {
+		t.Errorf("gate = %+v", g)
+	}
+
+	r, err := review.LoadConfig(ps.Review)
+	if err != nil {
+		t.Fatalf("review: %v", err)
+	}
+	if r.Agent != ps.Reviewer || r.Role != "review" || r.Prompt != filepath.Join(dir, ReviewerPrompt) ||
+		r.Parallel != 2 || r.FollowUps != l.FollowUps() || r.Reviewer != "a-review[bot]" || r.User != "alice" {
+		t.Errorf("review = %+v", r)
+	}
+
+	d, err := dispatch.LoadConfig(ps.Dispatch)
+	if err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if d.Agent != ps.Developer || d.Prompt != filepath.Join(dir, DeveloperPrompt) || d.Repository != "yagihash/rivus" ||
+		d.Developers == nil || *d.Developers != 3 {
+		t.Errorf("dispatch = %+v", d)
+	}
+}
+
+func TestWritePartsDefaults(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := gate.LoadConfig(ps.Gate)
+	if err != nil || g.Policy != "" {
+		t.Errorf("gate without policy/gate.rego: %+v, %v", g, err)
+	}
+	d, err := dispatch.LoadConfig(ps.Dispatch)
+	if err != nil || d.Developers != nil {
+		t.Errorf("dispatch without parallel: %+v, %v", d, err)
+	}
+	r, err := review.LoadConfig(ps.Review)
+	if err != nil || r.Parallel != 1 {
+		t.Errorf("review without parallel: %+v, %v", r, err)
+	}
+}
+
+func TestWritePartsRefuses(t *testing.T) {
+	for _, tt := range []struct {
+		name, project string
+		files         []string
+		want          string
+	}{
+		{"two repositories", "name: rivus\nrepositories: [yagihash/rivus, yagihash/rivus-web]\n" + agents, []string{DeveloperPrompt, ReviewerPrompt}, "one repository"},
+		{"no developer prompt", "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, []string{ReviewerPrompt}, DeveloperPrompt},
+		{"no reviewer prompt", "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, []string{DeveloperPrompt}, ReviewerPrompt},
+		{"prompt is a directory", "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, []string{DeveloperPrompt + "/x", ReviewerPrompt}, "not a file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeWorkspace(t, validRoot, tt.project)
+			writePrompts(t, dir, tt.files...)
+			w, err := Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.WriteParts(layout.Layout{Base: t.TempDir()}); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("WriteParts error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// A policy/gate.rego that is there but cannot be read stops cage up: the
+// gate must never start without the project's policy by mistake.
+func TestWritePartsBrokenGatePolicy(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	if err := os.MkdirAll(filepath.Join(dir, "policy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "moved.rego"), filepath.Join(dir, GatePolicy)); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteParts(layout.Layout{Base: t.TempDir()}); err == nil || !strings.Contains(err.Error(), GatePolicy) {
+		t.Errorf("WriteParts error = %v, want one about %s", err, GatePolicy)
+	}
+}
+
+// A second start replaces the whole set, and leaves no temporary files.
+func TestWritePartsReplaces(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layout.Layout{Base: t.TempDir()}
+	for range 2 {
+		if _, err := w.WriteParts(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(l.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "config" {
+		t.Errorf("state/ has %v, want only config", entries)
+	}
+	files, err := os.ReadDir(PartsDir(l))
+	if err != nil || len(files) != 6 {
+		t.Errorf("config/ has %v (%v), want 6 files", files, err)
+	}
+}

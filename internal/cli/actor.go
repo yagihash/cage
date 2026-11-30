@@ -14,14 +14,15 @@ import (
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/task"
 )
 
-// developerRole is the role of a developer in proxy.yaml.
-const developerRole = "dev"
+// developerRole is the role of a developer in proxy.yaml, as cage up writes it.
+const developerRole = config.DeveloperRole
 
 // AgentActor starts developers with cage agent run (ADR-037). It is in
 // internal/cli, not internal/dispatch, because it runs the cage binary and

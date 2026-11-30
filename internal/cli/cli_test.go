@@ -145,16 +145,17 @@ func TestRunsAsRemoteHelperByName(t *testing.T) {
 func TestUp(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	base := t.TempDir()
-	if err := os.WriteFile(filepath.Join(base, config.RootFile), []byte("version: 1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(base, config.RootFile), []byte(testRoot), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(base, "rivus")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte("name: rivus\nrepositories: [yagihash/rivus]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte(testProject), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeTestPrompts(t, dir)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	env, out, errb := testEnv(dir)
@@ -170,7 +171,7 @@ func TestUp(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cage up did not stop after the context was cancelled")
 	}
-	for _, want := range []string{"project rivus (yagihash/rivus)", "cage: stopped"} {
+	for _, want := range []string{"project rivus (yagihash/rivus)", "the parts' configuration in", "cage: stopped"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("stdout = %q, want it to contain %q", out.String(), want)
 		}

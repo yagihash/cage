@@ -188,15 +188,36 @@ func TestUpRefusesAWritableRoot(t *testing.T) {
 func writeProject(t *testing.T) string {
 	t.Helper()
 	base := t.TempDir()
-	if err := os.WriteFile(filepath.Join(base, config.RootFile), []byte("version: 1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(base, config.RootFile), []byte(testRoot), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(base, "rivus")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte("name: rivus\nrepositories: [yagihash/rivus]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte(testProject), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeTestPrompts(t, dir)
 	return dir
+}
+
+// A valid cages.yaml and cage.yaml for cage up's tests.
+const (
+	testRoot    = "version: 1\ngithub:\n  issuer: https://example.github.io/cages\n  user: alice\n  apps: {developer: a-dev, reviewer: a-review, gate: a-gate}\n"
+	testProject = "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202}\n"
+)
+
+// writeTestPrompts puts the prompts cage up requires into the project dir.
+func writeTestPrompts(t *testing.T, dir string) {
+	t.Helper()
+	for _, f := range []string{config.DeveloperPrompt, config.ReviewerPrompt} {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

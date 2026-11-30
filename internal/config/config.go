@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/goccy/go-yaml"
 )
@@ -20,18 +21,63 @@ const (
 	ProjectFile = "cage.yaml"
 )
 
-// Root is the content of cages.yaml.
+// Root is the content of cages.yaml: the values every project in the cages
+// repository shares (ADR-20261130T090613Z-46307a0c). A project cannot
+// override them.
 type Root struct {
 	Version int `yaml:"version"`
+	// GitHub is where the ID tokens come from and whom they are for.
+	GitHub RootGitHub `yaml:"github"`
 }
 
-// Project is the content of cage.yaml.
+// RootGitHub is cages.yaml's github section.
+type RootGitHub struct {
+	// Issuer is the issuer of the ID tokens: where this cages repository
+	// publishes the JWKS.
+	Issuer string `yaml:"issuer"`
+	// Audience is ghmint's host name. Empty means the parts' default.
+	Audience string `yaml:"audience"`
+	// Endpoint is ghmint's token endpoint. Empty means https://<audience>/token.
+	Endpoint string `yaml:"endpoint"`
+	// User is the user's GitHub login: whose approval key changes need, and
+	// whom the reviewer asks for a review.
+	User string `yaml:"user"`
+	// Apps are the slugs of cage's GitHub Apps, one per role.
+	Apps Apps `yaml:"apps"`
+}
+
+// Apps are the slugs of cage's GitHub Apps (ADR-002).
+type Apps struct {
+	Developer string `yaml:"developer"`
+	Reviewer  string `yaml:"reviewer"`
+	Gate      string `yaml:"gate"`
+}
+
+// Project is the content of cage.yaml: the values of one project.
 type Project struct {
 	// Name identifies the project. It must equal the name of the project
 	// directory, and it names the project's runtime data directory.
 	Name string `yaml:"name"`
 	// Repositories are the GitHub repositories the project works on, as owner/name.
 	Repositories []string `yaml:"repositories"`
+	// Claude is the claude executable the agents run. Empty means the one
+	// in PATH.
+	Claude string `yaml:"claude"`
+	// Developer and Reviewer are how the agents of the two roles run.
+	Developer Agents `yaml:"developer"`
+	Reviewer  Agents `yaml:"reviewer"`
+}
+
+// Agents is how the agents of one role run.
+type Agents struct {
+	// Port is the loopback port of the role on the project's proxy. Each
+	// project running at once needs its own ports.
+	Port int `yaml:"port"`
+	// Model is passed to claude as --model. Empty means claude's default.
+	Model string `yaml:"model"`
+	// Parallel is how many agents of the role run at once. Nil means the
+	// part's default.
+	Parallel *int `yaml:"parallel"`
 }
 
 // Workspace is a project directory inside a cages repository.
@@ -44,7 +90,9 @@ type Workspace struct {
 
 var (
 	namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	repoPattern = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+	// As the parts check it (dispatch, agent): the owner starts with a letter or digit.
+	repoPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+	loginPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
 )
 
 // Load reads the project in dir and the cages repository that contains it.
@@ -78,6 +126,21 @@ func (w *Workspace) validate() error {
 	if w.Root.Version != 1 {
 		errs = append(errs, fmt.Errorf("%s: version must be 1, got %d", RootFile, w.Root.Version))
 	}
+	g := w.Root.GitHub
+	if !strings.HasPrefix(g.Issuer, "https://") {
+		errs = append(errs, fmt.Errorf("%s: github.issuer %q must be an https URL", RootFile, g.Issuer))
+	}
+	if g.Endpoint != "" && !strings.HasPrefix(g.Endpoint, "https://") {
+		errs = append(errs, fmt.Errorf("%s: github.endpoint %q must be an https URL", RootFile, g.Endpoint))
+	}
+	// Slices, not maps: the errors come out in the same order every time.
+	for _, f := range []struct{ name, v string }{
+		{"user", g.User}, {"apps.developer", g.Apps.Developer}, {"apps.reviewer", g.Apps.Reviewer}, {"apps.gate", g.Apps.Gate},
+	} {
+		if !loginPattern.MatchString(f.v) {
+			errs = append(errs, fmt.Errorf("%s: github.%s %q must be a GitHub login or App slug (without [bot])", RootFile, f.name, f.v))
+		}
+	}
 	p := w.Project
 	switch {
 	case p.Name == "":
@@ -99,6 +162,23 @@ func (w *Workspace) validate() error {
 			errs = append(errs, fmt.Errorf("%s: repository %q is listed more than once", ProjectFile, r))
 		}
 		seen[r] = true
+	}
+	// developer.parallel 0 pauses the dispatcher; the reviewer has no pause,
+	// so 0 there would quietly run one.
+	for _, r := range []struct {
+		role string
+		a    Agents
+		min  int
+	}{{"developer", p.Developer, 0}, {"reviewer", p.Reviewer, 1}} {
+		if r.a.Port < 1024 || r.a.Port > 65535 {
+			errs = append(errs, fmt.Errorf("%s: %s.port %d must be from 1024 to 65535", ProjectFile, r.role, r.a.Port))
+		}
+		if r.a.Parallel != nil && *r.a.Parallel < r.min {
+			errs = append(errs, fmt.Errorf("%s: %s.parallel %d must be %d or more", ProjectFile, r.role, *r.a.Parallel, r.min))
+		}
+	}
+	if p.Developer.Port != 0 && p.Developer.Port == p.Reviewer.Port {
+		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))
 	}
 	return errors.Join(errs...)
 }
