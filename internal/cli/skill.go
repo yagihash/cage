@@ -17,7 +17,7 @@ import (
 // Exit codes of cage skill check. They stay clear of cage's own (1 for an
 // error, 2 for a usage error or an unknown command): a cage too old to have
 // this command answers 2, and must not pass for "cannot tell". A skill goes
-// on after 0 and skillUnchecked only (ADR-20261130T130034Z-0d37bbb8).
+// on after 0 and skillUnchecked only (ADR-056).
 const (
 	skillMismatch  = 10
 	skillUnchecked = 11
