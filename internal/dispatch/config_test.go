@@ -18,7 +18,7 @@ func writeConfig(t *testing.T, body string) string {
 }
 
 func TestLoadConfigDefaults(t *testing.T) {
-	p := writeConfig(t, "agent: agent.yaml\nprompt: prompts/developer.md\nrepository: yagihash/cage\n")
+	p := writeConfig(t, "agent: agent.yaml\nprompt: prompts/developer.md\nrepository: yagihash/cage\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n")
 	c, err := LoadConfig(p)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 }
 
 func TestLoadConfigZeroDevelopersIsAPause(t *testing.T) {
-	c, err := LoadConfig(writeConfig(t, "agent: a.yaml\nprompt: p.md\nrepository: o/r\ndevelopers: 0\n"))
+	c, err := LoadConfig(writeConfig(t, "agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndevelopers: 0\n"))
 	if err != nil || c.MaxDevelopers() != 0 {
 		t.Errorf("developers: 0 gave %v, %v", c.MaxDevelopers(), err)
 	}
@@ -40,13 +40,15 @@ func TestLoadConfigZeroDevelopersIsAPause(t *testing.T) {
 
 func TestLoadConfigRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
-		"no repository":      {"agent: a.yaml\nprompt: p.md\n", "repository"},
-		"bad repository":     {"agent: a.yaml\nprompt: p.md\nrepository: -x/y z\n", "owner/name"},
-		"no agent":           {"prompt: p.md\nrepository: o/r\n", "agent is required"},
-		"no prompt":          {"agent: a.yaml\nrepository: o/r\n", "prompt is required"},
-		"negative":           {"agent: a.yaml\nprompt: p.md\nrepository: o/r\ndevelopers: -1\n", "developers"},
-		"short interval":     {"agent: a.yaml\nprompt: p.md\nrepository: o/r\ninterval: 1s\n", "interval"},
-		"an unknown setting": {"agent: a.yaml\nprompt: p.md\nrepository: o/r\ndaily_limit: 3\n", "daily_limit"},
+		"no repository":       {"agent: a.yaml\nprompt: p.md\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "repository"},
+		"reviewer with [bot]": {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: r[bot]\nuser: u\n", "without [bot]"},
+		"no user":             {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: r\n", "user"},
+		"bad repository":      {"agent: a.yaml\nprompt: p.md\nrepository: -x/y z\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "owner/name"},
+		"no agent":            {"prompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "agent is required"},
+		"no prompt":           {"agent: a.yaml\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "prompt is required"},
+		"negative":            {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndevelopers: -1\n", "developers"},
+		"short interval":      {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ninterval: 1s\n", "interval"},
+		"an unknown setting":  {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndaily_limit: 3\n", "daily_limit"},
 	} {
 		if _, err := LoadConfig(writeConfig(t, tc.body)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)

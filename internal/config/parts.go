@@ -96,7 +96,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	}
 	g := w.Root.GitHub
 	gh := proxy.GitHubConfig{Repositories: []string{repo}, Issuer: g.Issuer, Audience: g.Audience, Endpoint: g.Endpoint}
-	reviewerLogin := g.Apps.Reviewer + "[bot]"
+	who := p.GitHub
 	base := filepath.Join(l.Repos(), filepath.FromSlash(repo))
 	agentFor := func(role string, a Agents) agent.Config {
 		return agent.Config{
@@ -110,7 +110,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		}
 	}
 	reviewCfg := review.Config{
-		GitHub: gh, Reviewer: reviewerLogin, User: g.User, Agent: ps.Reviewer, Role: ReviewerRole,
+		GitHub: gh, Reviewer: who.Apps.Reviewer, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
 		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
 		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(),
 	}
@@ -134,12 +134,12 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		{ps.Developer, agentFor(DeveloperRole, p.Developer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Reviewer, agentFor(ReviewerRole, p.Reviewer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Gate, gate.Config{
-			GitHub: gh, User: g.User, Reviewer: reviewerLogin, App: g.Apps.Gate, TokenPolicy: gatePolicy, Policy: policyPath,
+			GitHub: gh, User: who.User, Reviewer: who.Apps.Reviewer, App: who.Apps.Gate, TokenPolicy: gatePolicy, Policy: policyPath,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
 		{ps.Dispatch, dispatch.Config{
 			Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
-			Repository: repo, Developers: p.Developer.Parallel,
+			Repository: repo, Reviewer: who.Apps.Reviewer, User: who.User, Developers: p.Developer.Parallel,
 		}, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
 	}
 

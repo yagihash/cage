@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,10 +24,10 @@ type Config struct {
 	GitHub proxy.GitHubConfig `yaml:"github"`
 	// User is the login of the user, whose approval key changes need.
 	User string `yaml:"user"`
-	// Reviewer is the reviewer App's login (yagihash-cage-reviewer[bot]).
+	// Reviewer is the reviewer App's slug, without [bot]
+	// (ADR-20261130T095312Z-ebd54e57).
 	Reviewer string `yaml:"reviewer"`
-	// App is the gate App's slug (yagihash-cage-gate): its check runs are
-	// the gate's.
+	// App is the gate App's slug: its check runs are the gate's.
 	App string `yaml:"app"`
 	// TokenPolicy is the ghmint policy that gives the gate's token
 	// (cage-gate).
@@ -71,9 +73,6 @@ func LoadConfig(path string) (Config, error) {
 			*p = filepath.Join(dir, *p)
 		}
 	}
-	if c.App == "" {
-		c.App = "yagihash-cage-gate"
-	}
 	if c.TokenPolicy == "" {
 		c.TokenPolicy = "cage-gate"
 	}
@@ -96,16 +95,40 @@ func LoadConfig(path string) (Config, error) {
 	if c.GitHub.Issuer == "" {
 		errs = append(errs, errors.New("github.issuer is required"))
 	}
-	if c.User == "" || strings.HasSuffix(c.User, "[bot]") {
-		errs = append(errs, errors.New("user must be the user's login"))
-	}
-	if !strings.HasSuffix(c.Reviewer, "[bot]") {
-		errs = append(errs, errors.New("reviewer must be the reviewer App's login, ending in [bot]"))
-	}
+	errs = append(errs, CheckWho(c.User, map[string]string{"reviewer": c.Reviewer, "app": c.App})...)
 	if err := errors.Join(errs...); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
+}
+
+// ReviewerLogin is the reviewer App's login, as reviews name their author.
+func (c Config) ReviewerLogin() string { return BotLogin(c.Reviewer) }
+
+// BotLogin is the login of the App with slug: the slug and [bot].
+func BotLogin(slug string) string { return slug + "[bot]" }
+
+var slugPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+
+// CheckWho checks the user's login and the Apps' slugs (field name to
+// slug) of a part's configuration. The slugs are written without [bot], and
+// none has a default (ADR-20261130T095312Z-ebd54e57).
+func CheckWho(user string, apps map[string]string) []error {
+	var errs []error
+	if !slugPattern.MatchString(user) {
+		errs = append(errs, fmt.Errorf("user %q must be the user's GitHub login", user))
+	}
+	names := make([]string, 0, len(apps))
+	for n := range apps {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if !slugPattern.MatchString(apps[n]) {
+			errs = append(errs, fmt.Errorf("%s %q must be the App's slug, without [bot]", n, apps[n]))
+		}
+	}
+	return errs
 }
 
 // IntervalDuration is Interval, parsed.

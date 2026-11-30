@@ -16,7 +16,7 @@ func dispatchFixture(t *testing.T, developers string) string {
 	t.Helper()
 	dir := agentFixture(t, "/nonexistent/claude")
 	os.WriteFile(filepath.Join(dir, "developer.md"), []byte("You are the developer.\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "dispatch.yaml"), []byte("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\ndevelopers: "+developers+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "dispatch.yaml"), []byte("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndevelopers: "+developers+"\n"), 0o600)
 	for _, title := range []string{"one", "two", "three"} {
 		if _, e, code := cageTask(t, dir, "", "add", title); code != 0 {
 			t.Fatalf("add: %d %s", code, e)
@@ -52,7 +52,7 @@ func TestDispatchOnceDryRun(t *testing.T) {
 func TestDispatchDryRunDoesNotTouchTheStore(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	os.WriteFile(filepath.Join(dir, "developer.md"), []byte("p\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "dispatch.yaml"), []byte("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "dispatch.yaml"), []byte("agent: agent.yaml\nprompt: developer.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n"), 0o600)
 	env, _, errb := testEnv(dir)
 	if code := Main(context.Background(), []string{"cage", "dispatch", "--once", "--dry-run"}, env); code == 0 {
 		t.Fatalf("a dry run with no store went on: %s", errb)
@@ -87,7 +87,7 @@ func TestDispatchOnceTakesTheLock(t *testing.T) {
 
 func TestDispatchRefusesABadConfig(t *testing.T) {
 	dir := dispatchFixture(t, "2")
-	os.WriteFile(filepath.Join(dir, "dispatch.yaml"), []byte("agent: agent.yaml\nprompt: nope.md\nrepository: o/r\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "dispatch.yaml"), []byte("agent: agent.yaml\nprompt: nope.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n"), 0o600)
 	env, _, errb := testEnv(dir)
 	if code := Main(context.Background(), []string{"cage", "dispatch", "--once", "--dry-run"}, env); code != 1 || !strings.Contains(errb.String(), "nope.md") {
 		t.Errorf("code %d: %s", code, errb)

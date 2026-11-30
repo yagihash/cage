@@ -94,7 +94,7 @@ func TestReadRecordsOfAMissingFileAndABadLine(t *testing.T) {
 func TestLoadConfigDefaultsTheFollowUpsFileNextToTheLogs(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "review.yaml")
-	base := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r[bot]\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"
+	base := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"
 	os.WriteFile(p, []byte(base), 0o600)
 	c, err := LoadConfig(p)
 	if err != nil || c.FollowUps != filepath.Join(dir, "state", "follow-ups.jsonl") {

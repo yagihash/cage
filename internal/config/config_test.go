@@ -27,8 +27,9 @@ func writeWorkspace(t *testing.T, root, project string) string {
 
 // The smallest valid cages.yaml and the head of a valid cage.yaml.
 const (
-	validRoot = "version: 1\ngithub:\n  issuer: https://example.github.io/cages\n  user: alice\n  apps: {developer: a-dev, reviewer: a-review, gate: a-gate}\n"
-	agents    = "developer: {port: 18201}\nreviewer: {port: 18202}\n"
+	validRoot = "version: 1\ngithub:\n  issuer: https://example.github.io/cages\n"
+	agents    = "developer: {port: 18201}\nreviewer: {port: 18202}\n" + who
+	who       = "github: {user: alice, apps: {developer: a-dev, reviewer: a-review, gate: a-gate}}\n"
 )
 
 func TestLoad(t *testing.T) {
@@ -45,6 +46,19 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+// The defaults in cages.yaml are only copied by the operator's skill:
+// they may be there, and cage up does not read them.
+func TestLoadKeepsDefaultsApart(t *testing.T) {
+	root := validRoot + "defaults:\n  github: {user: bob, apps: {developer: b-dev, reviewer: b-review, gate: b-gate}}\n"
+	w, err := Load(writeWorkspace(t, root, "name: rivus\nrepositories: [yagihash/rivus]\n"+agents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Root.Defaults.GitHub.User != "bob" || w.Project.GitHub.User != "alice" || w.Project.GitHub.Apps.Reviewer != "a-review" {
+		t.Errorf("root %+v, project %+v", w.Root, w.Project)
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name, root, project, want string
@@ -58,14 +72,18 @@ func TestLoadErrors(t *testing.T) {
 		{"name differs from directory", validRoot, "name: other\nrepositories: [yagihash/rivus]\n" + agents, "must equal the directory name"},
 		{"no repositories", validRoot, "name: rivus\n" + agents, "at least one repository"},
 		{"bad repository", validRoot, "name: rivus\nrepositories: [rivus]\n" + agents, "must be owner/name"},
-		{"no issuer", "version: 1\ngithub: {user: alice, apps: {developer: a, reviewer: b, gate: c}}\n", "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, "github.issuer"},
-		{"bot user", strings.Replace(validRoot, "user: alice", "user: alice[bot]", 1), "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, "github.user"},
-		{"no gate app", strings.Replace(validRoot, ", gate: a-gate", "", 1), "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, "github.apps.gate"},
-		{"no ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n", "developer.port"},
-		{"same ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18201}\n", "must differ"},
-		{"negative parallel", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201, parallel: -1}\nreviewer: {port: 18202}\n", "developer.parallel"},
+		{"no issuer", "version: 1\n", "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, "github.issuer"},
+		{"apps in cages.yaml's github", validRoot + "  user: alice\n", "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, "user"},
+		{"bad default", validRoot + "defaults: {github: {apps: {gate: \"a-gate[bot]\"}}}\n", "name: rivus\nrepositories: [yagihash/rivus]\n" + agents, "defaults.github.apps.gate"},
+		{"no github in cage.yaml", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202}\n", "github.user"},
+		{"bot user", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "user: alice", "user: \"alice[bot]\"", 1), "github.user"},
+		{"reviewer with [bot]", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "reviewer: a-review", "reviewer: \"a-review[bot]\"", 1), "github.apps.reviewer"},
+		{"no gate app", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, ", gate: a-gate", "", 1), "github.apps.gate"},
+		{"no ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + who, "developer.port"},
+		{"same ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18201}\n" + who, "must differ"},
+		{"negative parallel", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201, parallel: -1}\nreviewer: {port: 18202}\n" + who, "developer.parallel"},
 		{"owner starts with a hyphen", validRoot, "name: rivus\nrepositories: [-acme/rivus]\n" + agents, "must be owner/name"},
-		{"reviewer parallel 0", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202, parallel: 0}\n", "reviewer.parallel 0 must be 1"},
+		{"reviewer parallel 0", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202, parallel: 0}\n" + who, "reviewer.parallel 0 must be 1"},
 		{"duplicate repository", validRoot, "name: rivus\nrepositories: [yagihash/rivus, yagihash/rivus]\n" + agents, "more than once"},
 	}
 	for _, tt := range tests {

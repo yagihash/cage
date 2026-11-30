@@ -204,8 +204,8 @@ func writeProject(t *testing.T) string {
 
 // A valid cages.yaml and cage.yaml for cage up's tests.
 const (
-	testRoot    = "version: 1\ngithub:\n  issuer: https://example.github.io/cages\n  user: alice\n  apps: {developer: a-dev, reviewer: a-review, gate: a-gate}\n"
-	testProject = "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202}\n"
+	testRoot    = "version: 1\ngithub:\n  issuer: https://example.github.io/cages\n"
+	testProject = "name: rivus\nrepositories: [yagihash/rivus]\ngithub: {user: alice, apps: {developer: a-dev, reviewer: a-review, gate: a-gate}}\ndeveloper: {port: 18201}\nreviewer: {port: 18202}\n"
 )
 
 // writeTestPrompts puts the prompts cage up requires into the project dir.

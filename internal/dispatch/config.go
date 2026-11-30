@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/yagihash/cage/internal/gate"
 )
 
 // DefaultDevelopers is how many developers run at once when dispatch.yaml
@@ -23,6 +25,8 @@ const DefaultDevelopers = 2
 //	agent: agent.yaml          # the developer's agent.yaml (it has the task store's data_dir)
 //	prompt: prompts/developer.md
 //	repository: yagihash/cage
+//	reviewer: yagihash-cage-reviewer   # the reviewer App's slug, without [bot]
+//	user: yagihash             # the user's GitHub login
 //	developers: 2              # optional; how many developers run at once
 //	interval: 60s              # optional; the time between rounds
 //
@@ -37,6 +41,11 @@ type Config struct {
 	Prompt string `yaml:"prompt"`
 	// Repository is the repository the tasks are for, owner/name.
 	Repository string `yaml:"repository"`
+	// Reviewer is the reviewer App's slug, without [bot], and User the
+	// user's login: whose change requests wake a developer. Neither has a
+	// default (ADR-20261130T095312Z-ebd54e57).
+	Reviewer string `yaml:"reviewer"`
+	User     string `yaml:"user"`
 	// Developers is how many developers run at once. Tasks that wait for a
 	// review or for the user do not count. 0 starts nobody (a pause). Nil
 	// means DefaultDevelopers.
@@ -48,6 +57,9 @@ type Config struct {
 }
 
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+
+// ReviewerLogin is the reviewer App's login, as reviews name their author.
+func (c Config) ReviewerLogin() string { return gate.BotLogin(c.Reviewer) }
 
 // LoadConfig reads dispatch.yaml. Relative paths are relative to it.
 func LoadConfig(path string) (Config, error) {
@@ -88,6 +100,7 @@ func LoadConfig(path string) (Config, error) {
 	if !repoPattern.MatchString(c.Repository) {
 		errs = append(errs, fmt.Errorf("repository %q must be owner/name", c.Repository))
 	}
+	errs = append(errs, gate.CheckWho(c.User, map[string]string{"reviewer": c.Reviewer})...)
 	for name, v := range map[string]string{"agent": c.Agent, "prompt": c.Prompt} {
 		if v == "" {
 			errs = append(errs, fmt.Errorf("%s is required", name))

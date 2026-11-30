@@ -31,7 +31,7 @@ func writePrompts(t *testing.T, dir string, files ...string) {
 // the values of cages.yaml and cage.yaml in it.
 func TestWriteParts(t *testing.T) {
 	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nclaude: ~/bin/claude\n"+
-		"developer: {port: 18201, model: m-dev, parallel: 3}\nreviewer: {port: 18202, model: m-review, parallel: 2}\n")
+		"developer: {port: 18201, model: m-dev, parallel: 3}\nreviewer: {port: 18202, model: m-review, parallel: 2}\n"+who)
 	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt, GatePolicy)
 	w, err := Load(dir)
 	if err != nil {
@@ -89,7 +89,7 @@ func TestWriteParts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gate: %v", err)
 	}
-	if g.User != "alice" || g.Reviewer != "a-review[bot]" || g.App != "a-gate" || g.TokenPolicy != "cage-gate" ||
+	if g.User != "alice" || g.Reviewer != "a-review" || g.ReviewerLogin() != "a-review[bot]" || g.App != "a-gate" || g.TokenPolicy != "cage-gate" ||
 		g.Policy != filepath.Join(dir, GatePolicy) {
 		t.Errorf("gate = %+v", g)
 	}
@@ -99,7 +99,7 @@ func TestWriteParts(t *testing.T) {
 		t.Fatalf("review: %v", err)
 	}
 	if r.Agent != ps.Reviewer || r.Role != "review" || r.Prompt != filepath.Join(dir, ReviewerPrompt) ||
-		r.Parallel != 2 || r.FollowUps != l.FollowUps() || r.Reviewer != "a-review[bot]" || r.User != "alice" {
+		r.Parallel != 2 || r.FollowUps != l.FollowUps() || r.Reviewer != "a-review" || r.User != "alice" {
 		t.Errorf("review = %+v", r)
 	}
 
@@ -107,7 +107,7 @@ func TestWriteParts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	if d.Agent != ps.Developer || d.Prompt != filepath.Join(dir, DeveloperPrompt) || d.Repository != "yagihash/rivus" ||
+	if d.Agent != ps.Developer || d.Prompt != filepath.Join(dir, DeveloperPrompt) || d.Repository != "yagihash/rivus" || d.Reviewer != "a-review" || d.User != "alice" ||
 		d.Developers == nil || *d.Developers != 3 {
 		t.Errorf("dispatch = %+v", d)
 	}

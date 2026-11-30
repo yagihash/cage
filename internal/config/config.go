@@ -22,12 +22,21 @@ const (
 )
 
 // Root is the content of cages.yaml: the values every project in the cages
-// repository shares (ADR-20261130T090613Z-46307a0c). A project cannot
-// override them.
+// repository shares (ADR-20261130T090613Z-46307a0c), and the defaults that
+// setting up a project copies into its cage.yaml
+// (ADR-20261130T095312Z-ebd54e57).
 type Root struct {
 	Version int `yaml:"version"`
-	// GitHub is where the ID tokens come from and whom they are for.
+	// GitHub is where the ID tokens come from.
 	GitHub RootGitHub `yaml:"github"`
+	// Defaults are copied into a new project's cage.yaml by the operator's
+	// skill. cage never reads them at run time.
+	Defaults Defaults `yaml:"defaults"`
+}
+
+// Defaults are cage.yaml's values a new project starts with.
+type Defaults struct {
+	GitHub Who `yaml:"github"`
 }
 
 // RootGitHub is cages.yaml's github section.
@@ -39,10 +48,14 @@ type RootGitHub struct {
 	Audience string `yaml:"audience"`
 	// Endpoint is ghmint's token endpoint. Empty means https://<audience>/token.
 	Endpoint string `yaml:"endpoint"`
+}
+
+// Who are the GitHub accounts of a project: the user and cage's Apps.
+type Who struct {
 	// User is the user's GitHub login: whose approval key changes need, and
 	// whom the reviewer asks for a review.
 	User string `yaml:"user"`
-	// Apps are the slugs of cage's GitHub Apps, one per role.
+	// Apps are the slugs of cage's GitHub Apps, one per role, without [bot].
 	Apps Apps `yaml:"apps"`
 }
 
@@ -60,6 +73,9 @@ type Project struct {
 	Name string `yaml:"name"`
 	// Repositories are the GitHub repositories the project works on, as owner/name.
 	Repositories []string `yaml:"repositories"`
+	// GitHub are the user and the Apps of this project. Every part reads
+	// them from here (ADR-20261130T095312Z-ebd54e57).
+	GitHub Who `yaml:"github"`
 	// Claude is the claude executable the agents run. Empty means the one
 	// in PATH.
 	Claude string `yaml:"claude"`
@@ -133,15 +149,11 @@ func (w *Workspace) validate() error {
 	if g.Endpoint != "" && !strings.HasPrefix(g.Endpoint, "https://") {
 		errs = append(errs, fmt.Errorf("%s: github.endpoint %q must be an https URL", RootFile, g.Endpoint))
 	}
-	// Slices, not maps: the errors come out in the same order every time.
-	for _, f := range []struct{ name, v string }{
-		{"user", g.User}, {"apps.developer", g.Apps.Developer}, {"apps.reviewer", g.Apps.Reviewer}, {"apps.gate", g.Apps.Gate},
-	} {
-		if !loginPattern.MatchString(f.v) {
-			errs = append(errs, fmt.Errorf("%s: github.%s %q must be a GitHub login or App slug (without [bot])", RootFile, f.name, f.v))
-		}
-	}
+	// The defaults are only copied, so they may be left out; what is
+	// there must still be a login or a slug.
+	errs = append(errs, checkWho(RootFile, "defaults.github", w.Root.Defaults.GitHub, true)...)
 	p := w.Project
+	errs = append(errs, checkWho(ProjectFile, "github", p.GitHub, false)...)
 	switch {
 	case p.Name == "":
 		errs = append(errs, fmt.Errorf("%s: name is required", ProjectFile))
@@ -181,6 +193,24 @@ func (w *Workspace) validate() error {
 		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))
 	}
 	return errors.Join(errs...)
+}
+
+// checkWho checks a user's login and the Apps' slugs at prefix in file.
+// With optional, an empty value passes.
+func checkWho(file, prefix string, w Who, optional bool) []error {
+	var errs []error
+	// A slice, not a map: the errors come out in the same order every time.
+	for _, f := range []struct{ name, v string }{
+		{"user", w.User}, {"apps.developer", w.Apps.Developer}, {"apps.reviewer", w.Apps.Reviewer}, {"apps.gate", w.Apps.Gate},
+	} {
+		if optional && f.v == "" {
+			continue
+		}
+		if !loginPattern.MatchString(f.v) {
+			errs = append(errs, fmt.Errorf("%s: %s.%s %q must be a GitHub login or App slug (without [bot])", file, prefix, f.name, f.v))
+		}
+	}
+	return errs
 }
 
 // decodeFile decodes a YAML file into v and rejects fields that v does not have.
