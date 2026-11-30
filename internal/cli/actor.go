@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
@@ -90,6 +89,9 @@ func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
 	}
 	return a.background(t.Name, func() (string, error) {
 		path, err := a.exec(t.Name, a.startArgs(t.Title+bodyOf(t)))
+		if path == "" {
+			return "", err // nothing ran (the prompt, the state directory)
+		}
 		a.keepSession(t.Name, path, err)
 		return path, err
 	})
@@ -247,18 +249,35 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		err  error
 	}
 	ended := make(chan end, 1)
-	var left atomic.Bool // the caller has returned, and will not say it
+	// Exactly one side says that the run failed: the caller in its error,
+	// or, once the caller has returned (the first run held the lock), the
+	// one of the two that comes last, under mu.
+	var (
+		mu   sync.Mutex
+		left bool
+		done *end
+	)
+	report := func() {
+		if left && done != nil && done.err != nil {
+			a.Log.Warn("the developer's run ended with an error", "task", name, "result", done.path, "err", done.err)
+		}
+	}
+	leave := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		left = true
+		report()
+	}
 	a.wg.Add(1)
 	a.track(name, 1)
 	go func() {
 		defer a.wg.Done()
 		defer a.track(name, -1)
 		p, err := steps()
-		if err != nil && left.Load() {
-			// The caller has returned (the first run held the lock); this
-			// is the only place that says the run failed.
-			a.Log.Warn("the developer's run ended with an error", "task", name, "result", p, "err", err)
-		}
+		mu.Lock()
+		done = &end{p, err}
+		report()
+		mu.Unlock()
 		ended <- end{p, err}
 	}()
 	wait := a.LockWait
@@ -268,14 +287,14 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 	deadline := time.After(wait)
 	for {
 		if busy, err := a.Busy(name); err == nil && busy {
-			left.Store(true)
+			leave()
 			return nil
 		}
 		select {
 		case e := <-ended:
 			return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", e.err, e.path)
 		case <-deadline:
-			left.Store(true)
+			leave()
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
 		case <-time.After(100 * time.Millisecond):
 		}
@@ -301,18 +320,20 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		return "", err
 	}
 	resultPath := filepath.Join(dir, fmt.Sprintf("%s-%s.json", name, time.Now().UTC().Format("20060102T150405.000000000Z")))
-	result, err := os.OpenFile(resultPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
-	}
-	defer result.Close()
 	// claude says on stderr when a session is gone (sessionGone); it is
-	// kept next to the result, and still goes to the dispatcher's log.
+	// kept next to the result, and still goes to the dispatcher's log. It
+	// is made first, so that a failure leaves no result without a run.
 	errFile, err := os.OpenFile(stderrOf(resultPath), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
 	defer errFile.Close()
+	result, err := os.OpenFile(resultPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		os.Remove(stderrOf(resultPath))
+		return "", err
+	}
+	defer result.Close()
 	var stderr io.Writer = errFile
 	if a.Stderr != nil {
 		stderr = io.MultiWriter(errFile, a.Stderr)
