@@ -1,0 +1,275 @@
+package cli
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/gitcheck"
+	"github.com/yagihash/cage/internal/layout"
+)
+
+// upParts are the parts cage up runs, each as its own command would with
+// the configuration cage up wrote (ADR-052). A variable for tests.
+var upParts = struct {
+	proxy, gate, review, dispatch func(context.Context, Env, []string) error
+}{runProxy, runGate, runReview, runDispatch}
+
+// ensureBase makes the base clone of repo when there is none. A variable
+// for tests.
+var ensureBase = cloneBase
+
+// proxyReady waits until the proxy listens on addrs. A variable for tests.
+var proxyReady = waitListening
+
+// runUp loads the project in the current directory, writes the parts'
+// configuration, and runs the proxy, the gate, the reviewer's and the
+// dispatcher's loops in this one process until ctx is done (Ctrl-C) or one
+// of them stops (ADR-052).
+func runUp(ctx context.Context, env Env, args []string) error {
+	if err := parseAll(newFlagSet(env, "up", "cage up", "usage: cage up"), args); err != nil {
+		return err
+	}
+	dir, err := env.Getwd()
+	if err != nil {
+		return err
+	}
+	w, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	if err := layout.CheckRoot(); err != nil {
+		return err
+	}
+	l, err := layout.For(w.Project.Name)
+	if err != nil {
+		return err
+	}
+	if err := l.Ensure(); err != nil {
+		return err
+	}
+	ps, err := w.WriteParts(l)
+	if err != nil {
+		return err
+	}
+	// The parts write at once: their lines must not mix, and a writer that
+	// is not safe for that (a test's buffer) must not see two at a time.
+	env.Stdout, env.Stderr = &lockedWriter{w: env.Stdout}, &lockedWriter{w: env.Stderr}
+	stopped := func() error {
+		fmt.Fprintln(env.Stdout, "cage: stopped")
+		return nil
+	}
+	repo := w.Project.Repositories[0] // WriteParts takes one only, for now
+	fmt.Fprintf(env.Stdout, "cage: project %s (%s)\n", w.Project.Name, strings.Join(w.Project.Repositories, ", "))
+	fmt.Fprintf(env.Stdout, "cage: runtime data in %s\n", l.Base)
+	fmt.Fprintf(env.Stdout, "cage: the parts' configuration in %s\n", ps.Dir)
+	if err := ensureBase(ctx, env, repo, filepath.Join(l.Repos(), filepath.FromSlash(repo))); err != nil {
+		if ctx.Err() != nil {
+			return stopped() // Ctrl-C while cloning
+		}
+		return fmt.Errorf("base clone of %s: %w", repo, err)
+	}
+	ports := []string{
+		fmt.Sprintf("127.0.0.1:%d", w.Project.Developer.Port),
+		fmt.Sprintf("127.0.0.1:%d", w.Project.Reviewer.Port),
+	}
+	// Readiness is told by the ports taking connections: something else on
+	// them would pass for this proxy.
+	for _, a := range ports {
+		if c, err := net.DialTimeout("tcp", a, time.Second); err == nil {
+			c.Close()
+			return fmt.Errorf("%s is in use already (another cage up, or a proxy started by hand?)", a)
+		}
+	}
+
+	outer := ctx
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	start := func(name string, run func(context.Context, Env, []string) error, cfg string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := run(ctx, env, []string{"--config", cfg})
+			if ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled)) {
+				return // stopped with the rest
+			}
+			if err == nil {
+				err = errors.New("stopped")
+			}
+			err = fmt.Errorf("%s: %w", name, err)
+			mu.Lock()
+			errs = append(errs, err)
+			mu.Unlock()
+			// One part down stops the rest: cage up runs all or none.
+			cancel(err)
+		}()
+	}
+	failed := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return errors.Join(errs...)
+	}
+	// The agents reach GitHub through the proxy: it listens before the
+	// reviewer or a developer can start.
+	start("proxy", upParts.proxy, ps.Proxy)
+	if err := proxyReady(ctx, ports); err != nil {
+		cancel(err)
+		wg.Wait()
+		if err := failed(); err != nil {
+			return err // the proxy's own error says it all
+		}
+		if outer.Err() != nil {
+			return stopped() // Ctrl-C while the proxy started
+		}
+		return fmt.Errorf("the proxy did not start: %w", err)
+	}
+	start("gate", upParts.gate, ps.Gate)
+	start("review", upParts.review, ps.Review)
+	start("dispatch", upParts.dispatch, ps.Dispatch)
+	fmt.Fprintln(env.Stdout, "cage: running the proxy, the gate, review and dispatch; press Ctrl-C to stop")
+	<-ctx.Done()
+	wg.Wait()
+	if err := failed(); err != nil {
+		return err
+	}
+	return stopped()
+}
+
+// waitListening waits until every address in addrs takes a connection, or
+// ctx is done. It has no deadline of its own: the proxy does slow things
+// before it listens (it looks the repositories up on GitHub), and a proxy
+// that fails cancels ctx.
+func waitListening(ctx context.Context, addrs []string) error {
+	var d net.Dialer
+	for _, a := range addrs {
+		for {
+			c, err := d.DialContext(ctx, "tcp", a)
+			if err == nil {
+				c.Close()
+				break
+			}
+			select {
+			case <-ctx.Done():
+				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+					return cause
+				}
+				return fmt.Errorf("nothing listens on %s", a)
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	return nil
+}
+
+// baseRemote is where the base clone of repo comes from, and the options
+// git needs to reach it. A variable for tests, which clone a local
+// repository.
+var baseRemote = func(repo string) (string, []string) { return "https://github.com/" + repo + ".git", nil }
+
+// cloneBase makes the base clone of repo at base when there is none
+// (ADR-028), with the user's gh login, outside the sandbox and with the
+// guards of a task's clone. The tasks fetch main into it as they start;
+// one that is there already is only checked. The clone is made beside base
+// and moved into place when it is complete, so base is never half a clone,
+// and a failure removes only what this call made.
+func cloneBase(ctx context.Context, env Env, repo, base string) error {
+	if _, err := os.Lstat(base); err == nil {
+		return gitcheck.CheckBase(base)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	if err := layout.EnsurePrivateDir(filepath.Dir(base)); err != nil {
+		return err
+	}
+	tmpParent, err := os.MkdirTemp(filepath.Dir(base), "."+filepath.Base(base)+".clone-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpParent)
+	tmp := filepath.Join(tmpParent, filepath.Base(base))
+	url, opts := baseRemote(repo)
+	var authEnv []string
+	if strings.HasPrefix(url, "https://github.com/") {
+		tok, err := ghLoginToken(env)(ctx, repo)
+		if err != nil {
+			return err
+		}
+		auth := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+tok))
+		// The token reaches git through the environment, not the command
+		// line, and is not kept in the clone's config.
+		authEnv = []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0=" + auth}
+	}
+	g, err := newSafeGit(ctx, "")
+	if err != nil {
+		return err
+	}
+	// Tags too: --no-tags would write remote.origin.tagOpt, which a base
+	// clone may not have (gitcheck.BaseCloneKey).
+	if _, err := g.runWith(append([]string{"-c", "init.templateDir="}, opts...), authEnv, "clone", "--quiet", "--", url, tmp); err != nil {
+		return err
+	}
+	bg, err := newSafeGitBase(ctx, tmp)
+	if err != nil {
+		return err
+	}
+	// The tasks' clones borrow its objects: none may be removed (ADR-028).
+	for _, kv := range [][2]string{{"gc.auto", "0"}, {"gc.pruneExpire", "never"}} {
+		if _, err := bg.run(nil, "config", kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	if err := gitcheck.CheckBase(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, base); err != nil {
+		// Another cage up made it at the same time: keep that one.
+		if _, serr := os.Lstat(base); serr == nil {
+			return gitcheck.CheckBase(base)
+		}
+		return err
+	}
+	fmt.Fprintf(env.Stderr, "cage: made the base clone of %s in %s\n", repo, base)
+	return nil
+}
+
+// lockBase takes the base clone's lock, held while git writes into it:
+// the reviewer and the developers fetch into it from processes of their
+// own. Closing the file releases it.
+func lockBase(ctx context.Context, base string) (*os.File, error) {
+	f, err := os.OpenFile(base+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}

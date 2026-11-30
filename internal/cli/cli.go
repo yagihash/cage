@@ -21,7 +21,6 @@ import (
 	"unicode"
 
 	"github.com/yagihash/cage/internal/agent"
-	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
@@ -256,47 +255,6 @@ func runVersion(_ context.Context, env Env, args []string) error {
 		return err
 	}
 	fmt.Fprintln(env.Stdout, "cage", Version)
-	return nil
-}
-
-// runUp loads the project in the current directory, prepares its runtime
-// data directory and runs until ctx is done (Ctrl-C).
-func runUp(ctx context.Context, env Env, args []string) error {
-	fs := newFlagSet(env, "up", "cage up", "usage: cage up")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
-	}
-	dir, err := env.Getwd()
-	if err != nil {
-		return err
-	}
-	w, err := config.Load(dir)
-	if err != nil {
-		return err
-	}
-	if err := layout.CheckRoot(); err != nil {
-		return err
-	}
-	l, err := layout.For(w.Project.Name)
-	if err != nil {
-		return err
-	}
-	if err := l.Ensure(); err != nil {
-		return err
-	}
-	ps, err := w.WriteParts(l)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(env.Stdout, "cage: project %s (%s)\n", w.Project.Name, strings.Join(w.Project.Repositories, ", "))
-	fmt.Fprintf(env.Stdout, "cage: runtime data in %s\n", l.Base)
-	fmt.Fprintf(env.Stdout, "cage: the parts' configuration in %s\n", ps.Dir)
-	fmt.Fprintln(env.Stdout, "cage: running; press Ctrl-C to stop")
-	<-ctx.Done()
-	fmt.Fprintln(env.Stdout, "cage: stopped")
 	return nil
 }
 
