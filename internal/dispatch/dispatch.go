@@ -219,8 +219,20 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	// comes back on the same head, that is a new event, not a developer
 	// that ended without a push.
 	if !d.DryRun && len(away) > 0 {
-		if err := d.Store.ForgetWakeHeads(ctx, t.Name, away); err != nil {
+		counts, err := d.Store.Wakes(ctx, t.Name)
+		if err != nil {
 			return false, err
+		}
+		var clear []string
+		for _, c := range away {
+			if counts[c].Head != "" {
+				clear = append(clear, c)
+			}
+		}
+		if len(clear) > 0 {
+			if err := d.Store.ForgetWakeHeads(ctx, t.Name, clear); err != nil {
+				return false, err
+			}
 		}
 	}
 	if len(fix) == 0 {
@@ -252,23 +264,15 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		d.Log.Debug("no free developer", "task", t.Name, "reasons", causes)
 		return false, nil
 	}
-	wakeErr := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix})
-	if d.DryRun {
-		if wakeErr != nil {
-			return false, fmt.Errorf("wake: %w", wakeErr)
-		}
-		return true, nil
+	if err := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix}); err != nil {
+		// A failed wake is not counted: the actor cannot yet tell a
+		// developer that never started from one that started late (a lock
+		// wait that timed out), nor a failure of the task from one outside
+		// it (an unreadable prompt). A later part counts it once it can.
+		return false, fmt.Errorf("wake: %w", err)
 	}
-	if wakeErr != nil {
-		// A wake that fails counts too, or a task whose wake fails every
-		// time is tried every round, for ever. Its head is not kept: the
-		// developer did not run, so "ended without a push" does not hold,
-		// and only the count stops it.
-		for c := range heads {
-			heads[c] = ""
-		}
-		wakeErr = fmt.Errorf("wake: %w", wakeErr)
-		return false, errors.Join(wakeErr, d.Store.RecordWake(ctx, t.Name, heads))
+	if d.DryRun {
+		return true, nil
 	}
 	return true, d.Store.RecordWake(ctx, t.Name, heads)
 }
@@ -287,7 +291,7 @@ func (d *Dispatcher) escalate(ctx context.Context, t task.Task, stuck, unmoved [
 	}
 	var why []string
 	if len(stuck) > 0 {
-		why = append(why, fmt.Sprintf("the developer was woken (or the wake failed) %d times for %v, and it still holds", MaxWakes, stuck))
+		why = append(why, fmt.Sprintf("the developer was woken %d times for %v, and it still holds", MaxWakes, stuck))
 	}
 	if len(unmoved) > 0 {
 		why = append(why, fmt.Sprintf("the developer ended without a push (the head commit is the same) after it was woken for %v, and it still holds", unmoved))

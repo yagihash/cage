@@ -634,30 +634,6 @@ func TestAFlappingReasonStillReachesTheLimit(t *testing.T) {
 	}
 }
 
-// A wake that fails is counted too, and does not keep the head, so that
-// only the count stops it.
-func TestAFailedWakeIsCounted(t *testing.T) {
-	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
-	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
-	ci.on[name] = true
-	r.actor.err = errors.New("the developer ended before it took the lock")
-	for range MaxWakes {
-		if err := r.d.Round(ctx); err == nil {
-			t.Fatal("Round did not report the failed wake")
-		}
-	}
-	if got, _ := r.store.Wakes(ctx, name); got["ci"] != (task.WakeCount{N: MaxWakes}) {
-		t.Fatalf("wakes = %v", got)
-	}
-	if err := r.d.Round(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.actor.wakes) != MaxWakes || r.state(t, name) != task.DesignQuestion || len(r.notify.told) != 1 {
-		t.Errorf("%d wakes, state %s, told %v", len(r.actor.wakes), r.state(t, name), r.notify.told)
-	}
-}
-
 // A change of what is fixed at start is warned of each time it differs from
 // the start values, also after it went back.
 func TestWarnsAgainAfterTheConfigWentBack(t *testing.T) {
