@@ -394,12 +394,15 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) || got["b"] != (WakeCount{1, "h1"}) || len(got) != 2 {
 		t.Errorf("wakes = %v", got)
 	}
-	// Fixed causes are forgotten; the others keep their count.
-	if err := s.KeepWakes(ctx, tk.Name, []string{"a"}); err != nil {
+	// Forgetting the heads keeps the counts, and only of the given causes.
+	if err := s.ForgetWakeHeads(ctx, tk.Name, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) || len(got) != 1 {
-		t.Errorf("wakes after KeepWakes = %v", got)
+	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, ""}) || got["b"] != (WakeCount{1, "h1"}) {
+		t.Errorf("wakes after ForgetWakeHeads = %v", got)
+	}
+	if err := s.RecordWake(ctx, tk.Name, map[string]string{"a": "h2"}); err != nil {
+		t.Fatal(err)
 	}
 	// The counts survive the store being opened again.
 	s.Close()
@@ -408,7 +411,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	if got, _ := s2.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) {
+	if got, _ := s2.Wakes(ctx, tk.Name); got["a"] != (WakeCount{3, "h2"}) {
 		t.Errorf("wakes after reopening = %v", got)
 	}
 	if err := s2.AskDesign(ctx, tk.Name); err != nil {

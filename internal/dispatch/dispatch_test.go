@@ -294,28 +294,38 @@ func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
 	}
 }
 
-func TestACountStartsAgainWhenTheReasonIsMended(t *testing.T) {
+// A count is never forgotten by the dispatcher: a reason that goes away and
+// comes back adds to the same count, and the task asks for a design decision
+// once it reaches MaxWakes.
+func TestACountIsNeverForgotten(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, ci)
 	name := r.add(t, task.PROpen)
-	for range MaxWakes - 1 {
+	for i := range MaxWakes - 1 {
 		ci.on[name] = true
+		ci.head = fmt.Sprint("h", i)
 		if err := r.d.Round(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ci.on[name] = false // mended
+	ci.on[name] = false // gone: the count stays
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ci.on[name] = true // comes back
-	for range MaxWakes - 1 {
-		if err := r.d.Round(ctx); err != nil {
-			t.Fatal(err)
-		}
+	if got, _ := r.store.Wakes(ctx, name); got["ci"].N != MaxWakes-1 {
+		t.Fatalf("wakes = %v: the count changed while the reason was gone", got)
 	}
-	if got := r.state(t, name); got != task.Running {
-		t.Errorf("the task is %s: a count was not forgotten when the reason was mended", got)
+	ci.on[name] = true // comes back
+	ci.head = "last-but-one"
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ci.head = "last"
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
 	}
 }
 
@@ -594,5 +604,83 @@ func TestDryRunDoesNotKeepHeads(t *testing.T) {
 	}
 	if got, _ := r.store.Wakes(ctx, name); len(got) != 0 || len(r.actor.wakes) != 2 {
 		t.Errorf("wakes %v, %d woken", got, len(r.actor.wakes))
+	}
+}
+
+// The count of a reason that is only absent for a while (CI pending after a
+// push) is kept, so a ci-ok that never passes still reaches MaxWakes.
+func TestAFlappingReasonStillReachesTheLimit(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	for i := range MaxWakes {
+		ci.on[name] = true
+		ci.head = fmt.Sprint("h", i)
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ci.on[name] = false // pending after the push
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ci.on[name] = true
+	ci.head = "last"
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
+	}
+}
+
+// A change of what is fixed at start is warned of each time it differs from
+// the start values, also after it went back.
+func TestWarnsAgainAfterTheConfigWentBack(t *testing.T) {
+	r := newRig(t, 1)
+	var cur Config
+	r.d.Config = func() (Config, error) { return cur, nil }
+	round := func(c Config) {
+		t.Helper()
+		cur = c
+		r.logs.Reset()
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := r.cfg, r.cfg
+	b.Agent = "other"
+	round(a)
+	for i, c := range []Config{b, a, b} {
+		round(c)
+		if got := strings.Contains(r.logs.String(), "what is fixed at start"); got != (c.Agent == "other") {
+			t.Errorf("step %d: warned = %v", i, got)
+		}
+	}
+}
+
+// A reason that went away and comes back on the same head is a new event:
+// the developer is woken again, not taken to have ended without a push.
+func TestAReasonBackOnTheSameHeadWakesAgain(t *testing.T) {
+	ch := &reasonOf{name: "changes", on: map[string]bool{}, head: "H"}
+	r := newRig(t, 2, ch)
+	name := r.add(t, task.PROpen)
+	ch.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ch.on[name] = false // approved on H
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ch.on[name] = true // a new request on H
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, name); got == task.DesignQuestion || len(r.actor.wakes) != 2 {
+		t.Errorf("the task is %s after %d wakes, want 2 wakes and no design question", got, len(r.actor.wakes))
+	}
+	if got, _ := r.store.Wakes(ctx, name); got["changes"] != (task.WakeCount{N: 2, Head: "H"}) {
+		t.Errorf("wakes = %v", got)
 	}
 }

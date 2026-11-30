@@ -34,6 +34,7 @@ Accepted | Rejected | Deprecated | Superseded by ADR-<ID または NNN>
   - ファイルは `docs/adr/draft/<ID>.md`、H1 は `# ADR-<ID>: {タイトル}`。
   - ほかのファイルからは `ADR-<ID>` で指し、`docs/adr/draft/<ID>.md`（docs/adr の中からは `./draft/<ID>.md`、draft どうしは `./<ID>.md`）にリンクする。
 - 番号は、リリースのときに、まとめて振る（[tools/adrnumber](../../tools/adrnumber/)）。draft は ID の順に、番号を持つ ADR の次の番号を受け取り、`docs/adr/NNN.md` に移る。リポジトリの中の参照（`ADR-<ID>` とリンク）は、全部書き換わる。元の ID は、その ADR の `## History` に `Draft ID: <ID>` として残る。リポジトリの外（PR の本文やコメント）に残った ID は、これで番号を引く。
+- `.github/workflows/` のファイルからは、draft を指さない（`ADR-<ID>` もリンクも）。番号を振るジョブのトークンは、ワークフローを書き換えられないので、指していると、リリースで番号を振れずに止まる。指したいときは、このルールか、話題で書く。
 - 番号を持つ ADR（`docs/adr/NNN.md`、H1 は `ADR-NNN:`）は、新しく作らない。番号は欠番も再利用もない。
 - Status の参照の向き: 番号を持つ ADR が draft を `Partly replaced by ADR-<ID>` や `Superseded by ADR-<ID>` で指すのはよい。draft から番号を持つ ADR を、Status で「置き換えられた」と指すことはできない（draft は、番号を持つすべての ADR のあとの番号を受け取るため）。本文での言及とリンクは、どちら向きでもよい。
 - タイトルは日本語でよく、話題ではなく決定を表す（「ADR-008: マージは gate が決める」。「ADR-008: マージ」ではない）。

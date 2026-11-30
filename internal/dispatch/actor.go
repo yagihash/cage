@@ -8,8 +8,8 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-// Actor is how the dispatcher acts on the world. A later part implements
-// it with cage agent run; this version has only LogActor.
+// Actor is how the dispatcher acts on the world. cage dispatch implements
+// it with cage agent run; LogActor only logs.
 //
 // Both methods return when the developer runs (it holds the task's lock,
 // which is how the dispatcher counts developers), or with an error. They do
