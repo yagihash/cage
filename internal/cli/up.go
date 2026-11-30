@@ -16,6 +16,7 @@ import (
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/project"
 )
 
 // upParts are the parts cage up runs, each as its own command would with
@@ -30,6 +31,16 @@ var ensureBase = cloneBase
 
 // proxyReady waits until the proxy listens on addrs. A variable for tests.
 var proxyReady = waitListening
+
+// upCheck checks the project's GitHub side, as cage project check does. A
+// variable for tests.
+var upCheck = func(ctx context.Context, env Env, w *config.Workspace) ([]project.Result, error) {
+	info, err := projectInfo(ctx, env, w)
+	if err != nil {
+		return nil, err
+	}
+	return project.Check(ctx, projectGitHub(env), info, projectMint(env, w, info)), nil
+}
 
 // runUp loads the project in the current directory, writes the parts'
 // configuration, and runs the proxy, the gate, the reviewer's and the
@@ -67,6 +78,27 @@ func runUp(ctx context.Context, env Env, args []string) error {
 	stopped := func() error {
 		fmt.Fprintln(env.Stdout, "cage: stopped")
 		return nil
+	}
+	// The GitHub side must hold, all of it (ADR-019): a check that cannot
+	// decide stops cage up as one that fails does. The setup is made again
+	// until cage can tell (ADR-20261130T110923Z-060bf48f).
+	rs, err := upCheck(ctx, env, w)
+	if err != nil {
+		if ctx.Err() != nil {
+			return stopped()
+		}
+		return fmt.Errorf("checking the GitHub side: %w", err)
+	}
+	if ctx.Err() != nil {
+		return stopped() // Ctrl-C while checking: its answers are not the GitHub side's
+	}
+	if !project.Ready(rs) {
+		for _, r := range rs {
+			if r.State != project.Holds {
+				fmt.Fprintf(env.Stderr, "cage: %s %s %s: %s\n", r.State, r.Repository, r.Check, printable(r.Reason))
+			}
+		}
+		return errors.New("the GitHub side does not hold; set the project up again (see cage project check)")
 	}
 	repo := w.Project.Repositories[0] // WriteParts takes one only, for now
 	fmt.Fprintf(env.Stdout, "cage: project %s (%s)\n", w.Project.Name, strings.Join(w.Project.Repositories, ", "))

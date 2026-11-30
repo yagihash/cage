@@ -1,0 +1,269 @@
+package project
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const (
+	issuer  = "https://example.github.io/cages"
+	machine = "cage:machine:abc"
+)
+
+// ghmintPolicy is a ghmint policy for role, as setup would write it.
+func ghmintPolicy(app, role, perms string) string {
+	return `package ghmint
+issuer := "` + issuer + `"
+app := "` + app + `"
+permissions := ` + perms + `
+allow if {
+	input.sub == "` + machine + `"
+	input.cage_role == "` + role + `"
+	input.repository == "o/r"
+	input.repository_id == "10"
+	input.repository_owner_id == "20"
+}
+`
+}
+
+// fakeGitHub answers paths with bodies; a missing path is 404, and a body
+// of "500" is a server error. Raw files come as they are.
+func fakeGitHub(t *testing.T, routes map[string]string) *GitHub {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer user-token" {
+			t.Errorf("%s without the user's token", r.URL)
+		}
+		body, ok := routes[strings.TrimPrefix(r.URL.RequestURI(), "/")]
+		switch {
+		case !ok:
+			http.NotFound(w, r)
+		case body == "500":
+			http.Error(w, "boom", http.StatusInternalServerError)
+		default:
+			w.Write([]byte(body))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &GitHub{Base: srv.URL, Token: func(context.Context) (string, error) { return "user-token", nil }, HTTPClient: srv.Client()}
+}
+
+func testInfo() Info {
+	return Info{
+		Issuer: issuer, MachineSubject: machine, Host: "mbp",
+		Repositories: []RepositoryInfo{{Name: "o/r", ID: "10", OwnerID: "20", DefaultBranch: "main"}},
+		Roles: []RoleInfo{
+			{Role: "developer", CageRole: "dev", Policy: "cage-developer", App: "a-dev", AppID: 1, Agent: true},
+			{Role: "reviewer", CageRole: "review", Policy: "cage-reviewer", App: "a-review", AppID: 2, Agent: true},
+			{Role: "gate", CageRole: "gate", Policy: "cage-gate", App: "a-gate", AppID: 3},
+		},
+	}
+}
+
+func js(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// goodRoutes is a repository set up as ADR-009 and ADR-019 ask.
+func goodRoutes() map[string]string {
+	return map[string]string{
+		"repos/o/r": js(map[string]any{"id": 10, "full_name": "o/r", "default_branch": "main", "allow_auto_merge": true, "owner": map[string]any{"id": 20}}),
+		"repos/o/r/rules/branches/main?per_page=100": js([]any{
+			map[string]any{"type": "required_status_checks", "ruleset_id": 8, "parameters": map[string]any{"required_status_checks": []any{
+				map[string]any{"context": "ci-ok", "integration_id": 15368},
+				map[string]any{"context": "cage/gate", "integration_id": 3},
+			}}},
+		}),
+		"repos/o/r/rulesets/8?includes_parents=true": js(map[string]any{
+			"id": 8, "name": "required checks", "target": "branch", "enforcement": "active",
+			"rules":         []any{map[string]any{"type": "required_status_checks"}},
+			"bypass_actors": []any{map[string]any{"actor_id": 5, "actor_type": "RepositoryRole"}},
+		}),
+		"repos/o/r/rulesets?includes_parents=true&per_page=100": js([]any{map[string]any{"id": 7}}),
+		"repos/o/r/rulesets/7?includes_parents=true": js(map[string]any{
+			"id": 7, "name": "all branches", "target": "branch", "enforcement": "active",
+			"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"~ALL"}, "exclude": []string{}}},
+			"rules":         []any{map[string]any{"type": "required_signatures"}},
+			"bypass_actors": []any{map[string]any{"actor_id": 5, "actor_type": "RepositoryRole"}},
+		}),
+		"repos/o/r/contents/.github/ghmint/cage-developer.rego": ghmintPolicy("a-dev", "dev", `{"contents": "write", "checks": "read"}`),
+		"repos/o/r/contents/.github/ghmint/cage-reviewer.rego":  ghmintPolicy("a-review", "review", `{"pull_requests": "write"}`),
+		"repos/o/r/contents/.github/ghmint/cage-gate.rego":      ghmintPolicy("a-gate", "gate", `{"checks": "write"}`),
+	}
+}
+
+func mintOK(context.Context, string, string, string) error { return nil }
+
+func TestCheckHolds(t *testing.T) {
+	rs := Check(context.Background(), fakeGitHub(t, goodRoutes()), testInfo(), mintOK)
+	for _, r := range rs {
+		if r.State != Holds {
+			t.Errorf("%s: %s (%s)", r.Check, r.State, r.Reason)
+		}
+	}
+	if len(rs) != 10 || !Ready(rs) {
+		t.Errorf("%d results, ready %v", len(rs), Ready(rs))
+	}
+}
+
+func TestCheckFindings(t *testing.T) {
+	ruleset := func(change func(map[string]any)) string {
+		var m map[string]any
+		json.Unmarshal([]byte(goodRoutes()["repos/o/r/rulesets/7?includes_parents=true"]), &m)
+		change(m)
+		return js(m)
+	}
+	for _, c := range []struct {
+		name   string
+		change func(map[string]string)
+		mint   Mint
+		check  string
+		want   State
+		reason string
+	}{
+		{"gate not required", func(r map[string]string) {
+			r["repos/o/r/rules/branches/main?per_page=100"] = "[]"
+		}, nil, "gate-required", Fails, "does not require cage/gate"},
+		{"cage/gate from another App", func(r map[string]string) {
+			r["repos/o/r/rules/branches/main?per_page=100"] = js([]any{map[string]any{"type": "required_status_checks", "parameters": map[string]any{"required_status_checks": []any{map[string]any{"context": "cage/gate", "integration_id": 99}}}}})
+		}, nil, "gate-required", Fails, "integration_id 3"},
+		{"rules unreadable", func(r map[string]string) {
+			r["repos/o/r/rules/branches/main?per_page=100"] = "500"
+		}, nil, "gate-required", Undecided, "500"},
+		{"signatures on main only", func(r map[string]string) {
+			r["repos/o/r/rulesets/7?includes_parents=true"] = ruleset(func(m map[string]any) {
+				m["conditions"] = map[string]any{"ref_name": map[string]any{"include": []string{"~DEFAULT_BRANCH"}}}
+			})
+		}, nil, "signatures-required", Fails, "no active ruleset"},
+		{"signatures with an exclusion", func(r map[string]string) {
+			r["repos/o/r/rulesets/7?includes_parents=true"] = ruleset(func(m map[string]any) {
+				m["conditions"] = map[string]any{"ref_name": map[string]any{"include": []string{"~ALL"}, "exclude": []string{"refs/heads/cage/*"}}}
+			})
+		}, nil, "signatures-required", Fails, "no active ruleset"},
+		{"signatures only evaluated", func(r map[string]string) {
+			r["repos/o/r/rulesets/7?includes_parents=true"] = ruleset(func(m map[string]any) { m["enforcement"] = "evaluate" })
+		}, nil, "signatures-required", Fails, "no active ruleset"},
+		{"the developer bypasses signatures", func(r map[string]string) {
+			r["repos/o/r/rulesets/7?includes_parents=true"] = ruleset(func(m map[string]any) {
+				m["bypass_actors"] = []any{map[string]any{"actor_id": 1, "actor_type": "Integration"}}
+			})
+		}, nil, "signatures-required", Fails, "lets a-dev bypass"},
+		{"a ruleset unreadable", func(r map[string]string) {
+			r["repos/o/r/rulesets/7?includes_parents=true"] = "500"
+		}, nil, "signatures-required", Undecided, "500"},
+		{"no auto-merge", func(r map[string]string) {
+			r["repos/o/r"] = strings.Replace(r["repos/o/r"], `"allow_auto_merge":true`, `"allow_auto_merge":false`, 1)
+		}, nil, "auto-merge", Fails, "not allowed"},
+		{"no developer policy", func(r map[string]string) {
+			delete(r, "repos/o/r/contents/.github/ghmint/cage-developer.rego")
+		}, nil, "ghmint-cage-developer", Fails, "is not on main"},
+		{"the developer may write checks", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-developer.rego"] = ghmintPolicy("a-dev", "dev", `{"contents": "write", "checks": "write"}`)
+		}, nil, "ghmint-cage-developer", Fails, "checks: write"},
+		{"the reviewer may write statuses", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-reviewer.rego"] = ghmintPolicy("a-review", "review", `{"statuses": "write"}`)
+		}, nil, "ghmint-cage-reviewer", Fails, "statuses: write"},
+		{"another App", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = ghmintPolicy("other", "gate", `{"checks": "write"}`)
+		}, nil, "ghmint-cage-gate", Fails, `its app is "other"`},
+		{"not for this machine's role", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = ghmintPolicy("a-gate", "dev", `{"checks": "write"}`)
+		}, nil, "ghmint-cage-gate", Fails, "does not allow"},
+		{"a policy that does not compile", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = "package ghmint\nallow if {"
+		}, nil, "ghmint-cage-gate", Undecided, "cage-gate.rego"},
+		{"ghmint gives nothing", nil, func(_ context.Context, role, _, _ string) error {
+			if role == "review" {
+				return fmt.Errorf("%w: denied", ErrRefused)
+			}
+			return nil
+		}, "token-reviewer", Fails, "denied"},
+		{"ghmint not reached", nil, func(_ context.Context, role, _, _ string) error {
+			if role == "gate" {
+				return errors.New("connection refused")
+			}
+			return nil
+		}, "token-gate", Undecided, "connection refused"},
+		{"signature bypass hidden", func(r map[string]string) {
+			r["repos/o/r/rulesets/7?includes_parents=true"] = ruleset(func(m map[string]any) { delete(m, "bypass_actors") })
+		}, nil, "signatures-required", Undecided, "does not show who may bypass"},
+		{"the developer bypasses the gate", func(r map[string]string) {
+			r["repos/o/r/rulesets/8?includes_parents=true"] = js(map[string]any{"id": 8, "name": "required checks", "target": "branch", "enforcement": "active",
+				"bypass_actors": []any{map[string]any{"actor_id": 1, "actor_type": "Integration"}}})
+		}, nil, "gate-required", Fails, "lets a-dev bypass"},
+		{"gate bypass hidden", func(r map[string]string) {
+			r["repos/o/r/rulesets/8?includes_parents=true"] = js(map[string]any{"id": 8, "name": "required checks", "target": "branch", "enforcement": "active"})
+		}, nil, "gate-required", Undecided, "does not show who may bypass"},
+		{"a policy that gives checks to one host", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-developer.rego"] = strings.Replace(ghmintPolicy("a-dev", "dev", `{"contents": "write"}`),
+				"permissions := {\"contents\": \"write\"}", "default permissions := {\"contents\": \"write\"}\npermissions := {\"checks\": \"write\"} if input.cage_host == \"mbp\"", 1)
+		}, nil, "ghmint-cage-developer", Fails, "checks: write"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			routes := goodRoutes()
+			if c.change != nil {
+				c.change(routes)
+			}
+			mint := c.mint
+			if mint == nil {
+				mint = mintOK
+			}
+			rs := Check(context.Background(), fakeGitHub(t, routes), testInfo(), mint)
+			for _, r := range rs {
+				if r.Check == c.check {
+					if r.State != c.want || !strings.Contains(r.Reason, c.reason) {
+						t.Errorf("%s: %s %q, want %s with %q", r.Check, r.State, r.Reason, c.want, c.reason)
+					}
+				} else if r.State != Holds {
+					t.Errorf("%s also: %s %q", r.Check, r.State, r.Reason)
+				}
+			}
+			if Ready(rs) {
+				t.Error("Ready with a finding")
+			}
+		})
+	}
+}
+
+func TestCheckCagesRepository(t *testing.T) {
+	info := testInfo()
+	info.CagesRepository = "o/cages"
+	unknown := testInfo()
+	unknown.CagesRepositoryError = "origin is an alias"
+	if r := checkCagesRepository(context.Background(), fakeGitHub(t, nil), unknown); r.State != Undecided {
+		t.Errorf("unknown cages repository: %s %q", r.State, r.Reason)
+	}
+	for _, c := range []struct {
+		name   string
+		routes map[string]string
+		want   State
+	}{
+		{"no ghmint directory", map[string]string{}, Holds},
+		{"another issuer's policy", map[string]string{
+			"repos/o/cages/contents/.github/ghmint":            js([]any{map[string]any{"name": "tagpr.rego", "type": "file"}}),
+			"repos/o/cages/contents/.github/ghmint/tagpr.rego": "package ghmint\nissuer := \"https://token.actions.githubusercontent.com\"\n",
+		}, Holds},
+		{"a policy for cage's tokens", map[string]string{
+			"repos/o/cages/contents/.github/ghmint":           js([]any{map[string]any{"name": "cage.rego", "type": "file"}}),
+			"repos/o/cages/contents/.github/ghmint/cage.rego": "package ghmint\nissuer := \"" + issuer + "\"\n",
+		}, Fails},
+		{"a policy that does not compile", map[string]string{
+			"repos/o/cages/contents/.github/ghmint":        js([]any{map[string]any{"name": "x.rego", "type": "file"}}),
+			"repos/o/cages/contents/.github/ghmint/x.rego": "package ghmint\nissuer := ",
+		}, Undecided},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := checkCagesRepository(context.Background(), fakeGitHub(t, c.routes), info)
+			if r.State != c.want {
+				t.Errorf("%s %q, want %s", r.State, r.Reason, c.want)
+			}
+		})
+	}
+}

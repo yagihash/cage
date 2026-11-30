@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/token"
 )
@@ -56,7 +57,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 			return err
 		}
 		tok = func(ctx context.Context, repo string) (string, error) {
-			return cache.Token(ctx, token.Request{Role: "gate", Repository: repo, Policy: cfg.TokenPolicy})
+			return cache.Token(ctx, token.Request{Role: config.GateRole, Repository: repo, Policy: cfg.TokenPolicy})
 		}
 	}
 	r := &gate.Runner{
