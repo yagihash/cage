@@ -33,15 +33,14 @@ cage key show       # print the public key and this machine's sub
 
 ```sh
 mkdir cages && cd cages && git init
-cage jwks export --issuer https://<owner>.github.io/<cages> --out .pages
 ```
 
-Publish `.pages/` on GitHub Pages (upload `.pages` with an Actions workflow). Once published, check that `<issuer>/.well-known/openid-configuration` and `<issuer>/jwks.json` can be fetched. Then put `cages.yaml` at the root:
+Put `cages.yaml` at the root:
 
 ```yaml
 version: 1
 github:
-  issuer: https://<owner>.github.io/<cages>   # where the JWKS is published
+  issuer: https://<owner>.github.io/<cages>   # where the JWKS will be published
   # audience: sts.example.com                 # ghmint's host name; sts.yagihash.dev if omitted
 defaults:                                      # copied into each new project's cage.yaml
   github:
@@ -51,6 +50,14 @@ defaults:                                      # copied into each new project's 
       reviewer:  {slug: <reviewer App>,  id: <ID>}
       gate:      {slug: <gate App>,      id: <ID>}
 ```
+
+Then export the JWKS and the OIDC discovery document. In the root, `cage jwks export` reads the issuer from `cages.yaml`:
+
+```sh
+cage jwks export --out .pages
+```
+
+Publish `.pages/` on GitHub Pages (upload `.pages` with an Actions workflow). Once published, check that `<issuer>/.well-known/openid-configuration` and `<issuer>/jwks.json` can be fetched.
 
 ### 3. Create a project
 

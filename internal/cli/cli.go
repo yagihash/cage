@@ -21,6 +21,7 @@ import (
 	"unicode"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
@@ -834,21 +835,49 @@ func lookupRepository(ctx context.Context, env Env, repo string) (name, repoID, 
 // runJWKS writes the JWKS and the OIDC discovery document for the issuer
 // into a directory to publish (cage jwks export). An existing jwks.json
 // keeps its keys: the machine's key is added, never replacing another.
+// jwksIssuer fills in the issuer from cages.yaml in wd, a cages repository's
+// root, when --issuer is left out. With both, they must agree: the files
+// would otherwise publish an issuer the projects do not use.
+func jwksIssuer(wd string, issuer *string) error {
+	root, err := config.LoadRoot(wd)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if *issuer == "" {
+			return fmt.Errorf("no --issuer, and no %s in %s to read it from", config.RootFile, wd)
+		}
+		return nil
+	case err != nil:
+		return err
+	case *issuer == "":
+		*issuer = root.GitHub.Issuer
+	case *issuer != root.GitHub.Issuer:
+		return fmt.Errorf("--issuer %s is not github.issuer of %s (%s)", printable(*issuer), config.RootFile, printable(root.GitHub.Issuer))
+	}
+	return nil
+}
+
 func runJWKS(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage jwks export --issuer URL [--out dir] [--blob path]"
+	const usageLine = "usage: cage jwks export [--issuer URL] [--out dir] [--blob path]   (--issuer may be left out in a cages repository's root: cages.yaml's github.issuer)"
 	sub, rest := subcommand(args)
 	if sub != "" && sub != "export" {
 		return errors.New(usageLine)
 	}
 	fs := newFlagSet(env, "jwks", "cage jwks export", usageLine)
-	issuer := fs.String("issuer", "", "the issuer URL, where the files are served (required)")
+	issuer := fs.String("issuer", "", "the issuer URL, where the files are served (default: github.issuer of cages.yaml in the current directory)")
 	out := fs.String("out", ".", "the directory to write jwks.json and .well-known/openid-configuration into")
 	blobFlag := fs.String("blob", "", "the key blob (default: "+keyFile+" in the cage key directory)")
 	if err := parseAll(fs, rest); err != nil {
 		return err
 	}
-	if sub == "" || *issuer == "" {
+	if sub == "" {
 		return errors.New(usageLine)
+	}
+	wd, err := env.Getwd()
+	if err != nil {
+		return err
+	}
+	if err := jwksIssuer(wd, issuer); err != nil {
+		return err
 	}
 	disc, err := identity.NewDiscovery(*issuer)
 	if err != nil {
@@ -856,10 +885,6 @@ func runJWKS(ctx context.Context, env Env, args []string) error {
 	}
 	dir := *out
 	if !filepath.IsAbs(dir) {
-		wd, err := env.Getwd()
-		if err != nil {
-			return err
-		}
 		dir = filepath.Join(wd, dir)
 	}
 	blob, err := keyBlob(env, *blobFlag)
