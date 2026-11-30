@@ -77,7 +77,7 @@ cages/
 # practice/cage.yaml
 name: practice                       # same as the directory's name
 repositories: [<owner>/<repo>]       # exactly one, for now
-claude: ~/.local/bin/claude          # claude on PATH if omitted
+claude: ~/.local/bin/claude          # the real claude (see below)
 github:                              # copied from defaults in cages.yaml
   user: <your login>
   apps:
@@ -89,6 +89,8 @@ reviewer:  {port: 18202, model: claude-opus-5-5,  parallel: 1}
 ```
 
 Give each project that runs at the same time ports of its own.
+
+Set `claude` to the path of Claude Code itself. Without it, cage looks `claude` up on PATH, and that may find a wrapper (a terminal's shim, for example) that looks for the real claude on PATH again and fails inside the sandbox. `type -a claude` lists every `claude` on PATH; pick Claude Code's own (usually `~/.local/bin/claude`, a link to the installed version, which follows updates).
 
 The prompts should at least fit cage's flow:
 - developer: open the pull request as a draft, and mark it ready (`gh pr ready`) once CI passes. When changes are requested, fix them in the same conversation.
