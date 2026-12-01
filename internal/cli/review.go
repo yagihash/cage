@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +15,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/layout"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
@@ -324,6 +328,40 @@ func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, logPath string,
 	return review.Append(file, review.RecordsOf(report, t, state, time.Now()))
 }
 
+// followUpsFile is the follow-ups file: review.yaml's, or, in a project
+// directory without --config, the project's, as cage task finds its store.
+func followUpsFile(env Env, configPath string, explicit bool) (string, error) {
+	wd, err := env.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if !explicit {
+		_, err := os.Lstat(filepath.Join(wd, config.ProjectFile))
+		switch {
+		case err == nil:
+			w, err := config.Load(wd)
+			if err != nil {
+				return "", err
+			}
+			l, err := layout.For(w.Project.Name)
+			if err != nil {
+				return "", err
+			}
+			return l.FollowUps(), nil
+		case !errors.Is(err, os.ErrNotExist):
+			return "", err
+		}
+	}
+	if !filepath.IsAbs(configPath) {
+		configPath = filepath.Join(wd, configPath)
+	}
+	cfg, err := review.LoadConfig(configPath)
+	if err != nil {
+		return "", err
+	}
+	return cfg.FollowUps, nil
+}
+
 // runFollowUps is cage review follow-ups: the findings the reviewer left
 // for later (ADR-031), until cage's tasks hold them (ADR-014). It reads the
 // file cage review appends them to; the latest review of each pull request
@@ -331,7 +369,7 @@ func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, logPath string,
 func runFollowUps(_ context.Context, env Env, args []string) error {
 	const usage = "usage: cage review follow-ups [--config review.yaml] [--state open|closed|all]"
 	fs := newFlagSet(env, "review", "cage review follow-ups", usage)
-	configPath := fs.String("config", "review.yaml", "the review configuration file")
+	configPath := fs.String("config", "review.yaml", "the review configuration file; in a project directory, without it, the project's follow-ups")
 	state := fs.String("state", "all", "which pull requests, by their state when last reviewed: open, closed (merged too) or all")
 	if err := parseAll(fs, args); err != nil {
 		return err
@@ -348,24 +386,18 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 		fs.Usage()
 		return exitCode(2)
 	}
-	path := *configPath
-	if !filepath.IsAbs(path) {
-		wd, err := env.Getwd()
-		if err != nil {
-			return err
-		}
-		path = filepath.Join(wd, path)
-	}
-	cfg, err := review.LoadConfig(path)
+	explicit := false
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "config" })
+	file, err := followUpsFile(env, *configPath, explicit)
 	if err != nil {
 		return err
 	}
-	recs, bad, err := review.ReadRecords(cfg.FollowUps)
+	recs, bad, err := review.ReadRecords(file)
 	if err != nil {
 		return err
 	}
 	if bad > 0 {
-		fmt.Fprintf(env.Stderr, "cage review follow-ups: skipped %d unreadable lines of %s\n", bad, cfg.FollowUps)
+		fmt.Fprintf(env.Stderr, "cage review follow-ups: skipped %d unreadable lines of %s\n", bad, file)
 	}
 	items := review.LatestRecords(recs, states...)
 	for _, r := range items {

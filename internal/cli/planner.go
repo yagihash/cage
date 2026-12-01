@@ -139,7 +139,11 @@ func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []state.Task) 
 		return "", state.Plan{}, "", err
 	}
 	token := func(ctx context.Context) (string, error) { return ghLoginToken(p.env)(ctx, p.cfg.Repository) }
-	a, logPath, err := runPlanner(ctx, p.env.Cage, p.cfg.Planner, p.cfg.Repository, p.base, p.cfg.PlannerPrompt, msg, p.logs, token, p.env)
+	self, err := p.env.self()
+	if err != nil {
+		return "", state.Plan{}, "", err
+	}
+	a, logPath, err := runPlanner(ctx, self, p.cfg.Planner, p.cfg.Repository, p.base, p.cfg.PlannerPrompt, msg, p.logs, token, p.env)
 	if err != nil {
 		if logPath != "" {
 			err = fmt.Errorf("%w (output: %s)", err, logPath)
