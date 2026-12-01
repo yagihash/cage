@@ -73,6 +73,15 @@ func (s *Store) Seen(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%d/%d", ended, all), err
 }
 
+// SeenPlus is seen (of Seen) with added more tasks.
+func SeenPlus(seen string, added int) string {
+	var ended, all int
+	if _, err := fmt.Sscanf(seen, "%d/%d", &ended, &all); err != nil {
+		return seen
+	}
+	return fmt.Sprintf("%d/%d", ended, all+added)
+}
+
 // RecordPlanAnswer keeps the planner's answer, written, on goals, with
 // what the tasks were when it read them: the failures in a row end.
 func (s *Store) RecordPlanAnswer(ctx context.Context, answer, goals, seen, report string) error {

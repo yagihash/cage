@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,12 +20,16 @@ type fakePlanner struct {
 	answer string
 	plan   task.Plan
 	err    error
+	during func() // what happens while it runs
 }
 
 func (p *fakePlanner) Plan(context.Context, string, []task.Task) (string, task.Plan, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs++
+	if p.during != nil {
+		p.during()
+	}
 	return p.answer, p.plan, "report", p.err
 }
 
@@ -106,7 +111,7 @@ func TestThePlannerReachesAndFails(t *testing.T) {
 		t.Fatalf("%d runs, told %v", p.count(), r.notify.told)
 	}
 
-	p = &fakePlanner{err: errors.New("no answer")}
+	p = &fakePlanner{err: fmt.Errorf("%w: bad json", ErrNoAnswer)}
 	r, goals = planRig(t, p)
 	for i := 0; i < task.MaxPlanFailures+2; i++ {
 		r.round(t)
@@ -132,5 +137,32 @@ func TestAPlanTheStoreRefusesIsAFailure(t *testing.T) {
 	}
 	if ts, _ := r.store.List(ctx); len(ts) != 0 {
 		t.Errorf("wrote %v", ts)
+	}
+}
+
+// A task added while the planner runs is a change it did not see: it is
+// started again.
+func TestAChangeDuringThePlanStartsItAgain(t *testing.T) {
+	p := &fakePlanner{answer: task.PlanWait}
+	r, _ := planRig(t, p)
+	p.during = func() { r.store.Add(ctx, "added meanwhile", "") }
+	r.round(t)
+	p.during = nil
+	r.round(t)
+	if p.count() != 2 {
+		t.Errorf("%d runs", p.count())
+	}
+}
+
+// A run that fails for something else than its answer (GitHub, the
+// clone) is not counted, and the planner waits PlanRetry before the next.
+func TestAPlannerThatCannotRunIsNotCounted(t *testing.T) {
+	p := &fakePlanner{err: errors.New("cannot fetch main")}
+	r, _ := planRig(t, p)
+	r.round(t)
+	r.round(t)
+	st, _ := r.store.PlannerState(ctx)
+	if p.count() != 1 || st.Failures != 0 || len(r.notify.told) != 0 {
+		t.Errorf("%d runs, state %+v, told %v", p.count(), st, r.notify.told)
 	}
 }
