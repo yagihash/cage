@@ -506,11 +506,14 @@ func (f *fakeRecords) GateForget(_ context.Context, _ string, open []int) error 
 	return nil
 }
 
+func (f *fakeRecords) GateForgetRepos(context.Context, []string) error { return nil }
+
 // The user's +1s, and only theirs, go to the records; one that stands
 // passes a pull request that waited for the user, and the check says so.
 func TestRoundTakesTheUsersPlusOne(t *testing.T) {
 	ctx := context.Background()
 	f, g := newFake(t, head)
+	g.Reactions = true
 	rec := &fakeRecords{stands: true}
 	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Records: rec}
 	if err := r.Round(ctx); err != nil {
@@ -529,12 +532,28 @@ func TestRoundTakesTheUsersPlusOne(t *testing.T) {
 	if s, _ := out["summary"].(string); !strings.Contains(s, "+1") {
 		t.Errorf("summary %q", s)
 	}
-	// Records that cannot start the round count no +1.
-	f.runs, rec.fail, rec.seen = nil, errors.New("locked"), nil
+	// Without its records, the gate decides nothing: the pass is taken back.
+	rec.fail, rec.seen = errors.New("locked"), nil
+	if err := r.Round(ctx); err == nil {
+		t.Error("a round without records succeeded")
+	}
+	if len(rec.seen) != 0 || f.runs[len(f.runs)-1]["conclusion"] == "success" {
+		t.Errorf("seen %v, last run %v", rec.seen, f.runs[len(f.runs)-1])
+	}
+}
+
+// A +1 that is there but stands for no head is told: the user adds it
+// again.
+func TestAnUnboundPlusOneIsTold(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	g.Reactions = true
+	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Records: &fakeRecords{}}
 	if err := r.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.seen) != 0 {
-		t.Errorf("a +1 was looked up in a round that did not start: %v", rec.seen)
+	out, _ := f.runs[0]["output"].(map[string]any)
+	if s, _ := out["summary"].(string); !strings.Contains(s, "remove it and add it again") {
+		t.Errorf("summary %q", s)
 	}
 }

@@ -67,7 +67,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 		Gate: g,
 		GitHub: &gate.GitHub{
 			Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
-			App: cfg.App, CIApp: cfg.CI.App, CICheck: cfg.CI.Check,
+			App: cfg.App, CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Reactions: true,
 		},
 		Repositories: cfg.GitHub.Repositories,
 		Interval:     cfg.IntervalDuration(),

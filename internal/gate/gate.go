@@ -120,8 +120,8 @@ type PullRequest struct {
 	// (lower case).
 	PlusOnes map[string][]int64
 	// PlusOne: one of the user's +1s stands for HeadSHA, as the gate's
-	// records say (Runner).
-	PlusOne bool
+	// records say, which were looked at when PlusOneLooked (Runner).
+	PlusOne, PlusOneLooked bool
 }
 
 // TaskState is what the gate reads of a cage task (ADR-057).
@@ -260,6 +260,7 @@ type input struct {
 	TaskReady              bool     `json:"task_ready"`
 	AuthorIsUser           bool     `json:"author_is_user"`
 	UserPlusOne            bool     `json:"user_plus_one"`
+	UserPlusOneUnbound     bool     `json:"user_plus_one_unbound"`
 	Files                  []string `json:"files"`
 	Changes                []change `json:"changes"`
 	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
@@ -312,6 +313,7 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		TaskReady:              pr.Task != nil && pr.Task.ReadyHead == pr.HeadSHA,
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
 		UserPlusOne:            pr.PlusOne,
+		UserPlusOneUnbound:     pr.PlusOneLooked && !pr.PlusOne && len(pr.PlusOnes[strings.ToLower(g.who.User)]) > 0,
 		Files:                  append([]string{}, pr.Files...),
 		Changes:                []change{},
 		UnmergedDependencies:   []int{},

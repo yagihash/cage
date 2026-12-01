@@ -112,6 +112,8 @@ type Records interface {
 	GateSee(ctx context.Context, repo string, n int, head string, plusOnes []int64, round int64) (bool, error)
 	// GateForget drops the records of repo's pull requests not in open.
 	GateForget(ctx context.Context, repo string, open []int) error
+	// GateForgetRepos drops the records of the repositories not in keep.
+	GateForgetRepos(ctx context.Context, keep []string) error
 }
 
 // Round decides on every open pull request of every repository once.
@@ -120,11 +122,22 @@ func (r *Runner) Round(ctx context.Context) error {
 	if r.Records != nil && !r.DryRun { // a dry run writes nothing
 		n, err := r.Records.GateRound(ctx)
 		if err != nil {
-			// No +1 counts this round; the rest is decided as ever.
-			r.Log.Warn("cannot start the round in the gate's records: no +1 counts in it", "err", err)
-		} else {
-			round = n
+			// The records are the gate's to keep: without them it decides
+			// nothing (ADR-20261201T161802Z-f81354e5).
+			var errs []error
+			for _, repo := range r.Repositories {
+				pulls, perr := r.GitHub.OpenPulls(ctx, repo)
+				if perr != nil {
+					errs = append(errs, perr)
+					continue
+				}
+				for _, n := range pulls {
+					errs = append(errs, r.cannotDecide(ctx, repo, n, fmt.Errorf("the gate's records: %w", err)))
+				}
+			}
+			return errors.Join(append(errs, fmt.Errorf("the gate's records: %w", err))...)
 		}
+		round = n
 	}
 	stops := Stops(ctx, r.Stops...)
 	for _, st := range stops {
@@ -148,6 +161,11 @@ func (r *Runner) Round(ctx context.Context) error {
 			}
 		}
 	}
+	if round > 0 {
+		if err := r.Records.GateForgetRepos(ctx, r.Repositories); err != nil {
+			r.Log.Warn("cannot forget the records of repositories no longer watched", "err", err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -158,12 +176,12 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 	}
 	if err == nil && r.Records != nil && round > 0 && !r.DryRun {
 		// The head is recorded whether or not the user +1'd: a +1 counts
-		// only for a head seen in an earlier round. A record that cannot
-		// be written counts no +1.
+		// only for a head seen in an earlier round. A pull request whose
+		// record cannot be written is not decided.
 		ids := pr.PlusOnes[strings.ToLower(r.Gate.who.User)]
+		pr.PlusOneLooked = true
 		if pr.PlusOne, err = r.Records.GateSee(ctx, repo, n, pr.HeadSHA, ids, round); err != nil {
-			r.Log.Warn("cannot record the pull request in the gate's records: no +1 counts for it", "repo", repo, "pr", n, "err", err)
-			pr.PlusOne, err = false, nil
+			err = fmt.Errorf("the gate's records: %w", err) // not decided: see below
 		}
 	}
 	if err == nil && r.Tasks != nil {
@@ -191,6 +209,9 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		fmt.Fprintf(r.Out, "%s#%d %s %s", repo, n, short(pr.HeadSHA), state)
 		if len(d.Missing) > 0 {
 			fmt.Fprintf(r.Out, ": %s", strings.Join(d.Missing, "; "))
+		}
+		if len(pr.PlusOnes[strings.ToLower(r.Gate.who.User)]) > 0 {
+			fmt.Fprint(r.Out, " (the user's +1 is not looked at in a dry run)")
 		}
 		fmt.Fprintln(r.Out)
 		return nil
