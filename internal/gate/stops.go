@@ -38,6 +38,36 @@ type StopCommand struct {
 // DefaultStopTimeout is a stop command's Timeout when it sets none.
 const DefaultStopTimeout = 30 * time.Minute
 
+// Validate checks c: a name, a command, and one of OnMain and Every.
+func (c StopCommand) Validate() error {
+	switch {
+	case c.Name == "":
+		return errors.New("a stop command with no name")
+	case len(c.Command) == 0 || c.Command[0] == "":
+		return fmt.Errorf("stop command %s: no command", c.Name)
+	case c.OnMain == (c.Every > 0):
+		return fmt.Errorf("stop command %s: set one of on_main and every", c.Name)
+	case c.Every < 0 || c.Timeout < 0:
+		return fmt.Errorf("stop command %s: a negative time", c.Name)
+	}
+	return nil
+}
+
+// ValidateStops checks each command, and that their names differ.
+func ValidateStops(cmds []StopCommand) error {
+	seen := map[string]bool{}
+	for _, c := range cmds {
+		if err := c.Validate(); err != nil {
+			return err
+		}
+		if seen[c.Name] {
+			return fmt.Errorf("two stop commands named %s", c.Name)
+		}
+		seen[c.Name] = true
+	}
+	return nil
+}
+
 // hash is the hash of the definition: a result of another is not reused.
 func (c StopCommand) hash() string {
 	b, _ := json.Marshal(c)
@@ -62,13 +92,16 @@ type CommandStops struct {
 	Repo     string
 	// MainHead reads the head of the repository's default branch.
 	MainHead func(ctx context.Context) (string, error)
-	// Checkout makes a checkout of main's head now, returns its directory,
-	// the commit checked out, and how to remove it.
-	Checkout func(ctx context.Context, name string) (dir, sha string, remove func(), err error)
+	// Checkout makes a checkout of commit sha of main, for the command
+	// name, and returns its directory and how to remove it.
+	Checkout func(ctx context.Context, name, sha string) (dir string, remove func(), err error)
 	Records  StopRecords
 	Log      *slog.Logger
 
 	once    sync.Once
+	invalid error
+	life    context.Context
+	end     context.CancelFunc
 	mu      sync.Mutex
 	last    map[string]state.StopResult
 	running map[string]bool
@@ -80,6 +113,10 @@ func (c *CommandStops) Name() string { return "the stop commands" }
 // load takes the kept results of the definitions that did not change.
 func (c *CommandStops) load(ctx context.Context) {
 	c.last, c.running = map[string]state.StopResult{}, map[string]bool{}
+	c.life, c.end = context.WithCancel(context.WithoutCancel(ctx))
+	if c.invalid = ValidateStops(c.Commands); c.invalid != nil {
+		return
+	}
 	var names []string
 	for _, cmd := range c.Commands {
 		names = append(names, cmd.Name)
@@ -104,12 +141,24 @@ func (c *CommandStops) load(ctx context.Context) {
 }
 
 // Stops starts the commands that are due, and returns the stops of the
-// last results. A command with no result yet is a stop.
+// last results. A command with no result yet is a stop. When main's head
+// cannot be read, the on-main commands keep their last results and do not
+// start.
 func (c *CommandStops) Stops(ctx context.Context) ([]Stop, error) {
 	c.once.Do(func() { c.load(ctx) })
-	head, err := c.MainHead(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("main's head: %w", err)
+	if c.invalid != nil {
+		return nil, c.invalid
+	}
+	head := ""
+	for _, cmd := range c.Commands {
+		if cmd.OnMain {
+			h, err := c.MainHead(ctx)
+			if err != nil {
+				c.Log.Warn("cannot read main's head: the on-main stop commands keep their last results", "err", err)
+			}
+			head = h
+			break
+		}
 	}
 	now := time.Now()
 	var out []Stop
@@ -117,11 +166,16 @@ func (c *CommandStops) Stops(ctx context.Context) ([]Stop, error) {
 	defer c.mu.Unlock()
 	for _, cmd := range c.Commands {
 		r, ok := c.last[cmd.Name]
-		due := !ok || (cmd.OnMain && r.MainSHA != head) || (cmd.Every > 0 && now.Sub(r.At) >= cmd.Every)
-		if due && !c.running[cmd.Name] {
+		var due bool
+		if cmd.OnMain {
+			due = head != "" && (!ok || r.MainSHA != head)
+		} else {
+			due = !ok || now.Sub(r.At) >= cmd.Every
+		}
+		if due && !c.running[cmd.Name] && c.life.Err() == nil {
 			c.running[cmd.Name] = true
 			c.wg.Add(1)
-			go c.run(context.WithoutCancel(ctx), cmd)
+			go c.run(cmd, head)
 		}
 		switch {
 		case !ok:
@@ -133,19 +187,36 @@ func (c *CommandStops) Stops(ctx context.Context) ([]Stop, error) {
 	return out, nil
 }
 
+// Close ends the runs (their process groups), and waits for them; no run
+// starts after it. Their results are not kept.
+func (c *CommandStops) Close() {
+	c.once.Do(func() { c.load(context.Background()) })
+	c.mu.Lock()
+	c.end()
+	c.mu.Unlock()
+	c.wg.Wait()
+}
+
 // Wait waits for the runs started.
 func (c *CommandStops) Wait() { c.wg.Wait() }
 
-// run runs cmd once on a checkout of main, and keeps its result.
-func (c *CommandStops) run(ctx context.Context, cmd StopCommand) {
+// run runs cmd once on a checkout of main (of head for an on-main command,
+// of main's head now otherwise), and keeps its result.
+func (c *CommandStops) run(cmd StopCommand, head string) {
 	defer c.wg.Done()
-	r := c.result(ctx, cmd)
+	ctx := c.life
+	log := c.Log.With("command", cmd.Name)
+	r := c.result(ctx, cmd, head, log)
 	r.Name, r.DefHash, r.At = cmd.Name, cmd.hash(), time.Now()
 	c.mu.Lock()
-	c.last[cmd.Name] = r
 	c.running[cmd.Name] = false
+	if ctx.Err() != nil {
+		c.mu.Unlock()
+		return // stopped: no result
+	}
+	c.last[cmd.Name] = r
 	c.mu.Unlock()
-	log := c.Log.With("command", cmd.Name, "main", r.MainSHA)
+	log = log.With("main", r.MainSHA)
 	if r.OK {
 		log.Info("the stop command passed")
 	} else {
@@ -156,31 +227,55 @@ func (c *CommandStops) run(ctx context.Context, cmd StopCommand) {
 	}
 }
 
-func (c *CommandStops) result(ctx context.Context, cmd StopCommand) state.StopResult {
-	dir, sha, remove, err := c.Checkout(ctx, cmd.Name)
-	if err != nil {
-		return state.StopResult{Reason: "cannot check main out: " + clipReason(err.Error())}
-	}
-	defer remove()
-	if len(cmd.Command) == 0 {
-		return state.StopResult{MainSHA: sha, Reason: "no command"}
-	}
+// result runs cmd; the timeout covers the checkout too. Reasons go into
+// the public check: cage's own errors, which may hold local paths, are
+// logged, not given.
+func (c *CommandStops) result(ctx context.Context, cmd StopCommand, head string, log *slog.Logger) state.StopResult {
 	timeout := cmd.Timeout
 	if timeout <= 0 {
 		timeout = DefaultStopTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	sha := head
+	if sha == "" {
+		h, err := c.MainHead(ctx)
+		if err != nil {
+			log.Warn("cannot read main's head for the stop command", "err", err)
+			return state.StopResult{Reason: "cannot read main's head"}
+		}
+		sha = h
+	}
+	dir, remove, err := c.Checkout(ctx, cmd.Name, sha)
+	if err != nil {
+		log.Warn("cannot check main out for the stop command", "err", err)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return state.StopResult{MainSHA: sha, Reason: fmt.Sprintf("took longer than %s", timeout)}
+		}
+		return state.StopResult{MainSHA: sha, Reason: "cannot check main out"}
+	}
+	defer remove()
 	x := exec.CommandContext(ctx, cmd.Command[0], cmd.Command[1:]...)
 	x.Dir = dir
 	x.Env = append(os.Environ(), "CAGE_MAIN_SHA="+sha, "CAGE_REPOSITORY="+c.Repo)
 	var stdout, stderr tail
 	x.Stdout, x.Stderr = &stdout, &stderr
-	// A group of its own, ended as one at the timeout.
+	// A group of its own, ended as one at the timeout, and after the run:
+	// nothing it left behind outlives its checkout.
 	x.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	x.Cancel = func() error { return syscall.Kill(-x.Process.Pid, syscall.SIGKILL) }
 	x.WaitDelay = 10 * time.Second
 	err = x.Run()
+	if x.Process != nil {
+		_ = syscall.Kill(-x.Process.Pid, syscall.SIGKILL)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) && x.ProcessState != nil {
+		// It ended; something it started kept its output open.
+		err = nil
+		if !x.ProcessState.Success() {
+			err = &exec.ExitError{ProcessState: x.ProcessState}
+		}
+	}
 	switch {
 	case err == nil:
 		return state.StopResult{MainSHA: sha, OK: true}
@@ -193,10 +288,16 @@ func (c *CommandStops) result(ctx context.Context, cmd StopCommand) state.StopRe
 	}
 	if reason == "" {
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			reason = fmt.Sprintf("exit status %d", exit.ExitCode())
-		} else {
-			reason = err.Error()
+		switch {
+		case !errors.As(err, &exit):
+			log.Warn("cannot start the stop command", "err", err)
+			reason = "cannot start the command"
+		default:
+			if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				reason = "killed by signal: " + ws.Signal().String()
+			} else {
+				reason = fmt.Sprintf("exit status %d", exit.ExitCode())
+			}
 		}
 	}
 	return state.StopResult{MainSHA: sha, Reason: clipReason(reason)}
@@ -231,7 +332,7 @@ func lastLine(s string) string {
 // check's public text.
 func clipReason(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r

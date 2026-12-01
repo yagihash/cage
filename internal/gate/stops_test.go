@@ -64,10 +64,8 @@ func newStopRig(t *testing.T, records *memRecords, cmds ...StopCommand) *stopRig
 			defer r.mu.Unlock()
 			return r.head, nil
 		},
-		Checkout: func(context.Context, string) (string, string, func(), error) {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			return t.TempDir(), r.head, func() {}, nil
+		Checkout: func(context.Context, string, string) (string, func(), error) {
+			return t.TempDir(), func() {}, nil
 		},
 	}
 	return r
@@ -172,4 +170,68 @@ func TestStopCommandsRunOneAtATime(t *testing.T) {
 		t.Error("not running")
 	}
 	r.c.Wait()
+}
+
+// A command that exits 0 but leaves a child holding its output passes, and
+// the child is ended; a command killed by a signal says so; Close ends a
+// run and keeps no result.
+func TestStopCommandsEnd(t *testing.T) {
+	r := newStopRig(t, &memRecords{kept: map[string]state.StopResult{}},
+		StopCommand{Name: "leaves", Command: []string{"sh", "-c", "sleep 30 & exit 0"}, OnMain: true},
+		StopCommand{Name: "signal", Command: []string{"sh", "-c", "kill -KILL $$"}, OnMain: true},
+	)
+	start := time.Now()
+	r.stops(t)
+	r.c.Wait()
+	got := map[string]string{}
+	for _, s := range r.stops(t) {
+		got[s.Source] = s.Reason
+	}
+	if _, ok := got["stop command leaves"]; ok || got["stop command signal"] != "killed by signal: killed" {
+		t.Errorf("stops %v", got)
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Errorf("took %s", time.Since(start))
+	}
+	r.c.Wait()
+
+	records := &memRecords{kept: map[string]state.StopResult{}}
+	slow := newStopRig(t, records, StopCommand{Name: "slow", Command: []string{"sleep", "30"}, OnMain: true})
+	slow.stops(t)
+	time.Sleep(100 * time.Millisecond)
+	start = time.Now()
+	slow.c.Close()
+	if time.Since(start) > 5*time.Second || len(records.kept) != 0 {
+		t.Errorf("close took %s, kept %v", time.Since(start), records.kept)
+	}
+	if _, err := slow.c.Stops(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	slow.c.mu.Lock()
+	running := slow.c.running["slow"]
+	slow.c.mu.Unlock()
+	if running {
+		t.Error("a run started after Close")
+	}
+}
+
+func TestValidateStops(t *testing.T) {
+	ok := StopCommand{Name: "a", Command: []string{"true"}, OnMain: true}
+	for _, bad := range [][]StopCommand{
+		{{Name: "a", Command: []string{"true"}}},
+		{{Name: "a", Command: []string{"true"}, OnMain: true, Every: time.Minute}},
+		{{Name: "a", OnMain: true}},
+		{{Command: []string{"true"}, OnMain: true}},
+		{ok, ok},
+	} {
+		if ValidateStops(bad) == nil {
+			t.Errorf("%+v passed", bad)
+		}
+	}
+	if err := ValidateStops([]StopCommand{ok, {Name: "b", Command: []string{"x"}, Every: time.Minute}}); err != nil {
+		t.Error(err)
+	}
+	if clipReason("a\u202eb\u200bc") != "a b c" {
+		t.Errorf("%q", clipReason("a\u202eb\u200bc"))
+	}
 }

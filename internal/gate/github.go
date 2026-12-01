@@ -769,16 +769,28 @@ func (g *GitHub) MergedSinceMergeBase(ctx context.Context, repo, base, head stri
 	return out, nil
 }
 
-// MainHead is the head of repo's default branch.
+// MainHead is the head of repo's default branch. Both reads are small and
+// answered from the ETag cache when nothing changed.
 func (g *GitHub) MainHead(ctx context.Context, repo string) (string, error) {
-	var c struct {
-		SHA string `json:"sha"`
+	var r struct {
+		DefaultBranch string `json:"default_branch"`
 	}
-	if err := g.doFresh(ctx, repo, "/repos/"+repo+"/commits/HEAD", &c); err != nil {
+	if err := g.do(ctx, repo, "GET", "/repos/"+repo, nil, &r); err != nil {
 		return "", err
 	}
-	if c.SHA == "" {
+	if r.DefaultBranch == "" {
+		return "", errors.New("no default branch")
+	}
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := g.do(ctx, repo, "GET", "/repos/"+repo+"/git/ref/heads/"+url.PathEscape(r.DefaultBranch), nil, &ref); err != nil {
+		return "", err
+	}
+	if ref.Object.SHA == "" {
 		return "", errors.New("no head")
 	}
-	return c.SHA, nil
+	return ref.Object.SHA, nil
 }
