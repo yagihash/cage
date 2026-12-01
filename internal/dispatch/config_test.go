@@ -46,6 +46,7 @@ func TestLoadConfigRefuses(t *testing.T) {
 		"bad repository":      {"agent: a.yaml\nprompt: p.md\nrepository: -x/y z\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "owner/name"},
 		"no agent":            {"prompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "agent is required"},
 		"no prompt":           {"agent: a.yaml\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "prompt is required"},
+		"planner alone":       {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\nplanner: pl.yaml\n", "go together"},
 		"negative":            {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndevelopers: -1\n", "developers"},
 		"short interval":      {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ninterval: 1s\n", "interval"},
 		"an unknown setting":  {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndaily_limit: 3\n", "daily_limit"},

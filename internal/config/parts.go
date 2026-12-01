@@ -185,6 +185,14 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	if p.Reviewer.Parallel != nil {
 		reviewCfg.Parallel = *p.Reviewer.Parallel
 	}
+	dispatchCfg := dispatch.Config{
+		Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
+		Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
+	}
+	if p.Planner != nil {
+		ps.Planner = filepath.Join(dir, "agent-planner.yaml")
+		dispatchCfg.Planner, dispatchCfg.PlannerPrompt, dispatchCfg.Goals = ps.Planner, filepath.Join(w.ProjectDir, PlannerPrompt), filepath.Join(w.ProjectDir, Goals)
+	}
 	roles := map[string]proxy.RoleConfig{
 		DeveloperRole: {Listen: fmt.Sprintf("127.0.0.1:%d", p.Developer.Port), Policy: developerPolicy},
 		ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: reviewerPolicy},
@@ -210,14 +218,10 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Tasks: ps.Developer,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
-		{ps.Dispatch, dispatch.Config{
-			Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
-			Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
-		}, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
+		{ps.Dispatch, dispatchCfg, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
 	}
 
 	if p.Planner != nil {
-		ps.Planner = filepath.Join(dir, "agent-planner.yaml")
 		// No tasks: a planner's run is not a task, and has no task's
 		// worktree (ADR-20261201T141137Z-d5d381f0).
 		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model})

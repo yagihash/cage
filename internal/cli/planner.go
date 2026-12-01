@@ -14,6 +14,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	cfgpkg "github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -122,7 +123,32 @@ func planMessage(goals string, tasks []task.Task) (string, error) {
 const plannerTimeout = 30 * time.Minute
 
 // ErrPlannerRuns means another planner of the project runs.
-var ErrPlannerRuns = errors.New("a planner runs already")
+var ErrPlannerRuns = dispatch.ErrPlannerRuns
+
+// cliPlanner runs the planner of dispatch.yaml (dispatch.Planner).
+type cliPlanner struct {
+	cfg  dispatch.Config
+	base string // the developer's base clone, which the planner clones
+	env  Env
+	logs string
+}
+
+func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []task.Task) (string, task.Plan, string, error) {
+	msg, err := planMessage(goals, tasks)
+	if err != nil {
+		return "", task.Plan{}, "", err
+	}
+	token := func(ctx context.Context) (string, error) { return ghLoginToken(p.env)(ctx, p.cfg.Repository) }
+	a, logPath, err := runPlanner(ctx, p.env.Cage, p.cfg.Planner, p.cfg.Repository, p.base, p.cfg.PlannerPrompt, msg, p.logs, token, p.env)
+	if err != nil {
+		if logPath != "" {
+			err = fmt.Errorf("%w (output: %s)", err, logPath)
+		}
+		return "", task.Plan{}, "", err
+	}
+	plan, err := a.Plan()
+	return a.Status, plan, a.Report, err
+}
 
 // runPlanner starts the planner of the agent configuration at config on a
 // fresh clone of repo's main (from its base clone), with the prompt file

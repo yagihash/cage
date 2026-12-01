@@ -244,6 +244,10 @@ func TestWritePartsWithAPlanner(t *testing.T) {
 	if err != nil || p.Roles[PlannerRole].Listen != "127.0.0.1:18203" || p.Roles[PlannerRole].Policy != "cage-planner" {
 		t.Errorf("proxy roles = %+v, %v", p.Roles, err)
 	}
+	dc, err := dispatch.LoadConfig(ps.Dispatch)
+	if err != nil || dc.Planner != ps.Planner || dc.Goals != filepath.Join(dir, Goals) || dc.PlannerPrompt != filepath.Join(dir, PlannerPrompt) {
+		t.Errorf("dispatch = %+v, %v", dc, err)
+	}
 
 	dir = writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
 	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
