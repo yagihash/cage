@@ -44,6 +44,10 @@ func TestTurn(t *testing.T) {
 			say(rev, "COMMENTED", "h1", review.AskUserMarker), say(usr, "CHANGES_REQUESTED", "h1", "no")}}, Developer},
 		"user asked on an older head": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
 			say(usr, "CHANGES_REQUESTED", "h0", "no"), say(rev, "APPROVED", "h1", "")}}, User},
+		"reviewer asks on the head, user on an older one": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
+			say(usr, "CHANGES_REQUESTED", "h0", "no"), say(rev, "CHANGES_REQUESTED", "h1", "")}}, Developer},
+		"merged or closed": {ready, Snapshot{Ended: true}, Done},
+		"reviewer gave up": {ready, Snapshot{Pull: pull, CI: passed, ReviewerGaveUp: true}, Nobody},
 	} {
 		if got, why := Turn(c.t, c.s, rev, usr); got != c.want {
 			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)
@@ -68,5 +72,26 @@ func TestGoal(t *testing.T) {
 	}
 	if got := Goal(task.Task{Name: "00001-a"}, Snapshot{}, "no open pull request", "o/r", "r", "u"); !strings.Contains(got, "no open pull request.") {
 		t.Errorf("with no pull request:\n%s", got)
+	}
+}
+
+// The reviewer's request is not given once it handed the pull request to
+// the user; the user's request on an older commit is said to wait; a CI
+// failure with no run reads whole.
+func TestGoalLeavesWhatWaitsForTheUser(t *testing.T) {
+	s := Snapshot{
+		Pull: github.OpenPull{Number: 7, Head: "h1"},
+		CI:   github.CIResult{State: github.CIFailed, Failures: []github.CIFailure{{}}},
+		Talk: []gate.Talk{
+			{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h0", ReviewID: 3},
+			{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9, Body: review.AskUserMarker},
+		},
+	}
+	got := Goal(task.Task{Name: "00001-a"}, s, "CI failed on the head", "o/r", "rev[bot]", "usr")
+	if strings.Contains(got, "pullrequestreview-9") || !strings.Contains(got, "older commit") || !strings.Contains(got, "handed the pull request to the user") {
+		t.Errorf("goal:\n%s", got)
+	}
+	if !strings.Contains(got, "- CI failed on the head.\n") {
+		t.Errorf("a CI failure with no run:\n%s", got)
 	}
 }

@@ -77,3 +77,24 @@ func TestSnapshotWithNoPull(t *testing.T) {
 		t.Errorf("snapshot = %+v, %v", s, err)
 	}
 }
+
+// With no open pull request, a merged or closed one says the task ended.
+func TestSnapshotOfAnEndedTask(t *testing.T) {
+	testenv.NeedsPorts(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("state") == "all" {
+			w.Write([]byte(`[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`))
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(srv.Close)
+	r := newRig(t, 2)
+	r.d.Repo = "o/r"
+	r.d.GitHub = github.New(&gate.GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()})
+	n := r.add(t, task.PROpen)
+	tk, _ := r.store.Get(ctx, n)
+	if s, err := r.d.snapshot(ctx, tk); err != nil || !s.Ended || s.Pull.Number != 0 {
+		t.Errorf("snapshot = %+v, %v", s, err)
+	}
+}

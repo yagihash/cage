@@ -26,6 +26,13 @@ const (
 	// Merge: the reviewer approved the head; the gate and the merge (or the
 	// user's approval, which the gate asks for) are next.
 	Merge Mover = "merge"
+	// Done: the task's pull request has merged or closed; the round's sync
+	// ends the task.
+	Done Mover = "done"
+	// Nobody: the one whose turn it is has given up on the head, and the
+	// developer cannot move it either; the task goes to the user as a
+	// design question.
+	Nobody Mover = "nobody"
 )
 
 // Turn decides whose move a started task waits for, from its snapshot
@@ -39,6 +46,8 @@ const (
 // the gate, and waiting on it would stall.
 func Turn(t task.Task, s Snapshot, reviewer, user string) (m Mover, why string) {
 	switch {
+	case s.Pull.Number == 0 && s.Ended:
+		return Done, "the pull request has merged or closed"
 	case s.Pull.Number == 0:
 		return Developer, "no open pull request"
 	case s.Pull.Draft:
@@ -61,15 +70,17 @@ func Turn(t task.Task, s Snapshot, reviewer, user string) (m Mover, why string) 
 	if review.ProgressOf(pr, reviewer, user).WaitsForUser {
 		return User, "the reviewer handed the pull request to the user"
 	}
-	if userAsks {
-		return User, "the user's change request is on an older commit: the user looks again"
-	}
 	prev, ok := review.PreviousOf(pr, reviewer)
+	onHead := ok && prev.CommitID == s.Pull.Head
 	switch {
-	case ok && prev.CommitID == s.Pull.Head && prev.State == "CHANGES_REQUESTED":
+	case onHead && prev.State == "CHANGES_REQUESTED":
 		return Developer, "the reviewer requested changes on the head"
-	case ok && prev.CommitID == s.Pull.Head && prev.State == "APPROVED":
+	case userAsks:
+		return User, "the user's change request is on an older commit: the user looks again"
+	case onHead && prev.State == "APPROVED":
 		return Merge, "the reviewer approved the head"
+	case s.ReviewerGaveUp:
+		return Nobody, "cage review stopped starting the reviewer on the head"
 	}
 	return Reviewer, "the head has no verdict of the reviewer yet"
 }
@@ -97,9 +108,9 @@ func Goal(t task.Task, s Snapshot, why, repo, reviewer, user string) string {
 			facts = append(facts, "It conflicts with "+s.Base+".")
 		}
 		for _, f := range s.CI.Failures {
-			line := "CI failed on the head:"
+			line := "CI failed on the head"
 			if f.RunURL != "" {
-				line += " " + f.RunURL
+				line += ": " + f.RunURL
 			}
 			if f.RunID != 0 {
 				line += fmt.Sprintf(" (gh run view %d --log-failed)", f.RunID)
@@ -110,10 +121,23 @@ func Goal(t task.Task, s Snapshot, why, repo, reviewer, user string) string {
 			facts = append(facts, line+".")
 		}
 		pr := gate.PullRequest{Number: s.Pull.Number, HeadSHA: s.Pull.Head, Talk: s.Talk}
-		for _, who := range []struct{ login, name string }{{reviewer, "The reviewer"}, {user, "The user"}} {
-			if p, ok := review.PreviousOf(pr, who.login); ok && p.State == "CHANGES_REQUESTED" && p.CommitID == s.Pull.Head {
-				facts = append(facts, fmt.Sprintf("%s requested changes on the head: %s", who.name, reviewURL(repo, s.Pull.Number, p.ReviewID)))
-			}
+		userPrev, userOK := review.PreviousOf(pr, user)
+		userAsks := userOK && userPrev.State == "CHANGES_REQUESTED"
+		handed := review.ProgressOf(pr, reviewer, user).WaitsForUser
+		// The reviewer's request waits for the user once it handed the pull
+		// request over, unless the user has asked on the head too.
+		if p, ok := review.PreviousOf(pr, reviewer); ok && p.State == "CHANGES_REQUESTED" && p.CommitID == s.Pull.Head &&
+			(!handed || userAsks && userPrev.CommitID == s.Pull.Head) {
+			facts = append(facts, "The reviewer requested changes on the head: "+reviewURL(repo, s.Pull.Number, p.ReviewID))
+		}
+		switch {
+		case userAsks && userPrev.CommitID == s.Pull.Head:
+			facts = append(facts, "The user requested changes on the head: "+reviewURL(repo, s.Pull.Number, userPrev.ReviewID))
+		case userAsks:
+			facts = append(facts, "The user's change request is on an older commit: it waits for the user to look again, not for you.")
+		}
+		if handed {
+			facts = append(facts, "The reviewer handed the pull request to the user, who has not answered.")
 		}
 	}
 	b.WriteString("\nFacts:\n")
