@@ -94,7 +94,7 @@ func PartsDir(l layout.Layout) string { return filepath.Join(l.State(), "config"
 
 // DefaultAllowRead is what the agents of every project may read besides
 // cage.yaml's allow_read, and DefaultPath what is put on their PATH
-// (ADR-20261201T135138Z-85b43464): the tools the agents are told to
+// (ADR-060): the tools the agents are told to
 // run, installed by the user's mise outside the sandbox.
 var (
 	DefaultAllowRead = []string{"~/.local/share/mise/installs/jactionlint"}

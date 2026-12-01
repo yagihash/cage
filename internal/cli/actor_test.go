@@ -361,7 +361,7 @@ func TestEndedErrIsNotStartedOnlyWhenSure(t *testing.T) {
 	}
 }
 
-// ADR-20261201T004307Z-c7a5e86a: once a run has ended and its session is
+// ADR-057: once a run has ended and its session is
 // kept, Ended is told what its structured output says; a result with none
 // is an end that said nothing.
 func TestAgentActorTellsHowTheRunEnded(t *testing.T) {

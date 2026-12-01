@@ -40,7 +40,7 @@ const (
 	// no developer works on it until the decision is made.
 	DesignQuestion State = "design_question"
 	// ReviewStuck is a task whose pull request's head cage review gave up
-	// on (ADR-20261201T133514Z-6c4560b8): it waits for the user's cage task
+	// on (ADR-059): it waits for the user's cage task
 	// retry, or a new push.
 	ReviewStuck State = "review_stuck"
 )
@@ -134,7 +134,7 @@ type Task struct {
 	// ReadyHead is the head commit of the pull request when the developer
 	// last ended as ready: what the gate may pass. Empty while the developer
 	// works, after it asked a question, and until it ends as ready
-	// (ADR-20261201T004307Z-c7a5e86a).
+	// (ADR-057).
 	ReadyHead string `json:"ready_head,omitempty"`
 	// Question is what the task waits for while it waits for a design
 	// decision: the developer's question, or why cage stopped waking it.
@@ -146,7 +146,7 @@ type Task struct {
 	// GaveUpHead is, for a review task, the head commit cage review gave up
 	// on: the reviewer ended without a review as often as it may there. It
 	// is not started on it again until the user says so (cage task retry)
-	// or the head moves (ADR-20261201T133514Z-6c4560b8).
+	// or the head moves (ADR-059).
 	GaveUpHead string `json:"gave_up_head,omitempty"`
 }
 
@@ -352,14 +352,14 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 7 {
-			// Form 7 (ADR-20261201T004307Z-c7a5e86a) counts the wakes per
+			// Form 7 (ADR-057) counts the wakes per
 			// task, not per cause.
 			if err := wakesPerTask(ctx, tx); err != nil {
 				return err
 			}
 		}
 		if v < 8 {
-			// Form 8 (ADR-20261201T004307Z-c7a5e86a) adds the head the
+			// Form 8 (ADR-057) adds the head the
 			// developer ended as ready on, the design question, and the
 			// count of the developer's starts.
 			for _, q := range []string{
@@ -373,7 +373,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 9 {
-			// Form 9 (ADR-20261201T133514Z-6c4560b8) adds the head cage
+			// Form 9 (ADR-059) adds the head cage
 			// review gave up on.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN gave_up_head TEXT NOT NULL DEFAULT ''"); err != nil {
 				return err
@@ -1179,7 +1179,7 @@ func (s *Store) StuckOnReview(ctx context.Context, name string) error {
 }
 
 // Retry forgets the give-up of cage review that holds the task name
-// (ADR-20261201T133514Z-6c4560b8). A review task forgets the head it keeps.
+// (ADR-059). A review task forgets the head it keeps.
 // A dev task in review_stuck is pr_open again, and every open review task
 // that gave up on its ready head (the pull request's head, while it is
 // stuck) forgets it, in one transaction: the store does not know which
@@ -1230,7 +1230,7 @@ func (s *Store) PROpened(ctx context.Context, name string) error { return s.move
 
 // AskDesign moves the task to design_question, with what it waits for: the
 // developer's question, or why the dispatcher stopped waking it (ADR-037,
-// ADR-20261201T004307Z-c7a5e86a), as Question cuts it. The counts of wakes
+// ADR-057), as Question cuts it. The counts of wakes
 // are forgotten, so that they start again when the decision has been made,
 // and so is the ready head: nothing of the task is ready until the
 // developer ends as ready again.
@@ -1357,7 +1357,7 @@ func (s *Store) ForgetReadyHead(ctx context.Context, name string) error {
 }
 
 // WakeCount is what the store keeps of the wakes of a task's developer:
-// one count per task, not per cause (ADR-20261201T004307Z-c7a5e86a).
+// one count per task, not per cause (ADR-057).
 type WakeCount struct {
 	// N is how many times the developer was woken over the task's life,
 	// until the task goes to a design question.

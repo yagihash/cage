@@ -118,7 +118,7 @@ type PullRequest struct {
 	Task *TaskState
 }
 
-// TaskState is what the gate reads of a cage task (ADR-20261201T004307Z-c7a5e86a).
+// TaskState is what the gate reads of a cage task (ADR-057).
 type TaskState struct {
 	// Started: the task is running or pr_open, the states in which its
 	// pull request may be passed.

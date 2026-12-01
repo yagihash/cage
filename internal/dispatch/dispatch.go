@@ -1,6 +1,6 @@
 // Package dispatch is the dispatcher (Phase 5-3, ADR-037): it starts
 // developers on the tasks that wait, and wakes a developer when its task is
-// the developer's turn (ADR-20261201T004307Z-c7a5e86a). It is a loop over
+// the developer's turn (ADR-057). It is a loop over
 // the task store, with the context and the logger from the caller, so that
 // cage up can run it with the others.
 //
@@ -24,7 +24,7 @@ import (
 
 // MaxWakes is how many times a task's developer is woken over the task's
 // life, without the user, until the task goes to a design question
-// (ADR-20261201T004307Z-c7a5e86a: per task, not per reason). A task that is
+// (ADR-057: per task, not per reason). A task that is
 // still the developer's after that is not mended by waking. A constant, not
 // a setting (ADR-037).
 const MaxWakes = 10
@@ -204,7 +204,7 @@ func (d *Dispatcher) look(ctx context.Context, t task.Task) (Snapshot, Mover, st
 }
 
 // one decides whose turn a task that has started, with no developer
-// running, is (ADR-20261201T004307Z-c7a5e86a), and wakes the developer with
+// running, is (ADR-057), and wakes the developer with
 // the one goal when it is the developer's. It reports whether a developer
 // was woken.
 func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, error) {
@@ -285,7 +285,7 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		return false, nil
 	}
 	// The developer works again: nothing of the task is ready until it ends
-	// as ready again (ADR-20261201T004307Z-c7a5e86a).
+	// as ready again (ADR-057).
 	if !d.DryRun && t.ReadyHead != "" {
 		if err := d.Store.ForgetReadyHead(ctx, t.Name); err != nil {
 			return false, err
@@ -299,7 +299,7 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		// the developer could not have pushed; one failure alone does not
 		// stop the waking. Any other failure (a lock wait that timed out: it
 		// may have started late) is not counted
-		// (ADR-20261201T004307Z-c7a5e86a).
+		// (ADR-057).
 		if errors.Is(err, ErrNotStarted) && !d.DryRun {
 			d.Log.Warn("the developer did not start; the wake is counted", "task", t.Name, "err", err)
 			if rerr := d.Store.RecordWakeNotStarted(ctx, t.Name); rerr != nil {
@@ -321,7 +321,7 @@ func started(st task.State) bool {
 }
 
 // stick moves the task to review_stuck, and tells the user
-// (ADR-20261201T133514Z-6c4560b8).
+// (ADR-059).
 func (d *Dispatcher) stick(ctx context.Context, t task.Task, why string) error {
 	if err := d.Store.StuckOnReview(ctx, t.Name); err != nil {
 		return err

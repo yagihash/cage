@@ -108,7 +108,7 @@ type Project struct {
 	Claude string `yaml:"claude"`
 	// AllowRead are more places, directories or files, that the agents of
 	// both roles may read in the sandbox, besides DefaultAllowRead
-	// (ADR-20261201T135138Z-85b43464). Each is absolute, or starts with ~/.
+	// (ADR-060). Each is absolute, or starts with ~/.
 	AllowRead []string `yaml:"allow_read"`
 	// Developer and Reviewer are how the agents of the two roles run.
 	Developer Agents `yaml:"developer"`

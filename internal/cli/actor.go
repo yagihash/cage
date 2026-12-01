@@ -201,7 +201,7 @@ func (a *AgentActor) resumeArgs(session, message string) []string {
 }
 
 // endSchema is the JSON schema of the developer's structured output: how
-// its run ends (ADR-20261201T004307Z-c7a5e86a). claude holds the developer's
+// its run ends (ADR-057). claude holds the developer's
 // last answer to it, and puts it in the result's structured_output.
 const endSchema = `{"type":"object","properties":{` +
 	`"status":{"type":"string","enum":["ready","question"],"description":"ready: the pull request is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +

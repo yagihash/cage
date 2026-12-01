@@ -25,7 +25,7 @@ const (
 	User Mover = "user"
 	// Stuck: cage review gave up on the head; the task is review_stuck
 	// until the user's cage task retry, or a new push
-	// (ADR-20261201T133514Z-6c4560b8).
+	// (ADR-059).
 	Stuck Mover = "review-stuck"
 	// Merge: the reviewer approved the head; the gate and the merge (or the
 	// user's approval, which the gate asks for) are next.
@@ -36,7 +36,7 @@ const (
 )
 
 // Turn decides whose move a started task waits for, from its snapshot
-// (ADR-20261201T004307Z-c7a5e86a). It lists only the others' turns, each
+// (ADR-057). It lists only the others' turns, each
 // while they can still act: whatever it does not list is the developer's,
 // so that a state nobody thought of wakes the developer instead of
 // stalling. why says what decided it, for the log.
@@ -86,7 +86,7 @@ func Turn(t task.Task, s Snapshot, reviewer, user string) (m Mover, why string) 
 }
 
 // Goal is the one message that wakes a developer
-// (ADR-20261201T004307Z-c7a5e86a): the goal, in every wake, so that it is
+// (ADR-057): the goal, in every wake, so that it is
 // not lost to a long session's compaction, and the facts cage read, which
 // are not instructions. why is what made it the developer's turn.
 func Goal(t task.Task, s Snapshot, why, repo, reviewer, user string) string {

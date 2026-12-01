@@ -670,7 +670,7 @@ func TestTaskWithBothConfigs(t *testing.T) {
 	}
 }
 
-// ADR-20261201T133514Z-6c4560b8: cage task show says the head cage review
+// ADR-059: cage task show says the head cage review
 // gave up on, and cage task retry forgets it; a review task it has not
 // given up on is refused, and so is a dev task that is not review_stuck.
 func TestTaskRetry(t *testing.T) {
