@@ -48,7 +48,7 @@ func TestPlan(t *testing.T) {
 	os.Unsetenv("LANG") // restored below; the test wants a known set
 	os.Unsetenv("COLORTERM")
 	t.Setenv("GITHUB_TOKEN", "from-the-shell") // must not reach the agent
-	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nmodel: m\nallow_read: [~/go/pkg/mod]\n")
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nmodel: m\nallow_read: [~/go/pkg/mod]\npath: [~/go/pkg/mod/bin]\n")
 	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", []string{"-p", "hi"})
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestPlan(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("env names = %v, want %v", got, want)
 	}
-	if env["HTTPS_PROXY"] != "http://127.0.0.1:18091" || env["CLAUDE_CODE_TMPDIR"] != "/private/tmp/cage.1" || env["PATH"] != filepath.Join(l.Dir, "bin")+":"+fixedPath {
+	if env["HTTPS_PROXY"] != "http://127.0.0.1:18091" || env["CLAUDE_CODE_TMPDIR"] != "/private/tmp/cage.1" || env["PATH"] != filepath.Join(l.Dir, "bin")+":"+c.Path[0]+":"+fixedPath {
 		t.Errorf("env = %v", env)
 	}
 	wantArgs := []string{"--settings", filepath.Join(l.Dir, "settings.json"), "--setting-sources", "", "--strict-mcp-config", "--model", "m", "-p", "hi"}
@@ -143,10 +143,11 @@ func TestPlanRefuses(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for name, y := range map[string]string{
-		"no proxy":    "worktree: w\n",
-		"no worktree": "proxy: p.yaml\n",
-		"allow /":     "proxy: p.yaml\nworktree: w\nallow_read: [/]\n",
-		"unknown":     "proxy: p.yaml\nworktree: w\nextra: 1\n",
+		"no proxy":                "worktree: w\n",
+		"no worktree":             "proxy: p.yaml\n",
+		"allow /":                 "proxy: p.yaml\nworktree: w\nallow_read: [/]\n",
+		"path outside allow_read": "proxy: p.yaml\nworktree: w\nallow_read: [/opt/a]\npath: [/opt/b]\n",
+		"unknown":                 "proxy: p.yaml\nworktree: w\nextra: 1\n",
 	} {
 		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".yaml")
 		os.WriteFile(path, []byte(y), 0o600)
@@ -697,5 +698,29 @@ func TestTakeBackLeavesAnIgnoredSIGTTOUIgnored(t *testing.T) {
 	takeBack(f)
 	if !signal.Ignored(syscall.SIGTTOU) {
 		t.Error("SIGTTOU was ignored before takeBack and is not after")
+	}
+}
+
+// ADR-20261201T135138Z-85b43464: allow_read names files as well as
+// directories; a file's Read rule is the file alone, and what is not there
+// yet gets both.
+func TestAllowReadTakesFiles(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "tool.conf")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "missing")
+	files, missing := map[string]bool{}, map[string]bool{}
+	markFiles(files, missing, []string{dir, file, gone})
+	if len(files) != 1 || !files[file] || len(missing) != 1 || !missing[gone] {
+		t.Errorf("files = %v, missing = %v", files, missing)
+	}
+	// What is not there yet gets the rules of both.
+	rules := toolRules([]string{dir, file, gone}, files, missing, "/w")
+	for _, want := range []string{"Read(/" + dir + "/**)", "Read(/" + file + ")", "Read(/" + gone + ")", "Read(/" + gone + "/**)"} {
+		if !slices.Contains(rules, want) {
+			t.Errorf("rules lack %s: %v", want, rules)
+		}
 	}
 }

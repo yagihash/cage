@@ -106,6 +106,10 @@ type Project struct {
 	// Claude is the claude executable the agents run. Empty means the one
 	// in PATH.
 	Claude string `yaml:"claude"`
+	// AllowRead are more places, directories or files, that the agents of
+	// both roles may read in the sandbox, besides DefaultAllowRead
+	// (ADR-20261201T135138Z-85b43464). Each is absolute, or starts with ~/.
+	AllowRead []string `yaml:"allow_read"`
 	// Developer and Reviewer are how the agents of the two roles run.
 	Developer Agents `yaml:"developer"`
 	Reviewer  Agents `yaml:"reviewer"`
@@ -237,6 +241,17 @@ func (w *Workspace) validate() error {
 	}
 	if p.Developer.Port != 0 && p.Developer.Port == p.Reviewer.Port {
 		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))
+	}
+	// What else would open is refused when the agent starts (agent.yaml's
+	// own checks); here, only what cage.yaml alone can tell.
+	for _, a := range p.AllowRead {
+		rest, home := strings.CutPrefix(a, "~/")
+		switch {
+		case !filepath.IsAbs(a) && !home:
+			errs = append(errs, fmt.Errorf("%s: allow_read %q must be absolute or start with ~/", ProjectFile, a))
+		case home && (filepath.Clean(rest) == "." || strings.HasPrefix(filepath.Clean(rest), "..")), filepath.Clean(a) == "/":
+			errs = append(errs, fmt.Errorf("%s: allow_read %q would open the home directory or more", ProjectFile, a))
+		}
 	}
 	return errors.Join(errs...)
 }

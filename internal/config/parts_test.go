@@ -28,9 +28,10 @@ func writePrompts(t *testing.T, dir string, files ...string) {
 }
 
 // Every file cage up writes is read back by its own part (ADR-015), with
-// the values of cages.yaml and cage.yaml in it.
+// the values of cages.yaml and cage.yaml in it. allow_read goes to both
+// roles after the defaults (ADR-20261201T135138Z-85b43464).
 func TestWriteParts(t *testing.T) {
-	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nclaude: ~/bin/claude\n"+
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nclaude: ~/bin/claude\nallow_read: [~/tools, /opt/x/tool.conf]\n"+
 		"developer: {port: 18201, model: m-dev, parallel: 3}\nreviewer: {port: 18202, model: m-review, parallel: 2}\n"+who)
 	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt, GatePolicy)
 	w, err := Load(dir)
@@ -80,7 +81,9 @@ func TestWriteParts(t *testing.T) {
 		if a.Proxy != ps.Proxy || a.Model != tt.model || a.Claude != filepath.Join(home, "bin", "claude") ||
 			a.DataDir != l.Base || a.Worktree != filepath.Join(l.Worktrees(), tt.worktree) ||
 			a.Tasks.Repository != "yagihash/rivus" || a.Tasks.Base != base ||
-			len(a.AllowRead) != 1 || a.AllowRead[0] != filepath.Join(base, ".git", "objects") {
+			strings.Join(a.AllowRead, " ") != strings.Join([]string{filepath.Join(base, ".git", "objects"),
+				filepath.Join(home, ".local/share/mise/installs/jactionlint"), filepath.Join(home, "tools"), "/opt/x/tool.conf"}, " ") ||
+			len(a.Path) != 1 || !strings.HasPrefix(a.Path[0], filepath.Join(home, ".local/share/mise/installs/jactionlint")) {
 			t.Errorf("agent %s = %+v", tt.path, a)
 		}
 	}
