@@ -185,3 +185,41 @@ func (s *Store) GateForget(ctx context.Context, repo string, open []int) error {
 		return nil
 	})
 }
+
+// GateForgetRepos removes the gate's records of the repositories not in
+// keep: ones the gate no longer watches.
+func (s *Store) GateForgetRepos(ctx context.Context, keep []string) error {
+	k := map[string]bool{}
+	for _, r := range keep {
+		k[strings.ToLower(r)] = true
+	}
+	return s.gateTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT repo FROM gate_pulls UNION SELECT DISTINCT repo FROM gate_plus_ones")
+		if err != nil {
+			return err
+		}
+		var gone []string
+		for rows.Next() {
+			var r string
+			if err := rows.Scan(&r); err != nil {
+				rows.Close()
+				return err
+			}
+			if !k[r] {
+				gone = append(gone, r)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, r := range gone {
+			for _, q := range []string{"DELETE FROM gate_plus_ones WHERE repo = ?", "DELETE FROM gate_pulls WHERE repo = ?"} {
+				if _, err := tx.ExecContext(ctx, q, r); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}

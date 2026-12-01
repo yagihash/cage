@@ -108,15 +108,32 @@ missing contains "ci-ok has not passed on the head commit" if not input.ci_ok
 
 missing contains "the reviewer has not approved the head commit" if not input.reviewer_approved
 
-missing contains "the user's approval is needed, and the user cannot approve their own pull request: merge it with the bypass" if {
+# The user's +1 on the pull request's body, bound to this head, stands for
+# the user's approval, also of their own pull request, and lifts the stops
+# for this pull request (ADR-20261201T154554Z-ffddefed). Nothing else.
+missing contains msg if {
 	needs_user
 	input.author_is_user
+	not input.user_plus_one
+	msg := own_pull_msg
 }
+
+default own_pull_msg := "the user's approval is needed, and the user cannot approve their own pull request: +1 its description"
+
+own_pull_msg := unbound_msg if input.user_plus_one_unbound
+
+# The user's +1 is there, but stands for no head the gate can tell the
+# user saw: it was there when the gate first saw this head, or a commit
+# was pushed after it.
+unbound_msg := "the user's +1 does not count for this head (it was there before the gate saw the head, or a commit came after it): remove it and add it again"
 
 # The user's change request stands until the user approves or dismisses
 # it, whatever the pull request changes (a dismissal by anyone else does
 # not count).
-missing contains "the user requested changes" if input.user_requested_changes
+missing contains "the user requested changes" if {
+	input.user_requested_changes
+	not input.user_plus_one
+}
 
 missing contains msg if {
 	some line in input.unreadable_dependencies
@@ -127,12 +144,18 @@ missing contains msg if {
 	needs_user
 	not input.author_is_user
 	not input.user_approved
+	not input.user_plus_one
 	msg := user_approval_msg
 }
 
 default user_approval_msg := "the user has not approved the head commit"
 
-user_approval_msg := sprintf("the user has not approved the head commit (%s)", [concat("; ", sort(key_reasons))]) if count(key_reasons) > 0
+user_approval_msg := sprintf("the user has not approved the head commit (%s)", [concat("; ", sort(key_reasons))]) if {
+	count(key_reasons) > 0
+	not input.user_plus_one_unbound
+}
+
+user_approval_msg := unbound_msg if input.user_plus_one_unbound
 
 missing contains msg if {
 	some n in input.unmerged_dependencies
@@ -142,6 +165,7 @@ missing contains msg if {
 # A stop (the Mac's tests, a scheduled workflow, the monitor) holds every
 # pull request.
 missing contains msg if {
+	not input.user_plus_one
 	some st in input.stops
 	msg := sprintf("stopped by %s: %s", [st.source, st.reason])
 }

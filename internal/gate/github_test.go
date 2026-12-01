@@ -69,6 +69,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"id": 1, "user": map[string]any{"login": reviewer}, "state": "APPROVED", "commit_id": head},
 			{"id": 2, "user": map[string]any{"login": user}, "state": "DISMISSED", "commit_id": "old"},
 		})
+	case path == "/repos/o/r/issues/7/reactions" && r.URL.Query().Get("content") == "+1":
+		emptyAfterFirst([]map[string]any{
+			{"id": 41, "user": map[string]any{"login": "YagiHash"}, "content": "+1"},
+			{"id": 42, "user": map[string]any{"login": reviewer}, "content": "+1"},
+		})
 	case path == "/repos/o/r/issues/7/timeline" && f.failTimeline:
 		http.Error(w, "boom", http.StatusInternalServerError)
 	case path == "/repos/o/r/issues/7/timeline":
@@ -474,5 +479,81 @@ func TestPullMergeableSkipsTheETagCache(t *testing.T) {
 	}
 	if m, state, base, err := g.PullMergeable(context.Background(), repo, 7); err != nil || m == nil || *m || state != "dirty" || base != "main" {
 		t.Errorf("second: %v, %q, %q, %v", m, state, base, err)
+	}
+}
+
+// fakeRecords stands in for the gate's records in the state store.
+type fakeRecords struct {
+	round  int64
+	stands bool
+	seen   [][]int64
+	forgot []int
+	fail   error
+}
+
+func (f *fakeRecords) GateRound(context.Context) (int64, error) {
+	f.round++
+	return f.round, f.fail
+}
+
+func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _ string, ids []int64, _ int64) (bool, error) {
+	f.seen = append(f.seen, ids)
+	return f.stands, nil
+}
+
+func (f *fakeRecords) GateForget(_ context.Context, _ string, open []int) error {
+	f.forgot = open
+	return nil
+}
+
+func (f *fakeRecords) GateForgetRepos(context.Context, []string) error { return nil }
+
+// The user's +1s, and only theirs, go to the records; one that stands
+// passes a pull request that waited for the user, and the check says so.
+func TestRoundTakesTheUsersPlusOne(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	g.Reactions = true
+	rec := &fakeRecords{stands: true}
+	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Records: rec}
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.seen) != 1 || len(rec.seen[0]) != 1 || rec.seen[0][0] != 41 {
+		t.Errorf("seen %v", rec.seen)
+	}
+	if len(rec.forgot) != 1 || rec.forgot[0] != 7 {
+		t.Errorf("forgot all but %v", rec.forgot)
+	}
+	if len(f.runs) != 1 || f.runs[0]["conclusion"] != "success" {
+		t.Fatalf("runs %v", f.runs)
+	}
+	out, _ := f.runs[0]["output"].(map[string]any)
+	if s, _ := out["summary"].(string); !strings.Contains(s, "+1") {
+		t.Errorf("summary %q", s)
+	}
+	// Without its records, the gate decides nothing: the pass is taken back.
+	rec.fail, rec.seen = errors.New("locked"), nil
+	if err := r.Round(ctx); err == nil {
+		t.Error("a round without records succeeded")
+	}
+	if len(rec.seen) != 0 || f.runs[len(f.runs)-1]["conclusion"] == "success" {
+		t.Errorf("seen %v, last run %v", rec.seen, f.runs[len(f.runs)-1])
+	}
+}
+
+// A +1 that is there but stands for no head is told: the user adds it
+// again.
+func TestAnUnboundPlusOneIsTold(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	g.Reactions = true
+	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Records: &fakeRecords{}}
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := f.runs[0]["output"].(map[string]any)
+	if s, _ := out["summary"].(string); !strings.Contains(s, "remove it and add it again") {
+		t.Errorf("summary %q", s)
 	}
 }

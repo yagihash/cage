@@ -75,7 +75,7 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 ## Why is it stuck?
 
 - A task does not start: see `cage task show NAME` (dependencies, state); `developer.parallel: 0` in cage.yaml pauses dispatch; is `cage up` running?
-- A PR does not merge: read the `cage/gate` check's text on the PR; it says what is missing (reviewer's approval, the user's approval, CI, a dependency, size).
+- A PR does not merge: read the `cage/gate` check's text on the PR; it says what is missing (reviewer's approval, the user's approval, CI, a dependency, size, a stop). The user's approval can also be a +1 from the user on the PR's description, bound to the head they saw: it works on the user's own PRs (yours too, which use the user's account), and it lifts the stops for that PR only. It never replaces the reviewer's approval or CI. Ask the user for it; never add it.
 - `cage up` will not start: run `cage project check` and fix what does not hold with the cage-ops-setup skill.
 - The queue runs dry with a planner: `cage task list` prints the planner's state on stderr. `wait` or `reached`: it waits for a change (goals.md, a task added or ended); `stopped after N failed runs`: its answers could not be written (see `logs/up.log` and `state/planner/`), and a change of goals.md starts it again. Without `goals.md`, it is not started.
 

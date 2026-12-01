@@ -188,3 +188,24 @@ func TestGateForget(t *testing.T) {
 		t.Errorf("%d pulls, %d +1s of #7 left", n, m)
 	}
 }
+
+// The records of a repository no longer watched are removed.
+func TestGateForgetRepos(t *testing.T) {
+	s, _ := gateStore(t)
+	r := round(t, s)
+	for _, repo := range []string{"o/a", "o/b"} {
+		if _, err := s.GateSee(ctx, repo, 1, "h", []int64{1}, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.GateForgetRepos(ctx, []string{"O/A"}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	s.db.QueryRow("SELECT count(*) FROM gate_pulls WHERE repo = 'o/b'").Scan(&n)
+	var m int
+	s.db.QueryRow("SELECT count(*) FROM gate_pulls WHERE repo = 'o/a'").Scan(&m)
+	if n != 0 || m != 1 {
+		t.Errorf("o/b %d, o/a %d", n, m)
+	}
+}
