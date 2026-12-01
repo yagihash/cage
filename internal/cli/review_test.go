@@ -193,3 +193,42 @@ func TestRecordFollowUpsKeepsTheReportsItems(t *testing.T) {
 		t.Error("a report without the section was accepted")
 	}
 }
+
+// cage review records the end of each pull request whose follow-ups still
+// say open, once GitHub says it is merged or closed, and only once
+// (ADR-20261201T182203Z-e385771a).
+func TestEndFollowUps(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "f.jsonl")
+	t0 := time.Now().Add(-time.Hour).UTC()
+	if err := review.Append(file, []review.Record{
+		{Repo: "o/r", N: 4, State: "open", Item: "merged later", Time: t0},
+		{Repo: "o/r", N: 5, State: "open", Item: "still open", Time: t0},
+		{Repo: "o/r", N: 6, State: "open", Item: "cannot read", Time: t0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	gh := &gate.GitHub{Base: "https://api.github.com", Token: func(context.Context, string) (string, error) { return "t", nil },
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			reads++
+			if strings.HasSuffix(r.URL.Path, "/6") {
+				return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}, Request: r}, nil
+			}
+			body := `{"number":4,"state":"closed","merged":true,"base":{"repo":{"full_name":"o/r"}}}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+		})}}
+	open := func(n int) bool { return n == 5 }
+	if err := endFollowUps(context.Background(), gh, file, "o/r", open); err == nil {
+		t.Error("the unreadable pull request was not reported")
+	}
+	recs, _, _ := review.ReadRecords(file)
+	closed := review.LatestRecords(recs, gate.StateMerged, gate.StateClosed)
+	if len(closed) != 1 || closed[0].N != 4 || closed[0].Item != "merged later" {
+		t.Errorf("closed follow-ups: %+v", closed)
+	}
+	before := reads
+	endFollowUps(context.Background(), gh, file, "o/r", open)
+	if reads-before > 1 { // #6 only, again
+		t.Errorf("%d reads on the second round", reads-before)
+	}
+}

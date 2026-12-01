@@ -20,11 +20,16 @@ type Record struct {
 	Repo string `json:"repo"`
 	N    int    `json:"pr"`
 	Head string `json:"head"`
-	// State is the pull request's state when the review ended: open,
-	// merged or closed.
+	// State is the pull request's state when the record was made: when
+	// the review ended (open, or merged or closed if it ended meanwhile),
+	// or, in an Ended record, merged or closed.
 	State string    `json:"state"`
 	Item  string    `json:"item"`
 	Time  time.Time `json:"time"`
+	// Ended marks the record cage review adds when it finds the pull
+	// request merged or closed: it has no item, and is no review
+	// (ADR-20261201T182203Z-e385771a).
+	Ended bool `json:"ended,omitempty"`
 }
 
 // ResultText returns the "result" field of claude's JSON output
@@ -62,30 +67,69 @@ func RecordsOf(report string, t Target, state string, now time.Time) []Record {
 // review (each review repeats the ones still open, as in ADR-031), in the
 // order the pull requests first appear. The records of one review share
 // their Time. States, when not empty, keeps the pull requests whose state
-// is in it.
+// is in it: the state of their latest record, an Ended one included
+// (ADR-20261201T182203Z-e385771a).
 func LatestRecords(recs []Record, states ...string) []Record {
 	type key struct {
 		repo string
 		n    int
 	}
-	latest := map[key]time.Time{}
+	review := map[key]time.Time{} // the latest review's
+	stateAt := map[key]Record{}   // the latest record, an Ended one too
 	var order []key
 	for _, r := range recs {
 		k := key{r.Repo, r.N}
-		t, seen := latest[k]
+		last, seen := stateAt[k]
 		if !seen {
 			order = append(order, k)
 		}
-		if !seen || r.Time.After(t) {
-			latest[k] = r.Time
+		if !seen || !r.Time.Before(last.Time) {
+			stateAt[k] = r
+		}
+		if t, ok := review[k]; !r.Ended && (!ok || r.Time.After(t)) {
+			review[k] = r.Time
 		}
 	}
 	var out []Record
 	for _, k := range order {
+		if len(states) > 0 && !slices.Contains(states, stateAt[k].State) {
+			continue
+		}
+		t, ok := review[k]
+		if !ok {
+			continue
+		}
 		for _, r := range recs {
-			if (key{r.Repo, r.N}) == k && r.Time.Equal(latest[k]) && r.Item != "" && (len(states) == 0 || slices.Contains(states, r.State)) {
+			if (key{r.Repo, r.N}) == k && !r.Ended && r.Time.Equal(t) && r.Item != "" {
+				r.State = stateAt[k].State
 				out = append(out, r)
 			}
+		}
+	}
+	return out
+}
+
+// StillOpen returns the pull requests of repo whose latest record says
+// open: those cage review has not seen end.
+func StillOpen(recs []Record, repo string) []int {
+	last := map[int]Record{}
+	var order []int
+	for _, r := range recs {
+		if !strings.EqualFold(r.Repo, repo) {
+			continue
+		}
+		l, seen := last[r.N]
+		if !seen {
+			order = append(order, r.N)
+		}
+		if !seen || !r.Time.Before(l.Time) {
+			last[r.N] = r
+		}
+	}
+	var out []int
+	for _, n := range order {
+		if last[n].State == "open" {
+			out = append(out, n)
 		}
 	}
 	return out

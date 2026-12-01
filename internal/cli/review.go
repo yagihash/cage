@@ -139,6 +139,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err := cleanReviews(ctx, ac, gh, repo, keep, log); err != nil {
 				log.Warn("cannot remove the worktrees of ended pull requests", "repo", repo, "err", err)
 			}
+			if err := endFollowUps(ctx, gh, cfg.FollowUps, repo, keep); err != nil {
+				log.Warn("cannot record the end of pull requests with follow-ups", "repo", repo, "err", err)
+			}
 		},
 		Log:    log,
 		DryRun: *dryRun,
@@ -324,6 +327,40 @@ func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, logPath string,
 	return review.Append(file, review.RecordsOf(report, t, state, time.Now()))
 }
 
+// endFollowUps adds an Ended record for each pull request of repo whose
+// follow-ups still say open, that keep does not name (it is no longer
+// open), and that GitHub says is merged or closed
+// (ADR-20261201T182203Z-e385771a). One that cannot be read is tried again
+// next round.
+func endFollowUps(ctx context.Context, gh *gate.GitHub, file, repo string, keep func(int) bool) error {
+	if file == "" {
+		return nil
+	}
+	recs, _, err := review.ReadRecords(file)
+	if err != nil {
+		return err
+	}
+	var ended []review.Record
+	var errs []error
+	for _, n := range review.StillOpen(recs, repo) {
+		if keep(n) {
+			continue
+		}
+		st, err := gh.State(ctx, repo, n)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("#%d: %w", n, err))
+			continue
+		}
+		if st == gate.StateMerged || st == gate.StateClosed {
+			ended = append(ended, review.Record{Repo: repo, N: n, State: st, Time: time.Now().UTC(), Ended: true})
+		}
+	}
+	if len(ended) > 0 {
+		errs = append(errs, review.Append(file, ended))
+	}
+	return errors.Join(errs...)
+}
+
 // runFollowUps is cage review follow-ups: the findings the reviewer left
 // for later (ADR-031), until cage's tasks hold them (ADR-014). It reads the
 // file cage review appends them to; the latest review of each pull request
@@ -332,7 +369,7 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 	const usage = "usage: cage review follow-ups [--config review.yaml] [--state open|closed|all]"
 	fs := newFlagSet(env, "review", "cage review follow-ups", usage)
 	configPath := fs.String("config", "review.yaml", "the review configuration file")
-	state := fs.String("state", "all", "which pull requests, by their state when last reviewed: open, closed (merged too) or all")
+	state := fs.String("state", "all", "which pull requests, by their state as cage review last saw it: open, closed (merged too) or all")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}

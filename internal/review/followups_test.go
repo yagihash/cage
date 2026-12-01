@@ -105,3 +105,27 @@ func TestLoadConfigDefaultsTheFollowUpsFileNextToTheLogs(t *testing.T) {
 		t.Errorf("%q %v", c.FollowUps, err)
 	}
 }
+
+// An Ended record gives the pull request's state; the items are the latest
+// review's (ADR-20261201T182203Z-e385771a).
+func TestLatestRecordsTakesTheEnd(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	recs := []Record{
+		{Repo: "o/r", N: 1, State: "open", Item: "old", Time: t0},
+		{Repo: "o/r", N: 1, State: "open", Item: "a", Time: t0.Add(time.Hour)},
+		{Repo: "o/r", N: 1, State: "open", Item: "b", Time: t0.Add(time.Hour)},
+		{Repo: "o/r", N: 1, State: "merged", Ended: true, Time: t0.Add(2 * time.Hour)},
+		{Repo: "o/r", N: 2, State: "open", Item: "c", Time: t0},
+	}
+	closed := LatestRecords(recs, "merged", "closed")
+	if len(closed) != 2 || closed[0].Item != "a" || closed[1].Item != "b" || closed[0].State != "merged" {
+		t.Errorf("closed: %+v", closed)
+	}
+	open := LatestRecords(recs, "open")
+	if len(open) != 1 || open[0].Item != "c" {
+		t.Errorf("open: %+v", open)
+	}
+	if got := StillOpen(recs, "O/R"); len(got) != 1 || got[0] != 2 {
+		t.Errorf("still open: %v", got)
+	}
+}
