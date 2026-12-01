@@ -49,7 +49,9 @@ const (
 	developerPolicy = "cage-developer"
 	reviewerPolicy  = "cage-reviewer"
 	gatePolicy      = "cage-gate"
-	plannerPolicy   = "cage-planner"
+	// PlannerPolicy is the planner's: it names no App, and gives read
+	// only (ADR-20261201T141137Z-d5d381f0).
+	PlannerPolicy = "cage-planner"
 )
 
 // Role is one of cage's roles that has a GitHub App.
@@ -188,7 +190,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: reviewerPolicy},
 	}
 	if p.Planner != nil {
-		roles[PlannerRole] = proxy.RoleConfig{Listen: fmt.Sprintf("127.0.0.1:%d", p.Planner.Port), Policy: plannerPolicy}
+		roles[PlannerRole] = proxy.RoleConfig{Listen: fmt.Sprintf("127.0.0.1:%d", p.Planner.Port), Policy: PlannerPolicy}
 	}
 	files := []struct {
 		path string
@@ -216,11 +218,15 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 
 	if p.Planner != nil {
 		ps.Planner = filepath.Join(dir, "agent-planner.yaml")
+		// No tasks: a planner's run is not a task, and has no task's
+		// worktree (ADR-20261201T141137Z-d5d381f0).
+		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model})
+		pc.Tasks = agent.Tasks{}
 		files = append(files, struct {
 			path string
 			v    any
 			load func(string) error
-		}{ps.Planner, agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model}), func(s string) error { _, err := agent.LoadConfig(s); return err }})
+		}{ps.Planner, pc, func(s string) error { _, err := agent.LoadConfig(s); return err }})
 	}
 
 	// Write the whole set into a fresh directory, then put it in place:

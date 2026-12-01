@@ -292,3 +292,35 @@ func TestCheckCagesRepository(t *testing.T) {
 		})
 	}
 }
+
+// ADR-20261201T141137Z-d5d381f0: the planner's policy names no App, so that
+// ghmint gives its default one, and gives read only; its App has no ID to
+// check.
+func TestCheckThePlanner(t *testing.T) {
+	info := testInfo()
+	info.Roles = append(info.Roles, RoleInfo{Role: "planner", CageRole: "plan", Policy: "cage-planner", Agent: true, ReadOnly: true})
+	noApp := func(perms string) string {
+		return strings.Replace(ghmintPolicy("", "plan", perms), "app := \"\"\n", "", 1)
+	}
+	r := goodRoutes()
+	r["repos/o/r/contents/.github/ghmint/cage-planner.rego"] = noApp(`{"contents": "read", "pull_requests": "read"}`)
+	rs := Check(context.Background(), fakeGitHub(t, r), info, mintOK)
+	if !Ready(rs) {
+		t.Errorf("not ready: %+v", rs)
+	}
+	for _, c := range []struct{ name, policy, want string }{
+		{"an App", ghmintPolicy("a-plan", "plan", `{"contents": "read"}`), `its app is "a-plan": it names none`},
+		{"a write", noApp(`{"contents": "write", "pull_requests": "read"}`), "it gives contents: write, and the planner reads only"},
+	} {
+		r["repos/o/r/contents/.github/ghmint/cage-planner.rego"] = c.policy
+		var got string
+		for _, res := range Check(context.Background(), fakeGitHub(t, r), info, mintOK) {
+			if res.Check == "ghmint-cage-planner" {
+				got = res.Reason
+			}
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q", c.name, got)
+		}
+	}
+}

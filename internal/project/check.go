@@ -112,6 +112,9 @@ func checkAppIDs(ctx context.Context, gh *GitHub, info Info, tokens map[string]s
 		rs = append(rs, Result{Check: check, State: s, Reason: fmt.Sprintf(format, a...)})
 	}
 	for _, role := range info.Roles {
+		if role.App == "" {
+			continue // ghmint's default App: cage.yaml names no ID to check
+		}
 		check := "app-" + role.Role
 		tok := tokens[role.Role]
 		if tok == "" {
@@ -240,8 +243,21 @@ func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo
 	if v.Issuer != info.Issuer {
 		bad = append(bad, fmt.Sprintf("its issuer is %q, not %q", v.Issuer, info.Issuer))
 	}
-	if v.App != role.App {
+	switch {
+	case role.App == "" && v.App != "":
+		bad = append(bad, fmt.Sprintf("its app is %q: it names none, so that ghmint gives its default App", v.App))
+	case v.App != role.App:
 		bad = append(bad, fmt.Sprintf("its app is %q, not %q", v.App, role.App))
+	}
+	if role.ReadOnly {
+		var writes []string
+		for p, lvl := range v.Permissions {
+			if lvl != "read" {
+				writes = append(writes, fmt.Sprintf("it gives %s: %s, and the %s reads only", p, lvl, role.Role))
+			}
+		}
+		slices.Sort(writes) // a map's order: the message is the same every time
+		bad = append(bad, writes...)
 	}
 	if !v.Allow {
 		bad = append(bad, "it does not allow this machine's "+role.CageRole+" token")
@@ -257,7 +273,11 @@ func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo
 		add(check, Fails, "%s: %s", path, strings.Join(bad, "; "))
 		return
 	}
-	add(check, Holds, "%s gives %s to this machine's %s token", path, role.App, role.CageRole)
+	app := role.App
+	if app == "" {
+		app = "ghmint's default App"
+	}
+	add(check, Holds, "%s gives %s to this machine's %s token", path, app, role.CageRole)
 }
 
 // checkCagesRepository: the cages repository has no ghmint policy that
