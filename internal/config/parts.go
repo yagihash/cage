@@ -92,6 +92,11 @@ func AgentDataDir(l layout.Layout) string { return l.Base }
 // runtime data that agents do not see.
 func PartsDir(l layout.Layout) string { return filepath.Join(l.State(), "config") }
 
+// DefaultAllowRead is what the agents of every project may read besides
+// cage.yaml's allow_read (ADR-20261201T135138Z-85b43464): the tools the agents are told to
+// run, installed by mise outside the sandbox.
+var DefaultAllowRead = []string{"~/.local/share/mise/installs/jactionlint"}
+
 // header starts every file WriteParts writes.
 const header = "# Written by cage up from cages.yaml and cage.yaml; edits are lost at the next start.\n"
 
@@ -146,7 +151,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Model:     a.Model,
 			DataDir:   AgentDataDir(l),
 			Tasks:     agent.Tasks{Repository: repo, Base: base},
-			AllowRead: []string{filepath.Join(base, ".git", "objects")},
+			AllowRead: append(append([]string{filepath.Join(base, ".git", "objects")}, DefaultAllowRead...), p.AllowRead...),
 		}
 	}
 	reviewCfg := review.Config{

@@ -43,7 +43,8 @@ type Config struct {
 	Claude string `yaml:"claude"`
 	// Model is passed as --model when set.
 	Model string `yaml:"model"`
-	// AllowRead adds places the agent may read.
+	// AllowRead adds places the agent may read: directories, with all
+	// under them, or files.
 	AllowRead []string `yaml:"allow_read"`
 	// Git is the identity of the agent's commits. Empty means a name made
 	// from the role.
@@ -309,6 +310,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// are written only after Plan, so the disk cannot tell.
 	readFiles := map[string]bool{gitConfig: true, exe: true, realPath(exe): true, caCert: true}
 	allowRead = append(allowRead, c.AllowRead...)
+	markFiles(readFiles, c.AllowRead)
 	allowWrite := []string{c.Worktree, gh, tmpDir, cache}
 	sandboxEnv := map[string]string{
 		"SSL_CERT_FILE":       caCert,
@@ -540,6 +542,18 @@ func checkAllowRead(a string, fences []string) error {
 		}
 	}
 	return nil
+}
+
+// markFiles marks the files among paths in files: allow_read takes files as
+// well as directories, and a file's Read rule is the file alone
+// (ADR-20261201T135138Z-85b43464). What is not there is taken for a
+// directory.
+func markFiles(files map[string]bool, paths []string) {
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			files[p] = true
+		}
+	}
 }
 
 // toolRules allows Bash (which the sandbox bounds), Read and its kin on

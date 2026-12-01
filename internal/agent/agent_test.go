@@ -699,3 +699,22 @@ func TestTakeBackLeavesAnIgnoredSIGTTOUIgnored(t *testing.T) {
 		t.Error("SIGTTOU was ignored before takeBack and is not after")
 	}
 }
+
+// ADR-20261201T135138Z-85b43464: allow_read names files as well as
+// directories; a file's Read rule is the file alone.
+func TestAllowReadTakesFiles(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "tool.conf")
+	os.WriteFile(file, []byte("x"), 0o600)
+	files := map[string]bool{}
+	markFiles(files, []string{dir, file, filepath.Join(dir, "missing")})
+	if len(files) != 1 || !files[file] {
+		t.Errorf("files = %v", files)
+	}
+	rules := toolRules([]string{dir, file}, files, "/w")
+	for _, want := range []string{"Read(/" + dir + "/**)", "Read(/" + file + ")"} {
+		if !slices.Contains(rules, want) {
+			t.Errorf("rules lack %s: %v", want, rules)
+		}
+	}
+}
