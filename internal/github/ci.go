@@ -75,19 +75,63 @@ var runURL = regexp.MustCompile(`^(.*/actions/runs/(\d+))(?:/|$)`)
 // check runs on sha, only the CI App's, of the same workflow run as a
 // failed check, are the jobs it needs.
 func (g *Client) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, error) {
+	ci, err := g.CI(ctx, repo, sha)
+	return ci.Failures, err
+}
+
+// CIState is what became of the CI App's check on a commit.
+type CIState int
+
+const (
+	// CIPending: no result yet, the check is running or not there (a push
+	// whose check has not been made).
+	CIPending CIState = iota
+	// CIPassed: every run of the check succeeded, as the gate reads it.
+	CIPassed
+	// CIFailed: a run of the check failed, was cancelled or timed out.
+	CIFailed
+)
+
+// CIResult is the CI App's check on a commit: its state, and why it failed.
+type CIResult struct {
+	State    CIState
+	Failures []CIFailure
+}
+
+// CI reads the CI App's check on sha. A failure wins over a run that
+// passed; a check that is partly running and partly passed is pending.
+func (g *Client) CI(ctx context.Context, repo, sha string) (CIResult, error) {
 	runs, err := g.CheckRuns(ctx, repo, sha, g.CICheck)
 	if err != nil {
-		return nil, err
+		return CIResult{}, err
 	}
 	var bad []gate.CheckRun
+	seen, passed := false, true
 	for _, r := range runs {
-		if r.App.Slug == g.CIApp && r.Status == "completed" && badConclusion(r.Conclusion) {
+		if r.App.Slug != g.CIApp {
+			continue
+		}
+		seen = true
+		if r.Status == "completed" && badConclusion(r.Conclusion) {
 			bad = append(bad, r)
+		}
+		if r.Status != "completed" || r.Conclusion != "success" {
+			passed = false
 		}
 	}
 	if len(bad) == 0 {
-		return nil, nil
+		if seen && passed {
+			return CIResult{State: CIPassed}, nil
+		}
+		return CIResult{State: CIPending}, nil
 	}
+	fails, err := g.failures(ctx, repo, sha, bad)
+	return CIResult{State: CIFailed, Failures: fails}, err
+}
+
+// failures are the failed runs of the check, bad, with the jobs of their
+// workflow runs that did not succeed.
+func (g *Client) failures(ctx context.Context, repo, sha string, bad []gate.CheckRun) ([]CIFailure, error) {
 	var all []gate.CheckRun
 	read := false
 	var out []CIFailure
@@ -106,6 +150,7 @@ func (g *Client) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, e
 		f.RunURL = m[1]
 		f.RunID, _ = strconv.ParseInt(m[2], 10, 64)
 		if !read {
+			var err error
 			if all, err = g.CheckRuns(ctx, repo, sha, ""); err != nil {
 				return nil, err
 			}

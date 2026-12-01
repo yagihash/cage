@@ -68,6 +68,39 @@ func TestCIFailed(t *testing.T) {
 	}
 }
 
+// CI tells pending (running, or no check yet) from passed and failed; a
+// failure wins over a run that passed, and a run still going keeps it
+// pending.
+func TestCIState(t *testing.T) {
+	testenv.NeedsPorts(t)
+	const run = "https://github.com/o/r/actions/runs/55"
+	for name, c := range map[string]struct {
+		ciOK []map[string]any
+		want CIState
+	}{
+		"none":        {nil, CIPending},
+		"running":     {[]map[string]any{ciRun("ci-ok", "in_progress", "", "github-actions", run)}, CIPending},
+		"passed":      {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run)}, CIPassed},
+		"failed":      {[]map[string]any{ciRun("ci-ok", "completed", "failure", "github-actions", run)}, CIFailed},
+		"one running": {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run), ciRun("ci-ok", "queued", "", "github-actions", run)}, CIPending},
+		"one failed":  {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run), ciRun("ci-ok", "completed", "cancelled", "github-actions", run)}, CIFailed},
+		"another App": {[]map[string]any{ciRun("ci-ok", "completed", "success", "someone-else", run)}, CIPending},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var out []map[string]any
+			if r.URL.Query().Get("check_name") == "ci-ok" {
+				out = c.ciOK
+			}
+			json.NewEncoder(w).Encode(map[string]any{"check_runs": out})
+		}))
+		got, err := ciGitHub(t, srv).CI(context.Background(), repo, head)
+		srv.Close()
+		if err != nil || got.State != c.want || (got.State == CIFailed) != (len(got.Failures) > 0) {
+			t.Errorf("%s: %+v, %v; want state %d", name, got, err, c.want)
+		}
+	}
+}
+
 func TestOpenPullOfBranch(t *testing.T) {
 	testenv.NeedsPorts(t)
 	var query string
