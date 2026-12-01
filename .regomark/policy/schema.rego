@@ -26,6 +26,7 @@ rule_ids := {
 	"duplicate-number",
 	"duplicate-id",
 	"number-sequence",
+	"renumbered-reference",
 	"replacement-cycle",
 	"broken-link",
 	"spec-detail",
