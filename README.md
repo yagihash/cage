@@ -66,6 +66,8 @@ cage task add "Write the README" --body task.md   # queue a task; see --help for
 cage up                                            # runs in the foreground; Ctrl-C stops it
 ```
 
+Ctrl-C (or SIGINT, SIGTERM) stops `cage up` once the developers that run have ended; it logs which it waits for. A second Ctrl-C (or a SIGHUP, when the terminal goes away) stops them now: their tasks stay running, and their sessions are resumed at the next `cage up`. The proxy stops last, so that the developers it waits for keep their network.
+
 `cage up` starts only when every line of `cage project check` reads `holds`. What it prints also goes to `~/.local/share/cage/projects/<project>/logs/up.log` (rotated at 10 MB, five old files kept). It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task, and, with a planner and `goals.md`, the planner when few tasks are left. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 
 ## What the setup makes
@@ -92,6 +94,7 @@ version: 1
 github:
   issuer: https://<owner>.github.io/<cages>   # the GitHub Pages URL, without a trailing /
   # audience: sts.example.com                 # ghmint's host name; sts.yagihash.dev if omitted
+  # endpoint: https://sts.example.com/token   # ghmint's token endpoint; https://<audience>/token if omitted
 defaults:
   github:
     user: <your login>
@@ -120,7 +123,7 @@ planner:   {port: 18203, model: opus}  # optional: the planner (see below)
 - `planner` turns on the project's planner (ADR-20261201T141137Z-d5d381f0). It needs `prompts/planner.md` in the project directory, and a ghmint policy `cage-planner` in the target repository: copy `.github/ghmint/cage-planner.rego`, which names no App, so ghmint uses its default App, read only. `cage project check` refuses a planner policy that names an App or gives any write. The planner plans for `goals.md` in the project directory, which you or the operator write (cage's agents cannot); without it, the planner is not started. `cage dispatch` starts it when fewer than 3 tasks are startable or started, and again only when goals.md changes, a task is added, or a task ends. It adds tasks and reorders the waiting ones; `cage task list` says how it stands.
 - `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
 - `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); examples of the policies and workflows are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
-- `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, and each App ID in `cage.yaml` being that App's.
+- `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, each App ID in `cage.yaml` being that App's, and no ghmint policy in the cages repository that takes cage's ID tokens (an agent must get no token for it).
 
 ## Shell completion
 

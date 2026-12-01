@@ -29,14 +29,14 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - cages root: `cages.yaml` (issuer; `defaults` copied into new projects).
 - Project directory `<cages root>/<project>/`: `cage.yaml`, `prompts/developer.md`, `prompts/reviewer.md`, `prompts/planner.md` and `goals.md` (with a planner), `policy/gate.rego` (optional). Run cage commands here.
-- Runtime data `~/.local/share/cage/projects/<project>/`: `state/` (state store, and `state/config/` that cage up writes; never edit it), `logs/` (`up.log`: everything cage up printed, the newest at the end; `access.jsonl`: the agents' requests through the proxy), `repos/` (base clone), `worktrees/` (one per task).
+- Runtime data `~/.local/share/cage/projects/<project>/`: `state/` (the state store `state/state.sqlite`, and `state/config/` that cage up writes; never edit it. A store of an older cage, `task-store.sqlite`, is moved to it by `cage up`, which keeps `task-store.sqlite.bak` and does not start while another cage process has the old store open), `logs/` (`up.log`: everything cage up printed, the newest at the end; `access.jsonl`: the agents' requests through the proxy), `repos/` (base clone), `worktrees/` (one per task).
 
 ## Commands
 
 - `cage project info`: the project's fixed facts as JSON. Use these values; never look them up or guess them.
 - `cage project check [--json]`: each GitHub-side condition as holds, fails or undecided.
 - `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a task in `review_stuck` (or its review task) and starts the reviewer on the head again. Never touch the store's files.
-- `cage up`: runs the project in the foreground until Ctrl-C.
+- `cage up`: runs the project in the foreground until Ctrl-C (or SIGINT/SIGTERM to its PID). The first stop waits for the running developers to end and logs which; a second stop ends them now, and their tasks resume at the next `cage up`. While it waits, a new `cage up` fails on the dispatch lock.
 
 ## What you do without asking
 

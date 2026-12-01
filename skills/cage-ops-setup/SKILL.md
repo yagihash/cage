@@ -56,6 +56,7 @@ Run `cage project check --json` in the project directory. For each check that do
   If the user manages settings by hand, show the exact change and let the user make it.
 - **Files the settings repository distributes**: before adding a workflow (CI, auto-merge) to the target repository by pull request, check whether the settings repository already distributes it (for gh-infra, a `fileset-*.yaml`). If so, add the target repository to that file set in the settings repository's pull request instead.
 - **App IDs** (`app-developer`, `app-reviewer`, `app-gate`): cage read the App by its slug and its ID is not the one in `cage.yaml`. Show the user what cage found, ask them to confirm it on the App's settings page, and with their yes fix `cage.yaml` (and `cages.yaml`'s defaults, if they came from there). Anything set up from the wrong ID (the gate's required check in a ruleset) must be fixed too.
+- **The cages repository** (`cages-repository-closed`): the cages repository has a `.github/ghmint/*.rego` whose issuer is cage's, so an agent could get a token for it. Show the user which file it is and ask how to remove it or change its issuer; change it only with their yes.
 - **undecided**: cage could not tell (for example, many rulesets, or bypass actors it cannot see). Read what it printed, look at the repository's rulesets with the user, and decide together whether the condition holds. `cage up` will not start until cage itself sees every check hold.
 
 ## Never

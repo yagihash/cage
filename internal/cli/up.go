@@ -171,16 +171,30 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	outer := ctx
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	// The proxy stops last: the developers a stopping dispatch waits for
+	// reach the network through it (ADR-20261201T173357Z-a7929535).
+	proxyCtx, stopProxy := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopProxy()
 	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		errs []error
+		wg    sync.WaitGroup // every part
+		parts sync.WaitGroup // every part but the proxy
+		mu    sync.Mutex
+		errs  []error
 	)
 	start := func(name string, run func(context.Context, Env, []string) error, cfg string) {
+		runCtx := ctx
+		if name == "proxy" {
+			runCtx = proxyCtx
+		} else {
+			parts.Add(1)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := run(ctx, env, []string{"--config", cfg})
+			if name != "proxy" {
+				defer parts.Done()
+			}
+			err := run(runCtx, env, []string{"--config", cfg})
 			if ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled)) {
 				return // stopped with the rest
 			}
@@ -205,6 +219,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	start("proxy", upParts.proxy, ps.Proxy)
 	if err := proxyReady(ctx, ports); err != nil {
 		cancel(err)
+		stopProxy()
 		wg.Wait()
 		if err := failed(); err != nil {
 			return err // the proxy's own error says it all
@@ -219,6 +234,8 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	start("dispatch", upParts.dispatch, ps.Dispatch)
 	ulog.Info("running the proxy, the gate, review and dispatch; press Ctrl-C to stop")
 	<-ctx.Done()
+	parts.Wait()
+	stopProxy()
 	wg.Wait()
 	if err := failed(); err != nil {
 		return err

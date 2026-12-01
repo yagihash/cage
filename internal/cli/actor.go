@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
@@ -58,6 +61,8 @@ type AgentActor struct {
 	// from before the developer holds the lock to its end (see Running).
 	mu       sync.Mutex
 	inflight map[string]int
+	procs    map[*exec.Cmd]string // the developers running, by task
+	stopping bool                 // StopNow was called: a developer that starts is stopped
 }
 
 // Running reports whether the actor has a run in the background for the task.
@@ -92,7 +97,11 @@ func (a *AgentActor) Start(ctx context.Context, t state.Task) error {
 		return a.resumeOrStart(ctx, t, revisedMessage(t, t.Session != ""), "the task was revised", 0, "")
 	}
 	return a.background(t.Name, func() (string, error) {
-		path, err := a.exec(t.Name, a.startArgs(t.Title+bodyOf(t)))
+		session, err := a.newSession(ctx, t.Name)
+		if err != nil {
+			return "", err
+		}
+		path, err := a.exec(t.Name, a.startArgs(session, t.Title+bodyOf(t)))
 		if path == "" {
 			return "", err // nothing ran (the prompt, the state directory)
 		}
@@ -160,7 +169,11 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t state.Task, msg, why s
 		} else {
 			log.Warn("the task has no session; starting a new one")
 		}
-		path, err := a.exec(t.Name, a.startArgs(a.freshMessage(ctx, t, msg)))
+		session, err := a.newSession(ctx, t.Name)
+		if err != nil {
+			return "", err
+		}
+		path, err := a.exec(t.Name, a.startArgs(session, a.freshMessage(ctx, t, msg)))
 		if path == "" {
 			return "", err
 		}
@@ -192,8 +205,30 @@ func (a *AgentActor) freshMessage(ctx context.Context, t state.Task, wake string
 	return b.String()
 }
 
-func (a *AgentActor) startArgs(message string) []string {
-	return []string{"-p", message}
+// startArgs starts a new session, whose id cage chose (newSession).
+func (a *AgentActor) startArgs(session, message string) []string {
+	return []string{"--session-id", session, "-p", message}
+}
+
+// newSession chooses the id of a new session of the task's developer and
+// records it before the developer starts, so that a developer stopped
+// midway, or a cage that went down, leaves a session to resume
+// (ADR-20261201T173357Z-a7929535).
+func (a *AgentActor) newSession(ctx context.Context, name string) (string, error) {
+	if ctx.Err() != nil {
+		return "", errors.New("not started: cage is stopping")
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40 // version 4
+	b[8] = b[8]&0x3f | 0x80 // RFC 4122 variant
+	id := fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	if err := a.Store.SetSession(ctx, name, id); err != nil {
+		return "", fmt.Errorf("record the new session: %w", err)
+	}
+	return id, nil
 }
 
 func (a *AgentActor) resumeArgs(session, message string) []string {
@@ -414,7 +449,28 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		"--", "--append-system-prompt", string(prompt), "--output-format", "json", "--json-schema", endSchema}, claudeArgs...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
-	err = cmd.Run()
+	// A group of its own: the terminal's Ctrl-C does not reach it; cage
+	// stops it, at the second stop signal (StopNow).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A child the developer left that holds its output does not keep cage
+	// waiting.
+	cmd.WaitDelay = 5 * time.Second
+	if err = cmd.Start(); err == nil {
+		a.mu.Lock()
+		if a.procs == nil {
+			a.procs = map[*exec.Cmd]string{}
+		}
+		a.procs[cmd] = name
+		if a.stopping {
+			// Started as StopNow stopped the others: stopped too.
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
+		a.mu.Unlock()
+		err = cmd.Wait()
+		a.mu.Lock()
+		delete(a.procs, cmd)
+		a.mu.Unlock()
+	}
 	if len(claudeArgs) == 0 || claudeArgs[0] != "--resume" {
 		os.Remove(stderrOf(resultPath)) // only a resume needs it (sessionGone)
 	}
@@ -480,4 +536,97 @@ func (a *AgentActor) ended(name, path string) {
 // kept.
 func (a *AgentActor) Wait() {
 	a.wg.Wait()
+}
+
+// stopGrace is how long the developers stopped by StopNow have to end
+// before they are killed: longer than cage agent run takes to end claude
+// itself (SIGTERM, then SIGKILL after agent.KillAfter), which only it can
+// do: claude runs in a group of its own.
+var stopGrace = agent.KillAfter + agent.GroupGrace + 10*time.Second
+
+// WaitOrStop is Wait at cage's stop (ADR-20261201T173357Z-a7929535): it
+// says which developers it waits for, and stops them when now is closed
+// (the second stop signal). ctx is the dispatcher's: done when cage stops.
+func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
+	done := make(chan struct{})
+	go func() {
+		a.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return
+	default:
+	}
+	if names := a.runningNames(); len(names) > 0 && ctx.Err() != nil {
+		how := "stop again (Ctrl-C, SIGINT or SIGTERM) to stop them now"
+		if !errors.Is(context.Cause(ctx), context.Canceled) {
+			// Stopped by a part that failed, not by a signal.
+			how = "stop cage twice (Ctrl-C, SIGINT or SIGTERM) to stop them now"
+		}
+		a.Log.Info(fmt.Sprintf("stopping: waiting for %d developer(s) to end (%s); %s", len(names), strings.Join(names, ", "), how))
+	}
+	select {
+	case <-done:
+		return
+	case <-now:
+	}
+	a.StopNow()
+	<-done
+}
+
+// runningNames are the tasks whose developers run now, sorted.
+func (a *AgentActor) runningNames() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	seen := map[string]bool{}
+	var names []string
+	for _, n := range a.procs {
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	for n := range a.inflight {
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// StopNow stops the developers that run: SIGTERM to each one's group, and
+// SIGKILL after stopGrace to those still there. Their tasks stay as they
+// are, and their sessions, recorded before they started, are resumed later.
+func (a *AgentActor) StopNow() {
+	a.mu.Lock()
+	a.stopping = true
+	var names []string
+	for cmd, n := range a.procs {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		names = append(names, n)
+	}
+	a.mu.Unlock()
+	if len(names) > 0 {
+		sort.Strings(names)
+		a.Log.Info("stopping the developers now; their tasks stay running, and their sessions are resumed at the next start", "tasks", strings.Join(names, ", "))
+	}
+	deadline := time.Now().Add(stopGrace)
+	for time.Now().Before(deadline) {
+		a.mu.Lock()
+		left := len(a.procs)
+		a.mu.Unlock()
+		if left == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// Only those still running: an ended one's pid may be another's now.
+	a.mu.Lock()
+	for cmd := range a.procs {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	a.mu.Unlock()
 }
