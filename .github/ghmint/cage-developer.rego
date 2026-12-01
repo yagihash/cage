@@ -8,13 +8,15 @@ issuer := "https://yagihash.github.io/cages"
 # approve them (ADR-002).
 app := "yagihash-cage-developer"
 
-# No checks and no statuses: only the gate App may report the cage/gate check (ADR-009, ADR-019, ADR-032). No workflows: a change
-# to .github/workflows goes through the user (ADR-006).
+# No checks and no statuses: only the gate App may report the cage/gate check (ADR-009, ADR-019, ADR-032). workflows: GitHub
+# refuses a push that touches .github/workflows without it. A change there still goes through the user: the gate always asks
+# the user to approve a change under .github/** (ADR-006, ADR-029).
 permissions := {
 	"contents": "write",
 	"pull_requests": "write",
 	"issues": "write",
 	"actions": "read",
+	"workflows": "write",
 }
 
 # sub says which machine the token comes from; it is the SHA-256 of the machine's hardware UUID under a fixed prefix
