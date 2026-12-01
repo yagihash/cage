@@ -110,7 +110,7 @@ missing contains "the reviewer has not approved the head commit" if not input.re
 
 # The user's +1 on the pull request's body, bound to this head, stands for
 # the user's approval, also of their own pull request, and lifts the stops
-# for this pull request (ADR-20261201T154554Z-ffddefed). Nothing else.
+# for this pull request (ADR-065). Nothing else.
 missing contains msg if {
 	needs_user
 	input.author_is_user

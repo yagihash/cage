@@ -277,12 +277,12 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
   - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く（[ADR-041](./adr/041.md)）。
-  - cage のタスクのブランチ（`cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えた head（状態 DB の ready の head）が、PR の head と同じであること。gate は状態 DB のタスクを読むだけで、読めないときは通さない（[ADR-057](./adr/057.md)）。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである（ADR-20261201T161802Z-f81354e5）。
+  - cage のタスクのブランチ（`cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えた head（状態 DB の ready の head）が、PR の head と同じであること。gate は状態 DB のタスクを読むだけで、読めないときは通さない（[ADR-057](./adr/057.md)）。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである（ADR-066）。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない（ADR-029）。
 - 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る（[ADR-043](./adr/043.md)）。
 - GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
-- ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-20261201T154554Z-ffddefed](./adr/draft/20261201T154554Z-ffddefed.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
+- ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-065](./adr/draft/20261201T154554Z-ffddefed.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
 - マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。
 - マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。
 

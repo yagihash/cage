@@ -23,7 +23,7 @@ type Runner struct {
 	// reads none.
 	Tasks func(ctx context.Context, repo, headRepo, branch string) (*TaskState, error)
 	// Records are the gate's records in the state store, by which a user's
-	// +1 is bound to a head (ADR-20261201T154554Z-ffddefed). Nil Records
+	// +1 is bound to a head (ADR-065). Nil Records
 	// honors no +1.
 	Records Records
 	// Interval is the time between rounds.
@@ -123,7 +123,7 @@ func (r *Runner) Round(ctx context.Context) error {
 		n, err := r.Records.GateRound(ctx)
 		if err != nil {
 			// The records are the gate's to keep: without them it decides
-			// nothing (ADR-20261201T161802Z-f81354e5).
+			// nothing (ADR-066).
 			var errs []error
 			for _, repo := range r.Repositories {
 				pulls, perr := r.GitHub.OpenPulls(ctx, repo)
