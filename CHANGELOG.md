@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.4.0](https://github.com/yagihash/cage/compare/v0.3.0...v0.4.0) - 2026-12-01
+
+### Features
+- feat(up): keep a log of everything cage up prints, in logs/up.log by @yagihash in https://github.com/yagihash/cage/pull/156
+- feat(up): log everything cage up shows through cage's logger by @yagihash in https://github.com/yagihash/cage/pull/157
+- feat(dispatch): count wakes per task, and count wakes that did not start by @yagihash in https://github.com/yagihash/cage/pull/162
+- feat(dispatch): check how a developer's run ended by @yagihash in https://github.com/yagihash/cage/pull/163
+- feat(dispatch): read a started task's pull request once a round, as a snapshot by @yagihash in https://github.com/yagihash/cage/pull/164
+- feat(dispatch): decide whose turn a started task is, and write the one goal by @yagihash in https://github.com/yagihash/cage/pull/165
+- feat(dispatch): wake the developer by whose turn the task is, not by reasons by @yagihash in https://github.com/yagihash/cage/pull/167
+- feat(gate): pass a cage task's pull request only on the head its developer ended as ready on by @yagihash in https://github.com/yagihash/cage/pull/168
+- feat(review): keep the head cage review gave up on in the task store by @yagihash in https://github.com/yagihash/cage/pull/169
+- feat(task): a task whose head cage review gave up on is review_stuck by @yagihash in https://github.com/yagihash/cage/pull/170
+- feat(config): allow_read in cage.yaml; mise's jactionlint readable and on PATH by @yagihash in https://github.com/yagihash/cage/pull/172
+
 ## [v0.3.0](https://github.com/yagihash/cage/compare/v0.2.0...v0.3.0) - 2026-11-30
 
 ### Features
