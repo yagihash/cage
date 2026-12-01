@@ -85,6 +85,7 @@ func TestCIState(t *testing.T) {
 		"one running": {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run), ciRun("ci-ok", "queued", "", "github-actions", run)}, CIPending},
 		"one failed":  {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run), ciRun("ci-ok", "completed", "cancelled", "github-actions", run)}, CIFailed},
 		"another App": {[]map[string]any{ciRun("ci-ok", "completed", "success", "someone-else", run)}, CIPending},
+		"skipped":     {[]map[string]any{ciRun("ci-ok", "completed", "skipped", "github-actions", run)}, CIFailed},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var out []map[string]any

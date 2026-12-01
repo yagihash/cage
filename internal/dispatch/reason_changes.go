@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -52,13 +51,7 @@ func (c ChangesRequested) Check(ctx context.Context, in Input) (*Finding, error)
 		return nil, err
 	}
 	// A dismissed review counts as no review.
-	pr := gate.PullRequest{Number: n, HeadSHA: head}
-	for _, t := range tl.Talk {
-		if t.ReviewID != 0 && slices.ContainsFunc(tl.Dismissals, func(d gate.Dismissal) bool { return d.ReviewID == t.ReviewID }) {
-			continue
-		}
-		pr.Talk = append(pr.Talk, t)
-	}
+	pr := gate.PullRequest{Number: n, HeadSHA: head, Talk: tl.Live()}
 
 	// The user's latest review (a comment is none), and the reviewer's.
 	var asks []ask

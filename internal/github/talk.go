@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,6 +51,19 @@ func (g *Client) Timeline(ctx context.Context, repo string, n int) (Timeline, er
 		}
 	}
 	return t, nil
+}
+
+// Live is the reviews and comments without the dismissed reviews: a
+// dismissed review counts as none.
+func (t Timeline) Live() []gate.Talk {
+	var out []gate.Talk
+	for _, x := range t.Talk {
+		if x.ReviewID != 0 && slices.ContainsFunc(t.Dismissals, func(d gate.Dismissal) bool { return d.ReviewID == x.ReviewID }) {
+			continue
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 type user struct {

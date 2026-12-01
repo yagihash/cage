@@ -88,7 +88,8 @@ const (
 	CIPending CIState = iota
 	// CIPassed: every run of the check succeeded, as the gate reads it.
 	CIPassed
-	// CIFailed: a run of the check failed, was cancelled or timed out.
+	// CIFailed: a run of the check ended other than with success (failed,
+	// cancelled, timed out, skipped, neutral...).
 	CIFailed
 )
 
@@ -100,6 +101,8 @@ type CIResult struct {
 
 // CI reads the CI App's check on sha. A failure wins over a run that
 // passed; a check that is partly running and partly passed is pending.
+// CIFailed, which uses it, reports a run that ended neutral or skipped as
+// failed too.
 func (g *Client) CI(ctx context.Context, repo, sha string) (CIResult, error) {
 	runs, err := g.CheckRuns(ctx, repo, sha, g.CICheck)
 	if err != nil {
@@ -112,7 +115,9 @@ func (g *Client) CI(ctx context.Context, repo, sha string) (CIResult, error) {
 			continue
 		}
 		seen = true
-		if r.Status == "completed" && badConclusion(r.Conclusion) {
+		// Any end but success is a failure: one that is neutral, skipped or
+		// stale never passes the gate either, and no later result comes.
+		if r.Status == "completed" && r.Conclusion != "success" {
 			bad = append(bad, r)
 		}
 		if r.Status != "completed" || r.Conclusion != "success" {

@@ -2,7 +2,7 @@ package dispatch
 
 import (
 	"context"
-	"slices"
+	"fmt"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
@@ -49,11 +49,16 @@ func (d *Dispatcher) snapshot(ctx context.Context, t task.Task) (Snapshot, error
 	if err != nil {
 		return s, err
 	}
-	for _, t := range tl.Talk {
-		if t.ReviewID != 0 && slices.ContainsFunc(tl.Dismissals, func(x gate.Dismissal) bool { return x.ReviewID == t.ReviewID }) {
-			continue
-		}
-		s.Talk = append(s.Talk, t)
+	s.Talk = tl.Live()
+	// One head for all of it: a push in the middle would pair CI of the
+	// old head with what was said of the new one. The next round reads it
+	// again.
+	again, err := d.GitHub.OpenPull(ctx, d.Repo, agent.TaskBranch(t.Name))
+	if err != nil {
+		return s, err
+	}
+	if again.Number != s.Pull.Number || again.Head != s.Pull.Head {
+		return s, fmt.Errorf("the pull request of %s moved while it was read", t.Name)
 	}
 	return s, nil
 }
