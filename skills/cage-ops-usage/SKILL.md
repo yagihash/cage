@@ -27,7 +27,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 ## Where things are
 
 - cages root: `cages.yaml` (issuer; `defaults` copied into new projects).
-- Project directory `<cages root>/<project>/`: `cage.yaml`, `prompts/developer.md`, `prompts/reviewer.md`, `policy/gate.rego` (optional). Run cage commands here.
+- Project directory `<cages root>/<project>/`: `cage.yaml`, `prompts/developer.md`, `prompts/reviewer.md`, `prompts/planner.md` and `goals.md` (with a planner), `policy/gate.rego` (optional). Run cage commands here.
 - Runtime data `~/.local/share/cage/projects/<project>/`: `state/` (task store, and `state/config/` that cage up writes; never edit it), `logs/` (`up.log`: everything cage up printed, the newest at the end; `access.jsonl`: the agents' requests through the proxy), `repos/` (base clone), `worktrees/` (one per task).
 
 ## Commands
@@ -36,6 +36,14 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 - `cage project check [--json]`: each GitHub-side condition as holds, fails or undecided.
 - `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a task in `review_stuck` (or its review task) and starts the reviewer on the head again. Never touch the store's files.
 - `cage up`: runs the project in the foreground until Ctrl-C.
+
+## What you do without asking
+
+- Start, stop and restart `cage up` in the project directory (run it in the background; its log is `logs/up.log`).
+- Write and update the project's `goals.md`, with what you and the user settled (ADR-20261201T145833Z-74cddfc7). It is what the planner plans for. cage's agents cannot write it.
+- Commit, push and open pull requests in the cages repository (the project's configuration, prompts and goals). Report what you did; do not ask first.
+
+Still ask for what is the user's to decide, and see "Never" below.
 
 ## Task states
 
