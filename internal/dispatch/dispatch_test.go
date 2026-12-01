@@ -810,6 +810,9 @@ func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 	r := newRig(t, 2)
 	n := r.add(t, task.PROpen)
+	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
+		t.Fatal(err)
+	}
 	m := Stuck
 	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
 		return Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1"}}, m, "cage review gave up on the head", nil
@@ -822,6 +825,10 @@ func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 	got, _ := r.store.Get(ctx, n)
 	if got.State != task.ReviewStuck || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
 		t.Errorf("task %s, %d wakes, told %v", got.State, len(r.actor.wakes), r.notify.told)
+	}
+	// As in any other's turn, the head of the last wake is forgotten.
+	if w, _ := r.store.Wakes(ctx, n); w.Head != "" {
+		t.Errorf("wakes = %+v", w)
 	}
 	m = Reviewer
 	if err := r.d.Round(ctx); err != nil {

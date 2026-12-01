@@ -1180,10 +1180,13 @@ func (s *Store) StuckOnReview(ctx context.Context, name string) error {
 
 // Retry forgets the give-up of cage review that holds the task name
 // (ADR-20261201T133514Z-6c4560b8). A review task forgets the head it keeps.
-// A dev task in review_stuck forgets it on the review task that gave up on
-// its ready head (the head the gate would pass: the pull request's, while
-// it is stuck), and is pr_open again, in one transaction.
-func (s *Store) Retry(ctx context.Context, name string) (head string, err error) {
+// A dev task in review_stuck is pr_open again, and every open review task
+// that gave up on its ready head (the pull request's head, while it is
+// stuck) forgets it, in one transaction: the store does not know which
+// pull request is the task's, and a head given up on twice is retried on
+// both. forgot counts the give-ups forgotten; none means the head had
+// moved already.
+func (s *Store) Retry(ctx context.Context, name string) (head string, forgot int, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		var k Kind
 		var st State
@@ -1195,33 +1198,30 @@ func (s *Store) Retry(ctx context.Context, name string) (head string, err error)
 		if err != nil {
 			return err
 		}
-		review := name
+		now := stamp(time.Now())
+		var r sql.Result
 		switch {
 		case k == Review && gaveUp != "":
 			head = gaveUp
+			r, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE name = ?", now, name)
 		case k == Dev && st == ReviewStuck && ready != "":
 			head = ready
-			err := tx.QueryRowContext(ctx, "SELECT name FROM tasks WHERE kind = ? AND gave_up_head = ? AND state NOT IN (?, ?, ?) ORDER BY number DESC LIMIT 1",
-				Review, ready, Merged, Closed, Cancelled).Scan(&review)
-			if errors.Is(err, sql.ErrNoRows) {
-				// Forgotten already (the head moved): only the state is left.
-				review = ""
-			} else if err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, now, name); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, stamp(time.Now()), name); err != nil {
-				return err
-			}
+			r, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE kind = ? AND gave_up_head = ? AND state NOT IN (?, ?, ?)",
+				now, Review, ready, Merged, Closed, Cancelled)
 		default:
 			return fmt.Errorf("%s: %w", name, ErrNotGivenUp)
 		}
-		if review == "" {
-			return nil
+		if err != nil {
+			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE name = ? AND gave_up_head = ?", stamp(time.Now()), review, head)
+		n, err := r.RowsAffected()
+		forgot = int(n)
 		return err
 	})
-	return head, err
+	return head, forgot, err
 }
 
 // PROpened moves the task to pr_open: its pull request is open and no

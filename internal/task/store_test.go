@@ -798,13 +798,13 @@ func TestRetryADevTask(t *testing.T) {
 	if err := s.SetGaveUp(ctx, r.Name, "h1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Retry(ctx, d.Name); !errors.Is(err, ErrNotGivenUp) {
+	if _, _, err := s.Retry(ctx, d.Name); !errors.Is(err, ErrNotGivenUp) {
 		t.Errorf("a running task: %v", err)
 	}
 	if err := s.StuckOnReview(ctx, d.Name); err != nil {
 		t.Fatal(err)
 	}
-	if head, err := s.Retry(ctx, d.Name); err != nil || head != "h1" {
+	if head, forgot, err := s.Retry(ctx, d.Name); err != nil || head != "h1" || forgot != 1 {
 		t.Fatalf("retry = %q, %v", head, err)
 	}
 	if got, _ := s.Get(ctx, d.Name); got.State != PROpen {

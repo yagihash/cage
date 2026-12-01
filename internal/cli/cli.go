@@ -405,6 +405,9 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	if t.State == task.DesignQuestion {
 		return c, nil, fmt.Errorf("task %s waits for a design decision: answer it with cage task revise %s --body FILE, which puts it back in the queue", name, name)
 	}
+	if t.State == task.ReviewStuck {
+		return c, nil, fmt.Errorf("task %s is %s: cage review gave up on its head; cage task retry %s starts the reviewer on it again", name, t.State, name)
+	}
 	if err := c.EnsureClaim(name); err != nil {
 		return c, nil, err
 	}

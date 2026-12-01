@@ -310,12 +310,17 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	case "retry":
 		// cage review reads it at its next round, and the dispatcher at its
 		// (ADR-20261201T133514Z-6c4560b8).
-		head, err := s.Retry(ctx, pos[0])
+		head, forgot, err := s.Retry(ctx, pos[0])
 		if errors.Is(err, task.ErrNotGivenUp) {
 			return fmt.Errorf("cage review has not given up on %s (a review task it gave up on, or a dev task in %s, is retried)", pos[0], task.ReviewStuck)
 		}
 		if err != nil {
 			return err
+		}
+		if forgot == 0 {
+			// The head had moved: the reviewer starts on the new one anyway.
+			fmt.Fprintf(env.Stdout, "%s\tpr_open (cage review no longer holds %.12s as given up on)\n", pos[0], head)
+			break
 		}
 		fmt.Fprintf(env.Stdout, "%s\tthe reviewer is started on %.12s again\n", pos[0], head)
 	}

@@ -214,28 +214,40 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		// changes on a guess.
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
-	if m != Developer && s.Unsettled {
+	if s.Unsettled && (m == CI || m == Reviewer || m == User || m == Merge || m == Done || m == Stuck) {
 		// GitHub has not worked out whether it conflicts: the turn may be
 		// the developer's. Nothing is changed until it says.
 		d.Log.Debug("GitHub has not worked out the merge yet", "task", t.Name)
 		return false, nil
 	}
 	switch {
-	case m == Stuck && t.State != task.ReviewStuck:
-		return false, d.stick(ctx, t, why)
 	case m == Stuck:
-		return false, nil // the user's cage task retry, or a push, lifts it
-	case t.State == task.ReviewStuck:
-		// The head moved, or the give-up was forgotten: the task is open
-		// again, and its turn is decided as any other's.
+		// The user's cage task retry, or a push, lifts it. As in any
+		// other's turn, the head of the last wake is forgotten.
 		if d.DryRun {
-			d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.PROpen)
+			if t.State != task.ReviewStuck {
+				d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.ReviewStuck, "why", why)
+			}
 			return false, nil
 		}
-		if err := d.Store.PROpened(ctx, t.Name); err != nil {
+		if err := d.Store.ForgetWakeHead(ctx, t.Name); err != nil {
 			return false, err
 		}
-		d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", task.PROpen, "turn", m)
+		if t.State == task.ReviewStuck {
+			return false, nil
+		}
+		return false, d.stick(ctx, t, why)
+	case t.State == task.ReviewStuck:
+		// The head moved, or the give-up was forgotten: the task is open
+		// again, and its turn is decided as any other's. One the user
+		// retried since the round read it is pr_open already.
+		if d.DryRun {
+			d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.PROpen)
+		} else if err := d.Store.PROpened(ctx, t.Name); err != nil && !errors.Is(err, task.ErrMove) {
+			return false, err
+		} else {
+			d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", task.PROpen, "turn", m)
+		}
 		t.State = task.PROpen
 	}
 	switch m {
@@ -311,10 +323,6 @@ func started(st task.State) bool {
 // stick moves the task to review_stuck, and tells the user
 // (ADR-20261201T133514Z-6c4560b8).
 func (d *Dispatcher) stick(ctx context.Context, t task.Task, why string) error {
-	if d.DryRun {
-		d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.ReviewStuck, "why", why)
-		return nil
-	}
 	if err := d.Store.StuckOnReview(ctx, t.Name); err != nil {
 		return err
 	}
