@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -275,14 +276,16 @@ func TestCloneBaseFailureLeavesNothing(t *testing.T) {
 
 func TestUpRefusesPortsInUse(t *testing.T) {
 	f, _ := stubUp(t, nil, nil, nil)
-	ln, err := net.Listen("tcp", "127.0.0.1:18201")
+	dir, port := writeProjectPorts(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Skip(err)
 	}
 	defer ln.Close()
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	env, _, errb := testEnv(writeProject(t))
-	if code := Main(context.Background(), []string{"cage", "up"}, env); code != 1 || !strings.Contains(errb.String(), "127.0.0.1:18201 is in use") {
+	env, _, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "up"}, env); code != 1 || !strings.Contains(errb.String(), addr+" is in use") {
 		t.Errorf("code %d, stderr %q", code, errb.String())
 	}
 	if _, ok := f.started("proxy"); ok {
