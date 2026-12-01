@@ -31,7 +31,6 @@ var subcommands = map[string][]string{
 // Flags whose value is one of a few words, or the name of a task.
 var (
 	flagWords = map[string][]string{
-		"--kind":  {"dev", "review"},
 		"--role":  {"dev", "review", "plan"},
 		"--state": {"open", "closed", "all"},
 	}
@@ -171,12 +170,12 @@ func flagsOf(ctx context.Context, env Env, prev []string) []string {
 }
 
 // taskNames are the names of the tasks of the project in the current
-// directory, as cage task list --all --json gives them.
+// directory, as cage task list --json gives them.
 func taskNames(ctx context.Context, env Env) []string {
 	var out bytes.Buffer
 	quiet := env
 	quiet.Stdout, quiet.Stderr = &out, io.Discard
-	if Main(ctx, []string{"cage", "task", "list", "--all", "--json"}, quiet) != 0 {
+	if Main(ctx, []string{"cage", "task", "list", "--json"}, quiet) != 0 {
 		return nil
 	}
 	var ts []struct {

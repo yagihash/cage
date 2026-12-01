@@ -18,7 +18,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck, or its review task: the reviewer is started on the head cage review gave up on again)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started on the head cage review gave up on again)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -156,8 +156,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	fs := newFlagSet(env, "task", "cage task "+sub, taskUsage)
 	configPath := fs.String("config", "agent.yaml", "the agent configuration file (its data_dir is where the tasks are kept); in a project directory, without it, the project's tasks")
 	var body *string
-	var kind *string
-	var all, asJSON *bool
+	var asJSON *bool
 	var before, after *string
 	var top, bottom *bool
 	var dependsOn, on, remove stringList
@@ -185,10 +184,6 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	}
 	if sub == "list" || sub == "show" {
 		asJSON = fs.Bool("json", false, "print JSON")
-	}
-	if sub == "list" {
-		kind = fs.String("kind", "dev", "which tasks: dev (work for developers, in the queue) or review (made by cage review)")
-		all = fs.Bool("all", false, "list the tasks of every kind")
 	}
 	pos, err := parseMixed(fs, rest)
 	if err != nil {
@@ -235,7 +230,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		}
 		fmt.Fprintln(env.Stdout, t.Name)
 	case "list":
-		return listTasks(ctx, env, s, state.Kind(*kind), *all, *asJSON)
+		return listTasks(ctx, env, s, *asJSON)
 	case "show":
 		t, err := s.Get(ctx, pos[0])
 		if err != nil {
@@ -244,7 +239,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		if *asJSON {
 			return printJSON(env.Stdout, t)
 		}
-		fmt.Fprintf(env.Stdout, "name: %s\nkind: %s\nstate: %s\n", t.Name, t.Kind, t.State)
+		fmt.Fprintf(env.Stdout, "name: %s\nstate: %s\n", t.Name, t.State)
 		fmt.Fprintf(env.Stdout, "title: %s\n", printable(t.Title))
 		if t.Position > 0 {
 			fmt.Fprintf(env.Stdout, "position: %d\n", t.Position)
@@ -254,9 +249,6 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		showDeps(env.Stdout, t)
 		if t.State == state.ReviewStuck {
 			fmt.Fprintf(env.Stdout, "cage review gave up on: %s (cage task retry %s starts the reviewer on it again)\n", t.ReadyHead, t.Name)
-		}
-		if t.GaveUpHead != "" {
-			fmt.Fprintf(env.Stdout, "gave up on: %s (cage task retry %s starts the reviewer on it again)\n", t.GaveUpHead, t.Name)
 		}
 		if t.State == state.DesignQuestion && t.Question != "" {
 			fmt.Fprintf(env.Stdout, "question:\n%s\n", indent(printable(t.Question)))
@@ -327,17 +319,8 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	return nil
 }
 
-func listTasks(ctx context.Context, env Env, s *state.Store, kind state.Kind, all, asJSON bool) error {
-	var ts []state.Task
-	var err error
-	switch {
-	case all:
-		ts, err = s.ListAll(ctx)
-	case kind.Valid():
-		ts, err = s.ListKind(ctx, kind)
-	default:
-		err = fmt.Errorf("--kind must be dev or review, not %q", kind)
-	}
+func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error {
+	ts, err := s.List(ctx)
 	if err != nil {
 		return err
 	}

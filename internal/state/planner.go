@@ -69,7 +69,7 @@ func (s *Store) PlannerState(ctx context.Context) (PlannerState, error) {
 // or one that ended, changes it.
 func (s *Store) Seen(ctx context.Context) (string, error) {
 	var all, ended int
-	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(state IN (?, ?, ?)), 0) FROM tasks WHERE kind = ?", Merged, Closed, Cancelled, Dev).Scan(&all, &ended)
+	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(state IN (?, ?, ?)), 0) FROM tasks", Merged, Closed, Cancelled).Scan(&all, &ended)
 	return fmt.Sprintf("%d/%d", ended, all), err
 }
 

@@ -92,3 +92,68 @@ func TestReviewRetry(t *testing.T) {
 		t.Errorf("no review: %d %q", code, e)
 	}
 }
+
+// cage task list shows the tasks only: the reviews are not tasks, and
+// there are no kinds to choose (ADR-062).
+func TestTaskListHasNoReviews(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	s, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dev, _ := s.Add(ctx, "work", "")
+	if _, err := s.Reviews().Add(ctx, "o/r", 5); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if out, _, _ := cageTask(t, dir, "", "list"); out != "1\t"+dev.Name+"\twaiting\twork\n" {
+		t.Errorf("list %q", out)
+	}
+	if out, _, _ := cageTask(t, dir, "", "list", "--json"); strings.Contains(out, "kind") || !strings.Contains(out, dev.Name) {
+		t.Errorf("json %q", out)
+	}
+	for _, flag := range []string{"--kind", "--all"} {
+		if _, _, code := cageTask(t, dir, "", "list", flag, "review"); code == 0 {
+			t.Errorf("list %s was taken", flag)
+		}
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", dev.Name); strings.Contains(out, "kind:") {
+		t.Errorf("show %q", out)
+	}
+}
+
+// ADR-059: cage task retry starts the reviewer again
+// on the head cage review gave up on, for a task in review_stuck: the
+// reviews that gave up on its ready head forget it. A task that is not
+// stuck is refused, with a pointer to cage review retry (ADR-062).
+func TestTaskRetry(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	s, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	d, _ := s.Add(ctx, "work", "")
+	r, _ := s.Reviews().Add(ctx, "o/r", 7)
+	for _, err := range []error{
+		s.Start(ctx, d.Name),
+		s.SetReadyHead(ctx, d.Name, "0123456789abcdef", 1),
+		s.StuckOnReview(ctx, d.Name),
+		s.Reviews().SetGaveUp(ctx, r.Name, "0123456789abcdef"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if out, e, code := cageTask(t, dir, "", "retry", d.Name); code != 0 || out != d.Name+"\tthe reviewer is started on 0123456789ab again\n" {
+		t.Errorf("retry: %d %q %q", code, out, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "retry", d.Name); code == 0 || !strings.Contains(e, "cage review retry") {
+		t.Errorf("a second retry: %d %q", code, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "retry", r.Name); code == 0 || !strings.Contains(e, "no such task") {
+		t.Errorf("retry of a review: %d %q", code, e)
+	}
+}

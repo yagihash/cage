@@ -91,25 +91,10 @@ func canMove(from, to State) bool {
 	return false
 }
 
-// Kind is what a task is for (ADR-044). Review tasks are made by cage review
-// for the pull requests it reviews; they are not work for a developer, so
-// they are not in the order and the dispatcher does not see them.
-type Kind string
-
-const (
-	// Dev is work for a developer: in the order, startable by the dispatcher.
-	Dev Kind = "dev"
-	// Review is the task of one pull request's review (ADR-038).
-	Review Kind = "review"
-)
-
-// ReviewTitlePrefix starts the title of every review task. The title is what
-// ties a pull request to its task (ADR-038), and what form 5 of the database
-// tells the old review tasks by.
-const ReviewTitlePrefix = "cage review: "
-
-// Valid reports whether k is a kind of task.
-func (k Kind) Valid() bool { return k == Dev || k == Review }
+// reviewTitlePrefix started the title of every review task, before the
+// review queue (ADR-062): the title tied a pull request to its
+// task (ADR-038). Forms 5 and 14 tell the old review tasks by it.
+const reviewTitlePrefix = "cage review: "
 
 // Limits of what goes in. They are the store's, not the commands': the
 // MCP server of ADR-033 asks the same store.
@@ -124,12 +109,11 @@ type Task struct {
 	Name      string    `json:"name"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
-	Kind      Kind      `json:"kind"`
 	State     State     `json:"state"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-	// Position is the place among the dev tasks that wait, from 1; a task
-	// that does not wait, and a review task, has none (ADR-039, ADR-044). The stored rank is not shown.
+	// Position is the place among the tasks that wait, from 1; a task that
+	// does not wait has none (ADR-039). The stored rank is not shown.
 	Position int `json:"position,omitempty"`
 	// DependsOn are the tasks this one waits for, in the order of the queue.
 	DependsOn []Dependency `json:"depends_on"`
@@ -148,11 +132,6 @@ type Task struct {
 	// run --task). A ready head is kept only for the run that ended: one
 	// that started since is still at work.
 	Starts int `json:"starts,omitempty"`
-	// GaveUpHead is, for a review task, the head commit cage review gave up
-	// on: the reviewer ended without a review as often as it may there. It
-	// is not started on it again until the user says so (cage task retry)
-	// or the head moves (ADR-059).
-	GaveUpHead string `json:"gave_up_head,omitempty"`
 }
 
 // Dependency is a task another one depends on, as it is now.
@@ -184,9 +163,6 @@ var (
 	ErrMove = errors.New("the task cannot move so")
 	// ErrBlocked means a task the task depends on is not merged.
 	ErrBlocked = errors.New("the task depends on a task that is not merged")
-	// ErrKind means the task is of a kind the call does not take: a review
-	// task is not in the order and has no dependencies (ADR-044).
-	ErrKind = errors.New("the task is of the wrong kind")
 	// ErrCycle means the dependency would make a task wait for itself.
 	ErrCycle = errors.New("the dependency would make a cycle")
 )
@@ -395,7 +371,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 14
+const schemaVersion = 15
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-066): a cage too old
@@ -753,6 +729,22 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				return err
 			}
 		}
+		if v < 15 {
+			// Form 15 (ADR-062) drops the kind and the
+			// head cage review gave up on from the tasks: every task is a
+			// developer's, in the order, and the review queue keeps the
+			// give-ups.
+			for _, q := range []string{
+				"DROP INDEX tasks_rank",
+				"ALTER TABLE tasks DROP COLUMN kind",
+				"ALTER TABLE tasks DROP COLUMN gave_up_head",
+				"CREATE UNIQUE INDEX tasks_rank ON tasks (rank)",
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+		}
 		// Written only on an upgrade: a store opened at its form keeps who
 		// upgraded it.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (id, cage_version) VALUES (1, ?)
@@ -843,7 +835,7 @@ func addKind(ctx context.Context, tx *sql.Tx) error {
 		// Dropped first: the review tasks' empty ranks would collide.
 		"DROP INDEX tasks_rank",
 		"ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'dev'",
-		"UPDATE tasks SET kind = 'review', rank = '' WHERE substr(title, 1, " + strconv.Itoa(len(ReviewTitlePrefix)) + ") = '" + ReviewTitlePrefix + "'",
+		"UPDATE tasks SET kind = 'review', rank = '' WHERE substr(title, 1, " + strconv.Itoa(len(reviewTitlePrefix)) + ") = '" + reviewTitlePrefix + "'",
 		"DELETE FROM task_deps WHERE task IN (SELECT name FROM tasks WHERE kind = 'review') OR dep IN (SELECT name FROM tasks WHERE kind = 'review')",
 		"CREATE UNIQUE INDEX tasks_rank ON tasks (rank) WHERE kind = 'dev'",
 	} {
@@ -939,66 +931,12 @@ func (p Place) check() error {
 }
 
 // nextNumber is the number the next task gets: above every number the store
-// has had, deleted or not. Review tasks and dev tasks share the sequence, so
-// a number means one task, and the dev tasks' numbers have gaps (ADR-044).
+// has had, deleted or not. The review tasks of before the review queue
+// (ADR-062) had numbers too, so the numbers have gaps.
 func nextNumber(ctx context.Context, tx *sql.Tx) (int, error) {
 	var n int
 	err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'tasks'").Scan(&n)
 	return n, err
-}
-
-// AddReview adds a review task, started: it is added and running in one
-// step, so it is never left waiting for a developer to take (ADR-044). It is
-// not in the order. The title starts with ReviewTitlePrefix.
-func (s *Store) AddReview(ctx context.Context, title, body string) (Task, error) {
-	if err := CheckText(title, body); err != nil {
-		return Task{}, err
-	}
-	if !strings.HasPrefix(title, ReviewTitlePrefix) {
-		return Task{}, fmt.Errorf("the title of a review task starts with %q", ReviewTitlePrefix)
-	}
-	var name string
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		n, err := nextNumber(ctx, tx)
-		if err != nil {
-			return err
-		}
-		now := stamp(time.Now())
-		name = agent.TaskName(n)
-		// No rank: the rank index is of the dev tasks.
-		_, err = tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank, kind) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)",
-			n, name, title, body, Running, now, now, Review)
-		return err
-	})
-	if err != nil {
-		return Task{}, err
-	}
-	return s.Get(ctx, name)
-}
-
-// AbandonReview cancels a review task whose worktree could not be made: it
-// has no work, so it is not left behind. A dev task is refused; it is
-// cancelled by Cancel, while it waits.
-func (s *Store) AbandonReview(ctx context.Context, name string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		var st State
-		var k Kind
-		err := tx.QueryRowContext(ctx, "SELECT state, kind FROM tasks WHERE name = ?", name).Scan(&st, &k)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%s: %w", name, ErrNotFound)
-		}
-		if err != nil {
-			return err
-		}
-		if k != Review {
-			return fmt.Errorf("%s is a %s task: %w", name, k, ErrKind)
-		}
-		if st != Running && st != Waiting {
-			return fmt.Errorf("%s is %s, and cannot become %s: %w", name, st, Cancelled, ErrMove)
-		}
-		_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", Cancelled, stamp(time.Now()), name)
-		return err
-	})
 }
 
 // Add adds a dev task that waits to be started, at the bottom of the order,
@@ -1029,8 +967,8 @@ func (s *Store) AddAt(ctx context.Context, title, body string, at Place, depends
 		}
 		now := stamp(time.Now())
 		name = agent.TaskName(n)
-		if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			n, name, title, body, Waiting, now, now, rank, Dev); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			n, name, title, body, Waiting, now, now, rank); err != nil {
 			return err
 		}
 		// A new task has no task that depends on it, so it cannot make a
@@ -1060,16 +998,12 @@ func placeRank(ctx context.Context, tx *sql.Tx, moving string, at Place) (string
 		}
 		var r string
 		var st State
-		var k Kind
-		err := tx.QueryRowContext(ctx, "SELECT rank, state, kind FROM tasks WHERE name = ?", name).Scan(&r, &st, &k)
+		err := tx.QueryRowContext(ctx, "SELECT rank, state FROM tasks WHERE name = ?", name).Scan(&r, &st)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("%s: %w", name, ErrNotFound)
 		}
 		if err != nil {
 			return "", err
-		}
-		if k != Dev {
-			return "", fmt.Errorf("%s is a %s task, which is not in the order: %w", name, k, ErrKind)
 		}
 		if st != Waiting {
 			return "", fmt.Errorf("%s is %s: a task is placed against a task that waits: %w", name, st, ErrMove)
@@ -1084,7 +1018,7 @@ func placeRank(ctx context.Context, tx *sql.Tx, moving string, at Place) (string
 			return "", err
 		}
 		hi = r
-		if lo, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND rank < ? AND name <> ? ORDER BY rank DESC LIMIT 1", r, moving); err != nil {
+		if lo, err = neighbour("SELECT rank FROM tasks WHERE rank < ? AND name <> ? ORDER BY rank DESC LIMIT 1", r, moving); err != nil {
 			return "", err
 		}
 	case at.After != "":
@@ -1093,17 +1027,17 @@ func placeRank(ctx context.Context, tx *sql.Tx, moving string, at Place) (string
 			return "", err
 		}
 		lo = r
-		if hi, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND rank > ? AND name <> ? ORDER BY rank LIMIT 1", r, moving); err != nil {
+		if hi, err = neighbour("SELECT rank FROM tasks WHERE rank > ? AND name <> ? ORDER BY rank LIMIT 1", r, moving); err != nil {
 			return "", err
 		}
 	case at.Top:
 		var err error
-		if hi, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND name <> ? ORDER BY rank LIMIT 1", moving); err != nil {
+		if hi, err = neighbour("SELECT rank FROM tasks WHERE name <> ? ORDER BY rank LIMIT 1", moving); err != nil {
 			return "", err
 		}
 	default:
 		var err error
-		if lo, err = neighbour("SELECT rank FROM tasks WHERE kind = 'dev' AND name <> ? ORDER BY rank DESC LIMIT 1", moving); err != nil {
+		if lo, err = neighbour("SELECT rank FROM tasks WHERE name <> ? ORDER BY rank DESC LIMIT 1", moving); err != nil {
 			return "", err
 		}
 	}
@@ -1150,16 +1084,12 @@ func (s *Store) Revise(ctx context.Context, name string, title, body *string, at
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var t, b string
 		var st State
-		var k Kind
-		err := tx.QueryRowContext(ctx, "SELECT title, body, state, kind FROM tasks WHERE name = ?", name).Scan(&t, &b, &st, &k)
+		err := tx.QueryRowContext(ctx, "SELECT title, body, state FROM tasks WHERE name = ?", name).Scan(&t, &b, &st)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%s: %w", name, ErrNotFound)
 		}
 		if err != nil {
 			return err
-		}
-		if k != Dev {
-			return fmt.Errorf("%s is a %s task, which is not revised: %w", name, k, ErrKind)
 		}
 		if st != Waiting && st != DesignQuestion {
 			return fmt.Errorf("%s is %s: only a task that waits, or waits for a design decision, is revised: %w", name, st, ErrMove)
@@ -1205,16 +1135,12 @@ func (s *Store) Revise(ctx context.Context, name string, title, body *string, at
 // mustWait checks that the task is there and waits.
 func mustWait(ctx context.Context, tx *sql.Tx, name string) error {
 	var st State
-	var k Kind
-	err := tx.QueryRowContext(ctx, "SELECT state, kind FROM tasks WHERE name = ?", name).Scan(&st, &k)
+	err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", name).Scan(&st)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%s: %w", name, ErrNotFound)
 	}
 	if err != nil {
 		return err
-	}
-	if k != Dev {
-		return fmt.Errorf("%s is a %s task, which is not in the order and has no dependencies: %w", name, k, ErrKind)
 	}
 	if st != Waiting {
 		return fmt.Errorf("%s is %s: only a task that waits has a place or dependencies: %w", name, st, ErrMove)
@@ -1253,16 +1179,13 @@ func addDeps(ctx context.Context, tx *sql.Tx, name string, on []string) error {
 		return err
 	}
 	for _, d := range on {
-		var k Kind
-		err := tx.QueryRowContext(ctx, "SELECT kind FROM tasks WHERE name = ?", d).Scan(&k)
+		var found int
+		err := tx.QueryRowContext(ctx, "SELECT 1 FROM tasks WHERE name = ?", d).Scan(&found)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%s: %w", d, ErrNotFound)
 		}
 		if err != nil {
 			return err
-		}
-		if k != Dev {
-			return fmt.Errorf("%s is a %s task, which nothing depends on: %w", d, k, ErrKind)
 		}
 		// The task would wait for d, and d for it, if d reaches the task.
 		if reaches(edges, d, name) {
@@ -1315,8 +1238,8 @@ func reaches(edges map[string][]string, from, to string) bool {
 
 // listQuery reads the tasks in the order of their ranks. The position is
 // the count of the tasks that wait up to and including the row.
-const listQuery = "SELECT number, name, title, body, kind, state, created_at, updated_at, " +
-	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank, session, ready_head, question, starts, gave_up_head FROM tasks"
+const listQuery = "SELECT number, name, title, body, state, created_at, updated_at, " +
+	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank, session, ready_head, question, starts FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
@@ -1324,7 +1247,7 @@ func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
 	var rank string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.ReadyHead, &t.Question, &t.Starts, &t.GaveUpHead); err != nil {
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.ReadyHead, &t.Question, &t.Starts); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -1403,40 +1326,16 @@ func (s *Store) read(ctx context.Context, where string, args ...any) ([]Task, er
 	return out, s.withDeps(ctx, out)
 }
 
-// List returns the dev tasks in the order of the queue (ADR-039). Each task
-// that waits has its position. Review tasks are not in it (ADR-044): the
-// dispatcher, which reads this, has no business with them.
-func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "WHERE kind = 'dev'") }
-
-// ListKind returns the tasks of one kind. The review tasks come in the order
-// of their numbers.
-func (s *Store) ListKind(ctx context.Context, k Kind) ([]Task, error) {
-	if !k.Valid() {
-		return nil, fmt.Errorf("%q is not a kind of task", k)
-	}
-	return s.read(ctx, "WHERE kind = ?", k)
-}
-
-// ListAll returns the tasks of every kind: the dev tasks in the order of the
-// queue, then the review tasks in the order of their numbers.
-func (s *Store) ListAll(ctx context.Context) ([]Task, error) {
-	dev, err := s.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rev, err := s.ListKind(ctx, Review)
-	if err != nil {
-		return nil, err
-	}
-	return append(dev, rev...), nil
-}
+// List returns the tasks in the order of the queue (ADR-039). Each task that
+// waits has its position. The reviews are not tasks (ADR-062).
+func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "") }
 
 // Startable returns the tasks that may be started now, in the order of the
 // queue: they wait, and every task they depend on is merged. It is what the
 // dispatcher asks for (ADR-039). A task whose dependency ended without a
-// merge is not in it, and a review task never is (ADR-044).
+// merge is not in it.
 func (s *Store) Startable(ctx context.Context) ([]Task, error) {
-	ts, err := s.read(ctx, "WHERE state = 'waiting' AND kind = 'dev'")
+	ts, err := s.read(ctx, "WHERE state = 'waiting'")
 	if err != nil {
 		return nil, err
 	}
@@ -1559,42 +1458,33 @@ func (s *Store) StuckOnReview(ctx context.Context, name string) error {
 }
 
 // Retry forgets the give-up of cage review that holds the task name
-// (ADR-059). A review task forgets the head it keeps.
-// A dev task in review_stuck is pr_open again, and every open review task
-// that gave up on its ready head (the pull request's head, while it is
-// stuck) forgets it, in one transaction: the store does not know which
-// pull request is the task's, and a head given up on twice is retried on
-// both. forgot counts the give-ups forgotten; none means the head had
-// moved already.
+// (ADR-059): the task, in review_stuck, is pr_open
+// again, and every open review that gave up on its ready head (the pull
+// request's head, while it is stuck) forgets it, in one transaction: the
+// store does not know which pull request is the task's, and a head given up
+// on twice is retried on both. forgot counts the give-ups forgotten; none
+// means the head had moved already. A pull request with no task is retried
+// with Reviews.Retry (ADR-062).
 func (s *Store) Retry(ctx context.Context, name string) (head string, forgot int, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		var k Kind
 		var st State
-		var ready, gaveUp string
-		err := tx.QueryRowContext(ctx, "SELECT kind, state, ready_head, gave_up_head FROM tasks WHERE name = ?", name).Scan(&k, &st, &ready, &gaveUp)
+		var ready string
+		err := tx.QueryRowContext(ctx, "SELECT state, ready_head FROM tasks WHERE name = ?", name).Scan(&st, &ready)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%s: %w", name, ErrNotFound)
 		}
 		if err != nil {
 			return err
 		}
-		now := stamp(time.Now())
-		var r sql.Result
-		switch {
-		case k == Review && gaveUp != "":
-			head = gaveUp
-			r, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE name = ?", now, name)
-		case k == Dev && st == ReviewStuck && ready != "":
-			head = ready
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, now, name); err != nil {
-				return err
-			}
-			// The review queue's open rows (ADR-062).
-			r, err = tx.ExecContext(ctx, "UPDATE reviews SET gave_up_head = '', updated_at = ? WHERE gave_up_head = ? AND state = ?",
-				now, ready, ReviewOpen)
-		default:
+		if st != ReviewStuck || ready == "" {
 			return fmt.Errorf("%s: %w", name, ErrNotGivenUp)
 		}
+		head = ready
+		now := stamp(time.Now())
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, now, name); err != nil {
+			return err
+		}
+		r, err := tx.ExecContext(ctx, "UPDATE reviews SET gave_up_head = '', updated_at = ? WHERE gave_up_head = ? AND state = 'open'", now, ready)
 		if err != nil {
 			return err
 		}
@@ -1665,71 +1555,9 @@ func (s *Store) SetReadyHead(ctx context.Context, name, head string, starts int)
 	})
 }
 
-// ReviewTitle is the title of the review task of pull request n of repo.
-func ReviewTitle(repo string, n int) string {
-	return fmt.Sprintf("%s%s#%d", ReviewTitlePrefix, repo, n)
-}
-
-// ReviewOf returns the review task of pull request n of repo that has not
-// ended (the newest, if there were more), and false if there is none. The
-// repository's name is matched without case, as GitHub matches it.
-func (s *Store) ReviewOf(ctx context.Context, repo string, n int) (Task, bool, error) {
-	t, err := scan(s.db.QueryRowContext(ctx, "SELECT * FROM ("+listQuery+") WHERE kind = ? AND title = ? COLLATE NOCASE AND state NOT IN (?, ?, ?) ORDER BY number DESC LIMIT 1",
-		Review, ReviewTitle(repo, n), Merged, Closed, Cancelled))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Task{}, false, nil
-	}
-	if err != nil {
-		return Task{}, false, err
-	}
-	t.DependsOn = nil
-	return t, true, nil
-}
-
-// ErrNotGivenUp means the review task does not keep the head as given up
-// on: cage review has not given up, or gave up on another head since.
+// ErrNotGivenUp means cage review has not given up on the head: not at
+// all, or on another head since.
 var ErrNotGivenUp = errors.New("cage review has not given up on that head")
-
-// ForgetGaveUp forgets that cage review gave up on head, for the review
-// task name: the reviewer may be started on it again. It is ErrNotGivenUp
-// if the task does not keep head.
-func (s *Store) ForgetGaveUp(ctx context.Context, name, head string) error {
-	r, err := s.db.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE name = ? AND kind = ? AND gave_up_head = ? AND gave_up_head != ''", stamp(time.Now()), name, Review, head)
-	if err != nil {
-		return err
-	}
-	if n, err := r.RowsAffected(); err != nil || n == 0 {
-		return errors.Join(fmt.Errorf("%s, %.12s: %w", name, head, ErrNotGivenUp), err)
-	}
-	return nil
-}
-
-// SetGaveUp keeps head as the head commit cage review gave up on, for the
-// review task name. A dev task is refused, and so is one that has ended.
-func (s *Store) SetGaveUp(ctx context.Context, name, head string) error {
-	if head == "" {
-		return errors.New("no head to give up on")
-	}
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		var st State
-		var k Kind
-		err := tx.QueryRowContext(ctx, "SELECT state, kind FROM tasks WHERE name = ?", name).Scan(&st, &k)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%s: %w", name, ErrNotFound)
-		}
-		if err != nil {
-			return err
-		}
-		if k != Review {
-			return fmt.Errorf("%s is a %s task: %w", name, k, ErrKind)
-		}
-		if st.Ended() {
-			return fmt.Errorf("%s is %s: %w", name, st, ErrMove)
-		}
-		_, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = ?, updated_at = ? WHERE name = ?", head, stamp(time.Now()), name)
-		return err
-	})
-}
 
 // ForgetReadyHead forgets the task's ready head: its developer works again.
 func (s *Store) ForgetReadyHead(ctx context.Context, name string) error {
