@@ -705,3 +705,36 @@ func TestTaskRetry(t *testing.T) {
 		t.Errorf("retry of a dev task: %d %q", code, e)
 	}
 }
+
+// ADR-20261201T141137Z-d5d381f0: cage task list says how the planner
+// stands, on stderr, once it has run.
+func TestTaskListShowsThePlanner(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	if _, e, _ := cageTask(t, dir, "", "list"); strings.Contains(e, "planner") {
+		t.Errorf("before any run: %q", e)
+	}
+	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := openStore(ac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordPlanAnswer(context.Background(), task.PlanWait, "g", "0/0", "waits for #3\nmore"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	out, e, _ := cageTask(t, dir, "", "list")
+	if !strings.Contains(e, "planner: wait (") || !strings.HasSuffix(strings.TrimSpace(e), "waits for #3") || strings.Contains(out, "planner") {
+		t.Errorf("stdout %q, stderr %q", out, e)
+	}
+	for i := 0; i < task.MaxPlanFailures; i++ {
+		s, _ = openStore(ac)
+		s.RecordPlanFailure(context.Background(), "g", "no answer")
+		s.Close()
+	}
+	if _, e, _ := cageTask(t, dir, "", "list"); !strings.Contains(e, "planner: stopped after 3 failed runs") {
+		t.Errorf("stderr %q", e)
+	}
+}

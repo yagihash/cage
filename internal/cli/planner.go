@@ -17,11 +17,11 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-// The planner's answers (ADR-20261201T141137Z-d5d381f0).
+// The planner's answers, as the task store keeps them.
 const (
-	PlanStack   = "stack"
-	PlanWait    = "wait"
-	PlanReached = "reached"
+	PlanStack   = task.PlanStack
+	PlanWait    = task.PlanWait
+	PlanReached = task.PlanReached
 )
 
 // planSchema is the JSON schema of the planner's structured output.

@@ -190,7 +190,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 9
+const schemaVersion = 10
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -376,6 +376,21 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			// Form 9 (ADR-20261201T133514Z-6c4560b8) adds the head cage
 			// review gave up on.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN gave_up_head TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+		if v < 10 {
+			// Form 10 (ADR-20261201T141137Z-d5d381f0) keeps the planner's
+			// state: one row.
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE planner (
+				id       INTEGER PRIMARY KEY CHECK (id = 1),
+				answer   TEXT NOT NULL DEFAULT '',
+				goals    TEXT NOT NULL DEFAULT '',
+				seen     TEXT NOT NULL DEFAULT '',
+				failures INTEGER NOT NULL DEFAULT 0,
+				report   TEXT NOT NULL DEFAULT '',
+				at       TEXT NOT NULL DEFAULT ''
+			)`); err != nil {
 				return err
 			}
 		}
