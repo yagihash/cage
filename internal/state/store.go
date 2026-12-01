@@ -1,8 +1,8 @@
-// Package task is the task store (ADR-033, ADR-036): the one package that
+// Package task is the state store (ADR-033, ADR-036): the one package that
 // touches the SQLite database of the project's tasks. Every check of what
 // goes in is here, in the transaction of the write, so that processes that
 // write at once cannot get past it.
-package task
+package state
 
 import (
 	"context"
@@ -186,9 +186,38 @@ var (
 	ErrCycle = errors.New("the dependency would make a cycle")
 )
 
-// DBFile is the database's name in the state directory. It is not "tasks",
-// which is the directory of the claims (agent.Config.TaskClaims).
-const DBFile = "task-store.sqlite"
+// DBFile is the state store's name in the state directory
+// (ADR-20261201T161802Z-f81354e5). It is not "tasks", which is the
+// directory of the claims (agent.Config.TaskClaims).
+const DBFile = "state.sqlite"
+
+// oldDBFile is the name the store had when it held tasks only. Open moves
+// it to DBFile.
+const oldDBFile = "task-store.sqlite"
+
+// moveOld renames the store of an older cage (oldDBFile, with SQLite's
+// -wal and -shm files) to DBFile, when there is no DBFile yet.
+func moveOld(stateDir string) error {
+	path := filepath.Join(stateDir, DBFile)
+	old := filepath.Join(stateDir, oldDBFile)
+	if _, err := os.Lstat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Lstat(old); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	// The -wal first: SQLite reads a database's -wal by its name, and a
+	// main file without its -wal would lose what was not checkpointed.
+	for _, f := range []string{"-wal", "-shm", ""} {
+		err := os.Rename(old+f, path+f)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("move %s to %s: %w", old+f, path+f, err)
+		}
+	}
+	return nil
+}
 
 const schemaVersion = 10
 
@@ -202,6 +231,9 @@ type Store struct{ db *sql.DB }
 // not given again (ADR-036).
 func Open(stateDir, claimsDir string) (*Store, error) {
 	if err := layout.EnsurePrivateDir(stateDir); err != nil {
+		return nil, err
+	}
+	if err := moveOld(stateDir); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(stateDir, DBFile)
@@ -222,11 +254,11 @@ func Open(stateDir, claimsDir string) (*Store, error) {
 	s := &Store{db}
 	if err := s.useWAL(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("task store %s: %w", path, err)
+		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
 	if err := s.migrate(context.Background(), claimsDir); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("task store %s: %w", path, err)
+		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
 	return s, nil
 }
@@ -259,8 +291,15 @@ func (s *Store) useWAL() error {
 // run reads.
 func OpenReadOnly(stateDir string) (*Store, error) {
 	path := filepath.Join(stateDir, DBFile)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		// Not moved yet (Open moves it): read it where it is.
+		if _, oerr := os.Stat(filepath.Join(stateDir, oldDBFile)); oerr == nil {
+			path = filepath.Join(stateDir, oldDBFile)
+			err = nil
+		}
+	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("task store %s: %w (a dry run does not make it)", path, err)
+		return nil, fmt.Errorf("state store %s: %w (a dry run does not make it)", path, err)
 	}
 	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?mode=ro&_pragma=busy_timeout(15000)")
 	if err != nil {
@@ -270,11 +309,11 @@ func OpenReadOnly(stateDir string) (*Store, error) {
 	var v int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("task store %s: %w", path, err)
+		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
 	if v != schemaVersion {
 		db.Close()
-		return nil, fmt.Errorf("task store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
+		return nil, fmt.Errorf("state store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
 	}
 	return &Store{db}, nil
 }
@@ -510,7 +549,7 @@ func importClaims(ctx context.Context, tx *sql.Tx, dir string) error {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?, ?)",
-			n, e.Name(), "(made before the task store)", Running, now, now); err != nil {
+			n, e.Name(), "(made before the state store)", Running, now, now); err != nil {
 			return err
 		}
 	}

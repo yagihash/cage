@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // fakePlanner answers with what it is given, and counts its runs.
@@ -18,12 +18,12 @@ type fakePlanner struct {
 	mu     sync.Mutex
 	runs   int
 	answer string
-	plan   task.Plan
+	plan   state.Plan
 	err    error
 	during func() // what happens while it runs
 }
 
-func (p *fakePlanner) Plan(context.Context, string, []task.Task) (string, task.Plan, string, error) {
+func (p *fakePlanner) Plan(context.Context, string, []state.Task) (string, state.Plan, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs++
@@ -63,7 +63,7 @@ func (r *rig) round(t *testing.T) {
 // PlanBelow, the planner is started and its tasks are written; it is not
 // started again until what it read changes.
 func TestThePlannerStacksTasks(t *testing.T) {
-	p := &fakePlanner{answer: task.PlanStack, plan: task.Plan{Tasks: []task.PlanTask{{Key: "x", Title: "x"}}}}
+	p := &fakePlanner{answer: state.PlanStack, plan: state.Plan{Tasks: []state.PlanTask{{Key: "x", Title: "x"}}}}
 	r, _ := planRig(t, p)
 	r.round(t)
 	if ts, _ := r.store.List(ctx); p.count() != 1 || len(ts) != 1 || ts[0].Title != "x" {
@@ -83,10 +83,10 @@ func TestThePlannerStacksTasks(t *testing.T) {
 
 // Enough tasks under way, or no goals, start no planner.
 func TestThePlannerWaitsForItsTurn(t *testing.T) {
-	p := &fakePlanner{answer: task.PlanWait}
+	p := &fakePlanner{answer: state.PlanWait}
 	r, _ := planRig(t, p)
 	for i := 0; i < PlanBelow; i++ {
-		r.add(t, task.Waiting)
+		r.add(t, state.Waiting)
 	}
 	r.round(t)
 	if p.count() != 0 {
@@ -103,7 +103,7 @@ func TestThePlannerWaitsForItsTurn(t *testing.T) {
 // A reached answer is told to the user; failures stop the planner after
 // MaxPlanFailures, until the goals change, and that is told once.
 func TestThePlannerReachesAndFails(t *testing.T) {
-	p := &fakePlanner{answer: task.PlanReached}
+	p := &fakePlanner{answer: state.PlanReached}
 	r, _ := planRig(t, p)
 	r.round(t)
 	r.round(t)
@@ -113,22 +113,22 @@ func TestThePlannerReachesAndFails(t *testing.T) {
 
 	p = &fakePlanner{err: fmt.Errorf("%w: bad json", ErrNoAnswer)}
 	r, goals := planRig(t, p)
-	for i := 0; i < task.MaxPlanFailures+2; i++ {
+	for i := 0; i < state.MaxPlanFailures+2; i++ {
 		r.round(t)
 	}
-	if p.count() != task.MaxPlanFailures || len(r.notify.told) != 1 || !strings.Contains(r.notify.what[0], "stopped until goals.md changes") {
+	if p.count() != state.MaxPlanFailures || len(r.notify.told) != 1 || !strings.Contains(r.notify.what[0], "stopped until goals.md changes") {
 		t.Fatalf("%d runs, told %v", p.count(), r.notify.what)
 	}
 	os.WriteFile(goals, []byte("Build a todo CLI, in Go.\n"), 0o600)
 	r.round(t)
-	if p.count() != task.MaxPlanFailures+1 {
+	if p.count() != state.MaxPlanFailures+1 {
 		t.Errorf("not started after the goals changed: %d runs", p.count())
 	}
 }
 
 // An answer the store refuses counts as the planner's failure.
 func TestAPlanTheStoreRefusesIsAFailure(t *testing.T) {
-	p := &fakePlanner{answer: task.PlanStack, plan: task.Plan{Tasks: []task.PlanTask{{Key: "x", Title: "x", DependsOn: []string{"nope"}}}}}
+	p := &fakePlanner{answer: state.PlanStack, plan: state.Plan{Tasks: []state.PlanTask{{Key: "x", Title: "x", DependsOn: []string{"nope"}}}}}
 	r, _ := planRig(t, p)
 	r.round(t)
 	st, _ := r.store.PlannerState(ctx)
@@ -143,7 +143,7 @@ func TestAPlanTheStoreRefusesIsAFailure(t *testing.T) {
 // A task added while the planner runs is a change it did not see: it is
 // started again.
 func TestAChangeDuringThePlanStartsItAgain(t *testing.T) {
-	p := &fakePlanner{answer: task.PlanWait}
+	p := &fakePlanner{answer: state.PlanWait}
 	r, _ := planRig(t, p)
 	p.during = func() { r.store.Add(ctx, "added meanwhile", "") }
 	r.round(t)

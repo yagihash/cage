@@ -10,7 +10,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gate"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/token"
 )
 
@@ -88,7 +88,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	return r.Run(ctx)
 }
 
-// gateTasks reads, for the gate, the task of a branch from the task store
+// gateTasks reads, for the gate, the task of a branch from the state store
 // of ac's project, which it opens read-only for each read: the gate never
 // writes it, and a store not there yet is an error, so that a task's pull
 // request is not passed unread. Only a branch of the project's own
@@ -99,18 +99,18 @@ func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch
 		if !ok || !strings.EqualFold(repo, ac.Tasks.Repository) || !strings.EqualFold(headRepo, repo) {
 			return nil, nil
 		}
-		s, err := task.OpenReadOnly(ac.StateDir())
+		s, err := state.OpenReadOnly(ac.StateDir())
 		if err != nil {
 			return nil, err
 		}
 		defer s.Close()
 		t, err := s.Get(ctx, name)
-		if errors.Is(err, task.ErrNotFound) {
+		if errors.Is(err, state.ErrNotFound) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
-		return &gate.TaskState{Started: t.State == task.Running || t.State == task.PROpen || t.State == task.ReviewStuck, ReadyHead: t.ReadyHead}, nil
+		return &gate.TaskState{Started: t.State == state.Running || t.State == state.PROpen || t.State == state.ReviewStuck, ReadyHead: t.ReadyHead}, nil
 	}
 }

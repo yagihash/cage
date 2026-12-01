@@ -1,4 +1,4 @@
-package task
+package state
 
 import (
 	"context"
@@ -813,5 +813,42 @@ func TestRetryADevTask(t *testing.T) {
 	}
 	if got, _ := s.Get(ctx, r.Name); got.GaveUpHead != "" {
 		t.Errorf("the review task still gave up on %q", got.GaveUpHead)
+	}
+}
+
+// A store of an older cage (task-store.sqlite) is moved to DBFile, with
+// what it holds, and read where it is until then.
+func TestOpenMovesTheOldStore(t *testing.T) {
+	dir := t.TempDir()
+	st, claims := filepath.Join(dir, "state"), filepath.Join(dir, "claims")
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(ctx, "kept", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for _, f := range []string{"", "-wal", "-shm"} {
+		if err := os.Rename(filepath.Join(st, DBFile+f), filepath.Join(st, oldDBFile+f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	r, err := OpenReadOnly(st)
+	if err != nil {
+		t.Fatalf("the old store is not read: %v", err)
+	}
+	r.Close()
+	s, err = Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := os.Stat(filepath.Join(st, oldDBFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old store is still there: %v", err)
+	}
+	ts, err := s.List(ctx)
+	if err != nil || len(ts) != 1 || ts[0].Title != "kept" {
+		t.Errorf("tasks %v, %v", ts, err)
 	}
 }

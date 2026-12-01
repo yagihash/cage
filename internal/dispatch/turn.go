@@ -7,7 +7,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/review"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // Mover is whose move a started task waits for.
@@ -44,7 +44,7 @@ const (
 // The others' turns need the head the developer ended as ready on: a head
 // it has not (a push after it ended, the user's own push) is not passed by
 // the gate, and waiting on it would stall.
-func Turn(t task.Task, s Snapshot, reviewer, user string) (m Mover, why string) {
+func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string) {
 	switch {
 	case s.Pull.Number == 0 && s.Ended:
 		return Done, "the pull request has merged or closed"
@@ -89,7 +89,7 @@ func Turn(t task.Task, s Snapshot, reviewer, user string) (m Mover, why string) 
 // (ADR-057): the goal, in every wake, so that it is
 // not lost to a long session's compaction, and the facts cage read, which
 // are not instructions. why is what made it the developer's turn.
-func Goal(t task.Task, s Snapshot, why, repo, reviewer, user string) string {
+func Goal(t state.Task, s Snapshot, why, repo, reviewer, user string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are woken for task %s: %s.\n\n", t.Name, why)
 	b.WriteString("Check where the task stands, then end in one of two ways:\n" +
@@ -153,7 +153,7 @@ func reviewURL(repo string, n int, id int64) string {
 
 // Wake is the developer to wake, and what to tell it.
 type Wake struct {
-	Task task.Task
+	Task state.Task
 	// Why is what made it the developer's turn, for the log.
 	Why string
 	// Pull is the task's open pull request (0 if none), and Head its head.

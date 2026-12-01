@@ -13,7 +13,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 var ctx0 = context.Background()
@@ -22,7 +22,7 @@ var ctx0 = context.Background()
 // given to args.txt and then runs the script of the test.
 type actorRig struct {
 	a     *AgentActor
-	store *task.Store
+	store *state.Store
 	dir   string
 	logs  *bytes.Buffer
 }
@@ -94,7 +94,7 @@ func TestAgentActorWithoutASessionLeavesTheTask(t *testing.T) {
 	}
 	r.a.Wait()
 	got, _ := r.store.Get(ctx0, tk.Name)
-	if got.Session != "" || got.State != task.Waiting || !strings.Contains(r.logs.String(), "no session id") {
+	if got.Session != "" || got.State != state.Waiting || !strings.Contains(r.logs.String(), "no session id") {
 		t.Errorf("task %+v\n%s", got, r.logs)
 	}
 }
@@ -127,7 +127,7 @@ func TestAgentActorDoesNotWaitForTheEnd(t *testing.T) {
 	}
 }
 
-func wakeOf(tk task.Task, msg string) dispatch.Wake {
+func wakeOf(tk state.Task, msg string) dispatch.Wake {
 	return dispatch.Wake{Task: tk, Why: "a conflict", Message: msg}
 }
 

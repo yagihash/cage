@@ -15,14 +15,14 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	cfgpkg "github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/dispatch"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
-// The planner's answers, as the task store keeps them.
+// The planner's answers, as the state store keeps them.
 const (
-	PlanStack   = task.PlanStack
-	PlanWait    = task.PlanWait
-	PlanReached = task.PlanReached
+	PlanStack   = state.PlanStack
+	PlanWait    = state.PlanWait
+	PlanReached = state.PlanReached
 )
 
 // planSchema is the JSON schema of the planner's structured output.
@@ -48,10 +48,10 @@ type PlanAnswer struct {
 	Report string   `json:"report"`
 }
 
-// Plan is the answer as the task store takes it. A "stack" answer adds at
+// Plan is the answer as the state store takes it. A "stack" answer adds at
 // least one task; one that adds none is a "wait".
-func (a PlanAnswer) Plan() (task.Plan, error) {
-	var p task.Plan
+func (a PlanAnswer) Plan() (state.Plan, error) {
+	var p state.Plan
 	switch a.Status {
 	case PlanStack:
 		if len(a.Tasks) == 0 {
@@ -70,7 +70,7 @@ func (a PlanAnswer) Plan() (task.Plan, error) {
 		return p, fmt.Errorf("the answer's status is %q", a.Status)
 	}
 	for _, t := range a.Tasks {
-		p.Tasks = append(p.Tasks, task.PlanTask{Key: t.Key, Title: t.Title, Body: t.Body, DependsOn: t.DependsOn})
+		p.Tasks = append(p.Tasks, state.PlanTask{Key: t.Key, Title: t.Title, Body: t.Body, DependsOn: t.DependsOn})
 	}
 	p.Order = a.Order
 	return p, nil
@@ -89,10 +89,10 @@ type plannerTask struct {
 // planMessage is what the planner is started with: the goals, and the dev
 // tasks, which it does not read itself (ADR-20261201T141137Z-d5d381f0). The
 // body of a task that has ended is left out: what it did is on main.
-func planMessage(goals string, tasks []task.Task) (string, error) {
+func planMessage(goals string, tasks []state.Task) (string, error) {
 	ts := []plannerTask{}
 	for _, t := range tasks {
-		if t.Kind != task.Dev {
+		if t.Kind != state.Dev {
 			continue
 		}
 		pt := plannerTask{Name: t.Name, Title: t.Title, State: string(t.State), Position: t.Position}
@@ -111,7 +111,7 @@ func planMessage(goals string, tasks []task.Task) (string, error) {
 	if err := enc.Encode(ts); err != nil {
 		return "", err
 	}
-	return "You are started to plan the next tasks toward the goals below. The goals are the user's; the tasks are cage's, as the task store has them now (position is the place in the queue of a task that waits).\n\n" +
+	return "You are started to plan the next tasks toward the goals below. The goals are the user's; the tasks are cage's, as the state store has them now (position is the place in the queue of a task that waits).\n\n" +
 		"Answer with one of:\n" +
 		"- stack: the next few tasks (a key of your own for each, which depends_on and order may name), and the new order of the tasks that wait (names, or keys of your new tasks);\n" +
 		"- wait: nothing to add now (say why in the report); you may still give a new order;\n" +
@@ -133,10 +133,10 @@ type cliPlanner struct {
 	logs string
 }
 
-func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []task.Task) (string, task.Plan, string, error) {
+func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []state.Task) (string, state.Plan, string, error) {
 	msg, err := planMessage(goals, tasks)
 	if err != nil {
-		return "", task.Plan{}, "", err
+		return "", state.Plan{}, "", err
 	}
 	token := func(ctx context.Context) (string, error) { return ghLoginToken(p.env)(ctx, p.cfg.Repository) }
 	a, logPath, err := runPlanner(ctx, p.env.Cage, p.cfg.Planner, p.cfg.Repository, p.base, p.cfg.PlannerPrompt, msg, p.logs, token, p.env)
@@ -144,7 +144,7 @@ func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []task.Task) (
 		if logPath != "" {
 			err = fmt.Errorf("%w (output: %s)", err, logPath)
 		}
-		return "", task.Plan{}, "", err
+		return "", state.Plan{}, "", err
 	}
 	plan, err := a.Plan()
 	if err != nil {

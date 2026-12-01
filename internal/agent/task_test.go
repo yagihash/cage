@@ -29,7 +29,7 @@ func taskConfig(t *testing.T) Config {
 }
 
 // claimN makes the claim of task number n, as cage agent run does for a name
-// the task store gave.
+// the state store gave.
 func claimN(t *testing.T, c Config, n int) string {
 	t.Helper()
 	name := TaskName(n)
@@ -68,7 +68,7 @@ func TestTaskNamesAreCages(t *testing.T) {
 }
 
 // A claim is kept after the task is removed, and making it again is not an
-// error (the task store may name a task whose directory is there).
+// error (the state store may name a task whose directory is there).
 func TestClaimsStay(t *testing.T) {
 	c := taskConfig(t)
 	a := claimN(t, c, 1)

@@ -8,7 +8,7 @@ import (
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/testenv"
 )
 
@@ -54,9 +54,9 @@ func TestSnapshot(t *testing.T) {
 		  {"event":"review_dismissed","actor":{"login":"u"},"dismissed_review":{"review_id":1,"state":"changes_requested"}},
 		  {"event":"reviewed","id":2,"user":{"login":"rev[bot]"},"state":"approved","commit_id":"h1","body":"ok"},
 		  {"event":"commented","actor":{"login":"u"},"body":"hi"}]`)
-	n := r.add(t, task.PROpen)
+	n := r.add(t, state.PROpen)
 	// cage review gave up on the head (ADR-059).
-	k, err := r.store.AddReview(ctx, task.ReviewTitle("o/r", 7), "")
+	k, err := r.store.AddReview(ctx, state.ReviewTitle("o/r", 7), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestSnapshot(t *testing.T) {
 // With no open pull request, nothing more is read.
 func TestSnapshotWithNoPull(t *testing.T) {
 	r := snapshotRig(t, `[]`, "", "", "")
-	n := r.add(t, task.Running)
+	n := r.add(t, state.Running)
 	tk, _ := r.store.Get(ctx, n)
 	if s, err := r.d.snapshot(ctx, tk); err != nil || s.Pull.Number != 0 {
 		t.Errorf("snapshot = %+v, %v", s, err)
@@ -100,7 +100,7 @@ func TestSnapshotOfAnEndedTask(t *testing.T) {
 	r := newRig(t, 2)
 	r.d.Repo = "o/r"
 	r.d.GitHub = github.New(&gate.GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()})
-	n := r.add(t, task.PROpen)
+	n := r.add(t, state.PROpen)
 	tk, _ := r.store.Get(ctx, n)
 	if s, err := r.d.snapshot(ctx, tk); err != nil || !s.Ended || s.Pull.Number != 0 {
 		t.Errorf("snapshot = %+v, %v", s, err)

@@ -15,7 +15,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/layout"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck, or its review task: the reviewer is started on the head cage review gave up on again)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
@@ -39,17 +39,17 @@ func loadAgentConfig(env Env, path string) (agent.Config, error) {
 	return agent.LoadConfig(path)
 }
 
-// openStore opens the task store of the project c is for (ADR-036).
-func openStore(c agent.Config) (*task.Store, error) {
-	return task.Open(c.StateDir(), c.TaskClaims())
+// openStore opens the state store of the project c is for (ADR-036).
+func openStore(c agent.Config) (*state.Store, error) {
+	return state.Open(c.StateDir(), c.TaskClaims())
 }
 
-// openTaskStore opens the task store for cage task. With --config, it is
+// openTaskStore opens the state store for cage task. With --config, it is
 // that agent.yaml's project's. Without, in a project directory, it is the
 // project's, where cage up keeps it (its runtime data, ADR-052): the same
 // store as the data_dir of the agent configuration cage up writes. Anywhere
 // else, it is agent.yaml's in the current directory, as before.
-func openTaskStore(env Env, configPath string, explicit bool) (*task.Store, error) {
+func openTaskStore(env Env, configPath string, explicit bool) (*state.Store, error) {
 	if !explicit {
 		wd, err := env.Getwd()
 		if err != nil {
@@ -201,14 +201,14 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if len(pos) != want {
 		return errors.New(taskUsage)
 	}
-	var place task.Place
+	var place state.Place
 	if before != nil {
-		place = task.Place{Before: *before, After: *after, Top: *top}
+		place = state.Place{Before: *before, After: *after, Top: *top}
 		if bottom != nil {
 			place.Bottom = *bottom
 		}
 	}
-	if sub == "move" && place == (task.Place{}) {
+	if sub == "move" && place == (state.Place{}) {
 		return errors.New("cage task move needs one of --before, --after, --top, --bottom")
 	}
 	if sub == "depend" && len(on)+len(remove) == 0 {
@@ -235,7 +235,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		}
 		fmt.Fprintln(env.Stdout, t.Name)
 	case "list":
-		return listTasks(ctx, env, s, task.Kind(*kind), *all, *asJSON)
+		return listTasks(ctx, env, s, state.Kind(*kind), *all, *asJSON)
 	case "show":
 		t, err := s.Get(ctx, pos[0])
 		if err != nil {
@@ -252,13 +252,13 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "created: %s\nupdated: %s\n",
 			t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
 		showDeps(env.Stdout, t)
-		if t.State == task.ReviewStuck {
+		if t.State == state.ReviewStuck {
 			fmt.Fprintf(env.Stdout, "cage review gave up on: %s (cage task retry %s starts the reviewer on it again)\n", t.ReadyHead, t.Name)
 		}
 		if t.GaveUpHead != "" {
 			fmt.Fprintf(env.Stdout, "gave up on: %s (cage task retry %s starts the reviewer on it again)\n", t.GaveUpHead, t.Name)
 		}
-		if t.State == task.DesignQuestion && t.Question != "" {
+		if t.State == state.DesignQuestion && t.Question != "" {
 			fmt.Fprintf(env.Stdout, "question:\n%s\n", indent(printable(t.Question)))
 		}
 		if t.Body != "" {
@@ -311,8 +311,8 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		// cage review reads it at its next round, and the dispatcher at its
 		// (ADR-059).
 		head, forgot, err := s.Retry(ctx, pos[0])
-		if errors.Is(err, task.ErrNotGivenUp) {
-			return fmt.Errorf("cage review has not given up on %s (a review task it gave up on, or a dev task in %s, is retried)", pos[0], task.ReviewStuck)
+		if errors.Is(err, state.ErrNotGivenUp) {
+			return fmt.Errorf("cage review has not given up on %s (a review task it gave up on, or a dev task in %s, is retried)", pos[0], state.ReviewStuck)
 		}
 		if err != nil {
 			return err
@@ -327,8 +327,8 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	return nil
 }
 
-func listTasks(ctx context.Context, env Env, s *task.Store, kind task.Kind, all, asJSON bool) error {
-	var ts []task.Task
+func listTasks(ctx context.Context, env Env, s *state.Store, kind state.Kind, all, asJSON bool) error {
+	var ts []state.Task
 	var err error
 	switch {
 	case all:
@@ -343,7 +343,7 @@ func listTasks(ctx context.Context, env Env, s *task.Store, kind task.Kind, all,
 	}
 	if asJSON {
 		if ts == nil {
-			ts = []task.Task{}
+			ts = []state.Task{}
 		}
 		return printJSON(env.Stdout, ts)
 	}
@@ -371,18 +371,18 @@ func listTasks(ctx context.Context, env Env, s *task.Store, kind task.Kind, all,
 }
 
 // plannerLine says how the planner stands, in a line; "" before any run.
-func plannerLine(p task.PlannerState) string {
+func plannerLine(p state.PlannerState) string {
 	report, _, _ := strings.Cut(printable(p.Report), "\n")
 	if report != "" {
 		report = ": " + report
 	}
 	at := p.At.Format("2006-01-02 15:04Z")
 	switch {
-	case p.Failures >= task.MaxPlanFailures:
+	case p.Failures >= state.MaxPlanFailures:
 		return fmt.Sprintf("planner: stopped after %d failed runs in a row (%s); a change of goals.md starts it again%s", p.Failures, at, report)
 	case p.Failures > 0:
 		return fmt.Sprintf("planner: the last run failed (%d in a row, %s)%s", p.Failures, at, report)
-	case p.Answer == task.PlanReached:
+	case p.Answer == state.PlanReached:
 		return fmt.Sprintf("planner: the goals are reached (%s); it starts again when goals.md changes, a task is added, or a task ends%s", at, report)
 	case p.Answer != "":
 		return fmt.Sprintf("planner: %s (%s)%s", p.Answer, at, report)
@@ -396,14 +396,14 @@ func indent(s string) string {
 }
 
 // showDeps says what a task waits for, and which of it will never come.
-func showDeps(w io.Writer, t task.Task) {
+func showDeps(w io.Writer, t state.Task) {
 	if len(t.DependsOn) == 0 {
 		return
 	}
 	fmt.Fprintln(w, "depends on:")
 	for _, d := range t.DependsOn {
 		switch {
-		case d.Lost && t.State == task.Waiting:
+		case d.Lost && t.State == state.Waiting:
 			fmt.Fprintf(w, "  %s\t%s: ended without a merge, so this task does not start until the dependency is removed (cage task depend %s --remove %s)\n", d.Name, d.State, t.Name, d.Name)
 		default:
 			fmt.Fprintf(w, "  %s\t%s\n", d.Name, d.State)
@@ -428,7 +428,7 @@ func readBody(path string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, task.MaxBody+1))
+	b, err := io.ReadAll(io.LimitReader(f, state.MaxBody+1))
 	if err != nil {
 		return "", err
 	}

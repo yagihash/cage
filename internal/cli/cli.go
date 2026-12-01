@@ -27,7 +27,7 @@ import (
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/remotehelper"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/token"
 )
 
@@ -388,7 +388,7 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 		return c, nil, err
 	}
 	defer s.Close()
-	var t task.Task
+	var t state.Task
 	made := name == agent.TaskNew
 	if made {
 		t, err = s.Add(ctx, "(started with cage agent run --task new)", "")
@@ -402,10 +402,10 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	if t.State.Ended() {
 		return c, nil, fmt.Errorf("task %s is %s", name, t.State)
 	}
-	if t.State == task.DesignQuestion {
+	if t.State == state.DesignQuestion {
 		return c, nil, fmt.Errorf("task %s waits for a design decision: answer it with cage task revise %s --body FILE, which puts it back in the queue", name, name)
 	}
-	if t.State == task.ReviewStuck {
+	if t.State == state.ReviewStuck {
 		return c, nil, fmt.Errorf("task %s is %s: cage review gave up on its head; cage task retry %s starts the reviewer on it again", name, t.State, name)
 	}
 	if err := c.EnsureClaim(name); err != nil {
@@ -418,7 +418,7 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	if fi, err := os.Lstat(c.TaskWorktree(name)); err != nil || !fi.IsDir() {
 		// A task that waits has no worktree yet. One that was started has
 		// had one, and was removed.
-		if t.State != task.Waiting {
+		if t.State != state.Waiting {
 			lock.Close()
 			return c, nil, fmt.Errorf("task %s has no worktree (removed?)", name)
 		}
@@ -445,7 +445,7 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	// The move to running is the one that wins against a cancel made at
 	// the same time; if it fails, the worktree just made goes.
 	if err := s.Start(ctx, name); err != nil {
-		if t.State == task.Waiting {
+		if t.State == state.Waiting {
 			c.RemoveTask(name)
 		}
 		lock.Close()

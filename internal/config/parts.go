@@ -98,7 +98,7 @@ type Parts struct {
 }
 
 // AgentDataDir is the data_dir of the agents' configuration cage up
-// writes: where the project's task store is. cage task, run in the project
+// writes: where the project's state store is. cage task, run in the project
 // directory, opens the store there too.
 func AgentDataDir(l layout.Layout) string { return l.Base }
 

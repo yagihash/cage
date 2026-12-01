@@ -7,7 +7,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/review"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // ADR-057: only the others' turns are listed, each on
@@ -15,21 +15,21 @@ import (
 // developer's.
 func TestTurn(t *testing.T) {
 	const rev, usr = "rev[bot]", "usr"
-	ready := task.Task{ReadyHead: "h1"}
+	ready := state.Task{ReadyHead: "h1"}
 	pull := github.OpenPull{Number: 7, Head: "h1"}
 	passed := github.CIResult{State: github.CIPassed}
 	say := func(login, state, commit, body string) gate.Talk {
 		return gate.Talk{Login: login, State: state, CommitID: commit, Body: body, ReviewID: 1}
 	}
 	for name, c := range map[string]struct {
-		t    task.Task
+		t    state.Task
 		s    Snapshot
 		want Mover
 	}{
 		"no pull request":     {ready, Snapshot{}, Developer},
 		"draft":               {ready, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1", Draft: true}, CI: passed}, Developer},
-		"not ended as ready":  {task.Task{}, Snapshot{Pull: pull, CI: passed}, Developer},
-		"a push after ready":  {task.Task{ReadyHead: "h0"}, Snapshot{Pull: pull, CI: passed}, Developer},
+		"not ended as ready":  {state.Task{}, Snapshot{Pull: pull, CI: passed}, Developer},
+		"a push after ready":  {state.Task{ReadyHead: "h0"}, Snapshot{Pull: pull, CI: passed}, Developer},
 		"conflict":            {ready, Snapshot{Pull: pull, CI: passed, Conflict: true, Base: "main"}, Developer},
 		"CI pending":          {ready, Snapshot{Pull: pull}, CI},
 		"CI failed":           {ready, Snapshot{Pull: pull, CI: github.CIResult{State: github.CIFailed}}, Developer},
@@ -63,14 +63,14 @@ func TestGoal(t *testing.T) {
 		CI:   github.CIResult{State: github.CIFailed, Failures: []github.CIFailure{{RunURL: "https://x/runs/5", RunID: 5, FailedJobs: []string{"go"}}}},
 		Talk: []gate.Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9}},
 	}
-	got := Goal(task.Task{Name: "00001-a"}, s, "the pull request is a draft", "o/r", "rev[bot]", "usr")
+	got := Goal(state.Task{Name: "00001-a"}, s, "the pull request is a draft", "o/r", "rev[bot]", "usr")
 	for _, want := range []string{"task 00001-a: the pull request is a draft", "- ready:", "- question:", "#7", "It is a draft.",
 		"conflicts with main", "gh run view 5 --log-failed", "jobs: go", "pullrequestreview-9"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
 	}
-	if got := Goal(task.Task{Name: "00001-a"}, Snapshot{}, "no open pull request", "o/r", "r", "u"); !strings.Contains(got, "no open pull request.") {
+	if got := Goal(state.Task{Name: "00001-a"}, Snapshot{}, "no open pull request", "o/r", "r", "u"); !strings.Contains(got, "no open pull request.") {
 		t.Errorf("with no pull request:\n%s", got)
 	}
 }
@@ -87,7 +87,7 @@ func TestGoalLeavesWhatWaitsForTheUser(t *testing.T) {
 			{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9, Body: review.AskUserMarker},
 		},
 	}
-	got := Goal(task.Task{Name: "00001-a"}, s, "CI failed on the head", "o/r", "rev[bot]", "usr")
+	got := Goal(state.Task{Name: "00001-a"}, s, "CI failed on the head", "o/r", "rev[bot]", "usr")
 	if strings.Contains(got, "pullrequestreview-9") || !strings.Contains(got, "older commit") || !strings.Contains(got, "handed the pull request to the user") {
 		t.Errorf("goal:\n%s", got)
 	}

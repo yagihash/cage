@@ -19,7 +19,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/review"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/token"
 )
 
@@ -377,21 +377,21 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 
 // reviewTitlePrefix starts the title of every task that reviews a pull
 // request: the title is what ties a pull request to its task (ADR-038).
-const reviewTitlePrefix = task.ReviewTitlePrefix
+const reviewTitlePrefix = state.ReviewTitlePrefix
 
 // reviewTitle is the title of the task that reviews the pull request n of
 // repo.
-func reviewTitle(repo string, n int) string { return task.ReviewTitle(repo, n) }
+func reviewTitle(repo string, n int) string { return state.ReviewTitle(repo, n) }
 
 // gaveUp reports whether cage review gave up on t's head. A give-up on
 // another head is forgotten: the head has moved, and the reviewer is
 // started on the new one (ADR-059). A dry run only
 // reads, and a store it cannot read gives up on nothing.
 func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bool, error) {
-	var s *task.Store
+	var s *state.Store
 	var err error
 	if dry {
-		if s, err = task.OpenReadOnly(ac.StateDir()); err != nil {
+		if s, err = state.OpenReadOnly(ac.StateDir()); err != nil {
 			return false, nil
 		}
 	} else if s, err = openStore(ac); err != nil {
@@ -405,7 +405,7 @@ func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bo
 	case k.GaveUpHead == t.Head:
 		return true, nil
 	case !dry:
-		if err := s.ForgetGaveUp(ctx, k.Name, k.GaveUpHead); err != nil && !errors.Is(err, task.ErrNotGivenUp) {
+		if err := s.ForgetGaveUp(ctx, k.Name, k.GaveUpHead); err != nil && !errors.Is(err, state.ErrNotGivenUp) {
 			return false, err
 		}
 	}
@@ -482,7 +482,7 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 
 // cleanReviews removes the worktree and generated files of each review task
 // of repo whose pull request is merged or closed, and that keep does not
-// name, and tells the task store the pull request's end (ADR-038). It runs
+// name, and tells the state store the pull request's end (ADR-038). It runs
 // no git (ADR-030), and leaves a task an agent runs in. A pull request whose
 // state cannot be read is left.
 func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo string, keep func(int) bool, log interface{ Info(string, ...any) }) error {
@@ -491,7 +491,7 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 		return err
 	}
 	defer s.Close()
-	tasks, err := s.ListKind(ctx, task.Review)
+	tasks, err := s.ListKind(ctx, state.Review)
 	if err != nil {
 		return err
 	}
@@ -506,17 +506,17 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 		if !ok || r != repo || nerr != nil || keep(n) {
 			continue
 		}
-		state, err := gh.State(ctx, repo, n)
+		prState, err := gh.State(ctx, repo, n)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		var to task.State
-		switch state {
+		var to state.State
+		switch prState {
 		case gate.StateMerged:
-			to = task.Merged
+			to = state.Merged
 		case gate.StateClosed:
-			to = task.Closed
+			to = state.Closed
 		default:
 			continue
 		}
@@ -534,7 +534,7 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 		}
 		err = ac.RemoveTask(k.Name)
 		lock.Close()
-		if err == nil && k.State == task.Waiting {
+		if err == nil && k.State == state.Waiting {
 			err = s.Cancel(ctx, k.Name) // never started: nothing to end
 		} else if err == nil {
 			err = endTask(ctx, s, k.Name, to)
@@ -543,7 +543,7 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 			errs = append(errs, err)
 			continue
 		}
-		log.Info("removed the worktree of an ended pull request", "pr", pull, "task", k.Name, "state", state)
+		log.Info("removed the worktree of an ended pull request", "pr", pull, "task", k.Name, "state", prState)
 	}
 	return errors.Join(errs...)
 }

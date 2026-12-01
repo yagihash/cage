@@ -1,7 +1,7 @@
 // Package dispatch is the dispatcher (Phase 5-3, ADR-037): it starts
 // developers on the tasks that wait, and wakes a developer when its task is
 // the developer's turn (ADR-057). It is a loop over
-// the task store, with the context and the logger from the caller, so that
+// the state store, with the context and the logger from the caller, so that
 // cage up can run it with the others.
 //
 // What acts is the Actor: it starts developers on tasks that wait, and
@@ -19,7 +19,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // MaxWakes is how many times a task's developer is woken over the task's
@@ -34,7 +34,7 @@ var ErrNotStarted = errors.New("the developer ended before it held the lock")
 
 // Dispatcher runs rounds over the tasks of one store.
 type Dispatcher struct {
-	Store *task.Store
+	Store *state.Store
 	// Config reads dispatch.yaml. It is called at the start of each round.
 	Config func() (Config, error)
 	// Reviewer is the reviewer App's login (with [bot]), and User the
@@ -42,7 +42,7 @@ type Dispatcher struct {
 	Reviewer, User string
 	// Look reads a started task's snapshot and decides whose turn it is;
 	// nil is the snapshot from GitHub and Turn. A variable for tests.
-	Look   func(ctx context.Context, t task.Task) (Snapshot, Mover, string, error)
+	Look   func(ctx context.Context, t state.Task) (Snapshot, Mover, string, error)
 	Actor  Actor
 	Notify Notifier
 	// Busy reports whether a developer runs in the task now.
@@ -201,7 +201,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 }
 
 // look reads the task's snapshot, and whose turn it is.
-func (d *Dispatcher) look(ctx context.Context, t task.Task) (Snapshot, Mover, string, error) {
+func (d *Dispatcher) look(ctx context.Context, t state.Task) (Snapshot, Mover, string, error) {
 	if d.Look != nil {
 		return d.Look(ctx, t)
 	}
@@ -217,7 +217,7 @@ func (d *Dispatcher) look(ctx context.Context, t task.Task) (Snapshot, Mover, st
 // running, is (ADR-057), and wakes the developer with
 // the one goal when it is the developer's. It reports whether a developer
 // was woken.
-func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, error) {
+func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, error) {
 	s, m, why, err := d.look(ctx, t)
 	if err != nil {
 		// A task that cannot be read is left as it is: nothing in the store
@@ -235,30 +235,30 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		// The user's cage task retry, or a push, lifts it. As in any
 		// other's turn, the head of the last wake is forgotten.
 		if d.DryRun {
-			if t.State != task.ReviewStuck {
-				d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.ReviewStuck, "why", why)
+			if t.State != state.ReviewStuck {
+				d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", state.ReviewStuck, "why", why)
 			}
 			return false, nil
 		}
 		if err := d.Store.ForgetWakeHead(ctx, t.Name); err != nil {
 			return false, err
 		}
-		if t.State == task.ReviewStuck {
+		if t.State == state.ReviewStuck {
 			return false, nil
 		}
 		return false, d.stick(ctx, t, why)
-	case t.State == task.ReviewStuck:
+	case t.State == state.ReviewStuck:
 		// The head moved, or the give-up was forgotten: the task is open
 		// again, and its turn is decided as any other's. One the user
 		// retried since the round read it is pr_open already.
 		if d.DryRun {
-			d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.PROpen)
-		} else if err := d.Store.PROpened(ctx, t.Name); err != nil && !errors.Is(err, task.ErrMove) {
+			d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", state.PROpen)
+		} else if err := d.Store.PROpened(ctx, t.Name); err != nil && !errors.Is(err, state.ErrMove) {
 			return false, err
 		} else {
-			d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", task.PROpen, "turn", m)
+			d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", state.PROpen, "turn", m)
 		}
-		t.State = task.PROpen
+		t.State = state.PROpen
 	}
 	switch m {
 	case CI, Reviewer, User, Merge, Done:
@@ -326,24 +326,24 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 
 // started reports whether a task in st has started and not ended: a
 // developer may run in it, and its pull request is read.
-func started(st task.State) bool {
-	return st == task.Running || st == task.PROpen || st == task.ReviewStuck
+func started(st state.State) bool {
+	return st == state.Running || st == state.PROpen || st == state.ReviewStuck
 }
 
 // stick moves the task to review_stuck, and tells the user
 // (ADR-059).
-func (d *Dispatcher) stick(ctx context.Context, t task.Task, why string) error {
+func (d *Dispatcher) stick(ctx context.Context, t state.Task, why string) error {
 	if err := d.Store.StuckOnReview(ctx, t.Name); err != nil {
 		return err
 	}
-	d.Notify.Notify(ctx, t, why+"; the task is "+string(task.ReviewStuck)+": cage task retry "+t.Name+" starts the reviewer on the head again")
+	d.Notify.Notify(ctx, t, why+"; the task is "+string(state.ReviewStuck)+": cage task retry "+t.Name+" starts the reviewer on the head again")
 	return nil
 }
 
 // escalate stops the waking of a task that waking does not mend: the task
 // waits for a design decision, with why as its question, and the user is
 // told.
-func (d *Dispatcher) escalate(ctx context.Context, t task.Task, why string) error {
+func (d *Dispatcher) escalate(ctx context.Context, t state.Task, why string) error {
 	if d.DryRun {
 		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "why", why)
 		return nil
@@ -393,13 +393,13 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 		}
 		switch {
 		case st.Open > 0:
-			if t.State == task.Running {
-				d.move(ctx, t, task.PROpen)
+			if t.State == state.Running {
+				d.move(ctx, t, state.PROpen)
 			}
 		case st.Merged > 0:
-			d.move(ctx, t, task.Merged)
+			d.move(ctx, t, state.Merged)
 		case st.Closed > 0:
-			d.move(ctx, t, task.Closed)
+			d.move(ctx, t, state.Closed)
 		}
 	}
 	return nil
@@ -407,13 +407,13 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 
 // move moves a task to the state its pull request says. A failure is
 // logged, and the next round tries again.
-func (d *Dispatcher) move(ctx context.Context, t task.Task, to task.State) {
+func (d *Dispatcher) move(ctx context.Context, t state.Task, to state.State) {
 	if d.DryRun {
 		d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", to)
 		return
 	}
 	var err error
-	if to == task.PROpen {
+	if to == state.PROpen {
 		err = d.Store.PROpened(ctx, t.Name)
 	} else {
 		var done bool

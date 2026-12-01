@@ -57,7 +57,7 @@ var nouns = []string{"albatross", "badger", "beaver", "bison", "condor", "coyote
 	"swan", "tapir", "toucan", "turtle", "viper", "walrus", "weasel", "wolf", "wombat", "yak", "zebra"}
 
 // TaskName makes the name of task number n. The words follow from the
-// number, so that the number alone decides the name. The task store gives
+// number, so that the number alone decides the name. The state store gives
 // the numbers (ADR-036).
 func TaskName(n int) string {
 	h := sha256.Sum256([]byte(strconv.Itoa(n)))
@@ -81,7 +81,7 @@ func (c Config) StateDir() string { return filepath.Join(c.dataRoot(), "state") 
 
 // TaskClaims is the directory with one directory per task, named as the
 // task. A task's lock is in it (LockTask), and it stays after the task is
-// removed. Before the task store (ADR-036) it was also where the numbers
+// removed. Before the state store (ADR-036) it was also where the numbers
 // were taken; the store imports what is in it when it is made, so that no
 // number is used twice.
 func (c Config) TaskClaims() string { return filepath.Join(c.StateDir(), "tasks") }
@@ -118,7 +118,7 @@ func (c Config) ForTask(name string) (Config, error) {
 func (c Config) Task() string { return c.task }
 
 // EnsureClaim makes the directory that holds the lock of the task name,
-// which the task store has named (ADR-036).
+// which the state store has named (ADR-036).
 func (c Config) EnsureClaim(name string) error {
 	if !ValidTaskName(name) {
 		return fmt.Errorf("%q is not a task name", name)

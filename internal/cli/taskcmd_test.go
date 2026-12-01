@@ -15,7 +15,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/layout"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // cageTask runs cage task with args and returns the output and the code.
@@ -88,7 +88,7 @@ func TestTaskCommands(t *testing.T) {
 		}
 	}
 	// A body that is too long is refused, not cut.
-	os.WriteFile(body, []byte(strings.Repeat("a", task.MaxBody+1)), 0o600)
+	os.WriteFile(body, []byte(strings.Repeat("a", state.MaxBody+1)), 0o600)
 	if _, e, code := cageTask(t, dir, "", "add", "long", "--body", body); code == 0 || !strings.Contains(e, "body") {
 		t.Errorf("a long body: %d %q", code, e)
 	}
@@ -112,8 +112,8 @@ func TestTaskJSON(t *testing.T) {
 	}
 	cageTask(t, dir, "", "add", "日本語の題")
 	out, _, code = cageTask(t, dir, "", "list", "--json")
-	var list []task.Task
-	if err := json.Unmarshal([]byte(out), &list); err != nil || code != 0 || len(list) != 1 || list[0].Title != "日本語の題" || list[0].State != task.Waiting {
+	var list []state.Task
+	if err := json.Unmarshal([]byte(out), &list); err != nil || code != 0 || len(list) != 1 || list[0].Title != "日本語の題" || list[0].State != state.Waiting {
 		t.Fatalf("list --json: %v %q", err, out)
 	}
 	out, _, _ = cageTask(t, dir, "", "show", list[0].Name, "--json")
@@ -311,7 +311,7 @@ func TestTaskMove(t *testing.T) {
 	}
 	order := func() []string {
 		out, _, _ := cageTask(t, dir, "", "list", "--json")
-		var list []task.Task
+		var list []state.Task
 		if err := json.Unmarshal([]byte(out), &list); err != nil {
 			t.Fatal(err)
 		}
@@ -375,7 +375,7 @@ func TestTaskDepend(t *testing.T) {
 		t.Errorf("show %q", out)
 	}
 	out, _, _ = cageTask(t, dir, "", "show", c, "--json")
-	var one task.Task
+	var one state.Task
 	if err := json.Unmarshal([]byte(out), &one); err != nil || len(one.DependsOn) != 2 || one.DependsOn[0].Name != a || one.Position != 3 {
 		t.Errorf("show --json: %v %+v", err, one)
 	}
@@ -480,8 +480,8 @@ func TestTaskKinds(t *testing.T) {
 		t.Error("an unknown kind was listed")
 	}
 	out, _, _ = cageTask(t, dir, "", "list", "--all", "--json")
-	var got []task.Task
-	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 2 || got[0].Kind != task.Dev || got[1].Kind != task.Review {
+	var got []state.Task
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 2 || got[0].Kind != state.Dev || got[1].Kind != state.Review {
 		t.Errorf("json %q, %v", out, err)
 	}
 	if out, _, _ := cageTask(t, dir, "", "show", rev.Name); !strings.Contains(out, "kind: review\n") {
@@ -514,7 +514,7 @@ func TestAgentRunNewTaskCancelledWhenTheWorktreeFails(t *testing.T) {
 	if !strings.Contains(out, "state: cancelled\n") {
 		t.Errorf("show %q", out)
 	}
-	if st, _ := task.Open(loadTaskConfig(t, dir).StateDir(), ""); st != nil {
+	if st, _ := state.Open(loadTaskConfig(t, dir).StateDir(), ""); st != nil {
 		defer st.Close()
 		if ts, _ := st.Startable(context.Background()); len(ts) != 0 {
 			t.Errorf("startable %v", ts)
@@ -567,7 +567,7 @@ func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
 	if e, code := runAgentTask(t, dir, "--task", tk.Name); code == 0 || !strings.Contains(e, "cage task revise") {
 		t.Errorf("agent run on a design question: %d %s", code, e)
 	}
-	if got, _ := s.Get(ctx0, tk.Name); got.State != task.DesignQuestion {
+	if got, _ := s.Get(ctx0, tk.Name); got.State != state.DesignQuestion {
 		t.Errorf("state = %s", got.State)
 	}
 	if _, _, code := cageTask(t, dir, "", "revise", tk.Name); code == 0 {
@@ -580,7 +580,7 @@ func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
 		t.Fatalf("revise: %d %q %q", code, out, errs)
 	}
 	got, _ := s.Get(ctx0, tk.Name)
-	if got.State != task.Waiting || got.Title != "the answer" || got.Body != "the decision\n" {
+	if got.State != state.Waiting || got.Title != "the answer" || got.Body != "the decision\n" {
 		t.Errorf("task = %+v", got)
 	}
 	// Only the title: the body stays. A running task is refused.
@@ -683,7 +683,7 @@ func TestTaskRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := s.AddReview(context.Background(), task.ReviewTitle("o/r", 7), "")
+	r, err := s.AddReview(context.Background(), state.ReviewTitle("o/r", 7), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +721,7 @@ func TestTaskListShowsThePlanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordPlanAnswer(context.Background(), task.PlanWait, "g", "0/0", "waits for #3\nmore"); err != nil {
+	if err := s.RecordPlanAnswer(context.Background(), state.PlanWait, "g", "0/0", "waits for #3\nmore"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -729,7 +729,7 @@ func TestTaskListShowsThePlanner(t *testing.T) {
 	if !strings.Contains(e, "planner: wait (") || !strings.HasSuffix(strings.TrimSpace(e), "waits for #3") || strings.Contains(out, "planner") {
 		t.Errorf("stdout %q, stderr %q", out, e)
 	}
-	for i := 0; i < task.MaxPlanFailures; i++ {
+	for i := 0; i < state.MaxPlanFailures; i++ {
 		s, _ = openStore(ac)
 		s.RecordPlanFailure(context.Background(), "g", "0/0", "no answer")
 		s.Close()

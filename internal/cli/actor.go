@@ -18,7 +18,7 @@ import (
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // developerRole is the role of a developer in proxy.yaml, as cage up writes it.
@@ -33,7 +33,7 @@ const developerRole = config.DeveloperRole
 // is gone (ADR-050, which partly replaces ADR-037).
 type AgentActor struct {
 	dispatch.LogActor
-	Store *task.Store
+	Store *state.Store
 	Agent agent.Config
 	// AgentYAML and Prompt are the paths of the developer's agent.yaml and
 	// of its instructions; the prompt is read at each start.
@@ -87,7 +87,7 @@ func (a *AgentActor) track(name string, d int) {
 // design question, ADR-048) is not started from nothing: its session is
 // resumed, told that the task was revised, and with no session a new one is
 // started in the same worktree.
-func (a *AgentActor) Start(ctx context.Context, t task.Task) error {
+func (a *AgentActor) Start(ctx context.Context, t state.Task) error {
 	if fi, err := os.Lstat(a.Agent.TaskWorktree(t.Name)); err == nil && fi.IsDir() {
 		return a.resumeOrStart(ctx, t, revisedMessage(t, t.Session != ""), "the task was revised", 0, "")
 	}
@@ -118,7 +118,7 @@ func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
 // revisedMessage tells a developer that its task was revised after a design
 // question. A resumed session is given the new title and body; a new session
 // is given the task already, by freshMessage.
-func revisedMessage(t task.Task, withTask bool) string {
+func revisedMessage(t state.Task, withTask bool) string {
 	msg := "The task was revised after your design question: the decision is in it. Carry on from your pull request and work to the revised task."
 	if withTask {
 		msg += "\n\nThe task now reads:\n\n" + t.Title + bodyOf(t)
@@ -128,7 +128,7 @@ func revisedMessage(t task.Task, withTask bool) string {
 
 // resumeOrStart is Wake, and the start of a task that started before: it
 // resumes the task's session with msg, or starts a new one.
-func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg, why string, pull int, head string) error {
+func (a *AgentActor) resumeOrStart(ctx context.Context, t state.Task, msg, why string, pull int, head string) error {
 	return a.background(t.Name, func() (string, error) {
 		log := a.Log.With("task", t.Name, "why", why)
 		// Every wake is logged: nothing else says why a developer started.
@@ -169,7 +169,7 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t task.Task, msg, why st
 	})
 }
 
-func bodyOf(t task.Task) string {
+func bodyOf(t state.Task) string {
 	if t.Body == "" {
 		return ""
 	}
@@ -178,7 +178,7 @@ func bodyOf(t task.Task) string {
 
 // freshMessage is what a new session is told when the old one cannot go on:
 // the task, its pull request, and why it is woken.
-func (a *AgentActor) freshMessage(ctx context.Context, t task.Task, wake string) string {
+func (a *AgentActor) freshMessage(ctx context.Context, t state.Task, wake string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are taking over the task %s; the earlier conversation could not be resumed.\n\n%s%s", t.Name, t.Title, bodyOf(t))
 	if a.GitHub != nil && a.Repo != "" {

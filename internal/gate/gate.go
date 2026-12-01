@@ -114,7 +114,7 @@ type PullRequest struct {
 	// Merged reports whether pull request n is merged, for Depends-On.
 	Merged func(n int) (bool, error)
 	// Task is the cage task whose branch the pull request is from, as the
-	// task store says; nil for a pull request that is not a task's.
+	// state store says; nil for a pull request that is not a task's.
 	Task *TaskState
 }
 

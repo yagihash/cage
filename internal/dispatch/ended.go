@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/yagihash/cage/internal/agent"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // The two ways a developer's run ends, as it says in its structured output
@@ -45,12 +45,12 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 	if err != nil {
 		return err
 	}
-	if t.State != task.Running && t.State != task.PROpen {
+	if t.State != state.Running && t.State != state.PROpen {
 		return nil // ended, cancelled or asked in the meantime
 	}
 	branch := agent.TaskBranch(name)
 	if o.Status == StatusQuestion {
-		q := task.Question(o.Question)
+		q := state.Question(o.Question)
 		if q == "" {
 			q = "(the developer asked a question with no text: see its session)"
 		}
@@ -77,7 +77,7 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		return nil
 	}
 	if err := d.Store.SetReadyHead(ctx, name, p.Head, t.Starts); err != nil {
-		if errors.Is(err, task.ErrStale) {
+		if errors.Is(err, state.ErrStale) {
 			d.Log.Info("a developer started again; its end decides", "task", name)
 			return nil
 		}
