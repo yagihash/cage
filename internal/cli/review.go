@@ -327,36 +327,62 @@ func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, logPath string,
 	return review.Append(file, review.RecordsOf(report, t, state, time.Now()))
 }
 
-// endFollowUps adds an Ended record for each pull request of repo whose
-// follow-ups still say open, that keep does not name (it is no longer
-// open), and that GitHub says is merged or closed
-// (ADR-20261201T182203Z-e385771a). One that cannot be read is tried again
-// next round.
+// endFollowUps keeps the follow-ups' pull request states up to date
+// (ADR-20261201T182203Z-e385771a): for each pull request of repo whose
+// latest review listed items, it adds an Ended record with GitHub's state
+// when the records say open but keep does not name it (it is no longer
+// open), and one that says open when the records say it ended but keep
+// names it (reopened). A pull request GitHub does not find is closed for
+// the records. One that cannot be read is tried again next round; at the
+// rate limit, the rest wait for the next round.
 func endFollowUps(ctx context.Context, gh *gate.GitHub, file, repo string, keep func(int) bool) error {
-	if file == "" {
+	if file == "" || ctx.Err() != nil {
 		return nil
 	}
 	recs, _, err := review.ReadRecords(file)
 	if err != nil {
 		return err
 	}
-	var ended []review.Record
+	var add []review.Record
 	var errs []error
-	for _, n := range review.StillOpen(recs, repo) {
-		if keep(n) {
-			continue
+	stamp := func(p review.PullState) time.Time {
+		// After the latest record, even if the clock went back.
+		now := time.Now().UTC()
+		if !now.After(p.Last) {
+			now = p.Last.Add(time.Nanosecond)
 		}
-		st, err := gh.State(ctx, repo, n)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("#%d: %w", n, err))
-			continue
+		return now
+	}
+	for _, p := range review.Pulls(recs, repo) {
+		if ctx.Err() != nil {
+			break
 		}
-		if st == gate.StateMerged || st == gate.StateClosed {
-			ended = append(ended, review.Record{Repo: repo, N: n, State: st, Time: time.Now().UTC(), Ended: true})
+		open := p.State == gate.StateOpen
+		switch {
+		case open && !keep(p.N):
+			st, err := gh.State(ctx, repo, p.N)
+			if gate.IsNotFound(err) {
+				st, err = gate.StateClosed, nil
+			}
+			var limit *gate.RateLimitError
+			if errors.As(err, &limit) {
+				errs = append(errs, err)
+				goto done
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("#%d: %w", p.N, err))
+				continue
+			}
+			if st == gate.StateMerged || st == gate.StateClosed {
+				add = append(add, review.Record{Repo: repo, N: p.N, State: st, Time: stamp(p), Ended: true})
+			}
+		case !open && keep(p.N):
+			add = append(add, review.Record{Repo: repo, N: p.N, State: gate.StateOpen, Time: stamp(p), Ended: true})
 		}
 	}
-	if len(ended) > 0 {
-		errs = append(errs, review.Append(file, ended))
+done:
+	if len(add) > 0 {
+		errs = append(errs, review.Append(file, add))
 	}
 	return errors.Join(errs...)
 }

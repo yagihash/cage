@@ -125,7 +125,15 @@ func TestLatestRecordsTakesTheEnd(t *testing.T) {
 	if len(open) != 1 || open[0].Item != "c" {
 		t.Errorf("open: %+v", open)
 	}
-	if got := StillOpen(recs, "O/R"); len(got) != 1 || got[0] != 2 {
-		t.Errorf("still open: %v", got)
+	ps := Pulls(append(recs,
+		Record{Repo: "o/r", N: 3, State: "open", Time: t0}, // a review with no items
+		Record{Repo: "O/R", N: 2, State: "merged", Ended: true, Time: t0.Add(time.Hour)},
+	), "O/R")
+	if len(ps) != 2 || ps[0].N != 1 || ps[0].State != "merged" || ps[1].N != 2 || ps[1].State != "merged" {
+		t.Errorf("pulls: %+v", ps)
+	}
+	// An end written in another case is the same pull request's.
+	if got := LatestRecords(append(recs, Record{Repo: "O/R", N: 2, State: "closed", Ended: true, Time: t0.Add(time.Hour)}), "closed"); len(got) != 1 || got[0].Item != "c" {
+		t.Errorf("closed in another case: %+v", got)
 	}
 }

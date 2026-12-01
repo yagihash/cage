@@ -63,6 +63,14 @@ func RecordsOf(report string, t Target, state string, now time.Time) []Record {
 	return recs
 }
 
+// key is a pull request, its repository in any case.
+type key struct {
+	repo string
+	n    int
+}
+
+func keyOf(r Record) key { return key{strings.ToLower(r.Repo), r.N} }
+
 // LatestRecords returns, for each pull request, the items of its latest
 // review (each review repeats the ones still open, as in ADR-031), in the
 // order the pull requests first appear. The records of one review share
@@ -70,15 +78,11 @@ func RecordsOf(report string, t Target, state string, now time.Time) []Record {
 // is in it: the state of their latest record, an Ended one included
 // (ADR-20261201T182203Z-e385771a).
 func LatestRecords(recs []Record, states ...string) []Record {
-	type key struct {
-		repo string
-		n    int
-	}
 	review := map[key]time.Time{} // the latest review's
 	stateAt := map[key]Record{}   // the latest record, an Ended one too
 	var order []key
 	for _, r := range recs {
-		k := key{r.Repo, r.N}
+		k := keyOf(r)
 		last, seen := stateAt[k]
 		if !seen {
 			order = append(order, k)
@@ -100,7 +104,7 @@ func LatestRecords(recs []Record, states ...string) []Record {
 			continue
 		}
 		for _, r := range recs {
-			if (key{r.Repo, r.N}) == k && !r.Ended && r.Time.Equal(t) && r.Item != "" {
+			if keyOf(r) == k && !r.Ended && r.Time.Equal(t) && r.Item != "" {
 				r.State = stateAt[k].State
 				out = append(out, r)
 			}
@@ -109,13 +113,25 @@ func LatestRecords(recs []Record, states ...string) []Record {
 	return out
 }
 
-// StillOpen returns the pull requests of repo whose latest record says
-// open: those cage review has not seen end.
-func StillOpen(recs []Record, repo string) []int {
+// PullState is what the records say of one pull request of a repository.
+type PullState struct {
+	N int
+	// State is the state of its latest record.
+	State string
+	// Last is the time of its latest record: an Ended record goes after it.
+	Last time.Time
+}
+
+// Pulls returns the pull requests of repo whose latest review listed
+// items, with their state as the records say.
+func Pulls(recs []Record, repo string) []PullState {
+	repo = strings.ToLower(repo)
 	last := map[int]Record{}
+	items := map[int]time.Time{}
+	reviewed := map[int]time.Time{}
 	var order []int
 	for _, r := range recs {
-		if !strings.EqualFold(r.Repo, repo) {
+		if strings.ToLower(r.Repo) != repo {
 			continue
 		}
 		l, seen := last[r.N]
@@ -125,12 +141,23 @@ func StillOpen(recs []Record, repo string) []int {
 		if !seen || !r.Time.Before(l.Time) {
 			last[r.N] = r
 		}
-	}
-	var out []int
-	for _, n := range order {
-		if last[n].State == "open" {
-			out = append(out, n)
+		if !r.Ended {
+			if t, ok := reviewed[r.N]; !ok || r.Time.After(t) {
+				reviewed[r.N] = r.Time
+			}
+			if r.Item != "" {
+				if t, ok := items[r.N]; !ok || r.Time.After(t) {
+					items[r.N] = r.Time
+				}
+			}
 		}
+	}
+	var out []PullState
+	for _, n := range order {
+		if t, ok := items[n]; !ok || !t.Equal(reviewed[n]) {
+			continue // its latest review listed nothing
+		}
+		out = append(out, PullState{N: n, State: last[n].State, Last: last[n].Time})
 	}
 	return out
 }
