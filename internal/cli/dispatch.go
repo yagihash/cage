@@ -100,18 +100,19 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		}
 	}
 	d := &dispatch.Dispatcher{
-		Store:   store,
-		Config:  func() (dispatch.Config, error) { return dispatch.LoadConfig(path) },
-		Reasons: []dispatch.Reason{dispatch.Noop{}, dispatch.CIFailed{}, dispatch.Conflict{}, dispatch.ChangesRequested{Reviewer: cfg.ReviewerLogin(), User: cfg.User}},
-		Actor:   actor,
-		Notify:  dispatch.LogNotifier{Log: log},
-		Busy:    dispatchBusy,
-		Pulls:   gh,
-		Cleaner: taskCleaner{agent: ac, store: store},
-		GitHub:  gh,
-		Repo:    cfg.Repository,
-		Log:     log,
-		DryRun:  *dryRun,
+		Store:    store,
+		Config:   func() (dispatch.Config, error) { return dispatch.LoadConfig(path) },
+		Reviewer: cfg.ReviewerLogin(),
+		User:     cfg.User,
+		Actor:    actor,
+		Notify:   dispatch.LogNotifier{Log: log},
+		Busy:     dispatchBusy,
+		Pulls:    gh,
+		Cleaner:  taskCleaner{agent: ac, store: store},
+		GitHub:   gh,
+		Repo:     cfg.Repository,
+		Log:      log,
+		DryRun:   *dryRun,
 	}
 	if a, ok := actor.(*AgentActor); ok {
 		a.Ended = d.Ended

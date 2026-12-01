@@ -146,3 +146,19 @@ func Goal(t task.Task, s Snapshot, why, repo, reviewer, user string) string {
 	}
 	return b.String()
 }
+
+func reviewURL(repo string, n int, id int64) string {
+	return fmt.Sprintf("https://github.com/%s/pull/%d#pullrequestreview-%d", repo, n, id)
+}
+
+// Wake is the developer to wake, and what to tell it.
+type Wake struct {
+	Task task.Task
+	// Why is what made it the developer's turn, for the log.
+	Why string
+	// Pull is the task's open pull request (0 if none), and Head its head.
+	Pull int
+	Head string
+	// Message is the one wake message (Goal).
+	Message string
+}

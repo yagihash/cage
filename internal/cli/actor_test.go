@@ -128,7 +128,7 @@ func TestAgentActorDoesNotWaitForTheEnd(t *testing.T) {
 }
 
 func wakeOf(tk task.Task, msg string) dispatch.Wake {
-	return dispatch.Wake{Task: tk, Findings: []dispatch.Finding{{Reason: "conflict", Kind: dispatch.Fix, Message: msg}}}
+	return dispatch.Wake{Task: tk, Why: "a conflict", Message: msg}
 }
 
 // ADR-037: Wake resumes the recorded session with the wake message, and
@@ -144,7 +144,7 @@ func TestAgentActorWakeResumes(t *testing.T) {
 	}
 	r.a.Wait()
 	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
-	if !strings.Contains(string(args), "--resume\nsess-1\n-p\n"+w.Message()+"\n") || !strings.Contains(string(args), "--append-system-prompt") {
+	if !strings.Contains(string(args), "--resume\nsess-1\n-p\n"+w.Message+"\n") || !strings.Contains(string(args), "--append-system-prompt") {
 		t.Errorf("args:\n%s", args)
 	}
 	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {
