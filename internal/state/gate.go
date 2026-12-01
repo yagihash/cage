@@ -11,7 +11,7 @@ import (
 )
 
 // OpenForGate opens the store for the gate, which writes its own tables
-// only (ADR-20261201T161802Z-f81354e5). It never makes the store, moves
+// only (ADR-066). It never makes the store, moves
 // it nor upgrades its form: a store that is missing, still at the old
 // name, or not of this cage's form is refused, and the gate then passes
 // nothing.
@@ -65,7 +65,7 @@ func (s *Store) gateTx(ctx context.Context, f func(*sql.Tx) error) error {
 
 // GateRound starts a round of the gate and returns its number: one more
 // than the last, kept across restarts. The gate tells what came first by
-// rounds, never by clocks (ADR-20261201T154554Z-ffddefed).
+// rounds, never by clocks (ADR-065).
 func (s *Store) GateRound(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.gateTx(ctx, func(tx *sql.Tx) error {
@@ -81,7 +81,7 @@ func (s *Store) GateRound(ctx context.Context) (int64, error) {
 // GateSee records what the gate read of pull request n of repo in round:
 // its head, and the ids of the user's +1 reactions on its body. It reports
 // whether one of those +1s stands for the head
-// (ADR-20261201T154554Z-ffddefed):
+// (ADR-065):
 //
 //   - A head is recorded with the round it was first seen in.
 //   - A +1 is bound, when first seen, to the head then, if that head was

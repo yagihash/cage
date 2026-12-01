@@ -476,7 +476,7 @@ func TestTaskCleanerTellsTheStoreFirst(t *testing.T) {
 	}
 }
 
-// ADR-067: the planner's clone of main is detached,
+// ADR-061: the planner's clone of main is detached,
 // with no branch of its own, and only origin/main left.
 func TestCloneOfMainDetached(t *testing.T) {
 	dir, _, newMain := taskFixture(t, "/nonexistent/claude")

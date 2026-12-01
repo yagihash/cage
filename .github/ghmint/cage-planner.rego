@@ -1,6 +1,6 @@
 package ghmint
 
-# The planner role of cage (ADR-067): the planner agent, in its sandbox on the user's Mac, reads the
+# The planner role of cage (ADR-061): the planner agent, in its sandbox on the user's Mac, reads the
 # repository's main and its recent pull requests to choose the next tasks toward the project's goals. cage writes the tasks;
 # the planner writes nothing on GitHub. The ID token is signed by cage with the Secure Enclave key of the machine and verified
 # against the JWKS published at the issuer (ADR-004, ADR-022).

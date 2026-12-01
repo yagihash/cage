@@ -113,7 +113,7 @@ type Project struct {
 	// Developer and Reviewer are how the agents of the two roles run.
 	Developer Agents `yaml:"developer"`
 	Reviewer  Agents `yaml:"reviewer"`
-	// Planner is how the planner runs (ADR-067). Nil
+	// Planner is how the planner runs (ADR-061). Nil
 	// means the project has no planner.
 	Planner *Planner `yaml:"planner"`
 }

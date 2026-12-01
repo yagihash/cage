@@ -544,7 +544,7 @@ func TestRotatingLogFailures(t *testing.T) {
 }
 
 // cage up moves the state store of an older cage to its new name before
-// any part starts (ADR-069).
+// any part starts (ADR-066).
 func TestUpMovesTheOldStateStore(t *testing.T) {
 	stubUp(t, map[string]error{"gate": errors.New("boom")}, nil, nil)
 	data := t.TempDir()

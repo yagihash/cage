@@ -150,7 +150,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	}
 
 	// The state store of an older cage moves to its name now, before any
-	// part opens it (ADR-069).
+	// part opens it (ADR-066).
 	moved, err := state.MoveOld(l.State())
 	if errors.Is(err, state.ErrStoreInUse) {
 		return fmt.Errorf("cannot move the state store to its new name: %w; stop the other cage processes of the project (an older cage's too) and start cage up again", err)

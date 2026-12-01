@@ -293,7 +293,7 @@ func TestCheckCagesRepository(t *testing.T) {
 	}
 }
 
-// ADR-067: the planner's policy names no App, so that
+// ADR-061: the planner's policy names no App, so that
 // ghmint gives its default one, and gives read only; its App has no ID to
 // check.
 func TestCheckThePlanner(t *testing.T) {

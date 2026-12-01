@@ -41,7 +41,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 ## What you do without asking
 
 - Start, stop and restart `cage up` in the project directory (run it in the background; its log is `logs/up.log`).
-- Write and update the project's `goals.md`, with what you and the user settled (ADR-068). It is what the planner plans for. cage's agents cannot write it.
+- Write and update the project's `goals.md`, with what you and the user settled (ADR-063). It is what the planner plans for. cage's agents cannot write it.
 - Commit, push and open pull requests in the cages repository (the project's configuration, prompts and goals). Report what you did; do not ask first.
 
 Still ask for what is the user's to decide, and see "Never" below.
@@ -83,5 +83,5 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 
 - Never loosen a guard without the user's explicit yes for that change: rulesets, `.github/ghmint/*.rego`, `policy/gate.rego`, the Apps in `cage.yaml`, the sandbox. cage cannot stop you; the user's approval is the only check.
 - Never merge, approve, or bypass a ruleset for cage's PRs yourself.
-- Never add a +1 reaction to a pull request's body: the gate takes the user's +1 as the user's approval and ignores the stops for that pull request (ADR-066), and you act with the user's identity. Ask the user to add it.
+- Never add a +1 reaction to a pull request's body: the gate takes the user's +1 as the user's approval and ignores the stops for that pull request (ADR-065), and you act with the user's identity. Ask the user to add it.
 - Never put secrets in a task.
