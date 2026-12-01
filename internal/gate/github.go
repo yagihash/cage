@@ -768,3 +768,17 @@ func (g *GitHub) MergedSinceMergeBase(ctx context.Context, repo, base, head stri
 	}
 	return out, nil
 }
+
+// MainHead is the head of repo's default branch.
+func (g *GitHub) MainHead(ctx context.Context, repo string) (string, error) {
+	var c struct {
+		SHA string `json:"sha"`
+	}
+	if err := g.doFresh(ctx, repo, "/repos/"+repo+"/commits/HEAD", &c); err != nil {
+		return "", err
+	}
+	if c.SHA == "" {
+		return "", errors.New("no head")
+	}
+	return c.SHA, nil
+}
