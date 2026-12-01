@@ -942,9 +942,9 @@ func TestMoveOldRefusesAStoreInUse(t *testing.T) {
 	}
 }
 
-// A store at both names, as an older cage makes after the move, is
-// refused: cage does not choose one.
-func TestTwoStoresAreRefused(t *testing.T) {
+// After the move, only the moved store is used, whatever an older cage
+// makes at the old name.
+func TestTheMovedStoreWins(t *testing.T) {
 	st, claims := oldStore(t)
 	if _, err := MoveOld(st); err != nil {
 		t.Fatal(err)
@@ -958,15 +958,22 @@ func TestTwoStoresAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if _, err := Open(st, claims); err == nil || !strings.Contains(err.Error(), "two state stores") {
-		t.Errorf("err %v", err)
-	}
-	if _, err := OpenReadOnly(st); err == nil {
-		t.Error("OpenReadOnly took one of two stores")
-	}
-	if moved, err := MoveOld(st); err == nil || moved {
+	if moved, err := MoveOld(st); err != nil || moved {
 		t.Errorf("moved %v, %v", moved, err)
 	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+	r, err := OpenReadOnly(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
 }
 
 // A stray -wal at the new name is not applied to the moved store.

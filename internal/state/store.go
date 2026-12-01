@@ -213,24 +213,16 @@ func exists(path string) (bool, error) {
 	return err == nil, err
 }
 
-// dbPath is the file of the store of stateDir: DBFile, or oldDBFile while
-// cage up has not moved it. Both holding a store is an error: which is
-// right is not cage's to tell.
+// dbPath is the file of the store of stateDir: DBFile when it is there,
+// whatever is at the old name (an older cage may make one after the move);
+// else oldDBFile while cage up has not moved it.
 func dbPath(stateDir string) (string, error) {
 	path, old := filepath.Join(stateDir, DBFile), filepath.Join(stateDir, oldDBFile)
-	hasNew, err := exists(path)
-	if err != nil {
-		return "", err
+	if ok, err := exists(path); err != nil || ok {
+		return path, err
 	}
-	hasOld, err := exists(old)
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case hasOld && hasNew:
-		return "", fmt.Errorf("two state stores: %s and %s (an older cage may have made the second); keep the right one and remove the other", path, old)
-	case hasOld:
-		return old, nil
+	if ok, err := exists(old); err != nil || ok {
+		return old, err
 	}
 	return path, nil
 }
