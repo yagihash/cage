@@ -686,8 +686,8 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			// Form 12 (ADR-20261201T154554Z-ffddefed,
 			// ADR-20261201T161802Z-f81354e5) holds the gate's records: its
 			// round, each pull request's head and when it was first seen,
-			// and the head each of the user's +1s was bound to. Only the
-			// gate writes them.
+			// the head each of the user's +1s was bound to, and the stop
+			// commands' results. Only the gate writes them.
 			for _, q := range []string{
 				`CREATE TABLE gate_round (
 					id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -706,6 +706,16 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 					reaction INTEGER NOT NULL,
 					head     TEXT NOT NULL,
 					PRIMARY KEY (repo, number, reaction)
+				)`,
+				// The last result of each stop command
+				// (ADR-20261201T154553Z-709fbc9d), by its name.
+				`CREATE TABLE gate_stops (
+					name     TEXT PRIMARY KEY,
+					def_hash TEXT NOT NULL,
+					main_sha TEXT NOT NULL,
+					ok       INTEGER NOT NULL,
+					reason   TEXT NOT NULL,
+					at       TEXT NOT NULL
 				)`,
 			} {
 				if _, err := tx.ExecContext(ctx, q); err != nil {

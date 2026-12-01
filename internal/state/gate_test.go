@@ -119,9 +119,72 @@ func TestOpenForGateRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.db.Exec("PRAGMA user_version = 11")
+	if _, err := s.db.Exec("PRAGMA user_version = 11"); err != nil {
+		t.Fatal(err)
+	}
 	s.Close()
 	if _, err := OpenForGate(st); err == nil || !strings.Contains(err.Error(), "does not upgrade") {
 		t.Errorf("err %v", err)
+	}
+}
+
+// A head that comes back does not bring back the +1 bound to it.
+func TestAPlusOneDoesNotComeBackWithItsHead(t *testing.T) {
+	s, _ := gateStore(t)
+	see(t, s, "a", nil, round(t, s))
+	if !see(t, s, "a", []int64{1}, round(t, s)) {
+		t.Fatal("does not stand")
+	}
+	see(t, s, "b", []int64{1}, round(t, s))
+	if see(t, s, "a", []int64{1}, round(t, s)) {
+		t.Error("stands again for the head it was bound to")
+	}
+}
+
+// Only a round GateRound gave is taken.
+func TestGateSeeTakesStartedRoundsOnly(t *testing.T) {
+	s, _ := gateStore(t)
+	r := round(t, s)
+	for _, bad := range []int64{0, r + 1} {
+		if _, err := s.GateSee(ctx, "o/r", 7, "a", nil, bad); err == nil {
+			t.Errorf("round %d taken", bad)
+		}
+	}
+}
+
+// A gate left running does not write into a store a newer cage upgraded.
+func TestTheGateStopsWritingAnUpgradedStore(t *testing.T) {
+	s, st := gateStore(t)
+	o, err := Open(st, filepath.Join(st, "claims"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	o.Close()
+	if _, err := s.GateRound(ctx); err == nil || !strings.Contains(err.Error(), "form 99") {
+		t.Errorf("err %v", err)
+	}
+}
+
+// The records of pull requests no longer open are removed.
+func TestGateForget(t *testing.T) {
+	s, _ := gateStore(t)
+	r := round(t, s)
+	for _, n := range []int{7, 8} {
+		if _, err := s.GateSee(ctx, "o/r", n, "a", []int64{int64(n)}, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.GateForget(ctx, "O/R", []int{8}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	s.db.QueryRow("SELECT count(*) FROM gate_pulls").Scan(&n)
+	var m int
+	s.db.QueryRow("SELECT count(*) FROM gate_plus_ones WHERE number = 7").Scan(&m)
+	if n != 1 || m != 0 {
+		t.Errorf("%d pulls, %d +1s of #7 left", n, m)
 	}
 }
