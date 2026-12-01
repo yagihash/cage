@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,14 @@ type actorRig struct {
 	store *state.Store
 	dir   string
 	logs  *bytes.Buffer
+	w     *lockedWriter
+}
+
+// logged is what was logged so far, read under the writer's lock.
+func (r *actorRig) logged() string {
+	r.w.mu.Lock()
+	defer r.w.mu.Unlock()
+	return r.logs.String()
 }
 
 func newActorRig(t *testing.T, script string, busy bool) *actorRig {
@@ -47,7 +57,7 @@ func newActorRig(t *testing.T, script string, busy bool) *actorRig {
 	}
 	logs := &bytes.Buffer{}
 	w := &lockedWriter{w: logs}
-	return &actorRig{store: store, dir: dir, logs: logs, a: &AgentActor{
+	return &actorRig{store: store, dir: dir, logs: logs, w: w, a: &AgentActor{
 		LogActor: dispatch.LogActor{Log: slog.New(slog.NewTextHandler(w, nil))},
 		Store:    store, Agent: ac, AgentYAML: filepath.Join(dir, "agent.yaml"), Prompt: filepath.Join(dir, "developer.md"),
 		Cage: cage, Stderr: w, Busy: func(string) (bool, error) { return busy, nil }, LockWait: 5 * time.Second,
@@ -68,8 +78,15 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 		t.Errorf("session = %q\n%s", got.Session, r.logs)
 	}
 	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+	lines := strings.Split(strings.TrimSuffix(string(args), "\n"), "\n")
+	// The session's id is chosen by cage, before the start
+	// (ADR-20261201T173357Z-a7929535).
+	i := slices.Index(lines, "--session-id")
+	if i < 0 || i+1 >= len(lines) || !uuidPattern.MatchString(lines[i+1]) {
+		t.Fatalf("no session id chosen: %q", lines)
+	}
 	want := []string{"agent", "run", "--config", filepath.Join(r.dir, "agent.yaml"), "--role", "dev", "--task", tk.Name, "--",
-		"--append-system-prompt", "You are the developer.", "", "--output-format", "json", "--json-schema", endSchema, "-p", "the title", "", "the body"}
+		"--append-system-prompt", "You are the developer.", "", "--output-format", "json", "--json-schema", endSchema, "--session-id", lines[i+1], "-p", "the title", "", "the body"}
 	if string(args) != strings.Join(want, "\n")+"\n" {
 		t.Errorf("args:\n%s\nwant\n%s", args, strings.Join(want, "\n"))
 	}
@@ -85,7 +102,8 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 	}
 }
 
-// A developer that ends with no session id is logged, and the task is left.
+// A developer that ends with no session id is logged, and the task keeps
+// the session cage chose before it started.
 func TestAgentActorWithoutASessionLeavesTheTask(t *testing.T) {
 	r := newActorRig(t, `echo '{"result":"no id"}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
@@ -94,8 +112,48 @@ func TestAgentActorWithoutASessionLeavesTheTask(t *testing.T) {
 	}
 	r.a.Wait()
 	got, _ := r.store.Get(ctx0, tk.Name)
-	if got.Session != "" || got.State != state.Waiting || !strings.Contains(r.logs.String(), "no session id") {
+	if !uuidPattern.MatchString(got.Session) || got.State != state.Waiting || !strings.Contains(r.logs.String(), "no session id") {
 		t.Errorf("task %+v\n%s", got, r.logs)
+	}
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// At cage's stop, the actor says which developers it waits for; at the
+// second stop, it stops them, and the session chosen before the start stays
+// recorded (ADR-20261201T173357Z-a7929535).
+func TestAgentActorWaitsAndStopsNow(t *testing.T) {
+	defer func(g time.Duration) { stopGrace = g }(stopGrace)
+	stopGrace = 2 * time.Second
+	r := newActorRig(t, `trap 'exit 143' TERM; sleep 30 & wait`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	now := make(chan struct{})
+	done := make(chan struct{})
+	stopped, stop := context.WithCancel(ctx0)
+	stop() // cage is stopping
+	go func() {
+		r.a.WaitOrStop(stopped, now)
+		close(done)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(r.logged(), "waiting for 1 developer(s) to end ("+tk.Name+")") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no word of the wait:\n%s", r.logged())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	close(now)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the developer was not stopped")
+	}
+	got, _ := r.store.Get(ctx0, tk.Name)
+	if !uuidPattern.MatchString(got.Session) {
+		t.Errorf("session %q", got.Session)
 	}
 }
 
