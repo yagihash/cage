@@ -475,3 +475,27 @@ func TestTaskCleanerTellsTheStoreFirst(t *testing.T) {
 		t.Fatalf("state %s", got.State)
 	}
 }
+
+// ADR-20261201T141137Z-d5d381f0: the planner's clone of main is detached,
+// with no branch of its own, and only origin/main left.
+func TestCloneOfMainDetached(t *testing.T) {
+	dir, _, newMain := taskFixture(t, "/nonexistent/claude")
+	c := loadTaskConfig(t, dir)
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(parent, "plan")
+	if err := cloneOfMain(context.Background(), c.Tasks.Repository, c.Tasks.Base, dest, "", func(context.Context) (string, error) { return "tok", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, dest, "rev-parse", "HEAD"); got != newMain {
+		t.Errorf("HEAD %s, want %s", got, newMain)
+	}
+	if got := git(t, dest, "branch", "--show-current"); got != "" {
+		t.Errorf("on branch %q", got)
+	}
+	if got := git(t, dest, "for-each-ref", "--format=%(refname)"); got != "refs/remotes/origin/main" {
+		t.Errorf("refs %q", got)
+	}
+}
