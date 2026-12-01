@@ -312,7 +312,7 @@ func TestACountIsNeverForgotten(t *testing.T) {
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r.store.Wakes(ctx, name); got["ci"].N != MaxWakes-1 {
+	if got, _ := r.store.Wakes(ctx, name); got.N != MaxWakes-1 {
 		t.Fatalf("wakes = %v: the count changed while the reason was gone", got)
 	}
 	ci.on[name] = true // comes back
@@ -342,7 +342,7 @@ func TestAReasonThatCannotBeToldLeavesTheTask(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "GitHub is down") {
 		t.Fatalf("Round = %v", err)
 	}
-	if got, _ := r.store.Wakes(ctx, name); got["ci"].N != 1 {
+	if got, _ := r.store.Wakes(ctx, name); got.N != 1 {
 		t.Errorf("wakes = %v: a failed read changed the count", got)
 	}
 }
@@ -361,7 +361,7 @@ func TestDryRunChangesNothing(t *testing.T) {
 	if got := r.state(t, name); got != task.Running {
 		t.Errorf("a dry run moved the task to %s", got)
 	}
-	if got, _ := r.store.Wakes(ctx, name); len(got) != 0 {
+	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{}) {
 		t.Errorf("a dry run counted wakes: %v", got)
 	}
 	// Nothing was counted, so the reason is never "not mended".
@@ -552,12 +552,12 @@ func TestWakesOncePerHead(t *testing.T) {
 		}
 	}
 	round() // woken on aaa
-	if got, _ := r.store.Wakes(ctx, name); got["ci"] != (task.WakeCount{N: 1, Head: "aaa"}) {
+	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 1, Head: "aaa"}) {
 		t.Fatalf("wakes = %v", got)
 	}
 	ci.head = "bbb" // it pushed, and the reason holds again
 	round()
-	if got, _ := r.store.Wakes(ctx, name); got["ci"] != (task.WakeCount{N: 2, Head: "bbb"}) || len(r.actor.wakes) != 2 {
+	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 2, Head: "bbb"}) || len(r.actor.wakes) != 2 {
 		t.Fatalf("wakes = %v after %d wakes", got, len(r.actor.wakes))
 	}
 	round() // it did not push: same head
@@ -569,9 +569,9 @@ func TestWakesOncePerHead(t *testing.T) {
 	}
 }
 
-// A reason that holds on a head the developer was not woken at is woken at
-// once, also if another reason was woken on that head; a reason with no head
-// (empty) is told by the count only.
+// The count and the head are the task's, not a reason's
+// (ADR-20261201T004307Z-c7a5e86a): a task still the developer's on the head
+// it was woken at goes to a design question, whichever reason holds now.
 func TestOneReasonUnmovedStopsTheWake(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	cf := &reasonOf{name: "conflict", on: map[string]bool{}, head: "aaa"}
@@ -602,7 +602,7 @@ func TestDryRunDoesNotKeepHeads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, _ := r.store.Wakes(ctx, name); len(got) != 0 || len(r.actor.wakes) != 2 {
+	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{}) || len(r.actor.wakes) != 2 {
 		t.Errorf("wakes %v, %d woken", got, len(r.actor.wakes))
 	}
 }
@@ -680,7 +680,94 @@ func TestAReasonBackOnTheSameHeadWakesAgain(t *testing.T) {
 	if got := r.state(t, name); got == task.DesignQuestion || len(r.actor.wakes) != 2 {
 		t.Errorf("the task is %s after %d wakes, want 2 wakes and no design question", got, len(r.actor.wakes))
 	}
-	if got, _ := r.store.Wakes(ctx, name); got["changes"] != (task.WakeCount{N: 2, Head: "H"}) {
+	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 2, Head: "H"}) {
+		t.Errorf("wakes = %v", got)
+	}
+}
+
+// Wakes are counted per task: different reasons add to one count, and the
+// task goes to a design question after MaxWakes wakes in all.
+func TestTheCountIsTheTasks(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}}
+	cf := &reasonOf{name: "conflict", on: map[string]bool{}}
+	r := newRig(t, 2, ci, cf)
+	name := r.add(t, task.PROpen)
+	for i := range MaxWakes + 1 {
+		ci.on[name], cf.on[name] = i%2 == 0, i%2 == 1
+		ci.head, cf.head = fmt.Sprint("h", i), fmt.Sprint("h", i)
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
+	}
+}
+
+// A wake whose developer ended before it took the task is counted, and
+// does not touch the head: it does not go to the user at the first failure,
+// as a developer that ran and did not push would, but the count stops it.
+func TestAWakeThatDidNotStartIsCounted(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	r.actor.err = fmt.Errorf("%w: claude not found", ErrNotStarted)
+	for i := range MaxWakes {
+		if err := r.d.Round(ctx); err == nil || !errors.Is(err, ErrNotStarted) {
+			t.Fatalf("round %d = %v", i, err)
+		}
+		if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: i + 1}) {
+			t.Fatalf("round %d: wakes = %v", i, got)
+		}
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
+	}
+}
+
+// A wake that did not start between two in which the developer ran keeps
+// the head of the first: a developer that ran on it and did not push is
+// still seen.
+func TestAWakeThatDidNotStartKeepsTheHead(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The head is the same, so the next round would ask the user; a wake
+	// that did not start is recorded as the dispatcher would.
+	if err := r.store.RecordWakeNotStarted(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 2, Head: "aaa"}) {
+		t.Fatalf("wakes = %v", got)
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != 1 {
+		t.Errorf("the task is %s after %d wakes", got, len(r.actor.wakes))
+	}
+}
+
+// Any other failure of a wake (a lock wait that timed out: the developer may
+// have started late) is not counted.
+func TestAFailedWakeIsNotCounted(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, task.PROpen)
+	ci.on[name] = true
+	r.actor.err = errors.New("the lock wait timed out")
+	if err := r.d.Round(ctx); err == nil {
+		t.Fatal("a failed wake was not reported")
+	}
+	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{}) {
 		t.Errorf("wakes = %v", got)
 	}
 }

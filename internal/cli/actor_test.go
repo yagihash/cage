@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -334,5 +335,28 @@ func TestAgentActorWakeKeepsANewSessionAfterANonZeroExit(t *testing.T) {
 	r.a.Wait()
 	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-2" {
 		t.Errorf("session = %q", got.Session)
+	}
+}
+
+// Only a run known not to have worked is dispatch.ErrNotStarted, which the
+// dispatcher counts: one that failed while the lock was looked at all
+// along. One that ended well, or whose lock could not be looked at, may
+// have held it unseen.
+func TestEndedErrIsNotStartedOnlyWhenSure(t *testing.T) {
+	failed := errors.New("claude not found")
+	for _, c := range []struct {
+		err   error
+		blind bool
+		want  bool
+	}{
+		{failed, false, true},
+		{failed, true, false},
+		{nil, false, false},
+		{nil, true, false},
+	} {
+		got := endedErr("/r.json", c.err, c.blind)
+		if errors.Is(got, dispatch.ErrNotStarted) != c.want || !strings.Contains(got.Error(), "/r.json") {
+			t.Errorf("endedErr(%v, blind %v) = %v", c.err, c.blind, got)
+		}
 	}
 }

@@ -309,17 +309,22 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		wait = 5 * time.Minute // a margin: the lock comes before the worktree, which fetches and clones
 	}
 	deadline := time.After(wait)
+	// blind is set when the lock could not be looked at: the run may have
+	// held it unseen, so its end does not say that it never started.
+	blind := false
 	for {
-		if busy, err := a.Busy(name); err == nil && busy {
+		busy, err := a.Busy(name)
+		if err == nil && busy {
 			leave()
 			return nil
 		}
+		blind = blind || err != nil
 		select {
 		case e := <-ended:
-			return endedErr(e.path, e.err)
+			return endedErr(e.path, e.err, blind)
 		case <-deadline:
 			if e := timedOut(); e != nil { // it ended just now: say that
-				return endedErr(e.path, e.err)
+				return endedErr(e.path, e.err, blind)
 			}
 			return fmt.Errorf("the developer does not hold the lock after %s", wait)
 		case <-time.After(100 * time.Millisecond):
@@ -327,11 +332,20 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 	}
 }
 
-func endedErr(path string, err error) error {
-	if path == "" {
-		return fmt.Errorf("the developer ended before it held the lock: %v", err)
+// endedErr is the error of a run that ended before the lock was seen held.
+// It is dispatch.ErrNotStarted, which the dispatcher counts as a wake, only
+// when the run is known not to have worked: it failed, and the lock was
+// looked at all along. A run that ended well, or one whose lock could not be
+// looked at, may have held it unseen.
+func endedErr(path string, err error, blind bool) error {
+	where := ""
+	if path != "" {
+		where = " (see " + path + ")"
 	}
-	return fmt.Errorf("the developer ended before it held the lock: %v (see %s)", err, path)
+	if err == nil || blind {
+		return fmt.Errorf("the developer ended before it held the lock, as far as cage saw: %v%s", err, where)
+	}
+	return fmt.Errorf("%w: %v%s", dispatch.ErrNotStarted, err, where)
 }
 
 // exec runs the developer for the task to its end, and keeps its result in

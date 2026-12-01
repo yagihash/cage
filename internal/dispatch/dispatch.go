@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
@@ -22,11 +21,15 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-// MaxWakes is how many times a developer is woken for one reason over the
-// task's life, until the task goes to a design question.
-// A reason that still holds after that is not mended by waking: the task
-// waits for a design decision (ADR-037). A constant, not a setting.
-const MaxWakes = 5
+// MaxWakes is how many times a task's developer is woken over the task's
+// life, without the user, until the task goes to a design question
+// (ADR-20261201T004307Z-c7a5e86a: per task, not per reason). A task that is
+// still the developer's after that is not mended by waking. A constant, not
+// a setting (ADR-037).
+const MaxWakes = 10
+
+// ErrNotStarted is a wake whose developer ended before it took the task.
+var ErrNotStarted = errors.New("the developer ended before it held the lock")
 
 // Dispatcher runs rounds over the tasks of one store.
 type Dispatcher struct {
@@ -208,96 +211,81 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		fix = append(fix, *f)
 	}
 	causes := make([]string, len(fix))
+	head := ""
 	for i, f := range fix {
 		causes[i] = f.Reason
-	}
-	// The counts of wakes are never forgotten here, whether a reason is
-	// absent for a while (CI pending after a push) or has gone. MaxWakes
-	// wakes for one reason over the task's life means the developer and the
-	// reviewer cannot settle it alone; the task's counts start again only
-	// when someone answers its design question and revises it. The head of
-	// the last wake is forgotten, though, for a reason that is away: when it
-	// comes back on the same head, that is a new event, not a developer
-	// that ended without a push.
-	if !d.DryRun && len(away) > 0 {
-		counts, err := d.Store.Wakes(ctx, t.Name)
-		if err != nil {
-			return false, err
-		}
-		var clear []string
-		for _, c := range away {
-			if counts[c].Head != "" {
-				clear = append(clear, c)
-			}
-		}
-		if len(clear) > 0 {
-			if err := d.Store.ForgetWakeHeads(ctx, t.Name, clear); err != nil {
-				return false, err
-			}
+		if head == "" {
+			head = f.Head
 		}
 	}
+	// The count of wakes is the task's, and is never forgotten here
+	// (ADR-049): MaxWakes wakes over the task's life means the developer and
+	// the reviewer cannot settle it alone; it starts again only when someone
+	// answers its design question and revises it. The head of the last wake
+	// is forgotten, though, when nothing is for the developer: the task is
+	// someone else's turn, and coming back on the same head is a new event,
+	// not a developer that ended without a push.
 	if len(fix) == 0 {
+		if !d.DryRun && len(away) > 0 {
+			return false, d.Store.ForgetWakeHead(ctx, t.Name)
+		}
 		return false, nil
 	}
-	counts, err := d.Store.Wakes(ctx, t.Name)
+	w, err := d.Store.Wakes(ctx, t.Name)
 	if err != nil {
 		return false, err
 	}
-	// A reason is not mended by waking when it was woken for the most times
-	// (ADR-037), or when the head has not moved since the last wake for it:
-	// the developer ended without a push, and would do the same again.
-	var stuck, unmoved []string
-	heads := map[string]string{}
-	for _, f := range fix {
-		heads[f.Reason] = f.Head
-		w := counts[f.Reason]
-		switch {
-		case w.N >= MaxWakes:
-			stuck = append(stuck, f.Reason)
-		case w.N > 0 && f.Head != "" && w.Head == f.Head:
-			unmoved = append(unmoved, f.Reason)
-		}
-	}
-	if len(stuck) > 0 || len(unmoved) > 0 {
-		return false, d.escalate(ctx, t, stuck, unmoved)
+	// Waking does not mend the task when it was woken for the most times,
+	// or when the head has not moved since a wake in which the developer
+	// ran: it ended without a push, and would do the same again.
+	stuck := w.N >= MaxWakes
+	unmoved := w.N > 0 && head != "" && w.Head == head
+	if stuck || unmoved {
+		return false, d.escalate(ctx, t, causes, stuck)
 	}
 	if !free {
 		d.Log.Debug("no free developer", "task", t.Name, "reasons", causes)
 		return false, nil
 	}
 	if err := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix}); err != nil {
-		// A failed wake is not counted: the actor cannot yet tell a
-		// developer that never started from one that started late (a lock
-		// wait that timed out), nor a failure of the task from one outside
-		// it (an unreadable prompt). A later part counts it once it can.
+		// A developer that ended before it took the task (claude not found)
+		// is counted: it would fail the same way every round, and the count
+		// sends the task to the user. It does not touch the head, because
+		// the developer could not have pushed; one failure alone does not
+		// stop the waking. Any other failure (a lock wait that timed out: it
+		// may have started late) is not counted
+		// (ADR-20261201T004307Z-c7a5e86a).
+		if errors.Is(err, ErrNotStarted) && !d.DryRun {
+			d.Log.Warn("the developer did not start; the wake is counted", "task", t.Name, "err", err)
+			if rerr := d.Store.RecordWakeNotStarted(ctx, t.Name); rerr != nil {
+				return false, errors.Join(fmt.Errorf("wake: %w", err), rerr)
+			}
+		}
 		return false, fmt.Errorf("wake: %w", err)
 	}
 	if d.DryRun {
 		return true, nil
 	}
-	return true, d.Store.RecordWake(ctx, t.Name, heads)
+	return true, d.Store.RecordWake(ctx, t.Name, head)
 }
 
-// escalate stops the waking of a task whose reasons are not mended by it:
-// the task waits for a design decision, and the user is told. stuck are the
-// reasons woken for MaxWakes times; unmoved are those that hold on the head
-// of the last wake for them (the developer did not push).
-func (d *Dispatcher) escalate(ctx context.Context, t task.Task, stuck, unmoved []string) error {
+// escalate stops the waking of a task that waking does not mend: the task
+// waits for a design decision, and the user is told. stuck says it was
+// woken MaxWakes times; otherwise the developer ended without a push on the
+// head it was woken at, and it is still its turn.
+func (d *Dispatcher) escalate(ctx context.Context, t task.Task, reasons []string, stuck bool) error {
 	if d.DryRun {
-		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "reasons", stuck, "unmoved", unmoved)
+		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "reasons", reasons, "stuck", stuck)
 		return nil
 	}
 	if err := d.Store.AskDesign(ctx, t.Name); err != nil {
 		return err
 	}
-	var why []string
-	if len(stuck) > 0 {
-		why = append(why, fmt.Sprintf("the developer was woken %d times for %v, and it still holds", MaxWakes, stuck))
+	why := fmt.Sprintf("the developer ended without a push (the head commit is the same) after it was woken, and %v still holds", reasons)
+	if stuck {
+		why = fmt.Sprintf("the developer was woken %d times (a wake in which it did not start counts too: see the log), and %v still holds", MaxWakes, reasons)
 	}
-	if len(unmoved) > 0 {
-		why = append(why, fmt.Sprintf("the developer ended without a push (the head commit is the same) after it was woken for %v, and it still holds", unmoved))
-	}
-	d.Notify.Notify(ctx, t, strings.Join(why, "; ")+"; waking stops, and the task waits for a design decision")
+	d.Notify.Notify(ctx, t, why+"; waking stops, and the task waits for a design decision")
 	return nil
 }
 
