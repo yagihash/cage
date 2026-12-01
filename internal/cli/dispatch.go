@@ -87,8 +87,8 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 			GitHub: gh, Repo: cfg.Repository,
 		}
 		// The developers started or woken end, and their sessions are kept, before
-		// the store is closed.
-		defer a.Wait()
+		// the store is closed; at a second stop signal, they are stopped.
+		defer a.WaitOrStop(stopNow(ctx))
 		actor = a
 		// A task the actor has a run for is busy, even in the moment between
 		// two of its runs when no lock is held.
