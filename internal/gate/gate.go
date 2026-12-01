@@ -86,9 +86,11 @@ type PullRequest struct {
 	Base          string
 	DefaultBranch string
 	HeadSHA       string
-	// HeadRef is the head branch's name.
-	HeadRef string
-	Body    string
+	// HeadRef is the head branch's name, and HeadRepo the repository it is
+	// in (owner/name; another one for a fork).
+	HeadRef  string
+	HeadRepo string
+	Body     string
 	// Files are the paths the pull request changes (renames: both paths),
 	// as listed at FilesAt, which must be HeadSHA.
 	Files   []string
@@ -244,6 +246,7 @@ type input struct {
 	UserRequestedChanges   bool     `json:"user_requested_changes"`
 	ReviewerRequestedUser  bool     `json:"reviewer_requested_user"`
 	CageTask               bool     `json:"cage_task"`
+	TaskStarted            bool     `json:"task_started"`
 	TaskReady              bool     `json:"task_ready"`
 	AuthorIsUser           bool     `json:"author_is_user"`
 	Files                  []string `json:"files"`
@@ -294,7 +297,8 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		UserRequestedChanges:   UserHolds(pr.Reviews, pr.Dismissals, g.who.User),
 		ReviewerRequestedUser:  Requested(pr.Requests, g.who.Reviewer, g.who.User),
 		CageTask:               pr.Task != nil,
-		TaskReady:              pr.Task != nil && pr.Task.Started && pr.Task.ReadyHead == pr.HeadSHA,
+		TaskStarted:            pr.Task != nil && pr.Task.Started,
+		TaskReady:              pr.Task != nil && pr.Task.ReadyHead == pr.HeadSHA,
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
 		Files:                  append([]string{}, pr.Files...),
 		Changes:                []change{},

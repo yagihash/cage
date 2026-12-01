@@ -18,9 +18,10 @@ type Runner struct {
 	Repositories []string
 	// Stops are the sources of stop signals, asked once a round.
 	Stops []StopSource
-	// Tasks reads the cage task of a pull request's head branch: nil when
-	// the branch is not a task's. Nil Tasks reads none.
-	Tasks func(ctx context.Context, branch string) (*TaskState, error)
+	// Tasks reads the cage task of a pull request of repo, from its head
+	// repository and branch: nil when the branch is not a task's. Nil Tasks
+	// reads none.
+	Tasks func(ctx context.Context, repo, headRepo, branch string) (*TaskState, error)
 	// Interval is the time between rounds.
 	Interval time.Duration
 	Log      *slog.Logger
@@ -127,7 +128,7 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop) erro
 	}
 	if err == nil && r.Tasks != nil {
 		// A task that cannot be read is not decided on: it does not pass.
-		pr.Task, err = r.Tasks(ctx, pr.HeadRef)
+		pr.Task, err = r.Tasks(ctx, repo, pr.HeadRepo, pr.HeadRef)
 	}
 	var d Decision
 	if err == nil {

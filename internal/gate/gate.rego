@@ -85,8 +85,14 @@ missing contains "the pull request is a draft" if input.draft
 # A cage task's pull request passes only on the head its developer ended as
 # ready on, while the task is started (ADR-20261201T004307Z-c7a5e86a): not a
 # design question's, a revised or cancelled task's, nor a head pushed since.
+missing contains "the task is not started: it waits, waits for a design decision, or was cancelled" if {
+	input.cage_task
+	not input.task_started
+}
+
 missing contains "the developer has not ended as ready on the head commit" if {
 	input.cage_task
+	input.task_started
 	not input.task_ready
 }
 

@@ -91,11 +91,12 @@ func runGate(ctx context.Context, env Env, args []string) error {
 // gateTasks reads, for the gate, the task of a branch from the task store
 // of ac's project, which it opens read-only for each read: the gate never
 // writes it, and a store not there yet is an error, so that a task's pull
-// request is not passed unread.
-func gateTasks(ac agent.Config) func(ctx context.Context, branch string) (*gate.TaskState, error) {
-	return func(ctx context.Context, branch string) (*gate.TaskState, error) {
+// request is not passed unread. Only a branch of the project's own
+// repository, not a fork's, is a task's.
+func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch string) (*gate.TaskState, error) {
+	return func(ctx context.Context, repo, headRepo, branch string) (*gate.TaskState, error) {
 		name, ok := strings.CutPrefix(branch, agent.BranchPrefix)
-		if !ok {
+		if !ok || !strings.EqualFold(repo, ac.Tasks.Repository) || !strings.EqualFold(headRepo, repo) {
 			return nil, nil
 		}
 		s, err := task.OpenReadOnly(ac.StateDir())
