@@ -19,7 +19,7 @@ type Timeline struct {
 
 // Timeline reads the reviews, comments and dismissals of pull request n of
 // repo. It is the small read for a caller that needs no more than what was
-// said (the dispatcher's changes-requested reason).
+// said (the dispatcher's snapshot).
 func (g *Client) Timeline(ctx context.Context, repo string, n int) (Timeline, error) {
 	events, err := gate.List[struct {
 		Event           string `json:"event"`

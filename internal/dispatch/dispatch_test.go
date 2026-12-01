@@ -260,7 +260,7 @@ func TestAWakeNeedsAFreeDeveloper(t *testing.T) {
 	}
 }
 
-// ADR-037 (4): a reason that is not mended after MaxWakes wakes stops the
+// ADR-037 (4): a turn of the developer's that is not mended after MaxWakes wakes stops the
 // waking, and the task waits for a design decision; the counts are in the
 // store, so a new dispatcher goes on from them.
 func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
@@ -300,7 +300,7 @@ func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
 	}
 }
 
-// A count is never forgotten by the dispatcher: a reason that goes away and
+// A count is never forgotten by the dispatcher: a developer's turn that goes away and
 // comes back adds to the same count, and the task asks for a design decision
 // once it reaches MaxWakes.
 func TestACountIsNeverForgotten(t *testing.T) {
@@ -524,7 +524,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("one developer was to start, on %s:\n%s", names[1], out)
 	}
 	if strings.Contains(out, "would wake") {
-		t.Errorf("the no-op reason woke a developer:\n%s", out)
+		t.Errorf("someone else's turn woke a developer:\n%s", out)
 	}
 	// The file is read again: two developers now.
 	write(2)
@@ -537,8 +537,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-// ADR-037: a developer is woken once for a reason on a head commit. If it
-// ends without a push, the reason holds on the same head, and the task goes
+// ADR-037: a developer is woken once on a head commit. If it ends without a
+// push, it is still its turn on the same head, and the task goes
 // at once to waiting for a design decision; a push makes a new head, and the
 // developer is woken again, with the count going on.
 func TestWakesOncePerHead(t *testing.T) {
@@ -787,5 +787,36 @@ func TestNobodysTurnAsksTheUser(t *testing.T) {
 	got, _ := r.store.Get(ctx, n)
 	if got.State != task.DesignQuestion || !strings.Contains(got.Question, "stopped starting the reviewer") || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
 		t.Errorf("task %+v, %d wakes, told %v", got, len(r.actor.wakes), r.notify.told)
+	}
+}
+
+// A head on which GitHub has not worked out the merge is left alone when it
+// looks like someone else's turn: the head of the last wake is kept.
+func TestAnUnsettledMergeChangesNothing(t *testing.T) {
+	r := newRig(t, 2)
+	n := r.add(t, task.PROpen)
+	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		return Snapshot{Unsettled: true}, Reviewer, "", nil
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := r.store.Wakes(ctx, n); w != (task.WakeCount{N: 1, Head: "h1"}) {
+		t.Errorf("wakes = %+v", w)
+	}
+}
+
+// A turn nobody listed is the developer's.
+func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
+	r := newRig(t, 2)
+	r.add(t, task.PROpen)
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		return Snapshot{}, "", "odd", nil
+	}
+	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
+		t.Errorf("Round = %v, %d wakes", err, len(r.actor.wakes))
 	}
 }

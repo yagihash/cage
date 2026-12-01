@@ -42,16 +42,17 @@ type Dispatcher struct {
 	Reviewer, User string
 	// Look reads a started task's snapshot and decides whose turn it is;
 	// nil is the snapshot from GitHub and Turn. A variable for tests.
-	Look func(ctx context.Context, t task.Task) (Snapshot, Mover, string, error)
-	Actor   Actor
-	Notify  Notifier
+	Look   func(ctx context.Context, t task.Task) (Snapshot, Mover, string, error)
+	Actor  Actor
+	Notify Notifier
 	// Busy reports whether a developer runs in the task now.
 	Busy func(name string) (bool, error)
 	// Pulls and Cleaner keep the states of the tasks in step with GitHub at
 	// the start of each round. With no Pulls, the round does not.
 	Pulls   PullReader
 	Cleaner Cleaner
-	// GitHub is given to the reasons.
+	// GitHub reads the started tasks' pull requests (the snapshot, and how
+	// a developer's run ended).
 	GitHub *github.Client
 	// Repo is the repository the tasks are for, owner/name.
 	Repo string
@@ -91,8 +92,8 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 }
 
 // config reads the config of this round. Of what it says, only developers
-// and interval take effect without a restart: the reasons are made with the
-// reviewer and the user at start.
+// and interval take effect without a restart: the reviewer and the user
+// whose reviews are read are set at start.
 func (d *Dispatcher) config() (Config, error) {
 	cfg, err := d.Config()
 	if err != nil {
@@ -115,8 +116,8 @@ func (d *Dispatcher) config() (Config, error) {
 	return cfg, nil
 }
 
-// Round is one round: read the config, read the tasks, ask the reasons,
-// count the developers that run, decide, and act.
+// Round is one round: read the config, read the tasks, count the
+// developers that run, decide whose turn each started task is, and act.
 func (d *Dispatcher) Round(ctx context.Context) error {
 	cfg, err := d.config()
 	if err != nil {
@@ -214,10 +215,15 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
 	switch m {
-	case Developer:
 	case Nobody:
 		return false, d.escalate(ctx, t, "cage stopped waking the developer: "+why+", and the developer cannot move it")
-	default:
+	case CI, Reviewer, User, Merge, Done:
+		if s.Unsettled {
+			// GitHub has not worked out whether it conflicts: the turn may
+			// be the developer's. Nothing is changed until it says.
+			d.Log.Debug("GitHub has not worked out the merge yet", "task", t.Name)
+			return false, nil
+		}
 		// Someone else's turn. The count of wakes is never forgotten
 		// (ADR-049), but the head of the last wake is: the developer's turn
 		// coming back on the same head is a new event, not a developer that
@@ -227,6 +233,10 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 			return false, nil
 		}
 		return false, d.Store.ForgetWakeHead(ctx, t.Name)
+	case Developer:
+	default:
+		// A turn nobody listed is the developer's (Turn's rule).
+		why = fmt.Sprintf("%s (an unknown turn %q)", why, m)
 	}
 	head := s.Pull.Head
 	w, err := d.Store.Wakes(ctx, t.Name)

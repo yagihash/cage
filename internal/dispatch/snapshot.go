@@ -28,9 +28,11 @@ type Snapshot struct {
 	// CI is the CI App's check on the pull request's head.
 	CI github.CIResult
 	// Conflict says that the pull request cannot merge into Base. GitHub
-	// computes it lazily: false also when it has not yet.
-	Conflict bool
-	Base     string
+	// computes it lazily: Unsettled says it has not yet, and Conflict is
+	// then false.
+	Conflict  bool
+	Unsettled bool
+	Base      string
 	// Talk is the reviews and comments of the pull request, in order,
 	// without the dismissed reviews (a dismissed review counts as none).
 	Talk []gate.Talk
@@ -56,7 +58,7 @@ func (d *Dispatcher) snapshot(ctx context.Context, t task.Task) (Snapshot, error
 	if err != nil {
 		return s, err
 	}
-	s.Conflict, s.Base = mergeable != nil && !*mergeable, base
+	s.Conflict, s.Unsettled, s.Base = mergeable != nil && !*mergeable, mergeable == nil, base
 	tl, err := d.GitHub.Timeline(ctx, d.Repo, s.Pull.Number)
 	if err != nil {
 		return s, err
