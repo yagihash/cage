@@ -994,3 +994,40 @@ func TestMoveOldDropsStrayFiles(t *testing.T) {
 		t.Errorf("tasks %v, %v", ts, err)
 	}
 }
+
+// Two cage ups at once move the store once, and lose nothing.
+func TestMoveOldTwiceAtOnce(t *testing.T) {
+	st, claims := oldStore(t)
+	var wg sync.WaitGroup
+	moves := make(chan bool, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			moved, err := MoveOld(st)
+			if err != nil {
+				t.Error(err)
+			}
+			moves <- moved
+		}()
+	}
+	wg.Wait()
+	close(moves)
+	n := 0
+	for m := range moves {
+		if m {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("moved %d times", n)
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+}

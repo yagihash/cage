@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -249,28 +250,37 @@ var moveWait = 5 * time.Second
 // reports whether it did (ADR-20261201T161802Z-f81354e5). cage up calls it
 // at its start, before any part runs; nothing else moves the store.
 //
-// It first takes the old store out of WAL mode, which writes the WAL back
-// and works only when no other connection has the store open: otherwise
-// it moves nothing and returns ErrStoreInUse. Then it copies the store to
-// backupFile, copies that to DBFile, and removes the old store. The backup
-// stays.
+// It holds a lock only cage ups take, so two never move at once. It takes
+// the old store out of WAL mode, which works only when no other connection
+// has it open: otherwise it moves nothing and returns ErrStoreInUse. On
+// the same connection, in one read of the store, it copies it to
+// backupFile (VACUUM INTO: a write meanwhile waits, and the copy is never
+// torn). Then it copies the backup to DBFile, never over a store there,
+// syncs the directory, and removes the old store. The backup stays.
 func MoveOld(stateDir string) (bool, error) {
-	old := filepath.Join(stateDir, oldDBFile)
-	if ok, err := exists(old); err != nil || !ok {
+	if ok, err := exists(filepath.Join(stateDir, oldDBFile)); err != nil || !ok {
 		return false, err
 	}
+	lock, err := os.OpenFile(filepath.Join(stateDir, moveLock), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return false, err
+	}
+	// Again, under the lock: another cage up may have moved it.
+	old := filepath.Join(stateDir, oldDBFile)
 	if p, err := dbPath(stateDir); err != nil || p != old {
 		return false, err
 	}
-	if err := leaveWAL(old); err != nil {
+	bak, path := filepath.Join(stateDir, backupFile), filepath.Join(stateDir, DBFile)
+	if err := backUp(old, bak); err != nil {
 		return false, err
 	}
-	bak, path := filepath.Join(stateDir, backupFile), filepath.Join(stateDir, DBFile)
-	if err := copyFile(old, bak); err != nil {
-		return false, fmt.Errorf("back up %s: %w", old, err)
-	}
 	// Nothing of a store may be at the new name: SQLite would apply a
-	// stray -wal or -journal to the moved store.
+	// stray -wal or -journal to the moved store. No store is there (dbPath
+	// said so, under the lock), so nothing has them open.
 	for _, f := range []string{"-wal", "-shm", "-journal"} {
 		if err := os.Remove(path + f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
@@ -284,17 +294,21 @@ func MoveOld(stateDir string) (bool, error) {
 			return true, fmt.Errorf("moved the state store to %s, but cannot remove %s: %w", path, old+f, err)
 		}
 	}
-	return true, nil
+	return true, syncDir(stateDir)
 }
 
-// leaveWAL takes the store at path out of WAL mode, which needs no other
-// connection to have it open.
-func leaveWAL(path string) error {
-	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_pragma=busy_timeout(%d)", escapeURLPath(path), moveWait.Milliseconds()))
+// moveLock is the lock MoveOld holds: only cage ups take it.
+const moveLock = "move.lock"
+
+// backUp takes the store at old out of WAL mode, which needs no other
+// connection to have it open, and copies it to bak in one read.
+func backUp(old, bak string) error {
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_pragma=busy_timeout(%d)", escapeURLPath(old), moveWait.Milliseconds()))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
 	var mode string
 	if err := db.QueryRow("PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
 		if inUse(err) {
@@ -305,11 +319,40 @@ func leaveWAL(path string) error {
 	if mode != "delete" {
 		return ErrStoreInUse
 	}
-	return nil
+	tmp, err := tempName(bak)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	if _, err := db.Exec("VACUUM INTO ?", tmp); err != nil {
+		return fmt.Errorf("back up %s: %w", old, err)
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		return err
+	}
+	if err := syncFile(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, bak); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(bak))
 }
 
-// copyFile copies from to to, private, through a file renamed into place:
-// to is never half written.
+// tempName is a free name next to path, for a file renamed into place.
+func tempName(path string) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	f.Close()
+	// VACUUM INTO wants no file there.
+	return name, os.Remove(name)
+}
+
+// copyFile copies from to to, private, through a file put into place
+// whole; it never replaces a file at to.
 func copyFile(from, to string) error {
 	src, err := os.Open(from)
 	if err != nil {
@@ -332,8 +375,24 @@ func copyFile(from, to string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), to)
+	if err := os.Link(tmp.Name(), to); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(to))
 }
+
+// syncFile flushes the file at path to the disk.
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// syncDir flushes the directory's entries to the disk.
+func syncDir(dir string) error { return syncFile(dir) }
 
 const schemaVersion = 10
 
@@ -349,17 +408,29 @@ func Open(stateDir, claimsDir string) (*Store, error) {
 	if err := layout.EnsurePrivateDir(stateDir); err != nil {
 		return nil, err
 	}
+	s, err := openAt(stateDir, claimsDir)
+	if errors.Is(err, errOldGone) {
+		// cage up moved the store in between: open it at its new name.
+		s, err = openAt(stateDir, claimsDir)
+	}
+	return s, err
+}
+
+// errOldGone means the store at the old name went away before it was
+// opened: cage up moved it.
+var errOldGone = errors.New("the state store at the old name went away")
+
+func openAt(stateDir, claimsDir string) (*Store, error) {
 	path, err := dbPath(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	// Make the file private before the driver makes it. Only a missing
-	// file is made: opening and closing a store this process may have open
-	// would drop the process's locks on it, which SQLite's connections
-	// count on.
-	if ok, err := exists(path); err != nil {
-		return nil, err
-	} else if !ok {
+	q := "_txlock=immediate&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
+	if filepath.Base(path) == DBFile {
+		// Make the file private before the driver makes it. Only a missing
+		// file is made: opening and closing a store this process may have
+		// open would drop the process's locks on it, which SQLite's
+		// connections count on.
 		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
@@ -367,8 +438,10 @@ func Open(stateDir, claimsDir string) (*Store, error) {
 		if err == nil {
 			f.Close()
 		}
+	} else {
+		// The old name is never made: a store there is only opened.
+		q += "&mode=rw"
 	}
-	q := "_txlock=immediate&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
 	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?"+q)
 	if err != nil {
 		return nil, err
@@ -379,6 +452,11 @@ func Open(stateDir, claimsDir string) (*Store, error) {
 	s := &Store{db: db}
 	if err := s.useWAL(); err != nil {
 		db.Close()
+		if filepath.Base(path) != DBFile {
+			if ok, _ := exists(path); !ok {
+				return nil, errOldGone
+			}
+		}
 		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
 	if err := s.migrate(context.Background(), claimsDir); err != nil {
