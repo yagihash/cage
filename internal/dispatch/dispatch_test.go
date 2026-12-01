@@ -40,10 +40,11 @@ func (a *fakeActor) Wake(_ context.Context, w Wake) error {
 	return a.err
 }
 
-type fakeNotifier struct{ told []string }
+type fakeNotifier struct{ told, what []string }
 
-func (n *fakeNotifier) Notify(_ context.Context, t task.Task, _ string) {
+func (n *fakeNotifier) Notify(_ context.Context, t task.Task, what string) {
 	n.told = append(n.told, t.Name)
+	n.what = append(n.what, what)
 }
 
 // reasonOf is a reason whose answer the test sets.

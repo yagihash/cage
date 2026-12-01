@@ -69,7 +69,7 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 	}
 	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
 	want := []string{"agent", "run", "--config", filepath.Join(r.dir, "agent.yaml"), "--role", "dev", "--task", tk.Name, "--",
-		"--append-system-prompt", "You are the developer.", "", "--output-format", "json", "-p", "the title", "", "the body"}
+		"--append-system-prompt", "You are the developer.", "", "--output-format", "json", "--json-schema", endSchema, "-p", "the title", "", "the body"}
 	if string(args) != strings.Join(want, "\n")+"\n" {
 		t.Errorf("args:\n%s\nwant\n%s", args, strings.Join(want, "\n"))
 	}
@@ -358,5 +358,55 @@ func TestEndedErrIsNotStartedOnlyWhenSure(t *testing.T) {
 		if errors.Is(got, dispatch.ErrNotStarted) != c.want || !strings.Contains(got.Error(), "/r.json") {
 			t.Errorf("endedErr(%v, blind %v) = %v", c.err, c.blind, got)
 		}
+	}
+}
+
+// ADR-20261201T004307Z-c7a5e86a: once a run has ended and its session is
+// kept, Ended is told what its structured output says; a result with none
+// is an end that said nothing.
+func TestAgentActorTellsHowTheRunEnded(t *testing.T) {
+	for name, c := range map[string]struct {
+		out  string
+		want dispatch.Outcome
+	}{
+		"question": {`{"session_id":"s","structured_output":{"status":"question","question":"A or B?","report":"r"}}`, dispatch.Outcome{Status: "question", Question: "A or B?"}},
+		"ready":    {`{"session_id":"s","structured_output":{"status":"ready","report":"r"}}`, dispatch.Outcome{Status: "ready"}},
+		"nothing":  {`{"session_id":"s","result":"done"}`, dispatch.Outcome{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newActorRig(t, "echo '"+c.out+"'", true)
+			var got []dispatch.Outcome
+			var session string
+			r.a.Ended = func(_ context.Context, n string, o dispatch.Outcome) error {
+				tk, _ := r.store.Get(ctx0, n)
+				session = tk.Session
+				got = append(got, o)
+				return nil
+			}
+			tk, _ := r.store.Add(ctx0, "the title", "")
+			if err := r.a.Start(ctx0, tk); err != nil {
+				t.Fatal(err)
+			}
+			r.a.Wait()
+			if len(got) != 1 || got[0] != c.want || session != "s" {
+				t.Errorf("Ended was told %v (session %q), want %v after the session was kept", got, session, c.want)
+			}
+		})
+	}
+}
+
+// A run with no session did not run the developer: Ended is not told, so
+// that it does not take the pull request as the developer left it.
+func TestAgentActorDoesNotTellARunThatDidNotRun(t *testing.T) {
+	r := newActorRig(t, `echo 'cage: claude not found' >&2; exit 1`, false)
+	told := 0
+	r.a.Ended = func(context.Context, string, dispatch.Outcome) error { told++; return nil }
+	tk, _ := r.store.Add(ctx0, "the title", "")
+	if err := r.a.Start(ctx0, tk); err == nil {
+		t.Fatal("a run that did not start was not an error")
+	}
+	r.a.Wait()
+	if told != 0 {
+		t.Errorf("Ended was told %d times", told)
 	}
 }

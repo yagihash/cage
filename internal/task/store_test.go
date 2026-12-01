@@ -379,7 +379,7 @@ func TestNewerFormIsRefused(t *testing.T) {
 func TestDesignQuestionAndWakes(t *testing.T) {
 	s, state, claims := open(t)
 	tk, _ := s.Add(ctx, "t", "")
-	if err := s.AskDesign(ctx, tk.Name); !errors.Is(err, ErrMove) {
+	if err := s.AskDesign(ctx, tk.Name, "q"); !errors.Is(err, ErrMove) {
 		t.Fatalf("a waiting task asked a design question: %v", err)
 	}
 	if err := s.Start(ctx, tk.Name); err != nil {
@@ -419,7 +419,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if got, _ := s2.Wakes(ctx, tk.Name); got != (WakeCount{4, "h2"}) {
 		t.Errorf("wakes after reopening = %v", got)
 	}
-	if err := s2.AskDesign(ctx, tk.Name); err != nil {
+	if err := s2.AskDesign(ctx, tk.Name, "q"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s2.Wakes(ctx, tk.Name); got != (WakeCount{}) {
@@ -577,6 +577,9 @@ func TestUpgradeFromForm6(t *testing.T) {
 			PRIMARY KEY (task, cause)
 		)`,
 		"INSERT INTO wakes VALUES ('" + a.Name + "', 'ci', 2, 'h1'), ('" + a.Name + "', 'conflict', 3, 'h1')",
+		"ALTER TABLE tasks DROP COLUMN ready_head",
+		"ALTER TABLE tasks DROP COLUMN question",
+		"ALTER TABLE tasks DROP COLUMN starts",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := s.db.Exec(q); err != nil {
@@ -623,7 +626,7 @@ func TestRevise(t *testing.T) {
 	if err := s.Revise(ctx, b.Name, &title, &body, Place{Top: true}); !errors.Is(err, ErrMove) {
 		t.Fatalf("a running task was revised: %v", err)
 	}
-	if err := s.AskDesign(ctx, b.Name); err != nil {
+	if err := s.AskDesign(ctx, b.Name, "q"); err != nil {
 		t.Fatal(err)
 	}
 	s.RecordWake(ctx, b.Name, "h")
@@ -661,7 +664,7 @@ func TestRevise(t *testing.T) {
 	}
 	// With a place, the task goes there.
 	s.Start(ctx, c.Name)
-	s.AskDesign(ctx, c.Name)
+	s.AskDesign(ctx, c.Name, "q")
 	if err := s.Revise(ctx, c.Name, nil, &body, Place{Top: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -675,5 +678,57 @@ func TestRevise(t *testing.T) {
 	}
 	if err := s.Revise(ctx, "00099-no-task", &title, nil, Place{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// ADR-20261201T004307Z-c7a5e86a: the ready head is kept only for a started
+// task, and is forgotten when the developer works again, asks a question,
+// or the task is revised; the question is kept until the revision.
+func TestReadyHeadAndQuestion(t *testing.T) {
+	s, _, _ := open(t)
+	tk, _ := s.Add(ctx, "t", "")
+	if err := s.SetReadyHead(ctx, tk.Name, "h", 0); !errors.Is(err, ErrMove) {
+		t.Errorf("a waiting task got a ready head: %v", err)
+	}
+	if err := s.SetReadyHead(ctx, "00099-brave-otter", "h", 0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a ready head of no task: %v", err)
+	}
+	if err := s.Start(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	// Only the run that ended may leave its head: one started since is at
+	// work.
+	if err := s.SetReadyHead(ctx, tk.Name, "h1", 0); !errors.Is(err, ErrStale) {
+		t.Errorf("a ready head of an earlier run: %v", err)
+	}
+	if err := s.SetReadyHead(ctx, tk.Name, "h1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, tk.Name); got.ReadyHead != "h1" {
+		t.Errorf("ready head = %q", got.ReadyHead)
+	}
+	if err := s.AskDesign(ctx, tk.Name, "  A or B?\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, tk.Name); got.ReadyHead != "" || got.Question != "A or B?" {
+		t.Errorf("after the question: %+v", got)
+	}
+	body := "A"
+	if err := s.Revise(ctx, tk.Name, nil, &body, Place{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, tk.Name); got.Question != "" {
+		t.Errorf("the revision kept the question %q", got.Question)
+	}
+	// A task started again has no ready head, whatever was left.
+	s.db.Exec("UPDATE tasks SET ready_head = 'stale' WHERE name = ?", tk.Name)
+	if err := s.Start(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, tk.Name); got.ReadyHead != "" || got.Starts != 2 {
+		t.Errorf("a start kept the ready head %q (starts %d)", got.ReadyHead, got.Starts)
+	}
+	if err := s.ForgetReadyHead(ctx, tk.Name); err != nil {
+		t.Fatal(err)
 	}
 }
