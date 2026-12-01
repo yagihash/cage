@@ -873,8 +873,8 @@ func TestTheOldStoreIsUsedWhereItIs(t *testing.T) {
 	r.Close()
 }
 
-// MoveOld moves the store with what its WAL holds, and leaves at the old
-// name a file an older cage cannot take for a store.
+// MoveOld moves the store with what its WAL holds, keeps a backup, and
+// removes the old store.
 func TestMoveOldMovesTheStore(t *testing.T) {
 	st, claims := oldStore(t)
 	moved, err := MoveOld(st)
@@ -883,6 +883,20 @@ func TestMoveOldMovesTheStore(t *testing.T) {
 	}
 	if moved, err := MoveOld(st); err != nil || moved {
 		t.Errorf("moved again: %v, %v", moved, err)
+	}
+	for _, f := range []string{oldDBFile, oldDBFile + "-wal", oldDBFile + "-shm"} {
+		if _, err := os.Stat(filepath.Join(st, f)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", f, err)
+		}
+	}
+	for _, f := range []string{backupFile, DBFile} {
+		fi, err := os.Stat(filepath.Join(st, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s has mode %v", f, fi.Mode().Perm())
+		}
 	}
 	s, err := Open(st, claims)
 	if err != nil {
@@ -893,54 +907,20 @@ func TestMoveOldMovesTheStore(t *testing.T) {
 	if err != nil || len(ts) != 1 || ts[0].Title != "kept" {
 		t.Errorf("tasks %v, %v", ts, err)
 	}
-	// What an older cage does: open the old name as a store.
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(st, oldDBFile))
+	// The backup is the old store, with the same tasks.
+	b, err := sql.Open("sqlite", "file:"+filepath.Join(st, backupFile)+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS tasks (id INTEGER)"); err == nil {
-		t.Error("an older cage could use the old name as a store")
+	defer b.Close()
+	var n int
+	if err := b.QueryRow("SELECT count(*) FROM tasks").Scan(&n); err != nil || n != 1 {
+		t.Errorf("the backup holds %d tasks, %v", n, err)
 	}
 }
 
-// A store another process has open is not moved.
+// A store another process has open (a cage of any version) is not moved.
 func TestMoveOldRefusesAStoreInUse(t *testing.T) {
-	defer func(w time.Duration) { moveWait = w }(moveWait)
-	moveWait = 100 * time.Millisecond
-	st, claims := oldStore(t)
-	s, err := Open(st, claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if _, err := s.List(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if moved, err := MoveOld(st); !errors.Is(err, ErrStoreInUse) || moved {
-		t.Errorf("moved %v, %v", moved, err)
-	}
-	if _, err := os.Stat(filepath.Join(st, DBFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("moved anyway: %v", err)
-	}
-}
-
-// A store at both names is refused: cage does not choose one.
-func TestTwoStoresAreRefused(t *testing.T) {
-	st, claims := oldStore(t)
-	b, _ := os.ReadFile(filepath.Join(st, oldDBFile))
-	os.WriteFile(filepath.Join(st, DBFile), b, 0o600)
-	if _, err := Open(st, claims); err == nil || !strings.Contains(err.Error(), "two state stores") {
-		t.Errorf("err %v", err)
-	}
-	if _, err := OpenReadOnly(st); err == nil {
-		t.Error("OpenReadOnly took one of two stores")
-	}
-}
-
-// An older cage has no lock file: its open connection is told by the store
-// staying in WAL mode, and nothing is moved.
-func TestMoveOldRefusesAnOlderCagesConnection(t *testing.T) {
 	defer func(w time.Duration) { moveWait = w }(moveWait)
 	moveWait = 100 * time.Millisecond
 	st, _ := oldStore(t)
@@ -955,58 +935,37 @@ func TestMoveOldRefusesAnOlderCagesConnection(t *testing.T) {
 	if moved, err := MoveOld(st); !errors.Is(err, ErrStoreInUse) || moved {
 		t.Errorf("moved %v, %v", moved, err)
 	}
-	if isMoved(filepath.Join(st, oldDBFile)) {
-		t.Error("marked anyway")
+	for _, f := range []string{DBFile, backupFile} {
+		if _, err := os.Stat(filepath.Join(st, f)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s made anyway: %v", f, err)
+		}
 	}
 }
 
-// Two cage ups at once move the store once, and lose nothing.
-func TestMoveOldTwiceAtOnce(t *testing.T) {
-	st, claims := oldStore(t)
-	var wg sync.WaitGroup
-	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := MoveOld(st); err != nil && !errors.Is(err, ErrStoreInUse) {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
-	s, err := Open(st, claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
-		t.Errorf("tasks %v, %v", ts, err)
-	}
-}
-
-// A move that stopped after the mark is ended by the next, and until then
-// nothing opens a store.
-func TestMoveOldEndsAStoppedMove(t *testing.T) {
+// A store at both names, as an older cage makes after the move, is
+// refused: cage does not choose one.
+func TestTwoStoresAreRefused(t *testing.T) {
 	st, claims := oldStore(t)
 	if _, err := MoveOld(st); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(filepath.Join(st, DBFile), filepath.Join(st, movingFile)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(st, claims); err == nil || !strings.Contains(err.Error(), "did not end") {
-		t.Errorf("opened mid-move: %v", err)
-	}
-	if moved, err := MoveOld(st); err != nil || !moved {
-		t.Fatalf("moved %v, %v", moved, err)
-	}
-	s, err := Open(st, claims)
+	// What an older cage does after the move: make a store at the old name.
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(st, oldDBFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
-		t.Errorf("tasks %v, %v", ts, err)
+	if _, err := db.Exec("CREATE TABLE tasks (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := Open(st, claims); err == nil || !strings.Contains(err.Error(), "two state stores") {
+		t.Errorf("err %v", err)
+	}
+	if _, err := OpenReadOnly(st); err == nil {
+		t.Error("OpenReadOnly took one of two stores")
+	}
+	if moved, err := MoveOld(st); err == nil || moved {
+		t.Errorf("moved %v, %v", moved, err)
 	}
 }
 

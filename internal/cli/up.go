@@ -153,14 +153,20 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// part opens it (ADR-20261201T161802Z-f81354e5).
 	moved, err := state.MoveOld(l.State())
 	if errors.Is(err, state.ErrStoreInUse) {
-		return fmt.Errorf("cannot move the state store to its new name: %w; stop the other cage commands of the project and start cage up again", err)
+		return fmt.Errorf("cannot move the state store to its new name: %w; stop the other cage processes of the project (an older cage's too) and start cage up again", err)
 	}
 	if err != nil {
 		return fmt.Errorf("move the state store: %w", err)
 	}
 	if moved {
-		ulog.Info("moved the state store to its new name", "dir", l.State())
+		ulog.Info("moved the state store to its new name; the old one is kept as a backup", "dir", l.State())
 	}
+	// The gate does not start without a store: make it now if there is none.
+	st, err := state.Open(l.State(), filepath.Join(l.State(), "tasks"))
+	if err != nil {
+		return fmt.Errorf("state store: %w", err)
+	}
+	st.Close()
 
 	outer := ctx
 	ctx, cancel := context.WithCancelCause(ctx)
