@@ -113,6 +113,17 @@ type Project struct {
 	// Developer and Reviewer are how the agents of the two roles run.
 	Developer Agents `yaml:"developer"`
 	Reviewer  Agents `yaml:"reviewer"`
+	// Planner is how the planner runs (ADR-20261201T141137Z-d5d381f0). Nil
+	// means the project has no planner.
+	Planner *Planner `yaml:"planner"`
+}
+
+// Planner is how the project's one planner runs.
+type Planner struct {
+	// Port is the loopback port of the planner on the project's proxy.
+	Port int `yaml:"port"`
+	// Model is passed to claude as --model. Empty means claude's default.
+	Model string `yaml:"model"`
 }
 
 // Agents is how the agents of one role run.
@@ -241,6 +252,14 @@ func (w *Workspace) validate() error {
 	}
 	if p.Developer.Port != 0 && p.Developer.Port == p.Reviewer.Port {
 		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))
+	}
+	if pl := p.Planner; pl != nil {
+		switch {
+		case pl.Port < 1024 || pl.Port > 65535:
+			errs = append(errs, fmt.Errorf("%s: planner.port %d must be from 1024 to 65535", ProjectFile, pl.Port))
+		case pl.Port == p.Developer.Port || pl.Port == p.Reviewer.Port:
+			errs = append(errs, fmt.Errorf("%s: planner.port must differ from developer.port and reviewer.port", ProjectFile))
+		}
 	}
 	// What else would open is refused when the agent starts (agent.yaml's
 	// own checks); here, only what cage.yaml alone can tell.

@@ -104,12 +104,14 @@ github: {user: ..., apps: ...}       # as defaults in cages.yaml
 developer: {port: 18201, model: sonnet, parallel: 1}   # parallel: 0 stops new tasks from starting
 reviewer:  {port: 18202, model: opus,   parallel: 1}
 allow_read: [~/.config/some-tool]    # optional: more directories or files the agents may read
+planner:   {port: 18203, model: opus}  # optional: the planner (not started yet; see below)
 ```
 
 - Ports differ between projects that run at the same time.
 - `model` is passed to `claude --model`: an alias (`fable`, `opus`, `sonnet`) follows the latest model; a full model name stays fixed.
 - `claude` is the path of Claude Code itself. Without it, cage looks `claude` up on PATH, and that may find a wrapper (a terminal's shim, for example) that looks for the real claude on PATH again and fails inside the sandbox. `type -a claude` lists every `claude` on PATH.
 - `allow_read` lists directories (with everything under them) or files that the agents of both roles may read in the sandbox, read only. Each is absolute or starts with `~/`. `~/.local/share/mise/installs/jactionlint` is always included, and its `latest` is on the agents' PATH, so the agents run the jactionlint the user installed with mise. An entry that would open the home directory, a temp directory or cage's own files is refused when the agent starts.
+- `planner` turns on the project's planner (ADR-20261201T141137Z-d5d381f0). It needs `prompts/planner.md` in the project directory, and a ghmint policy `cage-planner` in the target repository: copy `.github/ghmint/cage-planner.rego`, which names no App, so ghmint uses its default App, read only. cage does not start the planner yet: that comes with the dispatcher's part.
 - `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
 - `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); examples of the policies and workflows are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
 - `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, and each App ID in `cage.yaml` being that App's.
