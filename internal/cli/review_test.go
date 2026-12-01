@@ -13,10 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yagihash/cage/internal/layout"
-
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/review"
 )
 
@@ -215,5 +214,11 @@ func TestFollowUpsInAProjectDirectory(t *testing.T) {
 	env, _, errb = testEnv(dir)
 	if code := Main(context.Background(), []string{"cage", "review", "follow-ups", "--config", "review.yaml"}, env); code == 0 || !strings.Contains(errb.String(), "review.yaml") {
 		t.Errorf("--config review.yaml where there is none: %d %q", code, errb.String())
+	}
+	// With a review.yaml here too, which is meant cannot be told.
+	writeFollowUpsConfig(t, dir)
+	env, _, errb = testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env); code == 0 || !strings.Contains(errb.String(), "both here") {
+		t.Errorf("cage.yaml and review.yaml: %d %q", code, errb.String())
 	}
 }
