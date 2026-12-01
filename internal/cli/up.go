@@ -18,6 +18,7 @@ import (
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/project"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // upParts are the parts cage up runs, each as its own command would with
@@ -146,6 +147,19 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 			c.Close()
 			return fmt.Errorf("%s is in use already (another cage up, or a proxy started by hand?)", a)
 		}
+	}
+
+	// The state store of an older cage moves to its name now, before any
+	// part opens it (ADR-20261201T161802Z-f81354e5).
+	moved, err := state.MoveOld(l.State())
+	if errors.Is(err, state.ErrStoreInUse) {
+		return fmt.Errorf("cannot move the state store to its new name: %w; stop the other cage commands of the project and start cage up again", err)
+	}
+	if err != nil {
+		return fmt.Errorf("move the state store: %w", err)
+	}
+	if moved {
+		ulog.Info("moved the state store to its new name", "dir", l.State())
 	}
 
 	outer := ctx

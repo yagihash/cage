@@ -123,7 +123,7 @@ internal/
   # ハーネス（パーツを組み合わせる）
   config/                 # cages.yaml / cage.yaml の読み込みと検証、パーツの設定の生成
   layout/                 # 実行時データの置き場所
-  task/                   # 状態 DB
+  state/                  # 状態 DB
   dispatch/ gate/ github/ review/ audit/ monitor/ planner/
   tui/
 ```

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 )
@@ -816,39 +817,123 @@ func TestRetryADevTask(t *testing.T) {
 	}
 }
 
-// A store of an older cage (task-store.sqlite) is moved to DBFile, with
-// what it holds, and read where it is until then.
-func TestOpenMovesTheOldStore(t *testing.T) {
+// oldStore makes a store at the old name (oldDBFile) holding one task,
+// with the task still in the WAL, as a crashed cage leaves it: the files
+// are copied while the store is open.
+func oldStore(t *testing.T) (st, claims string) {
+	t.Helper()
 	dir := t.TempDir()
-	st, claims := filepath.Join(dir, "state"), filepath.Join(dir, "claims")
-	s, err := Open(st, claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Add(ctx, "kept", ""); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	for _, f := range []string{"", "-wal", "-shm"} {
-		if err := os.Rename(filepath.Join(st, DBFile+f), filepath.Join(st, oldDBFile+f)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-	}
-	r, err := OpenReadOnly(st)
-	if err != nil {
-		t.Fatalf("the old store is not read: %v", err)
-	}
-	r.Close()
-	s, err = Open(st, claims)
+	src, st, claims := filepath.Join(dir, "src"), filepath.Join(dir, "state"), filepath.Join(dir, "claims")
+	s, err := Open(src, claims)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := os.Stat(filepath.Join(st, oldDBFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the old store is still there: %v", err)
+	if _, err := s.Add(ctx, "kept", ""); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.MkdirAll(st, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"", "-wal"} {
+		b, err := os.ReadFile(filepath.Join(src, DBFile+f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f == "-wal" && len(b) == 0 {
+			t.Fatal("nothing in the WAL: the test would not test it")
+		}
+		if err := os.WriteFile(filepath.Join(st, oldDBFile+f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st, claims
+}
+
+// Until cage up moves it, a store of an older cage is read and written
+// where it is, and nothing makes a second one.
+func TestTheOldStoreIsUsedWhereItIs(t *testing.T) {
+	st, claims := oldStore(t)
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, err := s.List(ctx)
+	s.Close()
+	if err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+	if _, err := os.Stat(filepath.Join(st, DBFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a second store was made: %v", err)
+	}
+	r, err := OpenReadOnly(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+}
+
+// MoveOld moves the store with what its WAL holds, and leaves at the old
+// name a file an older cage cannot take for a store.
+func TestMoveOldMovesTheStore(t *testing.T) {
+	st, claims := oldStore(t)
+	moved, err := MoveOld(st)
+	if err != nil || !moved {
+		t.Fatalf("moved %v, %v", moved, err)
+	}
+	if moved, err := MoveOld(st); err != nil || moved {
+		t.Errorf("moved again: %v, %v", moved, err)
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
 	ts, err := s.List(ctx)
 	if err != nil || len(ts) != 1 || ts[0].Title != "kept" {
 		t.Errorf("tasks %v, %v", ts, err)
+	}
+	// What an older cage does: open the old name as a store.
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(st, oldDBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS tasks (id INTEGER)"); err == nil {
+		t.Error("an older cage could use the old name as a store")
+	}
+}
+
+// A store another process has open is not moved.
+func TestMoveOldRefusesAStoreInUse(t *testing.T) {
+	defer func(w time.Duration) { moveWait = w }(moveWait)
+	moveWait = 100 * time.Millisecond
+	st, claims := oldStore(t)
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := MoveOld(st); !errors.Is(err, ErrStoreInUse) || moved {
+		t.Errorf("moved %v, %v", moved, err)
+	}
+	if _, err := os.Stat(filepath.Join(st, DBFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("moved anyway: %v", err)
+	}
+}
+
+// A store at both names is refused: cage does not choose one.
+func TestTwoStoresAreRefused(t *testing.T) {
+	st, claims := oldStore(t)
+	b, _ := os.ReadFile(filepath.Join(st, oldDBFile))
+	os.WriteFile(filepath.Join(st, DBFile), b, 0o600)
+	if _, err := Open(st, claims); err == nil || !strings.Contains(err.Error(), "two state stores") {
+		t.Errorf("err %v", err)
+	}
+	if _, err := OpenReadOnly(st); err == nil {
+		t.Error("OpenReadOnly took one of two stores")
 	}
 }

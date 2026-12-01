@@ -1,5 +1,6 @@
-// Package task is the state store (ADR-033, ADR-036): the one package that
-// touches the SQLite database of the project's tasks. Every check of what
+// Package state is the state store (ADR-033, ADR-036,
+// ADR-20261201T161802Z-f81354e5): the one package that touches the SQLite
+// database of the project's running state: its tasks, and more. Every check of what
 // goes in is here, in the transaction of the write, so that processes that
 // write at once cannot get past it.
 package state
@@ -9,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -191,32 +193,118 @@ var (
 // directory of the claims (agent.Config.TaskClaims).
 const DBFile = "state.sqlite"
 
-// oldDBFile is the name the store had when it held tasks only. Open moves
-// it to DBFile.
+// oldDBFile is the name the store had when it held tasks only. Only cage
+// up moves it to DBFile (MoveOld); until then every other opener uses it
+// where it is.
 const oldDBFile = "task-store.sqlite"
 
-// moveOld renames the store of an older cage (oldDBFile, with SQLite's
-// -wal and -shm files) to DBFile, when there is no DBFile yet.
-func moveOld(stateDir string) error {
+// movedMark starts the file MoveOld leaves at oldDBFile: not a database,
+// so that an older cage fails to open it rather than make an empty store
+// next to the moved one.
+const movedMark = "cage: this state store moved to " + DBFile
+
+// isMoved reports whether path is the mark MoveOld left.
+func isMoved(path string) bool {
+	b := make([]byte, len(movedMark))
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	n, _ := io.ReadFull(f, b)
+	return string(b[:n]) == movedMark
+}
+
+// exists reports whether path is there; an error other than its absence
+// is returned.
+func exists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// dbPath is the file of the store of stateDir: DBFile, or oldDBFile while
+// cage up has not moved it. Both holding a store is an error: which is
+// right is not cage's to tell.
+func dbPath(stateDir string) (string, error) {
+	path, old := filepath.Join(stateDir, DBFile), filepath.Join(stateDir, oldDBFile)
+	hasNew, err := exists(path)
+	if err != nil {
+		return "", err
+	}
+	hasOld, err := exists(old)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case hasOld && !isMoved(old) && hasNew:
+		return "", fmt.Errorf("two state stores: %s and %s; keep the right one and remove the other", path, old)
+	case hasOld && !isMoved(old):
+		return old, nil
+	case hasOld && !hasNew:
+		return "", fmt.Errorf("%s says the store moved to %s, which is not there", old, path)
+	}
+	return path, nil
+}
+
+// moveWait is how long MoveOld waits for another connection to let go of
+// the old store.
+var moveWait = 5 * time.Second
+
+// ErrStoreInUse means MoveOld could not lock the old store: another
+// process has it open.
+var ErrStoreInUse = errors.New("another cage process has the state store open")
+
+// MoveOld moves the store of an older cage (oldDBFile) to DBFile, and
+// reports whether it did. cage up calls it at its start, before any part
+// runs (ADR-20261201T161802Z-f81354e5). It locks the old store against
+// every other connection, writes the WAL back and leaves WAL mode, renames
+// the file while it holds the lock, and leaves the mark at the old name.
+// When it cannot lock the store, it moves nothing and returns
+// ErrStoreInUse.
+func MoveOld(stateDir string) (bool, error) {
+	old, err := dbPath(stateDir)
+	if err != nil || filepath.Base(old) != oldDBFile {
+		return false, err
+	}
 	path := filepath.Join(stateDir, DBFile)
-	old := filepath.Join(stateDir, oldDBFile)
-	if _, err := os.Lstat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
-		return err
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_pragma=busy_timeout(%d)&_pragma=locking_mode(EXCLUSIVE)", escapeURLPath(old), moveWait.Milliseconds()))
+	if err != nil {
+		return false, err
 	}
-	if _, err := os.Lstat(old); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false, err
 	}
-	// The -wal first: SQLite reads a database's -wal by its name, and a
-	// main file without its -wal would lose what was not checkpointed.
-	for _, f := range []string{"-wal", "-shm", ""} {
-		err := os.Rename(old+f, path+f)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("move %s to %s: %w", old+f, path+f, err)
-		}
+	defer conn.Close()
+	// In WAL mode, leaving it needs no other connection: one that has the
+	// store open keeps it in WAL mode, which is how it is told.
+	var mode string
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
+		return false, fmt.Errorf("%w: %v", ErrStoreInUse, err)
 	}
-	return nil
+	if mode != "delete" {
+		return false, ErrStoreInUse
+	}
+	// Hold the exclusive lock while the file moves: a process that had it
+	// open waits on the same file, now at its new name.
+	if _, err := conn.ExecContext(ctx, "BEGIN EXCLUSIVE"); err != nil {
+		return false, fmt.Errorf("%w: %v", ErrStoreInUse, err)
+	}
+	defer conn.ExecContext(ctx, "ROLLBACK")
+	if err := os.Rename(old, path); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(old, []byte(movedMark+"\n"), 0o600); err != nil {
+		return true, fmt.Errorf("moved %s to %s, but cannot mark the old name: %w", old, path, err)
+	}
+	os.Remove(old + "-shm")
+	return true, nil
 }
 
 const schemaVersion = 10
@@ -233,10 +321,10 @@ func Open(stateDir, claimsDir string) (*Store, error) {
 	if err := layout.EnsurePrivateDir(stateDir); err != nil {
 		return nil, err
 	}
-	if err := moveOld(stateDir); err != nil {
+	path, err := dbPath(stateDir)
+	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(stateDir, DBFile)
 	// Make the file private before the driver makes it.
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -290,13 +378,9 @@ func (s *Store) useWAL() error {
 // that is missing or not of this cage's form is refused. It is what a dry
 // run reads.
 func OpenReadOnly(stateDir string) (*Store, error) {
-	path := filepath.Join(stateDir, DBFile)
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		// Not moved yet (Open moves it): read it where it is.
-		if _, oerr := os.Stat(filepath.Join(stateDir, oldDBFile)); oerr == nil {
-			path = filepath.Join(stateDir, oldDBFile)
-			err = nil
-		}
+	path, err := dbPath(stateDir)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("state store %s: %w (a dry run does not make it)", path, err)
