@@ -42,8 +42,12 @@ type PullReview struct {
 // String is the row's pull request, as owner/name#n.
 func (v PullReview) String() string { return fmt.Sprintf("%s#%d", v.Repo, v.Number) }
 
-// ErrNoReview means there is no such open review row.
-var ErrNoReview = errors.New("no such open review")
+var (
+	// ErrNoReview means there is no such review row, or it is not open.
+	ErrNoReview = errors.New("no such review")
+	// ErrReviewOpen means the pull request has an open row already.
+	ErrReviewOpen = errors.New("the pull request has an open review already")
+)
 
 var reviewRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 
@@ -64,9 +68,12 @@ func scanReview(r scanner) (PullReview, error) {
 	if err := r.Scan(&v.Name, &v.Repo, &v.Number, &v.State, &v.GaveUpHead, &created, &updated); err != nil {
 		return v, err
 	}
-	v.CreatedAt, _ = time.Parse(time.RFC3339, created)
-	v.UpdatedAt, _ = time.Parse(time.RFC3339, updated)
-	return v, nil
+	var err error
+	if v.CreatedAt, err = time.Parse(time.RFC3339, created); err != nil {
+		return v, err
+	}
+	v.UpdatedAt, err = time.Parse(time.RFC3339, updated)
+	return v, err
 }
 
 // Add adds an open row for pull request n of repo, and names it by its id.
@@ -79,7 +86,7 @@ func (q Reviews) Add(ctx context.Context, repo string, n int) (PullReview, error
 	err := q.s.tx(ctx, func(tx *sql.Tx) error {
 		if _, ok, err := reviewOf(ctx, tx, repo, n); err != nil || ok {
 			if err == nil {
-				err = fmt.Errorf("%s#%d has an open review already", repo, n)
+				err = fmt.Errorf("%s#%d: %w", repo, n, ErrReviewOpen)
 			}
 			return err
 		}
@@ -103,7 +110,7 @@ func (q Reviews) Add(ctx context.Context, repo string, n int) (PullReview, error
 func (q Reviews) Get(ctx context.Context, name string) (PullReview, error) {
 	v, err := scanReview(q.s.db.QueryRowContext(ctx, reviewColumns+"WHERE name = ?", name))
 	if errors.Is(err, sql.ErrNoRows) {
-		return v, fmt.Errorf("%s: no such review: %w", name, ErrNotFound)
+		return v, fmt.Errorf("%s: %w", name, ErrNoReview)
 	}
 	return v, err
 }
@@ -115,12 +122,10 @@ func (q Reviews) Of(ctx context.Context, repo string, n int) (PullReview, bool, 
 	return reviewOf(ctx, q.s.db, repo, n)
 }
 
-type rowQueryer interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-func reviewOf(ctx context.Context, db rowQueryer, repo string, n int) (PullReview, bool, error) {
-	v, err := scanReview(db.QueryRowContext(ctx, reviewColumns+"WHERE repo = ? COLLATE NOCASE AND number = ? AND state = ?", repo, n, ReviewOpen))
+// reviewOf is Of in db or a transaction. The state is written out, so that
+// the index of the open rows serves it.
+func reviewOf(ctx context.Context, db queryer, repo string, n int) (PullReview, bool, error) {
+	v, err := scanReview(db.QueryRowContext(ctx, reviewColumns+"WHERE repo = ? COLLATE NOCASE AND number = ? AND state = 'open'", repo, n))
 	if errors.Is(err, sql.ErrNoRows) {
 		return PullReview{}, false, nil
 	}
@@ -131,8 +136,7 @@ func reviewOf(ctx context.Context, db rowQueryer, repo string, n int) (PullRevie
 func (q Reviews) List(ctx context.Context, open bool) ([]PullReview, error) {
 	query, args := reviewColumns, []any{}
 	if open {
-		query += "WHERE state = ? "
-		args = append(args, ReviewOpen)
+		query += "WHERE state = 'open' "
 	}
 	rows, err := q.s.db.QueryContext(ctx, query+"ORDER BY id", args...)
 	if err != nil {
@@ -177,22 +181,24 @@ func (q Reviews) SetGaveUp(ctx context.Context, name, head string) error {
 	return q.update(ctx, name, "gave_up_head = ?", head)
 }
 
-// ForgetGaveUp forgets that cage review gave up on head, for the row name:
-// the reviewer may be started on it again. It is ErrNotGivenUp if the row
-// does not keep head.
+// ForgetGaveUp forgets that cage review gave up on head, for the open row
+// name: the reviewer may be started on it again. It is ErrNotGivenUp if
+// the row does not keep head, and ErrNoReview if there is no open row name.
 func (q Reviews) ForgetGaveUp(ctx context.Context, name, head string) error {
-	r, err := q.s.db.ExecContext(ctx, "UPDATE reviews SET gave_up_head = '', updated_at = ? WHERE name = ? AND gave_up_head = ? AND gave_up_head != ''",
-		stamp(time.Now()), name, head)
-	if err != nil {
-		return err
-	}
-	if n, err := r.RowsAffected(); err != nil || n == 0 {
-		if err == nil {
-			err = fmt.Errorf("%s: %w", name, ErrNotGivenUp)
+	return q.s.tx(ctx, func(tx *sql.Tx) error {
+		var kept string
+		err := tx.QueryRowContext(ctx, "SELECT gave_up_head FROM reviews WHERE name = ? AND state = 'open'", name).Scan(&kept)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%s: %w", name, ErrNoReview)
+		case err != nil:
+			return err
+		case kept == "" || kept != head:
+			return fmt.Errorf("%s: %w", name, ErrNotGivenUp)
 		}
+		_, err = tx.ExecContext(ctx, "UPDATE reviews SET gave_up_head = '', updated_at = ? WHERE name = ?", stamp(time.Now()), name)
 		return err
-	}
-	return nil
+	})
 }
 
 // Retry forgets the give-up of the open row of pull request n of repo

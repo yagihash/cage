@@ -15,8 +15,8 @@ func TestReviewRows(t *testing.T) {
 	if err != nil || a.Name != "review-00001" || a.State != ReviewOpen || a.String() != "Owner/Repo#4" {
 		t.Fatalf("add: %+v, %v", a, err)
 	}
-	if _, err := q.Add(ctx, "owner/repo", 4); err == nil {
-		t.Error("a second open row of the same pull request")
+	if _, err := q.Add(ctx, "owner/repo", 4); !errors.Is(err, ErrReviewOpen) {
+		t.Errorf("a second open row of the same pull request: %v", err)
 	}
 	if _, err := q.Add(ctx, "not a repo", 4); err == nil {
 		t.Error("a bad repository")
@@ -51,7 +51,7 @@ func TestReviewRows(t *testing.T) {
 	if err := q.Abandon(ctx, b.Name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.Get(ctx, b.Name); !errors.Is(err, ErrNotFound) {
+	if _, err := q.Get(ctx, b.Name); !errors.Is(err, ErrNoReview) {
 		t.Errorf("get after abandon: %v", err)
 	}
 	if c, err := q.Add(ctx, "owner/repo", 4); err != nil || c.Name != "review-00003" {
@@ -104,5 +104,11 @@ func TestReviewGiveUp(t *testing.T) {
 	}
 	if err := q.SetGaveUp(ctx, r.Name, "x"); !errors.Is(err, ErrNoReview) {
 		t.Errorf("gave up on an ended row: %v", err)
+	}
+	if err := q.ForgetGaveUp(ctx, r.Name, "def"); !errors.Is(err, ErrNoReview) {
+		t.Errorf("forgot on an ended row: %v", err)
+	}
+	if err := q.ForgetGaveUp(ctx, "review-99999", "def"); !errors.Is(err, ErrNoReview) {
+		t.Errorf("forgot on no row: %v", err)
 	}
 }
