@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,6 +189,25 @@ func TestUpRefusesAWritableRoot(t *testing.T) {
 
 func writeProject(t *testing.T) string {
 	t.Helper()
+	dir, _ := writeProjectPorts(t)
+	return dir
+}
+
+// writeProjectPorts is writeProject on two ports that are free now, so that
+// the tests do not need 18201 and 18202 (a cage up of the user's may hold
+// them). It returns the developer's port.
+func writeProjectPorts(t *testing.T) (string, int) {
+	t.Helper()
+	var ports []int
+	for range 2 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Skip(err)
+		}
+		ports = append(ports, ln.Addr().(*net.TCPAddr).Port)
+		defer ln.Close() // both held until both are chosen, so they differ
+	}
+	project := strings.NewReplacer("{port: 18201}", fmt.Sprintf("{port: %d}", ports[0]), "{port: 18202}", fmt.Sprintf("{port: %d}", ports[1])).Replace(testProject)
 	base := t.TempDir()
 	if err := os.WriteFile(filepath.Join(base, config.RootFile), []byte(testRoot), 0o644); err != nil {
 		t.Fatal(err)
@@ -195,11 +216,11 @@ func writeProject(t *testing.T) string {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte(testProject), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, config.ProjectFile), []byte(project), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeTestPrompts(t, dir)
-	return dir
+	return dir, ports[0]
 }
 
 // A valid cages.yaml and cage.yaml for cage up's tests.
