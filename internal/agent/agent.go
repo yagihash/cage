@@ -46,6 +46,10 @@ type Config struct {
 	// AllowRead adds places the agent may read: directories, with all
 	// under them, or files.
 	AllowRead []string `yaml:"allow_read"`
+	// Path are directories put on the agent's PATH after its own bin and
+	// before the system's. Each must be inside allow_read
+	// (ADR-20261201T135138Z-85b43464).
+	Path []string `yaml:"path"`
 	// Git is the identity of the agent's commits. Empty means a name made
 	// from the role.
 	Git struct {
@@ -92,6 +96,9 @@ func LoadConfig(path string) (Config, error) {
 	for i := range c.AllowRead {
 		paths = append(paths, &c.AllowRead[i])
 	}
+	for i := range c.Path {
+		paths = append(paths, &c.Path[i])
+	}
 	for _, p := range paths {
 		if *p, err = c.resolve(*p); err != nil {
 			return c, fmt.Errorf("%s: %w", path, err)
@@ -113,6 +120,11 @@ func LoadConfig(path string) (Config, error) {
 	for _, p := range c.AllowRead {
 		if p == "/" || p == "" {
 			errs = append(errs, fmt.Errorf("allow_read %q would open everything", p))
+		}
+	}
+	for _, p := range c.Path {
+		if strings.ContainsRune(p, ':') || !slices.ContainsFunc(c.AllowRead, func(a string) bool { return within(p, a) }) {
+			errs = append(errs, fmt.Errorf("path %q must be inside allow_read, without a colon", p))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -310,7 +322,8 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// are written only after Plan, so the disk cannot tell.
 	readFiles := map[string]bool{gitConfig: true, exe: true, realPath(exe): true, caCert: true}
 	allowRead = append(allowRead, c.AllowRead...)
-	markFiles(readFiles, c.AllowRead)
+	missing := map[string]bool{}
+	markFiles(readFiles, missing, c.AllowRead)
 	allowWrite := []string{c.Worktree, gh, tmpDir, cache}
 	sandboxEnv := map[string]string{
 		"SSL_CERT_FILE":       caCert,
@@ -401,7 +414,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// may ask: dontAsk refuses what the allow rules do not name (auto
 		// mode would let a classifier approve reads and edits anywhere).
 		// Bash is bounded by the sandbox, so all of it is allowed.
-		"permissions": map[string]any{"deny": deny, "allow": toolRules(allowRead, readFiles, c.Worktree), "defaultMode": "dontAsk"},
+		"permissions": map[string]any{"deny": deny, "allow": toolRules(allowRead, readFiles, missing, c.Worktree), "defaultMode": "dontAsk"},
 		"env":         sandboxEnv,
 		// After every command and edit, cage checks that the worktree is still a
 		// plain clone (ADR-030). The hook runs outside the sandbox, so it is
@@ -467,7 +480,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"HOME":                home,
 		"USER":                u.Username,
 		"LOGNAME":             u.Username,
-		"PATH":                bin + ":" + fixedPath,
+		"PATH":                strings.Join(append(append([]string{bin}, c.Path...), fixedPath), ":"),
 		"HTTPS_PROXY":         "http://127.0.0.1:" + portText,
 		"NODE_EXTRA_CA_CERTS": caCert,
 		"CLAUDE_CODE_TMPDIR":  tmpDir,
@@ -546,11 +559,15 @@ func checkAllowRead(a string, fences []string) error {
 
 // markFiles marks the files among paths in files: allow_read takes files as
 // well as directories, and a file's Read rule is the file alone
-// (ADR-20261201T135138Z-85b43464). What is not there is taken for a
-// directory.
-func markFiles(files map[string]bool, paths []string) {
+// (ADR-20261201T135138Z-85b43464). What is not there yet goes in
+// missing: it may become either, and gets both rules.
+func markFiles(files, missing map[string]bool, paths []string) {
 	for _, p := range paths {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+		fi, err := os.Stat(p)
+		switch {
+		case err != nil:
+			missing[p] = true
+		case !fi.IsDir():
 			files[p] = true
 		}
 	}
@@ -558,9 +575,12 @@ func markFiles(files map[string]bool, paths []string) {
 
 // toolRules allows Bash (which the sandbox bounds), Read and its kin on
 // what the sandbox lets Bash read, and edits in the worktree only.
-func toolRules(allowRead []string, files map[string]bool, worktree string) []string {
+func toolRules(allowRead []string, files, missing map[string]bool, worktree string) []string {
 	rules := []string{"Bash"}
 	for _, p := range allowRead {
+		if missing[p] {
+			rules = append(rules, "Read("+rulePath(p, true)+")")
+		}
 		rules = append(rules, "Read("+rulePath(p, files[p])+")")
 	}
 	return append(rules, "Edit("+rulePath(worktree, false)+")")

@@ -82,7 +82,8 @@ func TestWriteParts(t *testing.T) {
 			a.DataDir != l.Base || a.Worktree != filepath.Join(l.Worktrees(), tt.worktree) ||
 			a.Tasks.Repository != "yagihash/rivus" || a.Tasks.Base != base ||
 			strings.Join(a.AllowRead, " ") != strings.Join([]string{filepath.Join(base, ".git", "objects"),
-				filepath.Join(home, ".local/share/mise/installs/jactionlint"), filepath.Join(home, "tools"), "/opt/x/tool.conf"}, " ") {
+				filepath.Join(home, ".local/share/mise/installs/jactionlint"), filepath.Join(home, "tools"), "/opt/x/tool.conf"}, " ") ||
+			len(a.Path) != 1 || !strings.HasPrefix(a.Path[0], filepath.Join(home, ".local/share/mise/installs/jactionlint")) {
 			t.Errorf("agent %s = %+v", tt.path, a)
 		}
 	}

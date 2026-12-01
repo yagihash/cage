@@ -245,8 +245,12 @@ func (w *Workspace) validate() error {
 	// What else would open is refused when the agent starts (agent.yaml's
 	// own checks); here, only what cage.yaml alone can tell.
 	for _, a := range p.AllowRead {
-		if !filepath.IsAbs(a) && !strings.HasPrefix(a, "~/") {
+		rest, home := strings.CutPrefix(a, "~/")
+		switch {
+		case !filepath.IsAbs(a) && !home:
 			errs = append(errs, fmt.Errorf("%s: allow_read %q must be absolute or start with ~/", ProjectFile, a))
+		case home && (filepath.Clean(rest) == "." || strings.HasPrefix(filepath.Clean(rest), "..")), filepath.Clean(a) == "/":
+			errs = append(errs, fmt.Errorf("%s: allow_read %q would open the home directory or more", ProjectFile, a))
 		}
 	}
 	return errors.Join(errs...)
