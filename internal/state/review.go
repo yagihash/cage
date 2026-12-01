@@ -276,7 +276,9 @@ func moveReviewTasks(ctx context.Context, tx *sql.Tx) error {
 		repo, num, cut := strings.Cut(pull, "#")
 		n, nerr := strconv.Atoi(num)
 		if !ok || !cut || nerr != nil || n <= 0 || !reviewRepoPattern.MatchString(repo) {
-			continue // not a pull request's: nothing reviews it
+			// Not a pull request's: nothing reviews it. Its files, if any,
+			// are left for cage agent clean --task.
+			continue
 		}
 		var st ReviewState
 		switch State(o.state) {
@@ -288,7 +290,9 @@ func moveReviewTasks(ctx context.Context, tx *sql.Tx) error {
 			st = ReviewClosed
 		default:
 			st = ReviewOpen
-			if key := strings.ToLower(pull); open[key] {
+			// The pull request as the index of the open rows tells them
+			// apart.
+			if key := fmt.Sprintf("%s#%d", strings.ToLower(repo), n); open[key] {
 				st = ReviewClosed
 			} else {
 				open[key] = true

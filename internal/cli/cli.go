@@ -497,15 +497,9 @@ func openReview(ctx context.Context, env Env, c agent.Config, name string) (agen
 		return c, nil, err
 	}
 	defer s.Close()
-	r, err := s.Reviews().Get(ctx, name)
-	if err != nil {
+	// A name the queue does not have makes no claim.
+	if _, err := s.Reviews().Get(ctx, name); err != nil {
 		return c, nil, err
-	}
-	if r.State != state.ReviewOpen {
-		return c, nil, fmt.Errorf("review %s of %s is %s", name, r, r.State)
-	}
-	if fi, err := os.Lstat(c.TaskWorktree(name)); err != nil || !fi.IsDir() {
-		return c, nil, fmt.Errorf("review %s has no worktree (cage review makes it)", name)
 	}
 	if err := c.EnsureClaim(name); err != nil {
 		return c, nil, err
@@ -514,7 +508,22 @@ func openReview(ctx context.Context, env Env, c agent.Config, name string) (agen
 	if err != nil {
 		return c, nil, err
 	}
-	rc, err := c.ForTask(name)
+	// Read again under the lock: cage review ends a review and removes its
+	// worktree holding the lock, so what is seen now holds while the agent
+	// runs.
+	r, err := s.Reviews().Get(ctx, name)
+	if err == nil && r.State != state.ReviewOpen {
+		err = fmt.Errorf("review %s of %s is %s", name, r, r.State)
+	}
+	if err == nil {
+		if fi, lerr := os.Lstat(c.TaskWorktree(name)); lerr != nil || !fi.IsDir() {
+			err = fmt.Errorf("review %s has no worktree (cage review makes it)", name)
+		}
+	}
+	var rc agent.Config
+	if err == nil {
+		rc, err = c.ForTask(name)
+	}
 	if err != nil {
 		lock.Close()
 		return c, nil, err

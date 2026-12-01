@@ -474,37 +474,48 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 
 // cleanReviews removes the worktree and generated files of each open review
 // row of repo whose pull request is merged or closed, and that keep does
-// not name, and ends the row (ADR-038, ADR-062). It runs no git (ADR-030), and leaves a row an agent runs
-// in. A pull request whose state cannot be read is left.
+// not name, and ends the row (ADR-038, ADR-062). The files an ended row still has (one closed
+// when the review tasks were moved to the queue) go too. It runs no git
+// (ADR-030), and leaves a row an agent runs in. A pull request whose state
+// cannot be read is left.
 func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo string, keep func(int) bool, log interface{ Info(string, ...any) }) error {
 	s, err := openStore(ac)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	rows, err := s.Reviews().List(ctx, true)
+	rows, err := s.Reviews().List(ctx, false)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, k := range rows {
 		n := k.Number
-		if !strings.EqualFold(k.Repo, repo) || keep(n) {
-			continue
-		}
-		prState, err := gh.State(ctx, repo, n)
-		if err != nil {
-			errs = append(errs, err)
+		if !strings.EqualFold(k.Repo, repo) {
 			continue
 		}
 		var to state.ReviewState
-		switch prState {
-		case gate.StateMerged:
-			to = state.ReviewMerged
-		case gate.StateClosed:
-			to = state.ReviewClosed
-		default:
+		var prState string
+		if k.State != state.ReviewOpen {
+			if !ac.TaskPresent(k.Name) {
+				continue
+			}
+			prState = string(k.State) // ended: only its files are left
+		} else if keep(n) {
 			continue
+		} else {
+			if prState, err = gh.State(ctx, repo, n); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			switch prState {
+			case gate.StateMerged:
+				to = state.ReviewMerged
+			case gate.StateClosed:
+				to = state.ReviewClosed
+			default:
+				continue
+			}
 		}
 		if err := ac.EnsureClaim(k.Name); err != nil {
 			errs = append(errs, err)
@@ -520,7 +531,7 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 		}
 		err = ac.RemoveTask(k.Name)
 		lock.Close()
-		if err == nil {
+		if err == nil && to != "" {
 			err = s.Reviews().End(ctx, k.Name, to)
 		}
 		if err != nil {

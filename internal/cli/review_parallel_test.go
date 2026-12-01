@@ -102,7 +102,7 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 	c := loadTaskConfig(t, dir)
 	ctx := context.Background()
 	names := map[int]string{}
-	for n := 1; n <= 6; n++ {
+	for n := 1; n <= 7; n++ {
 		name, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: n, Head: sha}, reviewToken)
 		if err != nil {
 			t.Fatal(err)
@@ -120,6 +120,18 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 		"/repos/o/r/pulls/4": strings.Replace(merged, "%d", "4", 1),
 		// 5 is kept by the caller; 6 cannot be read
 	})}}
+	// 7 ended with its files left (closed when the review tasks moved to
+	// the queue): they go, and GitHub is not asked.
+	{
+		store, err := openStore(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Reviews().End(ctx, names[7], state.ReviewClosed); err != nil {
+			t.Fatal(err)
+		}
+		store.Close()
+	}
 	c.EnsureClaim(names[4])
 	lock, err := c.LockTask(names[4]) // a reviewer runs in 4
 	if err != nil {
@@ -131,7 +143,7 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 	if err := cleanReviews(ctx, c, gh, "o/r", keep, log); err == nil {
 		t.Error("an unreadable pull request was not reported")
 	}
-	for n, want := range map[int]bool{1: false, 2: false, 3: true, 4: true, 5: true, 6: true} {
+	for n, want := range map[int]bool{1: false, 2: false, 3: true, 4: true, 5: true, 6: true, 7: false} {
 		_, err := os.Lstat(c.TaskWorktree(names[n]))
 		if present := err == nil; present != want {
 			t.Errorf("pull request %d: worktree present %v, want %v", n, present, want)

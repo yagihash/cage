@@ -312,7 +312,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		// (ADR-059).
 		head, forgot, err := s.Retry(ctx, pos[0])
 		if errors.Is(err, state.ErrNotGivenUp) {
-			return fmt.Errorf("cage review has not given up on %s (a review task it gave up on, or a dev task in %s, is retried)", pos[0], state.ReviewStuck)
+			return fmt.Errorf("cage review has not given up on %s (a task in %s is retried; a pull request with no task, with cage review retry OWNER/NAME#N)", pos[0], state.ReviewStuck)
 		}
 		if err != nil {
 			return err

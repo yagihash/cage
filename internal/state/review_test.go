@@ -128,6 +128,7 @@ func TestReviewTasksMoveToTheQueue(t *testing.T) {
 		}
 		return k
 	}
+	padded := add("o/r#01") // the same pull request, written otherwise
 	old := add("o/r#1")
 	newer := add("O/R#1")
 	merged := add("o/r#2")
@@ -150,6 +151,7 @@ func TestReviewTasksMoveToTheQueue(t *testing.T) {
 	}
 	defer s.Close()
 	want := map[string]PullReview{
+		padded.Name: {Repo: "o/r", Number: 1, State: ReviewClosed},
 		old.Name:    {Repo: "o/r", Number: 1, State: ReviewClosed},
 		newer.Name:  {Repo: "O/R", Number: 1, State: ReviewOpen, GaveUpHead: "h9"},
 		merged.Name: {Repo: "o/r", Number: 2, State: ReviewMerged},
@@ -171,7 +173,7 @@ func TestReviewTasksMoveToTheQueue(t *testing.T) {
 	if k, err := s.Add(ctx, "next", ""); err != nil || k.Number != gone.Number+1 {
 		t.Errorf("next task %+v, %v", k, err)
 	}
-	if r, err := s.Reviews().Add(ctx, "o/r", 5); err != nil || r.Name != "review-00004" {
+	if r, err := s.Reviews().Add(ctx, "o/r", 5); err != nil || r.Name != "review-00005" {
 		t.Errorf("next review %+v, %v", r, err)
 	}
 }
