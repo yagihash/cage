@@ -6,6 +6,12 @@ on:
     branches:
       - "main"
 
+# A new push to a pull request cancels its older runs, which frees the runners. Runs on main are never cancelled: each
+# one keeps main's coverage report for the comparison of pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -107,13 +113,13 @@ jobs:
   # Lint (gofmt, go mod tidy, go vet, staticcheck), then go test with the race detector, and octocov: on a pull request
   # it comments the coverage, code-to-test ratio and test time against main; on main it stores the report as an Actions
   # artifact for that comparison (.octocov.yml).
-  # On macOS, where cage runs (it is macOS-only): paths, symlinks (/var is /private/var) and tools differ from Linux.
-  # cicd-sensor-action supports Linux only; this job uses no secrets.
+  # On Linux, for a quick answer on pull requests: macOS runners wait long. cage runs on macOS only, where paths, symlinks
+  # (/var is /private/var) and tools differ: go-macos runs the tests there after a merge.
   # Lint and test are one job, so the modules are downloaded once.
   go:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     # Lint took about 1.5 minutes and test about 3 at most so far (2026-11-29): about twice that, so a hang (#76)
     # shows up soon.
     timeout-minutes: 10
@@ -125,6 +131,8 @@ jobs:
       actions: write
 
     steps:
+      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -161,13 +169,40 @@ jobs:
         run: go test -race -coverprofile=coverage.out ./...
 
       # The octocov binary is pinned by version and checksum: the action downloads the latest release otherwise.
-      # When the version changes, the checksum (of octocov_<version>_darwin_arm64.zip in the release's
+      # When the version changes, the checksum (of octocov_<version>_linux_amd64.tar.gz in the release's
       # checksums.txt) must change with it; a version bump alone fails here instead of running another binary.
       - uses: k1LoW/octocov-action@a167dc0dee441b7ffc45e1b862ab55ec0d87f278 # v1.5.2
         with:
           # renovate: datasource=github-releases depName=k1LoW/octocov
           version: v0.83.5
-          checksum: 31cee98c5c21f5c4e07a30df13456daa6bba73cc666875831f9207a73bbdc20b
+          checksum: 3aa6973a8e68036b640dac6ef0c5456dda12289c7abbdaf7b919a036555d8e9c
+
+  # The tests on macOS, where cage runs, after each merge to main: pull requests are tested on Linux (go), for speed.
+  # A failure here shows on main's commit; nothing gates on it (cage itself is not developed through cage's gate).
+  # cicd-sensor-action supports Linux only; this job uses no secrets.
+  go-macos:
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.go == 'true'
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cache: a shared Actions cache can be poisoned, and the module set is small.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Test
+        env:
+          CAGE_REQUIRE_PORTS: "1"
+        run: go test -race ./...
 
   # Checks docs/adr against the ADR rules in .regomark/policy. Besides changes to the ADRs and their rules, it runs when any file is
   # deleted or renamed: that can break a link in an ADR without touching the ADR.
@@ -311,7 +346,8 @@ jobs:
           fi
 
   # The one check that a ruleset requires. Every job above is in `needs`: it fails when one of them failed or was cancelled, and passes
-  # when they passed or were skipped (no workflow changed). A job added above has to be added here.
+  # when they passed or were skipped (no workflow changed). A job added above has to be added here, except go-macos, which runs
+  # after a merge only and holds nothing back.
   ci-ok:
     if: always()
     needs: [changes, check-actions-security, regomark, go, cage-se, licenses, release-build]
