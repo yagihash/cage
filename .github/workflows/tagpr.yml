@@ -55,6 +55,12 @@ jobs:
   #
   # The commit is made with the Git Data API under the ghmint token, so it is Verified and starts the pull request's CI. tagpr
   # remakes the release branch from main at each run, and this job numbers it again; with no drafts it changes nothing.
+  # But tagpr replays onto the new branch every commit of the old one but its own two ("[tagpr] prepare for the next release"
+  # and "[tagpr] update CHANGELOG.md"), and silently drops a replay that conflicts, as one does when main changed a draft since.
+  # So the branch comes with an earlier run's numbering, in part: some drafts keep an old number, others are drafts again, and
+  # numbering them after the highest number leaves gaps (regomark's number-sequence fails). The job first reverts every
+  # numbering commit on the branch (since its merge base with main) and then numbers all the drafts again, so the numbers are
+  # those main's drafts would get, the same at every run. A revert that conflicts stops the job.
   # The token cannot change workflows (it has no workflows permission, and should not), so no file under .github/workflows may
   # cite a draft ADR: the job stops and names the file.
   number-adrs:
@@ -65,6 +71,9 @@ jobs:
     permissions:
       contents: read
       id-token: write # ghmint
+    env:
+      # The subject of the numbering commit, by which the next run finds it to revert.
+      SUBJECT: "docs(adr): number the draft ADRs for the release"
     steps:
       - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
 
@@ -90,12 +99,30 @@ jobs:
         with:
           ref: ${{ steps.pr.outputs.branch }}
           persist-credentials: false
+          fetch-depth: 0 # the merge base with main, and the numbering commits since
 
       # No cache: a shared Actions cache can be poisoned.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Revert the numbering that tagpr replayed
+        run: |
+          set -euo pipefail
+          base=$(git merge-base HEAD origin/main)
+          numbered=$(git log --format='%H%x09%s' "${base}..HEAD" | awk -F'\t' -v s="$SUBJECT" '$2 == s { print $1 }')
+          if [ -z "$numbered" ]; then
+            exit 0
+          fi
+          echo "reverting the numbering commits (newest first):"
+          echo "$numbered"
+          # Newest first, as git log lists them; --no-commit leaves the result in the index for the next step.
+          # shellcheck disable=SC2086 # one hash per word
+          if ! git revert --no-commit $numbered; then
+            echo "an earlier numbering commit does not revert cleanly; delete the release branch, and tagpr makes it again from main at the next push to main" >&2
+            exit 1
+          fi
 
       - name: Number the draft ADRs
         id: number
@@ -146,7 +173,7 @@ jobs:
             fi
           done < <(git diff --cached --name-status --no-renames HEAD)
           tree=$(jq -n --arg b "$base_tree" --argjson e "$entries" '{base_tree: $b, tree: $e}' | gh api "repos/${REPO}/git/trees" --input - --jq .sha)
-          message=$(printf 'docs(adr): number the draft ADRs for the release\n\n%s\n' "$(cat "$RUNNER_TEMP/mapping.txt")")
+          message=$(printf '%s\n\n%s\n' "$SUBJECT" "$(cat "$RUNNER_TEMP/mapping.txt")")
           commit=$(jq -n --arg m "$message" --arg t "$tree" --arg p "$head" '{message: $m, tree: $t, parents: [$p]}' | gh api "repos/${REPO}/git/commits" --input - --jq .sha)
           gh api -X PATCH "repos/${REPO}/git/refs/heads/${BRANCH}" -f sha="$commit" -F force=false >/dev/null
           echo "numbered the drafts in ${commit}"
