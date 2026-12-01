@@ -20,6 +20,7 @@ test_schema if {
 		"duplicate-number",
 		"duplicate-id",
 		"number-sequence",
+		"renumbered-reference",
 		"replacement-cycle",
 		"broken-link",
 		"spec-detail",
