@@ -1,4 +1,4 @@
-package task
+package state
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 )
@@ -582,6 +583,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 		"ALTER TABLE tasks DROP COLUMN starts",
 		"ALTER TABLE tasks DROP COLUMN gave_up_head",
 		"DROP TABLE planner",
+		"DROP TABLE meta",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := s.db.Exec(q); err != nil {
@@ -813,5 +815,290 @@ func TestRetryADevTask(t *testing.T) {
 	}
 	if got, _ := s.Get(ctx, r.Name); got.GaveUpHead != "" {
 		t.Errorf("the review task still gave up on %q", got.GaveUpHead)
+	}
+}
+
+// oldStore makes a store at the old name (oldDBFile) holding one task,
+// with the task still in the WAL, as a crashed cage leaves it: the files
+// are copied while the store is open.
+func oldStore(t *testing.T) (st, claims string) {
+	t.Helper()
+	dir := t.TempDir()
+	src, st, claims := filepath.Join(dir, "src"), filepath.Join(dir, "state"), filepath.Join(dir, "claims")
+	s, err := Open(src, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Add(ctx, "kept", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(st, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"", "-wal"} {
+		b, err := os.ReadFile(filepath.Join(src, DBFile+f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f == "-wal" && len(b) == 0 {
+			t.Fatal("nothing in the WAL: the test would not test it")
+		}
+		if err := os.WriteFile(filepath.Join(st, oldDBFile+f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st, claims
+}
+
+// Until cage up moves it, a store of an older cage is read and written
+// where it is, and nothing makes a second one.
+func TestTheOldStoreIsUsedWhereItIs(t *testing.T) {
+	st, claims := oldStore(t)
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, err := s.List(ctx)
+	s.Close()
+	if err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+	if _, err := os.Stat(filepath.Join(st, DBFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a second store was made: %v", err)
+	}
+	r, err := OpenReadOnly(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+}
+
+// MoveOld moves the store with what its WAL holds, keeps a backup, and
+// removes the old store.
+func TestMoveOldMovesTheStore(t *testing.T) {
+	st, claims := oldStore(t)
+	moved, err := MoveOld(st)
+	if err != nil || !moved {
+		t.Fatalf("moved %v, %v", moved, err)
+	}
+	if moved, err := MoveOld(st); err != nil || moved {
+		t.Errorf("moved again: %v, %v", moved, err)
+	}
+	for _, f := range []string{oldDBFile, oldDBFile + "-wal", oldDBFile + "-shm"} {
+		if _, err := os.Stat(filepath.Join(st, f)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", f, err)
+		}
+	}
+	for _, f := range []string{backupFile, DBFile} {
+		fi, err := os.Stat(filepath.Join(st, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s has mode %v", f, fi.Mode().Perm())
+		}
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ts, err := s.List(ctx)
+	if err != nil || len(ts) != 1 || ts[0].Title != "kept" {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+	// The backup is the old store, with the same tasks.
+	b, err := sql.Open("sqlite", "file:"+filepath.Join(st, backupFile)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	var n int
+	if err := b.QueryRow("SELECT count(*) FROM tasks").Scan(&n); err != nil || n != 1 {
+		t.Errorf("the backup holds %d tasks, %v", n, err)
+	}
+}
+
+// A store another process has open (a cage of any version) is not moved.
+func TestMoveOldRefusesAStoreInUse(t *testing.T) {
+	defer func(w time.Duration) { moveWait = w }(moveWait)
+	moveWait = 100 * time.Millisecond
+	st, _ := oldStore(t)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(st, oldDBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("SELECT count(*) FROM tasks"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := MoveOld(st); !errors.Is(err, ErrStoreInUse) || moved {
+		t.Errorf("moved %v, %v", moved, err)
+	}
+	for _, f := range []string{DBFile, backupFile} {
+		if _, err := os.Stat(filepath.Join(st, f)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s made anyway: %v", f, err)
+		}
+	}
+}
+
+// After the move, only the moved store is used, whatever an older cage
+// makes at the old name.
+func TestTheMovedStoreWins(t *testing.T) {
+	st, claims := oldStore(t)
+	if _, err := MoveOld(st); err != nil {
+		t.Fatal(err)
+	}
+	// What an older cage does after the move: make a store at the old name.
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(st, oldDBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE tasks (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if moved, err := MoveOld(st); err != nil || moved {
+		t.Errorf("moved %v, %v", moved, err)
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+	r, err := OpenReadOnly(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+}
+
+// A stray -wal at the new name is not applied to the moved store.
+func TestMoveOldDropsStrayFiles(t *testing.T) {
+	st, claims := oldStore(t)
+	if err := os.WriteFile(filepath.Join(st, DBFile+"-wal"), []byte("not a wal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MoveOld(st); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+}
+
+// Two cage ups at once move the store once, and lose nothing.
+func TestMoveOldTwiceAtOnce(t *testing.T) {
+	st, claims := oldStore(t)
+	var wg sync.WaitGroup
+	moves := make(chan bool, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			moved, err := MoveOld(st)
+			if err != nil {
+				t.Error(err)
+			}
+			moves <- moved
+		}()
+	}
+	wg.Wait()
+	close(moves)
+	n := 0
+	for m := range moves {
+		if m {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("moved %d times", n)
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+}
+
+// The store keeps the version of the cage that last upgraded its form,
+// and a cage too old for the form names it when it is a release.
+func TestTheStoreKeepsTheCageVersion(t *testing.T) {
+	defer func(v string) { CageVersion = v }(CageVersion)
+	dir := t.TempDir()
+	st, claims := filepath.Join(dir, "state"), filepath.Join(dir, "claims")
+	open := func(v string) *Store {
+		t.Helper()
+		CageVersion = v
+		s, err := Open(st, claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open("1.2.3")
+	if v := upgradedBy(ctx, s.db); v != "1.2.3" {
+		t.Errorf("made by %q", v)
+	}
+	s.Close()
+	// Opened at its form: who upgraded it stays.
+	s = open("1.2.4")
+	if v := upgradedBy(ctx, s.db); v != "1.2.3" {
+		t.Errorf("rewritten to %q on an open", v)
+	}
+	// Upgraded from form 10: the upgrader is kept.
+	for _, q := range []string{"DROP TABLE meta", "PRAGMA user_version = 10"} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	s = open("1.3.0")
+	if v := upgradedBy(ctx, s.db); v != "1.3.0" {
+		t.Errorf("upgraded by %q", v)
+	}
+	if _, err := s.db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	CageVersion = "1.0.0"
+	for _, open := range []func() error{
+		func() error { _, err := Open(st, claims); return err },
+		func() error { _, err := OpenReadOnly(st); return err },
+	} {
+		if err := open(); err == nil || !strings.Contains(err.Error(), "use cage 1.3.0 or newer") {
+			t.Errorf("err %v", err)
+		}
+	}
+}
+
+// A version that is not a release is not named as the cage to use.
+func TestANonReleaseVersionIsNotNamed(t *testing.T) {
+	defer func(v string) { CageVersion = v }(CageVersion)
+	CageVersion = "0.0.0-check\x1b[31m"
+	dir := t.TempDir()
+	st := filepath.Join(dir, "state")
+	s, err := Open(st, filepath.Join(dir, "claims"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := OpenReadOnly(st); err == nil || !strings.Contains(err.Error(), "use a newer cage") {
+		t.Errorf("err %v", err)
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/review"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 func reviewToken(_ context.Context, repo string) (string, error) { return "tok", nil }
@@ -57,7 +57,7 @@ func TestEachPullRequestHasItsOwnWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.End(ctx, two, task.Closed); err != nil {
+	if err := store.End(ctx, two, state.Closed); err != nil {
 		t.Fatal(err)
 	}
 	if reopened, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 2, Head: sha}, reviewToken); err != nil || reopened == two {
@@ -142,7 +142,7 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	for n, want := range map[int]task.State{1: task.Merged, 2: task.Closed, 3: task.Running, 4: task.Running} {
+	for n, want := range map[int]state.State{1: state.Merged, 2: state.Closed, 3: state.Running, 4: state.Running} {
 		if got, err := store.Get(ctx, names[n]); err != nil || got.State != want {
 			t.Errorf("pull request %d: task %+v, err %v; want %s", n, got, err, want)
 		}
@@ -199,14 +199,14 @@ func TestReviewTaskWhoseWorktreeFailsIsCancelled(t *testing.T) {
 	}
 	defer store.Close()
 	all, _ := store.ListAll(ctx)
-	if len(all) != 1 || all[0].Kind != task.Review || all[0].State != task.Cancelled {
+	if len(all) != 1 || all[0].Kind != state.Review || all[0].State != state.Cancelled {
 		t.Fatalf("tasks %+v", all)
 	}
 	name, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 1, Head: sha}, reviewToken)
 	if err != nil || name == all[0].Name {
 		t.Fatalf("retry: %s, %v", name, err)
 	}
-	if got, _ := store.Get(ctx, name); got.State != task.Running || got.Kind != task.Review {
+	if got, _ := store.Get(ctx, name); got.State != state.Running || got.Kind != state.Review {
 		t.Errorf("task %+v", got)
 	}
 	if ts, _ := store.Startable(ctx); len(ts) != 0 {

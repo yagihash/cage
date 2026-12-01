@@ -15,7 +15,7 @@ import (
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 var ctx = context.Background()
@@ -27,7 +27,7 @@ type fakeActor struct {
 	err    error
 }
 
-func (a *fakeActor) Start(_ context.Context, t task.Task) error {
+func (a *fakeActor) Start(_ context.Context, t state.Task) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.starts = append(a.starts, t.Name)
@@ -43,7 +43,7 @@ func (a *fakeActor) Wake(_ context.Context, w Wake) error {
 
 type fakeNotifier struct{ told, what []string }
 
-func (n *fakeNotifier) Notify(_ context.Context, t task.Task, what string) {
+func (n *fakeNotifier) Notify(_ context.Context, t state.Task, what string) {
 	n.told = append(n.told, t.Name)
 	n.what = append(n.what, what)
 }
@@ -59,8 +59,8 @@ type reasonOf struct {
 }
 
 // lookOf is a Dispatcher.Look over the fake causes.
-func lookOf(rs []*reasonOf) func(context.Context, task.Task) (Snapshot, Mover, string, error) {
-	return func(_ context.Context, t task.Task) (Snapshot, Mover, string, error) {
+func lookOf(rs []*reasonOf) func(context.Context, state.Task) (Snapshot, Mover, string, error) {
+	return func(_ context.Context, t state.Task) (Snapshot, Mover, string, error) {
 		var names []string
 		var s Snapshot
 		for _, r := range rs {
@@ -83,7 +83,7 @@ func lookOf(rs []*reasonOf) func(context.Context, task.Task) (Snapshot, Mover, s
 
 type rig struct {
 	d      *Dispatcher
-	store  *task.Store
+	store  *state.Store
 	actor  *fakeActor
 	notify *fakeNotifier
 	logs   *bytes.Buffer
@@ -94,7 +94,7 @@ type rig struct {
 func newRig(t *testing.T, developers int, reasons ...*reasonOf) *rig {
 	t.Helper()
 	root := t.TempDir()
-	st, err := task.Open(filepath.Join(root, "state"), filepath.Join(root, "state", "tasks"))
+	st, err := state.Open(filepath.Join(root, "state"), filepath.Join(root, "state", "tasks"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,28 +114,28 @@ func newRig(t *testing.T, developers int, reasons ...*reasonOf) *rig {
 	return r
 }
 
-// add makes a task and moves it to state.
-func (r *rig) add(t *testing.T, state task.State) string {
+// add makes a task and moves it to st.
+func (r *rig) add(t *testing.T, st state.State) string {
 	t.Helper()
 	tk, err := r.store.Add(ctx, "a task", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	switch state {
-	case task.Waiting:
-	case task.Running, task.PROpen:
+	switch st {
+	case state.Waiting:
+	case state.Running, state.PROpen:
 		// Nothing moves a task to pr_open yet (a later part does, from
 		// GitHub); the dispatcher treats the two alike.
 		if err := r.store.Start(ctx, tk.Name); err != nil {
 			t.Fatal(err)
 		}
 	default:
-		t.Fatalf("state %s", state)
+		t.Fatalf("state %s", st)
 	}
 	return tk.Name
 }
 
-func (r *rig) state(t *testing.T, name string) task.State {
+func (r *rig) state(t *testing.T, name string) state.State {
 	t.Helper()
 	tk, err := r.store.Get(ctx, name)
 	if err != nil {
@@ -149,7 +149,7 @@ func (r *rig) state(t *testing.T, name string) task.State {
 // each round.
 func TestStartsAsManyAsTheSettingAllows(t *testing.T) {
 	r := newRig(t, 2)
-	a, b, c := r.add(t, task.Waiting), r.add(t, task.Waiting), r.add(t, task.Waiting)
+	a, b, c := r.add(t, state.Waiting), r.add(t, state.Waiting), r.add(t, state.Waiting)
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -171,11 +171,11 @@ func TestStartsAsManyAsTheSettingAllows(t *testing.T) {
 
 func TestRunningDevelopersTakeSlotsAndWaitingOnesDoNot(t *testing.T) {
 	r := newRig(t, 2)
-	running := r.add(t, task.Running)
+	running := r.add(t, state.Running)
 	r.busy[running] = true
-	waitsForReview := r.add(t, task.PROpen) // no developer runs in it
-	waiting := r.add(t, task.Waiting)
-	other := r.add(t, task.Waiting)
+	waitsForReview := r.add(t, state.PROpen) // no developer runs in it
+	waiting := r.add(t, state.Waiting)
+	other := r.add(t, state.Waiting)
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -192,9 +192,9 @@ func TestRunningDevelopersTakeSlotsAndWaitingOnesDoNot(t *testing.T) {
 
 func TestBusyThatCannotBeToldTakesTheSlot(t *testing.T) {
 	r := newRig(t, 1)
-	r.add(t, task.Running)
+	r.add(t, state.Running)
 	r.d.Busy = func(string) (bool, error) { return false, errors.New("boom") }
-	r.add(t, task.Waiting)
+	r.add(t, state.Waiting)
 	if err := r.d.Round(ctx); err != nil || len(r.actor.starts) != 0 {
 		t.Errorf("started %v on a guess, %v", r.actor.starts, err)
 	}
@@ -204,12 +204,12 @@ func TestBusyThatCannotBeToldTakesTheSlot(t *testing.T) {
 // that depends on a task not merged is held back.
 func TestRoundStartsOnlyWhatIsStartable(t *testing.T) {
 	r := newRig(t, 3)
-	parent := r.add(t, task.Waiting)
-	held, err := r.store.AddAt(ctx, "child", "", task.Place{}, []string{parent})
+	parent := r.add(t, state.Waiting)
+	held, err := r.store.AddAt(ctx, "child", "", state.Place{}, []string{parent})
 	if err != nil {
 		t.Fatal(err)
 	}
-	free := r.add(t, task.Waiting)
+	free := r.add(t, state.Waiting)
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestWakeMessages(t *testing.T) {
 	conflict := &reasonOf{name: "conflict", on: map[string]bool{}}
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, conflict, ci)
-	both, others := r.add(t, task.PROpen), r.add(t, task.PROpen)
+	both, others := r.add(t, state.PROpen), r.add(t, state.PROpen)
 	conflict.on[both], ci.on[both] = true, true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -247,9 +247,9 @@ func TestWakeMessages(t *testing.T) {
 func TestAWakeNeedsAFreeDeveloper(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 1, ci)
-	busy := r.add(t, task.Running)
+	busy := r.add(t, state.Running)
 	r.busy[busy] = true
-	idle := r.add(t, task.PROpen)
+	idle := r.add(t, state.PROpen)
 	ci.on[idle] = true
 	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 0 {
 		t.Fatalf("woke %v with no free developer, %v", r.actor.wakes, err)
@@ -266,7 +266,7 @@ func TestAWakeNeedsAFreeDeveloper(t *testing.T) {
 func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	for i := range MaxWakes {
 		if err := r.d.Round(ctx); err != nil {
@@ -288,7 +288,7 @@ func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
 	if len(r.actor.wakes) != MaxWakes {
 		t.Errorf("woke %d times, want %d and then stop", len(r.actor.wakes), MaxWakes)
 	}
-	if got := r.state(t, name); got != task.DesignQuestion {
+	if got := r.state(t, name); got != state.DesignQuestion {
 		t.Errorf("the task is %s, want design_question", got)
 	}
 	if len(r.notify.told) != 1 || r.notify.told[0] != name {
@@ -306,7 +306,7 @@ func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
 func TestACountIsNeverForgotten(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	for i := range MaxWakes - 1 {
 		ci.on[name] = true
 		ci.head = fmt.Sprint("h", i)
@@ -330,7 +330,7 @@ func TestACountIsNeverForgotten(t *testing.T) {
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != MaxWakes {
 		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
 	}
 }
@@ -338,7 +338,7 @@ func TestACountIsNeverForgotten(t *testing.T) {
 func TestAReasonThatCannotBeToldLeavesTheTask(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -357,17 +357,17 @@ func TestDryRunChangesNothing(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, ci)
 	r.d.DryRun = true
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	for range MaxWakes + 2 {
 		if err := r.d.Round(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := r.state(t, name); got != task.Running {
+	if got := r.state(t, name); got != state.Running {
 		t.Errorf("a dry run moved the task to %s", got)
 	}
-	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{}) {
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{}) {
 		t.Errorf("a dry run counted wakes: %v", got)
 	}
 	// Nothing was counted, so the reason is never "not mended".
@@ -378,8 +378,8 @@ func TestDryRunChangesNothing(t *testing.T) {
 
 func TestAFailedStartOrWakeDoesNotStopTheRound(t *testing.T) {
 	r := newRig(t, 3)
-	r.add(t, task.Waiting)
-	r.add(t, task.Waiting)
+	r.add(t, state.Waiting)
+	r.add(t, state.Waiting)
 	r.actor.err = errors.New("cannot start")
 	err := r.d.Round(ctx)
 	if err == nil || len(r.actor.starts) != 2 {
@@ -391,8 +391,8 @@ func TestAFailedStartOrWakeDoesNotStopTheRound(t *testing.T) {
 // fixed at start is not changed by it.
 func TestConfigIsReadEachRound(t *testing.T) {
 	r := newRig(t, 1)
-	r.add(t, task.Waiting)
-	r.add(t, task.Waiting)
+	r.add(t, state.Waiting)
+	r.add(t, state.Waiting)
 	good := r.d.Config
 	r.d.Config = func() (Config, error) { return Config{}, errors.New("half written") }
 	if err := r.d.Round(ctx); err == nil {
@@ -427,7 +427,7 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
 	r := newRig(t, 1)
-	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
@@ -437,7 +437,7 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 		return Snapshot{}, CI, "", nil
 	}
 	r.cfg.interval = time.Hour // only the limit's reset can start the next round
-	r.add(t, task.PROpen)
+	r.add(t, state.PROpen)
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -486,7 +486,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 	}
 	write(1)
-	st, err := task.Open(filepath.Join(dir, "state"), filepath.Join(dir, "state", "tasks"))
+	st, err := state.Open(filepath.Join(dir, "state"), filepath.Join(dir, "state", "tasks"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestEndToEnd(t *testing.T) {
 	d := &Dispatcher{
 		Store:  st,
 		Config: func() (Config, error) { return LoadConfig(path) },
-		Look: func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		Look: func(context.Context, state.Task) (Snapshot, Mover, string, error) {
 			return Snapshot{}, Reviewer, "", nil
 		},
 		Actor:  LogActor{log},
@@ -544,7 +544,7 @@ func TestEndToEnd(t *testing.T) {
 func TestWakesOncePerHead(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	round := func() {
 		t.Helper()
@@ -553,20 +553,20 @@ func TestWakesOncePerHead(t *testing.T) {
 		}
 	}
 	round() // woken on aaa
-	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 1, Head: "aaa"}) {
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: 1, Head: "aaa"}) {
 		t.Fatalf("wakes = %v", got)
 	}
 	ci.head = "bbb" // it pushed, and the reason holds again
 	round()
-	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 2, Head: "bbb"}) || len(r.actor.wakes) != 2 {
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: 2, Head: "bbb"}) || len(r.actor.wakes) != 2 {
 		t.Fatalf("wakes = %v after %d wakes", got, len(r.actor.wakes))
 	}
 	round() // it did not push: same head
 	if len(r.actor.wakes) != 2 || len(r.notify.told) != 1 {
 		t.Errorf("woke %d times, told %v; want 2 and one telling", len(r.actor.wakes), r.notify.told)
 	}
-	if got := r.state(t, name); got != task.DesignQuestion {
-		t.Errorf("the task is %s, want %s", got, task.DesignQuestion)
+	if got := r.state(t, name); got != state.DesignQuestion {
+		t.Errorf("the task is %s, want %s", got, state.DesignQuestion)
 	}
 }
 
@@ -577,7 +577,7 @@ func TestOneReasonUnmovedStopsTheWake(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	cf := &reasonOf{name: "conflict", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci, cf)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -586,7 +586,7 @@ func TestOneReasonUnmovedStopsTheWake(t *testing.T) {
 	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
 		t.Fatalf("Round = %v, %d wakes: ci holds on the same head, so no wake", err, len(r.actor.wakes))
 	}
-	if got := r.state(t, name); got != task.DesignQuestion {
+	if got := r.state(t, name); got != state.DesignQuestion {
 		t.Errorf("the task is %s", got)
 	}
 }
@@ -596,14 +596,14 @@ func TestDryRunDoesNotKeepHeads(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
 	r.d.DryRun = true
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	for range 2 {
 		if err := r.d.Round(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{}) || len(r.actor.wakes) != 2 {
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{}) || len(r.actor.wakes) != 2 {
 		t.Errorf("wakes %v, %d woken", got, len(r.actor.wakes))
 	}
 }
@@ -613,7 +613,7 @@ func TestDryRunDoesNotKeepHeads(t *testing.T) {
 func TestAFlappingReasonStillReachesTheLimit(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	for i := range MaxWakes {
 		ci.on[name] = true
 		ci.head = fmt.Sprint("h", i)
@@ -630,7 +630,7 @@ func TestAFlappingReasonStillReachesTheLimit(t *testing.T) {
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != MaxWakes {
 		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
 	}
 }
@@ -665,7 +665,7 @@ func TestWarnsAgainAfterTheConfigWentBack(t *testing.T) {
 func TestAReasonBackOnTheSameHeadWakesAgain(t *testing.T) {
 	ch := &reasonOf{name: "changes", on: map[string]bool{}, head: "H"}
 	r := newRig(t, 2, ch)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ch.on[name] = true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -678,10 +678,10 @@ func TestAReasonBackOnTheSameHeadWakesAgain(t *testing.T) {
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.state(t, name); got == task.DesignQuestion || len(r.actor.wakes) != 2 {
+	if got := r.state(t, name); got == state.DesignQuestion || len(r.actor.wakes) != 2 {
 		t.Errorf("the task is %s after %d wakes, want 2 wakes and no design question", got, len(r.actor.wakes))
 	}
-	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 2, Head: "H"}) {
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: 2, Head: "H"}) {
 		t.Errorf("wakes = %v", got)
 	}
 }
@@ -692,7 +692,7 @@ func TestTheCountIsTheTasks(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
 	cf := &reasonOf{name: "conflict", on: map[string]bool{}}
 	r := newRig(t, 2, ci, cf)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	for i := range MaxWakes + 1 {
 		ci.on[name], cf.on[name] = i%2 == 0, i%2 == 1
 		ci.head, cf.head = fmt.Sprint("h", i), fmt.Sprint("h", i)
@@ -700,7 +700,7 @@ func TestTheCountIsTheTasks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != MaxWakes {
 		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
 	}
 }
@@ -711,21 +711,21 @@ func TestTheCountIsTheTasks(t *testing.T) {
 func TestAWakeThatDidNotStartIsCounted(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	r.actor.err = fmt.Errorf("%w: claude not found", ErrNotStarted)
 	for i := range MaxWakes {
 		if err := r.d.Round(ctx); err == nil || !errors.Is(err, ErrNotStarted) {
 			t.Fatalf("round %d = %v", i, err)
 		}
-		if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: i + 1}) {
+		if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: i + 1}) {
 			t.Fatalf("round %d: wakes = %v", i, got)
 		}
 	}
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != MaxWakes {
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != MaxWakes {
 		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes)
 	}
 }
@@ -736,7 +736,7 @@ func TestAWakeThatDidNotStartIsCounted(t *testing.T) {
 func TestAWakeThatDidNotStartKeepsTheHead(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -746,13 +746,13 @@ func TestAWakeThatDidNotStartKeepsTheHead(t *testing.T) {
 	if err := r.store.RecordWakeNotStarted(ctx, name); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{N: 2, Head: "aaa"}) {
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: 2, Head: "aaa"}) {
 		t.Fatalf("wakes = %v", got)
 	}
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.state(t, name); got != task.DesignQuestion || len(r.actor.wakes) != 1 {
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != 1 {
 		t.Errorf("the task is %s after %d wakes", got, len(r.actor.wakes))
 	}
 }
@@ -762,13 +762,13 @@ func TestAWakeThatDidNotStartKeepsTheHead(t *testing.T) {
 func TestAFailedWakeIsNotCounted(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
-	name := r.add(t, task.PROpen)
+	name := r.add(t, state.PROpen)
 	ci.on[name] = true
 	r.actor.err = errors.New("the lock wait timed out")
 	if err := r.d.Round(ctx); err == nil {
 		t.Fatal("a failed wake was not reported")
 	}
-	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{}) {
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{}) {
 		t.Errorf("wakes = %v", got)
 	}
 }
@@ -777,17 +777,17 @@ func TestAFailedWakeIsNotCounted(t *testing.T) {
 // looks like someone else's turn: the head of the last wake is kept.
 func TestAnUnsettledMergeChangesNothing(t *testing.T) {
 	r := newRig(t, 2)
-	n := r.add(t, task.PROpen)
+	n := r.add(t, state.PROpen)
 	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
 		t.Fatal(err)
 	}
-	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
 		return Snapshot{Unsettled: true}, Reviewer, "", nil
 	}
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if w, _ := r.store.Wakes(ctx, n); w != (task.WakeCount{N: 1, Head: "h1"}) {
+	if w, _ := r.store.Wakes(ctx, n); w != (state.WakeCount{N: 1, Head: "h1"}) {
 		t.Errorf("wakes = %+v", w)
 	}
 }
@@ -795,8 +795,8 @@ func TestAnUnsettledMergeChangesNothing(t *testing.T) {
 // A turn nobody listed is the developer's.
 func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 	r := newRig(t, 2)
-	r.add(t, task.PROpen)
-	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+	r.add(t, state.PROpen)
+	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
 		return Snapshot{}, "", "odd", nil
 	}
 	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
@@ -809,12 +809,12 @@ func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 // give-up is lifted, the task is pr_open again and its turn is decided.
 func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 	r := newRig(t, 2)
-	n := r.add(t, task.PROpen)
+	n := r.add(t, state.PROpen)
 	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
 		t.Fatal(err)
 	}
 	m := Stuck
-	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
 		return Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1"}}, m, "cage review gave up on the head", nil
 	}
 	for i := 0; i < 2; i++ {
@@ -823,7 +823,7 @@ func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 		}
 	}
 	got, _ := r.store.Get(ctx, n)
-	if got.State != task.ReviewStuck || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
+	if got.State != state.ReviewStuck || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
 		t.Errorf("task %s, %d wakes, told %v", got.State, len(r.actor.wakes), r.notify.told)
 	}
 	// As in any other's turn, the head of the last wake is forgotten.
@@ -834,7 +834,7 @@ func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r.store.Get(ctx, n); got.State != task.PROpen {
+	if got, _ := r.store.Get(ctx, n); got.State != state.PROpen {
 		t.Errorf("after the give-up was lifted: %s", got.State)
 	}
 }

@@ -16,7 +16,7 @@ const module = "github.com/yagihash/cage/internal/"
 // package. A new package must be added to one of these lists.
 var (
 	parts   = []string{"proxy", "policy", "identity", "token", "remotehelper", "agent", "gitcheck"}
-	harness = []string{"cli", "config", "layout", "task", "dispatch", "gate", "github", "review", "audit", "monitor", "planner", "tui", "project"}
+	harness = []string{"cli", "config", "layout", "state", "dispatch", "gate", "github", "review", "audit", "monitor", "planner", "tui", "project"}
 	other   = []string{"archtest", "testenv"}
 )
 
@@ -74,11 +74,11 @@ func TestPartsDoNotImportHarness(t *testing.T) {
 	}
 }
 
-// The task store's database is touched through internal/task only (ADR-033,
-// ADR-036): every check of what goes in is there, in the transaction of the
+// The state store is touched through internal/state only (ADR-033,
+// ADR-036, ADR-20261201T161802Z-f81354e5): every check of what goes in is there, in the transaction of the
 // write. No other package, tests included, imports the SQL driver or
 // database/sql.
-func TestOnlyTaskImportsTheSQLDriver(t *testing.T) {
+func TestOnlyStateImportsTheSQLDriver(t *testing.T) {
 	root := filepath.Dir(internalDir(t))
 	cmd := exec.Command("go", "list", "-f", `{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}`, "./...")
 	cmd.Dir = root
@@ -86,7 +86,7 @@ func TestOnlyTaskImportsTheSQLDriver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list ./...: %v\n%s", err, out)
 	}
-	sawTask := false
+	sawState := false
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -97,15 +97,15 @@ func TestOnlyTaskImportsTheSQLDriver(t *testing.T) {
 			if imp != "database/sql" && !strings.HasPrefix(imp, "modernc.org/sqlite") && !strings.HasPrefix(imp, "database/sql/") {
 				continue
 			}
-			if pkg == module+"task" {
-				sawTask = true
+			if pkg == module+"state" {
+				sawState = true
 				continue
 			}
-			t.Errorf("%s imports %s; only internal/task touches the task database", pkg, imp)
+			t.Errorf("%s imports %s; only internal/state touches the state store", pkg, imp)
 		}
 	}
-	if !sawTask {
-		t.Error("internal/task does not import the SQL driver: has the store moved? Update this test")
+	if !sawState {
+		t.Error("internal/state does not import the SQL driver: has the store moved? Update this test")
 	}
 }
 

@@ -45,7 +45,7 @@ yagihash/cages/                   (git 管理)
     goals.md                      # ゴールと方針（planner が読む。ユーザーか operator が書き、cage のエージェントは書けない）
 
 ~/.local/share/cage/projects/rivus/   (git 管理外)
-  ca/ logs/ state/                # エージェントに見せない（state/ にタスクのデータベース task-store.sqlite と、タスクごとのロック state/tasks/。ADR-036）
+  ca/ logs/ state/                # エージェントに見せない（state/ に状態 DB state.sqlite と、タスクごとのロック state/tasks/。ADR-036）
   agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）。タスクのものは agent/<役割>/tasks/<タスク名>/（ADR-035）
   repos/<owner>/<repo>/           # base clone
   worktrees/00042-brave-otter/    # タスクごとの作業場所（repos/ からの `git clone --shared`。ブランチは cage/00042-brave-otter。ADR-028、ADR-035）
@@ -123,7 +123,7 @@ internal/
   # ハーネス（パーツを組み合わせる）
   config/                 # cages.yaml / cage.yaml の読み込みと検証、パーツの設定の生成
   layout/                 # 実行時データの置き場所
-  task/                   # タスクのデータベース
+  state/                  # 状態 DB
   dispatch/ gate/ github/ review/ audit/ monitor/ planner/
   tui/
 ```
@@ -277,7 +277,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
   - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く（[ADR-041](./adr/041.md)）。
-  - cage のタスクのブランチ（`cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えた head（タスクのデータベースの ready の head）が、PR の head と同じであること。gate はタスクのデータベースを読むだけで、読めないときは通さない（[ADR-057](./adr/draft/20261201T004307Z-c7a5e86a.md)）。
+  - cage のタスクのブランチ（`cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えた head（状態 DBの ready の head）が、PR の head と同じであること。gate は状態 DBを読むだけで、読めないときは通さない（[ADR-057](./adr/draft/20261201T004307Z-c7a5e86a.md)）。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない（ADR-029）。
 - 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る（[ADR-043](./adr/043.md)）。
@@ -295,10 +295,10 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
   - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため。[ADR-037](./adr/037.md)）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
-  - `cage dispatch` が、タスクのデータベースを読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。着手したタスクは、見回りのたびに PR を 1 回だけ読み、誰の番か（developer、CI、reviewer、ユーザー、マージ、終わり）を決める。ほかの者の番として並べたもの以外は、すべて developer の番である。ほかの者の番は、developer が ready で終えた head（タスクに記録する）の上でだけ成り立つ。developer の番なら、1 つのゴール（PR を ready for review にするか、ユーザーへの問いで終わる）と、読んだ事実を渡して起こす。developer は、構造化出力で終わり方を返す。起こした回数は、タスクごとに数え、dispatcher が戻さない。戻るのは、設計の相談待ちに答えてタスクを組み直したときだけである。上限の回数まで起こしても developer の番のとき、また、developer が動いた起こしのあと head が動かず、まだ developer の番のときは、起こすのをやめ、タスクを設計の相談待ちにする。ほかの者の番のあいだは、最後に起こした head だけを忘れる（[ADR-057](./adr/draft/20261201T004307Z-c7a5e86a.md)、ADR-049）。設計の相談待ちには、タスクを組み直して答える（`cage task revise` で書き直す、`cage task cancel` で取り消す、`cage task add --depends-on` で分ける）。書き直したタスクは、待ちの列の元の場所に戻り、着手すると、記録された session を、書き直されたことを伝えて resume する（ADR-048）。起こしたときは、タスク、誰の番かの理由、PR の番号、head、続ける session（なければ新しい session）をログ（Info）に書く。
+  - `cage dispatch` が、状態 DBを読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。着手したタスクは、見回りのたびに PR を 1 回だけ読み、誰の番か（developer、CI、reviewer、ユーザー、マージ、終わり）を決める。ほかの者の番として並べたもの以外は、すべて developer の番である。ほかの者の番は、developer が ready で終えた head（タスクに記録する）の上でだけ成り立つ。developer の番なら、1 つのゴール（PR を ready for review にするか、ユーザーへの問いで終わる）と、読んだ事実を渡して起こす。developer は、構造化出力で終わり方を返す。起こした回数は、タスクごとに数え、dispatcher が戻さない。戻るのは、設計の相談待ちに答えてタスクを組み直したときだけである。上限の回数まで起こしても developer の番のとき、また、developer が動いた起こしのあと head が動かず、まだ developer の番のときは、起こすのをやめ、タスクを設計の相談待ちにする。ほかの者の番のあいだは、最後に起こした head だけを忘れる（[ADR-057](./adr/draft/20261201T004307Z-c7a5e86a.md)、ADR-049）。設計の相談待ちには、タスクを組み直して答える（`cage task revise` で書き直す、`cage task cancel` で取り消す、`cage task add --depends-on` で分ける）。書き直したタスクは、待ちの列の元の場所に戻り、着手すると、記録された session を、書き直されたことを伝えて resume する（ADR-048）。起こしたときは、タスク、誰の番かの理由、PR の番号、head、続ける session（なければ新しい session）をログ（Info）に書く。
   - 見回りの最初に、着手したタスク（`running`、`pr_open`、`review_stuck`）の状態を GitHub に合わせる（ADR-042 の続き）。ブランチの PR がマージされた、またはマージされずに閉じたタスクは `merged`、`closed` にし、作業場所と生成物を `cage agent clean` と同じコードで消す。これで、そのタスクに依存するタスクが同じ見回りで着手できる。開いている PR があって developer が動いていない `running` のタスクは、`pr_open` にする。developer が動いているタスクには触らない。GitHub の読み取りが失敗したタスクはそのままにして、ログに書き、ほかのタスクへ進む。`--dry-run` は、動かすはずのものをログに書くだけで、何も書かない。
   - `pr_open` は、PR が開いていて、developer が動いていない（レビューやユーザーを待っている）状態である。developer の数は、状態ではなくタスクのロックで数える（ADR-037）ので、`pr_open` のタスクは数に入らない。起こした developer が `cage agent run --task` で動くと `running` に戻り、次の見回りで、また動いていなければ `pr_open` になる。
-- **planner**（[ADR-20261201T141137Z-d5d381f0](./adr/draft/20261201T141137Z-d5d381f0.md)）: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態はタスク DB に置き、`cage task list` に出す。
+- **planner**（[ADR-20261201T141137Z-d5d381f0](./adr/draft/20261201T141137Z-d5d381f0.md)）: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態は状態 DB に置き、`cage task list` に出す。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。

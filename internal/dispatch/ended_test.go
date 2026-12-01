@@ -9,7 +9,7 @@ import (
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/testenv"
 )
 
@@ -48,12 +48,12 @@ func TestEndedReadyKeepsTheHead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := endedRig(t, c.pulls)
-			n := r.add(t, task.PROpen)
+			n := r.add(t, state.PROpen)
 			if err := r.d.Ended(ctx, n, Outcome{Status: c.status}); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := r.store.Get(ctx, n)
-			if got.ReadyHead != c.want || got.State == task.DesignQuestion {
+			if got.ReadyHead != c.want || got.State == state.DesignQuestion {
 				t.Errorf("task = %s, ready head %q; want %q", got.State, got.ReadyHead, c.want)
 			}
 		})
@@ -65,7 +65,7 @@ func TestEndedReadyKeepsTheHead(t *testing.T) {
 // head.
 func TestEndedQuestionAsksTheUser(t *testing.T) {
 	r := endedRig(t, `[{"number":7,"draft":false,"head":{"sha":"h1"}}]`)
-	n := r.add(t, task.PROpen)
+	n := r.add(t, state.PROpen)
 	if err := r.store.SetReadyHead(ctx, n, "h0", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestEndedQuestionAsksTheUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := r.store.Get(ctx, n)
-	if got.State != task.DesignQuestion || got.Question != "A or B?" || got.ReadyHead != "" {
+	if got.State != state.DesignQuestion || got.Question != "A or B?" || got.ReadyHead != "" {
 		t.Errorf("task = %+v", got)
 	}
 	if len(r.notify.told) != 1 {
@@ -87,11 +87,11 @@ func TestEndedQuestionAsksTheUser(t *testing.T) {
 // A task that is no longer started (ended, cancelled, asked) is left alone.
 func TestEndedLeavesATaskNotStarted(t *testing.T) {
 	r := endedRig(t, `[]`)
-	n := r.add(t, task.Waiting)
+	n := r.add(t, state.Waiting)
 	if err := r.d.Ended(ctx, n, Outcome{Status: StatusQuestion, Question: "q"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r.store.Get(ctx, n); got.State != task.Waiting || got.Question != "" {
+	if got, _ := r.store.Get(ctx, n); got.State != state.Waiting || got.Question != "" {
 		t.Errorf("task = %+v", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestEndedLeavesATaskNotStarted(t *testing.T) {
 func TestAWakeForgetsTheReadyHead(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
-	n := r.add(t, task.PROpen)
+	n := r.add(t, state.PROpen)
 	if err := r.store.SetReadyHead(ctx, n, "aaa", 1); err != nil {
 		t.Fatal(err)
 	}

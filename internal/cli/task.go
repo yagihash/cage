@@ -17,7 +17,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/layout"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // taskBase is the branch a task's branch is cut from (ADR-035).
@@ -268,7 +268,7 @@ func runAgentClean(ctx context.Context, env Env, args []string) error {
 
 // cleanOne removes the task name when its pull request has ended and no
 // agent runs in it, and says what it did.
-func cleanOne(ctx context.Context, env Env, c agent.Config, store *task.Store, name, token string, dryRun bool) (string, error) {
+func cleanOne(ctx context.Context, env Env, c agent.Config, store *state.Store, name, token string, dryRun bool) (string, error) {
 	lock, err := c.LockTask(name)
 	if errors.Is(err, agent.ErrTaskBusy) {
 		return "kept: an agent is running", nil
@@ -289,9 +289,9 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *task.Store, n
 	}
 	// Merged and closed alike end the task (ADR-035); the output says which.
 	// With both (a closed one and a merged one), merged is the one said.
-	why, to := "closed without merging", task.Closed
+	why, to := "closed without merging", state.Closed
 	if st.merged > 0 {
-		why, to = "merged", task.Merged
+		why, to = "merged", state.Merged
 	}
 	if dryRun {
 		return "would remove: " + why, nil
@@ -308,9 +308,9 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *task.Store, n
 // at what is present, not at the state) and removes them. The other way
 // round, a failed store write left a running task with no worktree, which
 // clean skips.
-func endAndRemove(ctx context.Context, c agent.Config, store *task.Store, name string, to task.State) error {
+func endAndRemove(ctx context.Context, c agent.Config, store *state.Store, name string, to state.State) error {
 	if err := endTask(ctx, store, name, to); err != nil {
-		return fmt.Errorf("the task store was not told: %w", err)
+		return fmt.Errorf("the state store was not told: %w", err)
 	}
 	return c.RemoveTask(name)
 }
@@ -319,10 +319,10 @@ func endAndRemove(ctx context.Context, c agent.Config, store *task.Store, name s
 // pull request has ended, with the code of cleanOne.
 type taskCleaner struct {
 	agent agent.Config
-	store *task.Store
+	store *state.Store
 }
 
-func (tc taskCleaner) Clean(ctx context.Context, t task.Task, to task.State) (bool, error) {
+func (tc taskCleaner) Clean(ctx context.Context, t state.Task, to state.State) (bool, error) {
 	lock, err := tc.agent.LockTask(t.Name)
 	if errors.Is(err, agent.ErrTaskBusy) {
 		return false, nil
@@ -336,7 +336,7 @@ func (tc taskCleaner) Clean(ctx context.Context, t task.Task, to task.State) (bo
 
 // endTask moves the task name to merged or closed. A task the store has
 // already ended stays as it is.
-func endTask(ctx context.Context, s *task.Store, name string, to task.State) error {
+func endTask(ctx context.Context, s *state.Store, name string, to state.State) error {
 	t, err := s.Get(ctx, name)
 	if err != nil {
 		return err

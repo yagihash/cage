@@ -9,7 +9,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 type fakePulls struct {
@@ -29,7 +29,7 @@ type fakeCleaner struct {
 	err     error
 }
 
-func (c *fakeCleaner) Clean(_ context.Context, t task.Task, to task.State) (bool, error) {
+func (c *fakeCleaner) Clean(_ context.Context, t state.Task, to state.State) (bool, error) {
 	if c.busy[t.Name] {
 		return false, nil
 	}
@@ -52,8 +52,8 @@ func syncRig(t *testing.T) (*rig, *fakePulls, *fakeCleaner) {
 // round decides what to start, so what depends on it starts in the same round.
 func TestRoundEndsTaskAndStartsWhatDependsOnIt(t *testing.T) {
 	r, p, c := syncRig(t)
-	a := r.add(t, task.Running)
-	b, err := r.store.AddAt(ctx, "b", "", task.Place{}, []string{a})
+	a := r.add(t, state.Running)
+	b, err := r.store.AddAt(ctx, "b", "", state.Place{}, []string{a})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestRoundEndsTaskAndStartsWhatDependsOnIt(t *testing.T) {
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.state(t, a); got != task.Merged {
+	if got := r.state(t, a); got != state.Merged {
 		t.Fatalf("a is %s, want merged", got)
 	}
 	if len(r.actor.starts) != 1 || r.actor.starts[0] != b.Name {
@@ -72,11 +72,11 @@ func TestRoundEndsTaskAndStartsWhatDependsOnIt(t *testing.T) {
 }
 
 type endingCleaner struct {
-	s *task.Store
+	s *state.Store
 	*fakeCleaner
 }
 
-func (e endingCleaner) Clean(ctx context.Context, t task.Task, to task.State) (bool, error) {
+func (e endingCleaner) Clean(ctx context.Context, t state.Task, to state.State) (bool, error) {
 	done, err := e.fakeCleaner.Clean(ctx, t, to)
 	if done {
 		err = e.s.End(ctx, t.Name, to)
@@ -86,7 +86,7 @@ func (e endingCleaner) Clean(ctx context.Context, t task.Task, to task.State) (b
 
 func TestSyncClosedAndBusyAndOpen(t *testing.T) {
 	r, p, c := syncRig(t)
-	closed, busy, open := r.add(t, task.Running), r.add(t, task.Running), r.add(t, task.Running)
+	closed, busy, open := r.add(t, state.Running), r.add(t, state.Running), r.add(t, state.Running)
 	p.by[agent.TaskBranch(closed)] = github.BranchPulls{Closed: 1}
 	p.by[agent.TaskBranch(busy)] = github.BranchPulls{Merged: 1}
 	p.by[agent.TaskBranch(open)] = github.BranchPulls{Open: 1}
@@ -97,10 +97,10 @@ func TestSyncClosedAndBusyAndOpen(t *testing.T) {
 	if len(c.cleaned) != 1 || c.cleaned[0] != closed {
 		t.Fatalf("cleaned %v, want only %s", c.cleaned, closed)
 	}
-	if got := r.state(t, open); got != task.PROpen {
+	if got := r.state(t, open); got != state.PROpen {
 		t.Fatalf("open is %s, want pr_open", got)
 	}
-	if got := r.state(t, busy); got != task.Running {
+	if got := r.state(t, busy); got != state.Running {
 		t.Fatalf("a task with a developer running moved to %s", got)
 	}
 	// The cleaner found a developer after all: nothing is logged as moved.
@@ -117,13 +117,13 @@ func TestSyncClosedAndBusyAndOpen(t *testing.T) {
 // ADR-042 (3): a GitHub error leaves the task as it is, and the round goes on.
 func TestSyncGitHubErrorLeavesTaskAndGoesOn(t *testing.T) {
 	r, p, c := syncRig(t)
-	bad, good := r.add(t, task.Running), r.add(t, task.Running)
+	bad, good := r.add(t, state.Running), r.add(t, state.Running)
 	p.errs[agent.TaskBranch(bad)] = errors.New("502 bad gateway")
 	p.by[agent.TaskBranch(good)] = github.BranchPulls{Open: 1}
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r.state(t, bad) != task.Running || r.state(t, good) != task.PROpen || len(c.cleaned) != 0 {
+	if r.state(t, bad) != state.Running || r.state(t, good) != state.PROpen || len(c.cleaned) != 0 {
 		t.Fatal("the bad task moved, or the good one did not")
 	}
 	if !strings.Contains(r.logs.String(), "502 bad gateway") {
@@ -143,7 +143,7 @@ func TestSyncGitHubErrorLeavesTaskAndGoesOn(t *testing.T) {
 
 func TestSyncRateLimitStopsTheRound(t *testing.T) {
 	r, p, _ := syncRig(t)
-	a := r.add(t, task.Running)
+	a := r.add(t, state.Running)
 	p.errs[agent.TaskBranch(a)] = &gate.RateLimitError{}
 	err := r.d.Round(ctx)
 	var limit *gate.RateLimitError
@@ -156,13 +156,13 @@ func TestSyncRateLimitStopsTheRound(t *testing.T) {
 func TestSyncDryRunChangesNothing(t *testing.T) {
 	r, p, c := syncRig(t)
 	r.d.DryRun = true
-	ended, open := r.add(t, task.Running), r.add(t, task.Running)
+	ended, open := r.add(t, state.Running), r.add(t, state.Running)
 	p.by[agent.TaskBranch(ended)] = github.BranchPulls{Merged: 1}
 	p.by[agent.TaskBranch(open)] = github.BranchPulls{Open: 1}
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r.state(t, ended) != task.Running || r.state(t, open) != task.Running || len(c.cleaned) != 0 {
+	if r.state(t, ended) != state.Running || r.state(t, open) != state.Running || len(c.cleaned) != 0 {
 		t.Fatal("a dry run moved a task")
 	}
 	for _, want := range []string{"would move the task", ended, open} {

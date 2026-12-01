@@ -15,7 +15,7 @@ import (
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // runDispatch is cage dispatch: a thin entry to internal/dispatch, which
@@ -25,7 +25,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	fs := newFlagSet(env, "dispatch", "cage dispatch", "usage: cage dispatch [--config dispatch.yaml] [--once] [--dry-run]")
 	configPath := fs.String("config", "dispatch.yaml", "the dispatcher's configuration file (read again each round)")
 	once := fs.Bool("once", false, "do one round and exit")
-	dryRun := fs.Bool("dry-run", false, "change nothing in the task store, and take no lock: say what would be done")
+	dryRun := fs.Bool("dry-run", false, "change nothing in the state store, and take no lock: say what would be done")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}
@@ -54,10 +54,10 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	if _, err := os.ReadFile(cfg.Prompt); err != nil {
 		return err
 	}
-	var store *task.Store
+	var store *state.Store
 	if *dryRun {
 		// A dry run changes nothing: it does not make or upgrade the store.
-		store, err = task.OpenReadOnly(ac.StateDir())
+		store, err = state.OpenReadOnly(ac.StateDir())
 	} else {
 		var lock *dispatch.Lock
 		if lock, err = dispatch.TakeLock(ac.StateDir()); err != nil {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 func dispatchFixture(t *testing.T, developers string) string {
@@ -57,7 +57,7 @@ func TestDispatchDryRunDoesNotTouchTheStore(t *testing.T) {
 	if code := Main(context.Background(), []string{"cage", "dispatch", "--once", "--dry-run"}, env); code == 0 {
 		t.Fatalf("a dry run with no store went on: %s", errb)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "state", task.DBFile)); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "state", state.DBFile)); err == nil {
 		t.Error("a dry run made the store")
 	}
 }

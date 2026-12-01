@@ -16,6 +16,7 @@ import (
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/project"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // fakeParts stands in for the parts cage up runs: each records the config
@@ -539,5 +540,27 @@ func TestRotatingLogFailures(t *testing.T) {
 	r.Close()
 	if b, _ := os.ReadFile(path); string(b) != "kept\n" {
 		t.Errorf("up.log = %q", b)
+	}
+}
+
+// cage up moves the state store of an older cage to its new name before
+// any part starts (ADR-20261201T161802Z-f81354e5).
+func TestUpMovesTheOldStateStore(t *testing.T) {
+	stubUp(t, map[string]error{"gate": errors.New("boom")}, nil, nil)
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	st := filepath.Join(data, "cage", "projects", "rivus", "state")
+	s, err := state.Open(st, filepath.Join(st, "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if err := os.Rename(filepath.Join(st, state.DBFile), filepath.Join(st, "task-store.sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(writeProject(t))
+	Main(context.Background(), []string{"cage", "up"}, env)
+	if _, err := os.Stat(filepath.Join(st, state.DBFile)); err != nil {
+		t.Errorf("not moved: %v; stderr %q", err, errb.String())
 	}
 }

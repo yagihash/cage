@@ -5,7 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // Actor is how the dispatcher acts on the world. cage dispatch implements
@@ -17,7 +17,7 @@ import (
 type Actor interface {
 	// Start starts the developer on a task that waits, with the developer
 	// prompt.
-	Start(ctx context.Context, t task.Task) error
+	Start(ctx context.Context, t state.Task) error
 	// Wake wakes the developer of a task that has started. It resumes the
 	// developer's session; it makes a new one (given the pull request and
 	// the task) only when the session is too long or resuming fails
@@ -30,7 +30,7 @@ type Actor interface {
 // (ADR-035). It takes the task's lock, and leaves a task alone in which a
 // developer runs (done is false then).
 type Cleaner interface {
-	Clean(ctx context.Context, t task.Task, to task.State) (done bool, err error)
+	Clean(ctx context.Context, t state.Task, to state.State) (done bool, err error)
 }
 
 // PullReader reads what became of the pull requests of a branch.
@@ -41,13 +41,13 @@ type PullReader interface {
 // Notifier tells the user that a task needs a decision. Until the auditor
 // exists it is the log (ADR-037).
 type Notifier interface {
-	Notify(ctx context.Context, t task.Task, msg string)
+	Notify(ctx context.Context, t state.Task, msg string)
 }
 
 // LogActor only logs what it would do.
 type LogActor struct{ Log *slog.Logger }
 
-func (a LogActor) Start(_ context.Context, t task.Task) error {
+func (a LogActor) Start(_ context.Context, t state.Task) error {
 	a.Log.Info("would start the developer", "task", t.Name, "title", t.Title)
 	return nil
 }
@@ -60,6 +60,6 @@ func (a LogActor) Wake(_ context.Context, w Wake) error {
 // LogNotifier tells the user in the log.
 type LogNotifier struct{ Log *slog.Logger }
 
-func (n LogNotifier) Notify(_ context.Context, t task.Task, msg string) {
+func (n LogNotifier) Notify(_ context.Context, t state.Task, msg string) {
 	n.Log.Error("the user is needed", "task", t.Name, "title", t.Title, "msg", msg)
 }

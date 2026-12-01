@@ -103,18 +103,18 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 ## Phase 5: 開発ループ（A）
 
 - `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。
-- タスクのデータベースと、ユーザーとエージェントがタスクを読み書きする口を作る（ADR-014）。上限の制御を作る。
-  - 5-1（[ADR-036](./adr/036.md)）: 済み。SQLite のデータベース（`internal/task`）、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
+- 状態 DBと、ユーザーとエージェントがタスクを読み書きする口を作る（ADR-014）。上限の制御を作る。
+  - 5-1（[ADR-036](./adr/036.md)）: 済み。SQLite のデータベース（`internal/state`（当時は `internal/task`））、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
   - 残り: エージェントの口（MCP サーバー）。
   - 5-3（[ADR-037](./adr/037.md)）: dispatcher の骨組み。`cage dispatch --config dispatch.yaml [--once] [--dry-run]`、ループ（`internal/dispatch`）、起こす理由のインタフェース（実装は何もしない 1 つだけ）、ロック、並行数の設定（既定 2）、設計の相談待ちの状態、起こした回数の数え。動作は、ログに書くだけ。
   - 5-3 の着手（`AgentActor`、`internal/cli/actor.go`）: 待っているタスクのうち `Startable` が返すものを、空きの数だけ、キューの順に、`cage agent run --task NAME`（developer のプロンプトと、タスクのタイトルと本文）で背景で起動する。developer がタスクのロックを取ったら `Start` は戻る。developer が終わると、JSON の結果を `state/sessions/` に残し、`session_id` をタスクに記録する（データベースの形 4）。`--dry-run` はデータベースを作らず、上げず、読むだけ。`Ready` のフックはなくした。
   - 5-3 の起こす（`AgentActor.Wake`）: 記録した session を、起こすメッセージ（見つかった理由すべて）つきで `--resume` する。session がない、`--resume` が session なしで終わる、または session が見つからないと言うときは、タスクのタイトルと本文、PR（番号と URL）、起こすメッセージで新しい session を始め、記録する（ログに書く）。session が長すぎるときの作り直しは、まだ。`cage dispatch --once` は、起こした developer も終わるまで待つ。
   - 5-3 の見回りごとの状態合わせ: 着手したタスクの PR を読み、マージ済み・閉じたものを `merged`・`closed` にして作業場所を消し（`cage agent clean` と同じコード。先にデータベースに書き、あとでファイルを消す。#90 のレビュー）、開いている PR のあるタスクを `pr_open` にする。`--dry-run` は何も書かない。
   - 5-3 の残り（1 つずつ小さな PR で差す）: 起こす理由（main とのコンフリクト、`ci-ok` の失敗、reviewer の止める指摘、設計の問いへの答え、親 PR のマージ）、長くなった会話の作り直し（session が消えたかを判定するところに足す）。
-  - 5-3 の残りがそろって dispatcher が実際に developer を起動し、起こすようになったら、利用者がその振る舞いをしっかりレビューする（何を着手し、いつ何の理由で起こし、いつ止めて相談待ちにしたか。ログとタスクのデータベースで追う）。それまでは、`cage/task.sh` と利用者のセッションの見回りを残し、developer の同時の数も上げない。レビューで出た直しは、5-3 の続きとして積む。
+  - 5-3 の残りがそろって dispatcher が実際に developer を起動し、起こすようになったら、利用者がその振る舞いをしっかりレビューする（何を着手し、いつ何の理由で起こし、いつ止めて相談待ちにしたか。ログと状態 DBで追う）。それまでは、`cage/task.sh` と利用者のセッションの見回りを残し、developer の同時の数も上げない。レビューで出た直しは、5-3 の続きとして積む。
   - developer の最後の報告から、自分ではできないことや決めてほしいことを書いた節（印を付ける。reviewer の止めない指摘と同じ形）を読み取り、タスクを設計の相談待ちにする（MCP のサーバーができるまでの差し戻しの口）。今は、報告を読むのが利用者のセッションだけで、dispatcher に任せると誰にも読まれない。
-  - 5-4（[ADR-039](./adr/039.md)）: 済み。タスクの全体で 1 つの順番（`cage task move`）と、依存関係（`cage task depend`）。`internal/task` が、着手してよいタスクを順番に返す。
-- reviewer の止めない指摘（ADR-031 の `<!-- cage:follow-ups -->`）を、タスクのデータベースに積む処理に組み込む（仕分けは auditor。Phase 7）。それまでは、利用者のセッションが `cage review follow-ups` を見て、cage の代わりに仕分ける。
+  - 5-4（[ADR-039](./adr/039.md)）: 済み。タスクの全体で 1 つの順番（`cage task move`）と、依存関係（`cage task depend`）。`internal/state`（当時は `internal/task`） が、着手してよいタスクを順番に返す。
+- reviewer の止めない指摘（ADR-031 の `<!-- cage:follow-ups -->`）を、状態 DBに積む処理に組み込む（仕分けは auditor。Phase 7）。それまでは、利用者のセッションが `cage review follow-ups` を見て、cage の代わりに仕分ける。
 - base clone と、タスクごとの worktree を管理する。
   - 5-2（[ADR-035](./adr/035.md)）: タスクの名前（`00042-brave-otter`）、作業場所、ブランチ（`cage/<名前>`）、生成物を、cage がタスクごとに作る。`cage agent run --task new|<名前>`、PR が終わったタスクを消す `cage agent clean`。ブランチの名前は、エージェントに決めさせない。cage が、sandbox の外で作業場所を作り、ブランチを切ってから渡す（守りは ADR-028、ADR-030）。
   - 残り: 土台の clone を作る、更新する、掃除する管理。
@@ -171,7 +171,7 @@ Phase 5 の dispatcher のあとに作る。決めた方向（2026-11-29。ADR �
 - auditor エージェントが main をレビューし、タスクを作る。
 - 決めた方向（2026-11-29。ADR は実装のときに書く）:
   - auditor は、タスクを積むほか、まだ着手していないタスクの順番を変え、保留にできる。開発の向きを直すためである。ユーザーのタスクは取り消さない。
-  - reviewer の止めない指摘（ADR-031）は、`cage review` が決まった規則で読み取り、着手しない「候補」としてタスクのデータベースに入れる。auditor が、タスクにする、ほかのタスクにまとめる、捨てるを決める（それまでは、ユーザーのセッションが仕分ける）。決まった規則でそのままタスクにすると、もう済んだものや見た目だけのものまで着手される。
+  - reviewer の止めない指摘（ADR-031）は、`cage review` が決まった規則で読み取り、着手しない「候補」として状態 DBに入れる。auditor が、タスクにする、ほかのタスクにまとめる、捨てるを決める（それまでは、ユーザーのセッションが仕分ける）。決まった規則でそのままタスクにすると、もう済んだものや見た目だけのものまで着手される。
   - auditor が積んだタスクは、そのまま着手の対象になる。
 
 完了条件: タスクの作成から、実装、レビュー、マージまでが人の手を介さずに回る。

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // PlanBelow is how many tasks a project may have under way, startable or
@@ -33,10 +33,10 @@ var ErrNoAnswer = errors.New("the planner gave no answer")
 const PlanRetry = 10 * time.Minute
 
 // Planner runs the project's planner once on goals and the tasks, and
-// returns its answer (task.PlanStack, PlanWait or PlanReached), what to
+// returns its answer (state.PlanStack, PlanWait or PlanReached), what to
 // write, and its report. An error is a run that gave no answer.
 type Planner interface {
-	Plan(ctx context.Context, goals string, tasks []task.Task) (answer string, plan task.Plan, report string, err error)
+	Plan(ctx context.Context, goals string, tasks []state.Task) (answer string, plan state.Plan, report string, err error)
 }
 
 // PlanRunner is the dispatcher's planner: what starts it, and the run.
@@ -54,7 +54,7 @@ type PlanRunner struct {
 // way are fewer than PlanBelow, and what it read last time has changed
 // since its last answer (ADR-20261201T141137Z-d5d381f0). It returns at
 // once; the run writes its answer when it ends.
-func (d *Dispatcher) maybePlan(ctx context.Context, tasks []task.Task) error {
+func (d *Dispatcher) maybePlan(ctx context.Context, tasks []state.Task) error {
 	p := d.Plan
 	if p == nil || p.Planner == nil {
 		return nil
@@ -74,8 +74,8 @@ func (d *Dispatcher) maybePlan(ctx context.Context, tasks []task.Task) error {
 	waited := map[string]time.Time{}
 	for _, t := range tasks {
 		switch {
-		case t.Kind != task.Dev || t.State.Ended():
-		case t.State == task.Waiting:
+		case t.Kind != state.Dev || t.State.Ended():
+		case t.State == state.Waiting:
 			waited[t.Name] = t.UpdatedAt
 			if !t.Blocked() {
 				under++ // startable
@@ -127,7 +127,7 @@ func (d *Dispatcher) maybePlan(ctx context.Context, tasks []task.Task) error {
 
 // plan runs the planner and writes its answer, or counts its failure.
 // seen is what the tasks were when it was started.
-func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks []task.Task, waited map[string]time.Time) {
+func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks []state.Task, waited map[string]time.Time) {
 	d.Log.Info("starting the planner")
 	answer, plan, report, err := d.Plan.Planner.Plan(ctx, goals, tasks)
 	if errors.Is(err, ErrPlannerRuns) || ctx.Err() != nil {
@@ -140,9 +140,9 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks [
 		d.Log.Warn("the planner could not run; it is started again later, and this is not counted", "after", PlanRetry, "err", err)
 		return
 	}
-	if err == nil && answer != task.PlanReached {
+	if err == nil && answer != state.PlanReached {
 		_, err = d.Store.ApplyPlan(ctx, plan, waited)
-		if err != nil && !errors.Is(err, task.ErrPlan) {
+		if err != nil && !errors.Is(err, state.ErrPlan) {
 			d.Log.Warn("cannot write the planner's answer; it runs again", "err", err)
 			return // the store's fault, not the planner's
 		}
@@ -153,13 +153,13 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks [
 	}
 	// What the tasks were when it read them, with its own added: a task
 	// added or ended while it ran is a change, and starts it again.
-	if err := d.Store.RecordPlanAnswer(ctx, answer, hash, task.SeenPlus(seen, len(plan.Tasks)), report); err != nil {
+	if err := d.Store.RecordPlanAnswer(ctx, answer, hash, state.SeenPlus(seen, len(plan.Tasks)), report); err != nil {
 		d.Log.Warn("cannot keep the planner's answer", "err", err)
 		return
 	}
 	d.Log.Info("the planner answered", "answer", answer, "tasks", len(plan.Tasks), "report", report)
-	if answer == task.PlanReached {
-		d.Notify.Notify(ctx, task.Task{Name: "planner"}, "the planner says the goals are reached: "+report)
+	if answer == state.PlanReached {
+		d.Notify.Notify(ctx, state.Task{Name: "planner"}, "the planner says the goals are reached: "+report)
 	}
 }
 
@@ -170,8 +170,8 @@ func (d *Dispatcher) failedPlan(ctx context.Context, hash, seen string, err erro
 		return
 	}
 	d.Log.Warn("the planner gave no answer cage could write", "failures", n, "err", err)
-	if n == task.MaxPlanFailures {
-		d.Notify.Notify(ctx, task.Task{Name: "planner"}, "the planner is stopped until goals.md changes: it gave no answer cage could write, "+
+	if n == state.MaxPlanFailures {
+		d.Notify.Notify(ctx, state.Task{Name: "planner"}, "the planner is stopped until goals.md changes: it gave no answer cage could write, "+
 			"several times in a row; the last: "+err.Error())
 	}
 }

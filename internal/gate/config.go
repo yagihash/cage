@@ -40,7 +40,7 @@ type Config struct {
 	// Policy is the project's policy (package cage.project). Empty means
 	// none. A relative path is relative to gate.yaml.
 	Policy string `yaml:"policy"`
-	// Tasks is the agent.yaml of the project's developers, whose task store
+	// Tasks is the agent.yaml of the project's developers, whose state store
 	// says which head of a task's pull request may pass
 	// (ADR-057). Empty reads no tasks. A relative path
 	// is relative to gate.yaml.

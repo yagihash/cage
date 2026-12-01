@@ -22,7 +22,7 @@ const DefaultDevelopers = 2
 // Config is dispatch.yaml, kept in the cages repository beside review.yaml
 // and gate.yaml.
 //
-//	agent: agent.yaml          # the developer's agent.yaml (it has the task store's data_dir)
+//	agent: agent.yaml          # the developer's agent.yaml (it has the state store's data_dir)
 //	prompt: prompts/developer.md
 //	repository: yagihash/cage
 //	reviewer: yagihash-cage-reviewer   # the reviewer App's slug, without [bot]

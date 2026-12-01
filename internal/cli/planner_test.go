@@ -9,17 +9,17 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // ADR-20261201T141137Z-d5d381f0: the planner is told the goals and the dev
 // tasks, without the bodies of those that ended and without review tasks.
 func TestPlanMessage(t *testing.T) {
-	msg, err := planMessage("Build a todo CLI.", []task.Task{
-		{Name: "00001-a", Title: "done", State: task.Merged, Kind: task.Dev, Body: "old"},
-		{Name: "00002-b", Title: "next", State: task.Waiting, Kind: task.Dev, Position: 1, Body: "do it",
-			DependsOn: []task.Dependency{{Name: "00001-a"}}},
-		{Name: "00003-c", Title: task.ReviewTitle("o/r", 1), State: task.Running, Kind: task.Review},
+	msg, err := planMessage("Build a todo CLI.", []state.Task{
+		{Name: "00001-a", Title: "done", State: state.Merged, Kind: state.Dev, Body: "old"},
+		{Name: "00002-b", Title: "next", State: state.Waiting, Kind: state.Dev, Position: 1, Body: "do it",
+			DependsOn: []state.Dependency{{Name: "00001-a"}}},
+		{Name: "00003-c", Title: state.ReviewTitle("o/r", 1), State: state.Running, Kind: state.Review},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestPlanMessageEmptyAndPlain(t *testing.T) {
 	if err != nil || !strings.Contains(msg, "```json\n[]\n```") {
 		t.Errorf("no tasks:\n%s (%v)", msg, err)
 	}
-	msg, _ = planMessage("g", []task.Task{{Name: "00001-a", Title: "t", State: task.Waiting, Kind: task.Dev, Body: "a < b && c"}})
+	msg, _ = planMessage("g", []state.Task{{Name: "00001-a", Title: "t", State: state.Waiting, Kind: state.Dev, Body: "a < b && c"}})
 	if !strings.Contains(msg, "a < b && c") {
 		t.Errorf("escaped:\n%s", msg)
 	}

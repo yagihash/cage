@@ -7,7 +7,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // Snapshot is what GitHub says of a started task, read once a round: whose
@@ -21,7 +21,7 @@ type Snapshot struct {
 	// Ended says, with no open pull request, that the branch has one that
 	// merged or closed.
 	Ended bool
-	// ReviewerGaveUp says cage review gave up on the head: the task store
+	// ReviewerGaveUp says cage review gave up on the head: the state store
 	// keeps it on the pull request's review task
 	// (ADR-059).
 	ReviewerGaveUp bool
@@ -40,7 +40,7 @@ type Snapshot struct {
 
 // snapshot reads the task's Snapshot. An error leaves the task alone this
 // round: nothing is decided on half of it.
-func (d *Dispatcher) snapshot(ctx context.Context, t task.Task) (Snapshot, error) {
+func (d *Dispatcher) snapshot(ctx context.Context, t state.Task) (Snapshot, error) {
 	var s Snapshot
 	var err error
 	if s.Pull, err = d.GitHub.OpenPull(ctx, d.Repo, agent.TaskBranch(t.Name)); err != nil {

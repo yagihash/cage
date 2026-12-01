@@ -13,7 +13,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gitcheck"
-	"github.com/yagihash/cage/internal/task"
+	"github.com/yagihash/cage/internal/state"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -455,7 +455,7 @@ func TestTaskCleanerTellsTheStoreFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done, err := tc.Clean(context.Background(), tk, task.Merged); done || err != nil || !c.TaskPresent(name) {
+	if done, err := tc.Clean(context.Background(), tk, state.Merged); done || err != nil || !c.TaskPresent(name) {
 		t.Fatalf("busy: done=%v err=%v", done, err)
 	}
 	lock.Close()
@@ -465,13 +465,13 @@ func TestTaskCleanerTellsTheStoreFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed.Close()
-	if _, err := (taskCleaner{agent: c, store: closed}).Clean(context.Background(), tk, task.Merged); err == nil || !c.TaskPresent(name) {
+	if _, err := (taskCleaner{agent: c, store: closed}).Clean(context.Background(), tk, state.Merged); err == nil || !c.TaskPresent(name) {
 		t.Fatalf("a failed store write removed the files: %v", err)
 	}
-	if done, err := tc.Clean(context.Background(), tk, task.Merged); !done || err != nil || c.TaskPresent(name) {
+	if done, err := tc.Clean(context.Background(), tk, state.Merged); !done || err != nil || c.TaskPresent(name) {
 		t.Fatalf("done=%v err=%v", done, err)
 	}
-	if got, _ := store.Get(context.Background(), name); got.State != task.Merged {
+	if got, _ := store.Get(context.Background(), name); got.State != state.Merged {
 		t.Fatalf("state %s", got.State)
 	}
 }
