@@ -49,7 +49,7 @@ Still ask for what is the user's to decide, and see "Never" below.
 
 Once a project runs, set up these two jobs as recurring jobs of your own (a scheduled task, or `/loop`), and keep them running. Each run reports in a few lines what it did; it says nothing when nothing changed.
 
-### Triage the review follow-ups (about daily)
+### Triage the review follow-ups (every hour)
 
 The reviewer lists what does not block a merge as follow-ups; nothing becomes a task by itself.
 
@@ -58,7 +58,7 @@ The reviewer lists what does not block a merge as follow-ups; nothing becomes a 
 3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, a title and a body a developer can act on alone, about one pull request of 200 lines; merge items that are one change), a duplicate of a task that waits or is under way, or not worth doing (say why).
 4. Write each item and its outcome (`task <name>`, `duplicate of <name>`, `dropped: <why>`) in `<project>/follow-ups.md`, and commit it.
 
-### Watch the progress toward the goals (about every few hours)
+### Watch the progress toward the goals (every 30 minutes)
 
 You are the check on the planner: it chooses and orders the tasks, and you see that the project moves toward `goals.md`.
 
