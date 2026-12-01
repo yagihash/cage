@@ -1,0 +1,187 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// OpenForGate opens the store for the gate, which writes its own tables
+// only (ADR-20261201T161802Z-f81354e5). It never makes the store, moves
+// it nor upgrades its form: a store that is missing, still at the old
+// name, or not of this cage's form is refused, and the gate then passes
+// nothing.
+func OpenForGate(stateDir string) (*Store, error) {
+	path := filepath.Join(stateDir, DBFile)
+	if ok, err := exists(path); err != nil {
+		return nil, err
+	} else if !ok {
+		if ok, _ := exists(filepath.Join(stateDir, oldDBFile)); ok {
+			return nil, fmt.Errorf("state store %s is still at its old name; cage up moves it", filepath.Join(stateDir, oldDBFile))
+		}
+		return nil, fmt.Errorf("state store %s: %w (the gate does not make it)", path, os.ErrNotExist)
+	}
+	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?mode=rw&_txlock=immediate&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("state store %s: %w", path, err)
+	}
+	if v > schemaVersion {
+		err := tooNew(context.Background(), db, v)
+		db.Close()
+		return nil, fmt.Errorf("state store %s: %w", path, err)
+	}
+	if v != schemaVersion {
+		db.Close()
+		return nil, fmt.Errorf("state store %s is of form %d; the gate reads form %d and does not upgrade it (any cage task command does)", path, v, schemaVersion)
+	}
+	return &Store{db: db}, nil
+}
+
+// gateTx is tx for the gate's writes: it refuses a store whose form
+// changed since it was opened (a newer cage upgraded it), so that a gate
+// left running never writes rows of its form into another.
+func (s *Store) gateTx(ctx context.Context, f func(*sql.Tx) error) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var v int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+			return err
+		}
+		if v != schemaVersion {
+			return fmt.Errorf("the state store is now of form %d; this gate writes form %d: restart it with the cage that upgraded the store", v, schemaVersion)
+		}
+		return f(tx)
+	})
+}
+
+// GateRound starts a round of the gate and returns its number: one more
+// than the last, kept across restarts. The gate tells what came first by
+// rounds, never by clocks (ADR-20261201T154554Z-ffddefed).
+func (s *Store) GateRound(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.gateTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO gate_round (id, n) VALUES (1, 1)
+			ON CONFLICT (id) DO UPDATE SET n = n + 1`); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT n FROM gate_round WHERE id = 1").Scan(&n)
+	})
+	return n, err
+}
+
+// GateSee records what the gate read of pull request n of repo in round:
+// its head, and the ids of the user's +1 reactions on its body. It reports
+// whether one of those +1s stands for the head
+// (ADR-20261201T154554Z-ffddefed):
+//
+//   - A head is recorded with the round it was first seen in.
+//   - A +1 is bound, when first seen, to the head then, if that head was
+//     seen in an earlier round; else to none, for good: what the user saw
+//     cannot be told.
+//   - A +1 stands while the head it is bound to is the head. A new head
+//     unbinds every +1: one never stands again, even if the head comes
+//     back.
+//
+// The caller reads the head before the reactions, reads every reaction,
+// and reads the head again after: a head that moved in between is not
+// recorded (gate.GitHub.PullRequest does so). round is one GateRound gave.
+func (s *Store) GateSee(ctx context.Context, repo string, n int, head string, plusOnes []int64, round int64) (bool, error) {
+	if head == "" {
+		return false, errors.New("no head")
+	}
+	repo = strings.ToLower(repo)
+	stands := false
+	err := s.gateTx(ctx, func(tx *sql.Tx) error {
+		stands = false
+		var last int64
+		if err := tx.QueryRowContext(ctx, "SELECT n FROM gate_round WHERE id = 1").Scan(&last); err != nil {
+			return fmt.Errorf("no round started: %w", err)
+		}
+		if round <= 0 || round > last {
+			return fmt.Errorf("round %d was not started (the last is %d)", round, last)
+		}
+		var was string
+		var since int64
+		err := tx.QueryRowContext(ctx, "SELECT head, head_round FROM gate_pulls WHERE repo = ? AND number = ?", repo, n).Scan(&was, &since)
+		switch {
+		case errors.Is(err, sql.ErrNoRows) || (err == nil && was != head):
+			since = round
+			if _, err := tx.ExecContext(ctx, "UPDATE gate_plus_ones SET head = '' WHERE repo = ? AND number = ?", repo, n); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gate_pulls (repo, number, head, head_round) VALUES (?, ?, ?, ?)
+				ON CONFLICT (repo, number) DO UPDATE SET head = excluded.head, head_round = excluded.head_round`, repo, n, head, round); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		}
+		for _, id := range plusOnes {
+			bound := ""
+			if since < round {
+				bound = head
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gate_plus_ones (repo, number, reaction, head) VALUES (?, ?, ?, ?)
+				ON CONFLICT (repo, number, reaction) DO NOTHING`, repo, n, id, bound); err != nil {
+				return err
+			}
+			var b string
+			if err := tx.QueryRowContext(ctx, "SELECT head FROM gate_plus_ones WHERE repo = ? AND number = ? AND reaction = ?", repo, n, id).Scan(&b); err != nil {
+				return err
+			}
+			if b == head {
+				stands = true
+			}
+		}
+		return nil
+	})
+	return stands, err
+}
+
+// GateForget removes the gate's records of the pull requests of repo that
+// are not in open: closed or merged ones no longer need them.
+func (s *Store) GateForget(ctx context.Context, repo string, open []int) error {
+	repo = strings.ToLower(repo)
+	return s.gateTx(ctx, func(tx *sql.Tx) error {
+		keep := map[int]bool{}
+		for _, n := range open {
+			keep[n] = true
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT number FROM gate_pulls WHERE repo = ?", repo)
+		if err != nil {
+			return err
+		}
+		var gone []int
+		for rows.Next() {
+			var n int
+			if err := rows.Scan(&n); err != nil {
+				rows.Close()
+				return err
+			}
+			if !keep[n] {
+				gone = append(gone, n)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, n := range gone {
+			for _, q := range []string{"DELETE FROM gate_plus_ones WHERE repo = ? AND number = ?", "DELETE FROM gate_pulls WHERE repo = ? AND number = ?"} {
+				if _, err := tx.ExecContext(ctx, q, repo, n); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}

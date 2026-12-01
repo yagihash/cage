@@ -395,7 +395,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 11
+const schemaVersion = 12
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-20261201T161802Z-f81354e5): a cage too old
@@ -680,6 +680,47 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				cage_version TEXT NOT NULL
 			)`); err != nil {
 				return err
+			}
+		}
+		if v < 12 {
+			// Form 12 (ADR-20261201T154554Z-ffddefed,
+			// ADR-20261201T161802Z-f81354e5) holds the gate's records: its
+			// round, each pull request's head and when it was first seen,
+			// the head each of the user's +1s was bound to, and the stop
+			// commands' results. Only the gate writes them.
+			for _, q := range []string{
+				`CREATE TABLE gate_round (
+					id INTEGER PRIMARY KEY CHECK (id = 1),
+					n  INTEGER NOT NULL
+				)`,
+				`CREATE TABLE gate_pulls (
+					repo       TEXT NOT NULL,
+					number     INTEGER NOT NULL,
+					head       TEXT NOT NULL,
+					head_round INTEGER NOT NULL,
+					PRIMARY KEY (repo, number)
+				)`,
+				`CREATE TABLE gate_plus_ones (
+					repo     TEXT NOT NULL,
+					number   INTEGER NOT NULL,
+					reaction INTEGER NOT NULL,
+					head     TEXT NOT NULL,
+					PRIMARY KEY (repo, number, reaction)
+				)`,
+				// The last result of each stop command
+				// (ADR-20261201T154553Z-709fbc9d), by its name.
+				`CREATE TABLE gate_stops (
+					name     TEXT PRIMARY KEY,
+					def_hash TEXT NOT NULL,
+					main_sha TEXT NOT NULL,
+					ok       INTEGER NOT NULL,
+					reason   TEXT NOT NULL,
+					at       TEXT NOT NULL
+				)`,
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
 			}
 		}
 		// Written only on an upgrade: a store opened at its form keeps who
