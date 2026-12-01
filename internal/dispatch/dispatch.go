@@ -1,11 +1,12 @@
 // Package dispatch is the dispatcher (Phase 5-3, ADR-037): it starts
-// developers on the tasks that wait, and wakes a developer when its pull
-// request needs it. It is a loop over the task store, with the context and
-// the logger from the caller, so that cage up can run it with the others.
+// developers on the tasks that wait, and wakes a developer when its task is
+// the developer's turn (ADR-20261201T004307Z-c7a5e86a). It is a loop over
+// the task store, with the context and the logger from the caller, so that
+// cage up can run it with the others.
 //
 // What acts is the Actor: it starts developers on tasks that wait, and
-// wakes the developer of a task whose pull request needs it. cage dispatch
-// gives it the real one; the LogActor only logs.
+// wakes the developer of a task whose turn it is. cage dispatch gives it the
+// real one; the LogActor only logs.
 package dispatch
 
 import (
@@ -36,17 +37,22 @@ type Dispatcher struct {
 	Store *task.Store
 	// Config reads dispatch.yaml. It is called at the start of each round.
 	Config func() (Config, error)
-	// Reasons are asked, in this order, about each task that has started.
-	Reasons []Reason
-	Actor   Actor
-	Notify  Notifier
+	// Reviewer is the reviewer App's login (with [bot]), and User the
+	// user's: whose reviews Turn reads.
+	Reviewer, User string
+	// Look reads a started task's snapshot and decides whose turn it is;
+	// nil is the snapshot from GitHub and Turn. A variable for tests.
+	Look   func(ctx context.Context, t task.Task) (Snapshot, Mover, string, error)
+	Actor  Actor
+	Notify Notifier
 	// Busy reports whether a developer runs in the task now.
 	Busy func(name string) (bool, error)
 	// Pulls and Cleaner keep the states of the tasks in step with GitHub at
 	// the start of each round. With no Pulls, the round does not.
 	Pulls   PullReader
 	Cleaner Cleaner
-	// GitHub is given to the reasons.
+	// GitHub reads the started tasks' pull requests (the snapshot, and how
+	// a developer's run ended).
 	GitHub *github.Client
 	// Repo is the repository the tasks are for, owner/name.
 	Repo string
@@ -86,8 +92,8 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 }
 
 // config reads the config of this round. Of what it says, only developers
-// and interval take effect without a restart: the reasons are made with the
-// reviewer and the user at start.
+// and interval take effect without a restart: the reviewer and the user
+// whose reviews are read are set at start.
 func (d *Dispatcher) config() (Config, error) {
 	cfg, err := d.Config()
 	if err != nil {
@@ -110,8 +116,8 @@ func (d *Dispatcher) config() (Config, error) {
 	return cfg, nil
 }
 
-// Round is one round: read the config, read the tasks, ask the reasons,
-// count the developers that run, decide, and act.
+// Round is one round: read the config, read the tasks, count the
+// developers that run, decide whose turn each started task is, and act.
 func (d *Dispatcher) Round(ctx context.Context) error {
 	cfg, err := d.config()
 	if err != nil {
@@ -184,53 +190,55 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// one asks the reasons about a task that has started and has no developer
-// running, and wakes the developer if one holds that it can mend. It
-// reports whether a developer was woken.
+// look reads the task's snapshot, and whose turn it is.
+func (d *Dispatcher) look(ctx context.Context, t task.Task) (Snapshot, Mover, string, error) {
+	if d.Look != nil {
+		return d.Look(ctx, t)
+	}
+	s, err := d.snapshot(ctx, t)
+	if err != nil {
+		return s, "", "", err
+	}
+	m, why := Turn(t, s, d.Reviewer, d.User)
+	return s, m, why, nil
+}
+
+// one decides whose turn a task that has started, with no developer
+// running, is (ADR-20261201T004307Z-c7a5e86a), and wakes the developer with
+// the one goal when it is the developer's. It reports whether a developer
+// was woken.
 func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, error) {
-	in := Input{Task: t, Repo: d.Repo, Branch: agent.TaskBranch(t.Name), GitHub: d.GitHub}
-	var fix []Finding
-	var away []string // gone, or waiting for someone else
-	for _, r := range d.Reasons {
-		f, err := r.Check(ctx, in)
-		if err != nil {
-			// A reason that cannot be told leaves the task as it is: nothing
-			// in the store changes on a guess.
-			return false, fmt.Errorf("reason %s: %w", r.Name(), err)
-		}
-		if f == nil {
-			away = append(away, r.Name())
-			continue
-		}
-		f.Reason = r.Name()
-		if f.Kind == Waiting {
-			away = append(away, f.Reason)
-			d.Log.Debug("waiting for someone else", "task", t.Name, "reason", f.Reason, "message", f.Message)
-			continue // nobody is woken for it
-		}
-		fix = append(fix, *f)
+	s, m, why, err := d.look(ctx, t)
+	if err != nil {
+		// A task that cannot be read is left as it is: nothing in the store
+		// changes on a guess.
+		return false, fmt.Errorf("reading the task: %w", err)
 	}
-	causes := make([]string, len(fix))
-	head := ""
-	for i, f := range fix {
-		causes[i] = f.Reason
-		if head == "" {
-			head = f.Head
+	switch m {
+	case Nobody:
+		return false, d.escalate(ctx, t, "cage stopped waking the developer: "+why+", and the developer cannot move it")
+	case CI, Reviewer, User, Merge, Done:
+		if s.Unsettled {
+			// GitHub has not worked out whether it conflicts: the turn may
+			// be the developer's. Nothing is changed until it says.
+			d.Log.Debug("GitHub has not worked out the merge yet", "task", t.Name)
+			return false, nil
 		}
-	}
-	// The count of wakes is the task's, and is never forgotten here
-	// (ADR-049): MaxWakes wakes over the task's life means the developer and
-	// the reviewer cannot settle it alone; it starts again only when someone
-	// answers its design question and revises it. The head of the last wake
-	// is forgotten, though, when nothing is for the developer: the task is
-	// someone else's turn, and coming back on the same head is a new event,
-	// not a developer that ended without a push.
-	if len(fix) == 0 {
-		if !d.DryRun && len(away) > 0 {
-			return false, d.Store.ForgetWakeHead(ctx, t.Name)
+		// Someone else's turn. The count of wakes is never forgotten
+		// (ADR-049), but the head of the last wake is: the developer's turn
+		// coming back on the same head is a new event, not a developer that
+		// ended without a push.
+		d.Log.Debug("someone else's turn", "task", t.Name, "turn", m, "why", why)
+		if d.DryRun {
+			return false, nil
 		}
-		return false, nil
+		return false, d.Store.ForgetWakeHead(ctx, t.Name)
+	case Developer:
+	default:
+		// A turn nobody listed is the developer's (Turn's rule).
+		why = fmt.Sprintf("%s (an unknown turn %q)", why, m)
 	}
+	head := s.Pull.Head
 	w, err := d.Store.Wakes(ctx, t.Name)
 	if err != nil {
 		return false, err
@@ -238,13 +246,14 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	// Waking does not mend the task when it was woken for the most times,
 	// or when the head has not moved since a wake in which the developer
 	// ran: it ended without a push, and would do the same again.
-	stuck := w.N >= MaxWakes
-	unmoved := w.N > 0 && head != "" && w.Head == head
-	if stuck || unmoved {
-		return false, d.escalate(ctx, t, causes, stuck)
+	switch {
+	case w.N >= MaxWakes:
+		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", MaxWakes, why))
+	case w.N > 0 && head != "" && w.Head == head:
+		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it ended without a push (the head commit is the same) after it was woken, and it is still its turn (%s)", why))
 	}
 	if !free {
-		d.Log.Debug("no free developer", "task", t.Name, "reasons", causes)
+		d.Log.Debug("no free developer", "task", t.Name, "why", why)
 		return false, nil
 	}
 	// The developer works again: nothing of the task is ready until it ends
@@ -254,7 +263,8 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 			return false, err
 		}
 	}
-	if err := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix}); err != nil {
+	wake := Wake{Task: t, Why: why, Pull: s.Pull.Number, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.User)}
+	if err := d.Actor.Wake(ctx, wake); err != nil {
 		// A developer that ended before it took the task (claude not found)
 		// is counted: it would fail the same way every round, and the count
 		// sends the task to the user. It does not touch the head, because
@@ -277,22 +287,17 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 }
 
 // escalate stops the waking of a task that waking does not mend: the task
-// waits for a design decision, and the user is told. stuck says it was
-// woken MaxWakes times; otherwise the developer ended without a push on the
-// head it was woken at, and it is still its turn.
-func (d *Dispatcher) escalate(ctx context.Context, t task.Task, reasons []string, stuck bool) error {
+// waits for a design decision, with why as its question, and the user is
+// told.
+func (d *Dispatcher) escalate(ctx context.Context, t task.Task, why string) error {
 	if d.DryRun {
-		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "reasons", reasons, "stuck", stuck)
+		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "why", why)
 		return nil
 	}
-	why := fmt.Sprintf("the developer ended without a push (the head commit is the same) after it was woken, and %v still holds", reasons)
-	if stuck {
-		why = fmt.Sprintf("the developer was woken %d times (a wake in which it did not start counts too: see the log), and %v still holds", MaxWakes, reasons)
-	}
-	if err := d.Store.AskDesign(ctx, t.Name, "cage stopped waking the developer: "+why+"."); err != nil {
+	if err := d.Store.AskDesign(ctx, t.Name, why+"."); err != nil {
 		return err
 	}
-	d.Notify.Notify(ctx, t, why+"; waking stops, and the task waits for a design decision")
+	d.Notify.Notify(ctx, t, why+"; the task waits for a design decision")
 	return nil
 }
 

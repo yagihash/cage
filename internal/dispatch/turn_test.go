@@ -1,0 +1,97 @@
+package dispatch
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
+	"github.com/yagihash/cage/internal/review"
+	"github.com/yagihash/cage/internal/task"
+)
+
+// ADR-20261201T004307Z-c7a5e86a: only the others' turns are listed, each on
+// the head the developer ended as ready on; anything else is the
+// developer's.
+func TestTurn(t *testing.T) {
+	const rev, usr = "rev[bot]", "usr"
+	ready := task.Task{ReadyHead: "h1"}
+	pull := github.OpenPull{Number: 7, Head: "h1"}
+	passed := github.CIResult{State: github.CIPassed}
+	say := func(login, state, commit, body string) gate.Talk {
+		return gate.Talk{Login: login, State: state, CommitID: commit, Body: body, ReviewID: 1}
+	}
+	for name, c := range map[string]struct {
+		t    task.Task
+		s    Snapshot
+		want Mover
+	}{
+		"no pull request":     {ready, Snapshot{}, Developer},
+		"draft":               {ready, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1", Draft: true}, CI: passed}, Developer},
+		"not ended as ready":  {task.Task{}, Snapshot{Pull: pull, CI: passed}, Developer},
+		"a push after ready":  {task.Task{ReadyHead: "h0"}, Snapshot{Pull: pull, CI: passed}, Developer},
+		"conflict":            {ready, Snapshot{Pull: pull, CI: passed, Conflict: true, Base: "main"}, Developer},
+		"CI pending":          {ready, Snapshot{Pull: pull}, CI},
+		"CI failed":           {ready, Snapshot{Pull: pull, CI: github.CIResult{State: github.CIFailed}}, Developer},
+		"no verdict":          {ready, Snapshot{Pull: pull, CI: passed}, Reviewer},
+		"verdict on old head": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{say(rev, "APPROVED", "h0", "")}}, Reviewer},
+		"approved":            {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{say(rev, "APPROVED", "h1", "")}}, Merge},
+		"changes requested":   {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{say(rev, "CHANGES_REQUESTED", "h1", "")}}, Developer},
+		"handed to the user":  {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{say(rev, "COMMENTED", "h1", review.AskUserMarker+" over to you")}}, User},
+		"user answered the hand-over": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
+			say(rev, "COMMENTED", "h1", review.AskUserMarker), {Login: usr, Body: "go on"}}}, Reviewer},
+		"user asks on the head": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
+			say(rev, "COMMENTED", "h1", review.AskUserMarker), say(usr, "CHANGES_REQUESTED", "h1", "no")}}, Developer},
+		"user asked on an older head": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
+			say(usr, "CHANGES_REQUESTED", "h0", "no"), say(rev, "APPROVED", "h1", "")}}, User},
+		"reviewer asks on the head, user on an older one": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
+			say(usr, "CHANGES_REQUESTED", "h0", "no"), say(rev, "CHANGES_REQUESTED", "h1", "")}}, Developer},
+		"merged or closed": {ready, Snapshot{Ended: true}, Done},
+		"reviewer gave up": {ready, Snapshot{Pull: pull, CI: passed, ReviewerGaveUp: true}, Nobody},
+	} {
+		if got, why := Turn(c.t, c.s, rev, usr); got != c.want {
+			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)
+		}
+	}
+}
+
+// The wake message has the goal and the facts of the snapshot.
+func TestGoal(t *testing.T) {
+	s := Snapshot{
+		Pull:     github.OpenPull{Number: 7, Head: "h1", Draft: true},
+		Conflict: true, Base: "main",
+		CI:   github.CIResult{State: github.CIFailed, Failures: []github.CIFailure{{RunURL: "https://x/runs/5", RunID: 5, FailedJobs: []string{"go"}}}},
+		Talk: []gate.Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9}},
+	}
+	got := Goal(task.Task{Name: "00001-a"}, s, "the pull request is a draft", "o/r", "rev[bot]", "usr")
+	for _, want := range []string{"task 00001-a: the pull request is a draft", "- ready:", "- question:", "#7", "It is a draft.",
+		"conflicts with main", "gh run view 5 --log-failed", "jobs: go", "pullrequestreview-9"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	if got := Goal(task.Task{Name: "00001-a"}, Snapshot{}, "no open pull request", "o/r", "r", "u"); !strings.Contains(got, "no open pull request.") {
+		t.Errorf("with no pull request:\n%s", got)
+	}
+}
+
+// The reviewer's request is not given once it handed the pull request to
+// the user; the user's request on an older commit is said to wait; a CI
+// failure with no run reads whole.
+func TestGoalLeavesWhatWaitsForTheUser(t *testing.T) {
+	s := Snapshot{
+		Pull: github.OpenPull{Number: 7, Head: "h1"},
+		CI:   github.CIResult{State: github.CIFailed, Failures: []github.CIFailure{{}}},
+		Talk: []gate.Talk{
+			{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h0", ReviewID: 3},
+			{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9, Body: review.AskUserMarker},
+		},
+	}
+	got := Goal(task.Task{Name: "00001-a"}, s, "CI failed on the head", "o/r", "rev[bot]", "usr")
+	if strings.Contains(got, "pullrequestreview-9") || !strings.Contains(got, "older commit") || !strings.Contains(got, "handed the pull request to the user") {
+		t.Errorf("goal:\n%s", got)
+	}
+	if !strings.Contains(got, "- CI failed on the head.\n") {
+		t.Errorf("a CI failure with no run:\n%s", got)
+	}
+}

@@ -61,6 +61,10 @@ func TestDecide(t *testing.T) {
 		missing string // a part of one of the reasons
 	}{
 		"ready":                    {func(*PullRequest) {}, true, ""},
+		"task ended ready on head": {func(p *PullRequest) { p.Task = &TaskState{Started: true, ReadyHead: head} }, true, ""},
+		"task not ended ready":     {func(p *PullRequest) { p.Task = &TaskState{Started: true} }, false, "has not ended as ready"},
+		"task ready on old head":   {func(p *PullRequest) { p.Task = &TaskState{Started: true, ReadyHead: "old"} }, false, "has not ended as ready"},
+		"task not started":         {func(p *PullRequest) { p.Task = &TaskState{ReadyHead: head} }, false, "the task is not started"},
 		"draft":                    {func(p *PullRequest) { p.Draft = true }, false, "draft"},
 		"base is a parent branch":  {func(p *PullRequest) { p.Base = "feat/parent" }, false, "not the default branch"},
 		"ci not passed":            {func(p *PullRequest) { p.CIOK = false }, false, "ci-ok"},

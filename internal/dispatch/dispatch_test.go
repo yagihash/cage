@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/task"
 )
 
@@ -47,24 +48,37 @@ func (n *fakeNotifier) Notify(_ context.Context, t task.Task, what string) {
 	n.what = append(n.what, what)
 }
 
-// reasonOf is a reason whose answer the test sets.
+// reasonOf is a fake cause of the developer's turn, which the test sets:
+// while it is on for a task, the task is the developer's turn, on its head.
+// While none is on, the task is CI's turn.
 type reasonOf struct {
 	name string
-	kind Kind
 	on   map[string]bool // by task name
-	head string          // the head commit it saw
+	head string          // the head commit of the pull request
 	err  error
 }
 
-func (r *reasonOf) Name() string { return r.name }
-func (r *reasonOf) Check(_ context.Context, in Input) (*Finding, error) {
-	if r.err != nil {
-		return nil, r.err
+// lookOf is a Dispatcher.Look over the fake causes.
+func lookOf(rs []*reasonOf) func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+	return func(_ context.Context, t task.Task) (Snapshot, Mover, string, error) {
+		var names []string
+		var s Snapshot
+		for _, r := range rs {
+			if r.err != nil {
+				return Snapshot{}, "", "", r.err
+			}
+			if r.on[t.Name] {
+				names = append(names, r.name)
+				if s.Pull.Number == 0 {
+					s.Pull = github.OpenPull{Number: 7, Head: r.head, Draft: true}
+				}
+			}
+		}
+		if len(names) == 0 {
+			return Snapshot{}, CI, "nothing holds", nil
+		}
+		return s, Developer, strings.Join(names, ", ") + " hold", nil
 	}
-	if !r.on[in.Task.Name] {
-		return nil, nil
-	}
-	return &Finding{Kind: r.kind, Pull: 7, Head: r.head, Message: "message of " + r.name + " for " + in.Branch}, nil
 }
 
 type rig struct {
@@ -77,7 +91,7 @@ type rig struct {
 	busy   map[string]bool
 }
 
-func newRig(t *testing.T, developers int, reasons ...Reason) *rig {
+func newRig(t *testing.T, developers int, reasons ...*reasonOf) *rig {
 	t.Helper()
 	root := t.TempDir()
 	st, err := task.Open(filepath.Join(root, "state"), filepath.Join(root, "state", "tasks"))
@@ -88,14 +102,14 @@ func newRig(t *testing.T, developers int, reasons ...Reason) *rig {
 	r := &rig{store: st, actor: &fakeActor{}, notify: &fakeNotifier{}, logs: &bytes.Buffer{}, busy: map[string]bool{}}
 	r.cfg = Config{Developers: &developers, interval: time.Second}
 	r.d = &Dispatcher{
-		Store:   st,
-		Config:  func() (Config, error) { return r.cfg, nil },
-		Reasons: reasons,
-		Actor:   r.actor,
-		Notify:  r.notify,
-		Busy:    func(name string) (bool, error) { return r.busy[name], nil },
-		Repo:    "o/r",
-		Log:     slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Store:  st,
+		Config: func() (Config, error) { return r.cfg, nil },
+		Look:   lookOf(reasons),
+		Actor:  r.actor,
+		Notify: r.notify,
+		Busy:   func(name string) (bool, error) { return r.busy[name], nil },
+		Repo:   "o/r",
+		Log:    slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
 	return r
 }
@@ -205,37 +219,28 @@ func TestRoundStartsOnlyWhatIsStartable(t *testing.T) {
 	}
 }
 
-// ADR-037 (5): each reason has its own message; several found at once go
-// in one message; a reason the developer cannot mend wakes nobody.
+// ADR-20261201T004307Z-c7a5e86a: the developer's turn wakes the developer
+// once, with the one goal; someone else's turn wakes nobody.
 func TestWakeMessages(t *testing.T) {
 	conflict := &reasonOf{name: "conflict", on: map[string]bool{}}
 	ci := &reasonOf{name: "ci", on: map[string]bool{}}
-	approval := &reasonOf{name: "approval", kind: Waiting, on: map[string]bool{}}
-	r := newRig(t, 2, conflict, ci, approval)
-	both, onlyWaiting := r.add(t, task.PROpen), r.add(t, task.PROpen)
-	conflict.on[both], ci.on[both], approval.on[both] = true, true, true
-	approval.on[onlyWaiting] = true
+	r := newRig(t, 2, conflict, ci)
+	both, others := r.add(t, task.PROpen), r.add(t, task.PROpen)
+	conflict.on[both], ci.on[both] = true, true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.actor.wakes) != 1 {
-		t.Fatalf("woke %d developers, want 1 (a reason of waiting wakes nobody)", len(r.actor.wakes))
+		t.Fatalf("woke %d developers, want 1 (someone else's turn wakes nobody; %s is CI's)", len(r.actor.wakes), others)
 	}
 	w := r.actor.wakes[0]
-	if w.Task.Name != both {
-		t.Errorf("woke %s", w.Task.Name)
+	if w.Task.Name != both || w.Pull != 7 || w.Why != "conflict, ci hold" {
+		t.Errorf("woke %+v", w)
 	}
-	msg := w.Message()
-	for _, want := range []string{"## conflict", "message of conflict for cage/" + both, "## ci", "message of ci for"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("the message lacks %q:\n%s", want, msg)
+	for _, want := range []string{"You are woken for task " + both + ": conflict, ci hold.", "- ready:", "- question:", "It is a draft."} {
+		if !strings.Contains(w.Message, want) {
+			t.Errorf("the message lacks %q:\n%s", want, w.Message)
 		}
-	}
-	if strings.Contains(msg, "approval") {
-		t.Errorf("the message has a reason the developer cannot mend:\n%s", msg)
-	}
-	if strings.Count(msg, "You are woken") != 1 {
-		t.Errorf("the reasons are not in one message:\n%s", msg)
 	}
 }
 
@@ -255,7 +260,7 @@ func TestAWakeNeedsAFreeDeveloper(t *testing.T) {
 	}
 }
 
-// ADR-037 (4): a reason that is not mended after MaxWakes wakes stops the
+// ADR-037 (4): a turn of the developer's that is not mended after MaxWakes wakes stops the
 // waking, and the task waits for a design decision; the counts are in the
 // store, so a new dispatcher goes on from them.
 func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
@@ -295,7 +300,7 @@ func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
 	}
 }
 
-// A count is never forgotten by the dispatcher: a reason that goes away and
+// A count is never forgotten by the dispatcher: a developer's turn that goes away and
 // comes back adds to the same count, and the task asks for a design decision
 // once it reaches MaxWakes.
 func TestACountIsNeverForgotten(t *testing.T) {
@@ -421,16 +426,16 @@ func TestConfigIsReadEachRound(t *testing.T) {
 func TestRunWaitsForTheRateLimit(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
-	limited := &funcReason{name: "limited", check: func(context.Context, Input) (*Finding, error) {
+	r := newRig(t, 1)
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
 		if calls == 1 {
-			return nil, &gate.RateLimitError{Reset: time.Now().Add(50 * time.Millisecond)}
+			return Snapshot{}, "", "", &gate.RateLimitError{Reset: time.Now().Add(50 * time.Millisecond)}
 		}
-		return nil, nil
-	}}
-	r := newRig(t, 1, limited)
+		return Snapshot{}, CI, "", nil
+	}
 	r.cfg.interval = time.Hour // only the limit's reset can start the next round
 	r.add(t, task.PROpen)
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -459,14 +464,6 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 	}
 }
 
-type funcReason struct {
-	name  string
-	check func(context.Context, Input) (*Finding, error)
-}
-
-func (f *funcReason) Name() string                                        { return f.name }
-func (f *funcReason) Check(c context.Context, in Input) (*Finding, error) { return f.check(c, in) }
-
 func TestRunFailsIfTheFirstConfigCannotBeRead(t *testing.T) {
 	r := newRig(t, 1)
 	r.d.Config = func() (Config, error) { return Config{}, errors.New("no file") }
@@ -475,8 +472,9 @@ func TestRunFailsIfTheFirstConfigCannotBeRead(t *testing.T) {
 	}
 }
 
-// The whole frame once: a file, the real store, the one no-op reason, the
-// logging actor. It starts as many as the file says and wakes nobody.
+// The whole frame once: a file, the real store, a task that is someone
+// else's turn, the logging actor. It starts as many as the file says and
+// wakes nobody.
 func TestEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "dispatch.yaml")
@@ -507,14 +505,16 @@ func TestEndToEnd(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	d := &Dispatcher{
-		Store:   st,
-		Config:  func() (Config, error) { return LoadConfig(path) },
-		Reasons: []Reason{Noop{}},
-		Actor:   LogActor{log},
-		Notify:  LogNotifier{log},
-		Busy:    func(string) (bool, error) { return false, nil },
-		Repo:    "o/r",
-		Log:     log,
+		Store:  st,
+		Config: func() (Config, error) { return LoadConfig(path) },
+		Look: func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+			return Snapshot{}, Reviewer, "", nil
+		},
+		Actor:  LogActor{log},
+		Notify: LogNotifier{log},
+		Busy:   func(string) (bool, error) { return false, nil },
+		Repo:   "o/r",
+		Log:    log,
 	}
 	if err := d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -524,7 +524,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("one developer was to start, on %s:\n%s", names[1], out)
 	}
 	if strings.Contains(out, "would wake") {
-		t.Errorf("the no-op reason woke a developer:\n%s", out)
+		t.Errorf("someone else's turn woke a developer:\n%s", out)
 	}
 	// The file is read again: two developers now.
 	write(2)
@@ -537,8 +537,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-// ADR-037: a developer is woken once for a reason on a head commit. If it
-// ends without a push, the reason holds on the same head, and the task goes
+// ADR-037: a developer is woken once on a head commit. If it ends without a
+// push, it is still its turn on the same head, and the task goes
 // at once to waiting for a design decision; a push makes a new head, and the
 // developer is woken again, with the count going on.
 func TestWakesOncePerHead(t *testing.T) {
@@ -770,5 +770,53 @@ func TestAFailedWakeIsNotCounted(t *testing.T) {
 	}
 	if got, _ := r.store.Wakes(ctx, name); got != (task.WakeCount{}) {
 		t.Errorf("wakes = %v", got)
+	}
+}
+
+// Nobody's turn (the reviewer gave up on the head) goes to the user at
+// once, with why as the question; nobody is woken.
+func TestNobodysTurnAsksTheUser(t *testing.T) {
+	r := newRig(t, 2)
+	n := r.add(t, task.PROpen)
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		return Snapshot{}, Nobody, "cage review stopped starting the reviewer on the head", nil
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.store.Get(ctx, n)
+	if got.State != task.DesignQuestion || !strings.Contains(got.Question, "stopped starting the reviewer") || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
+		t.Errorf("task %+v, %d wakes, told %v", got, len(r.actor.wakes), r.notify.told)
+	}
+}
+
+// A head on which GitHub has not worked out the merge is left alone when it
+// looks like someone else's turn: the head of the last wake is kept.
+func TestAnUnsettledMergeChangesNothing(t *testing.T) {
+	r := newRig(t, 2)
+	n := r.add(t, task.PROpen)
+	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		return Snapshot{Unsettled: true}, Reviewer, "", nil
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := r.store.Wakes(ctx, n); w != (task.WakeCount{N: 1, Head: "h1"}) {
+		t.Errorf("wakes = %+v", w)
+	}
+}
+
+// A turn nobody listed is the developer's.
+func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
+	r := newRig(t, 2)
+	r.add(t, task.PROpen)
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		return Snapshot{}, "", "odd", nil
+	}
+	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
+		t.Errorf("Round = %v, %d wakes", err, len(r.actor.wakes))
 	}
 }

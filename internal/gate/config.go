@@ -40,6 +40,11 @@ type Config struct {
 	// Policy is the project's policy (package cage.project). Empty means
 	// none. A relative path is relative to gate.yaml.
 	Policy string `yaml:"policy"`
+	// Tasks is the agent.yaml of the project's developers, whose task store
+	// says which head of a task's pull request may pass
+	// (ADR-20261201T004307Z-c7a5e86a). Empty reads no tasks. A relative path
+	// is relative to gate.yaml.
+	Tasks string `yaml:"tasks,omitempty"`
 	// Interval is the time between rounds, 60s by default. Reads that have
 	// not changed cost no rate limit (conditional requests).
 	Interval string `yaml:"interval"`
@@ -58,7 +63,7 @@ func LoadConfig(path string) (Config, error) {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	dir := filepath.Dir(path)
-	for _, p := range []*string{&c.Policy, &c.GitHub.KeyBlob} {
+	for _, p := range []*string{&c.Policy, &c.GitHub.KeyBlob, &c.Tasks} {
 		if *p == "" {
 			continue
 		}

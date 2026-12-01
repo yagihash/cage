@@ -32,8 +32,10 @@ type Outcome struct {
 // (ADR-20261201T004307Z-c7a5e86a):
 //
 //   - a question, whatever the pull request is, sends the task to the user;
-//   - otherwise, an open pull request that is ready for review makes its
-//     head the task's ready head, which is what the gate may pass;
+//   - ready, with an open pull request that is ready for review, makes the
+//     pull request's head the task's ready head, which is what the gate may
+//     pass. Both must hold: a run that said nothing (killed, crashed) may
+//     have left a half-done push on a pull request that was ready;
 //   - anything else changes nothing: the next round finds it is still the
 //     developer's turn, and the count of wakes goes on.
 //
@@ -70,7 +72,7 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 	if err != nil {
 		return err
 	}
-	if p.Number == 0 || p.Draft {
+	if o.Status != StatusReady || p.Number == 0 || p.Draft {
 		d.Log.Info("the developer ended, and the task is not ready", "task", name, "status", o.Status, "pull", p.Number, "draft", p.Draft)
 		return nil
 	}

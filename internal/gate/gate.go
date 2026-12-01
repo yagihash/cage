@@ -86,7 +86,11 @@ type PullRequest struct {
 	Base          string
 	DefaultBranch string
 	HeadSHA       string
-	Body          string
+	// HeadRef is the head branch's name, and HeadRepo the repository it is
+	// in (owner/name; another one for a fork).
+	HeadRef  string
+	HeadRepo string
+	Body     string
 	// Files are the paths the pull request changes (renames: both paths),
 	// as listed at FilesAt, which must be HeadSHA.
 	Files   []string
@@ -109,6 +113,18 @@ type PullRequest struct {
 	CIOK bool
 	// Merged reports whether pull request n is merged, for Depends-On.
 	Merged func(n int) (bool, error)
+	// Task is the cage task whose branch the pull request is from, as the
+	// task store says; nil for a pull request that is not a task's.
+	Task *TaskState
+}
+
+// TaskState is what the gate reads of a cage task (ADR-20261201T004307Z-c7a5e86a).
+type TaskState struct {
+	// Started: the task is running or pr_open, the states in which its
+	// pull request may be passed.
+	Started bool
+	// ReadyHead is the head the developer last ended as ready on.
+	ReadyHead string
 }
 
 // FileChange is one changed file of a pull request, as GitHub lists it.
@@ -229,6 +245,9 @@ type input struct {
 	UserApproved           bool     `json:"user_approved"`
 	UserRequestedChanges   bool     `json:"user_requested_changes"`
 	ReviewerRequestedUser  bool     `json:"reviewer_requested_user"`
+	CageTask               bool     `json:"cage_task"`
+	TaskStarted            bool     `json:"task_started"`
+	TaskReady              bool     `json:"task_ready"`
 	AuthorIsUser           bool     `json:"author_is_user"`
 	Files                  []string `json:"files"`
 	Changes                []change `json:"changes"`
@@ -277,6 +296,9 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		UserApproved:           ApprovedOn(pr.Reviews, g.who.User, pr.HeadSHA),
 		UserRequestedChanges:   UserHolds(pr.Reviews, pr.Dismissals, g.who.User),
 		ReviewerRequestedUser:  Requested(pr.Requests, g.who.Reviewer, g.who.User),
+		CageTask:               pr.Task != nil,
+		TaskStarted:            pr.Task != nil && pr.Task.Started,
+		TaskReady:              pr.Task != nil && pr.Task.ReadyHead == pr.HeadSHA,
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
 		Files:                  append([]string{}, pr.Files...),
 		Changes:                []change{},
