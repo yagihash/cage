@@ -12,7 +12,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-// ADR-20261201T141137Z-d5d381f0: the planner is told the goals and the dev
+// ADR-061: the planner is told the goals and the dev
 // tasks, without the bodies of those that ended and without review tasks.
 func TestPlanMessage(t *testing.T) {
 	msg, err := planMessage("Build a todo CLI.", []state.Task{

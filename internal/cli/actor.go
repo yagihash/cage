@@ -213,7 +213,7 @@ func (a *AgentActor) startArgs(session, message string) []string {
 // newSession chooses the id of a new session of the task's developer and
 // records it before the developer starts, so that a developer stopped
 // midway, or a cage that went down, leaves a session to resume
-// (ADR-20261201T173357Z-a7929535).
+// (ADR-067).
 func (a *AgentActor) newSession(ctx context.Context, name string) (string, error) {
 	if ctx.Err() != nil {
 		return "", errors.New("not started: cage is stopping")
@@ -544,7 +544,7 @@ func (a *AgentActor) Wait() {
 // do: claude runs in a group of its own.
 var stopGrace = agent.KillAfter + agent.GroupGrace + 10*time.Second
 
-// WaitOrStop is Wait at cage's stop (ADR-20261201T173357Z-a7929535): it
+// WaitOrStop is Wait at cage's stop (ADR-067): it
 // says which developers it waits for, and stops them when now is closed
 // (the second stop signal). ctx is the dispatcher's: done when cage stops.
 func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {

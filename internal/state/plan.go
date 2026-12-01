@@ -11,7 +11,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 )
 
-// PlanTask is a task the planner adds (ADR-20261201T141137Z-d5d381f0). Key
+// PlanTask is a task the planner adds (ADR-061). Key
 // names it within its plan: the plan's dependencies and order refer to it
 // by its key, as the store gives it its name only when it is added.
 type PlanTask struct {
@@ -35,7 +35,7 @@ var ErrPlan = errors.New("the plan does not hold")
 const maxKey = 64
 
 // ApplyPlan writes the plan in one transaction, or nothing of it
-// (ADR-20261201T141137Z-d5d381f0). waited are the tasks that waited when the
+// (ADR-061). waited are the tasks that waited when the
 // planner read the list, with when each was last changed then.
 //
 // A task of the order that has changed since (it was started, cancelled,

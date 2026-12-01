@@ -40,7 +40,7 @@ func read(t *testing.T, s *Store) map[string]time.Time {
 	return m
 }
 
-// ADR-20261201T141137Z-d5d381f0: a plan adds its tasks with their
+// ADR-061: a plan adds its tasks with their
 // dependencies, and puts the tasks of its order in the places they held
 // between them; the others keep theirs.
 func TestApplyPlan(t *testing.T) {

@@ -77,7 +77,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	}
 	if cfg.Tasks == "" && !*dryRun {
 		// The gate's records are in the state store
-		// (ADR-20261201T161802Z-f81354e5): without one, it does not start.
+		// (ADR-066): without one, it does not start.
 		return errors.New("the gate needs the project's state store: set tasks in gate.yaml (cage up does)")
 	}
 	if cfg.Tasks != "" {

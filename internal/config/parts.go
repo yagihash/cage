@@ -24,7 +24,7 @@ const (
 	ReviewerPrompt  = "prompts/reviewer.md"
 	// PlannerPrompt is required with a planner, and Goals is what it plans
 	// for: without it, the planner is not started
-	// (ADR-20261201T141137Z-d5d381f0). Only the user writes it.
+	// (ADR-061). Only the user writes it.
 	PlannerPrompt = "prompts/planner.md"
 	Goals         = "goals.md"
 	// GatePolicy is optional: without it, the gate has no project policy.
@@ -39,7 +39,7 @@ const (
 	ReviewerRole  = "review"
 	GateRole      = "gate"
 	// PlannerRole has no App of cage's: its ghmint policy names none, and
-	// ghmint gives its default App, read only (ADR-20261201T141137Z-d5d381f0).
+	// ghmint gives its default App, read only (ADR-061).
 	PlannerRole = "plan"
 )
 
@@ -50,7 +50,7 @@ const (
 	reviewerPolicy  = "cage-reviewer"
 	gatePolicy      = "cage-gate"
 	// PlannerPolicy is the planner's: it names no App, and gives read
-	// only (ADR-20261201T141137Z-d5d381f0).
+	// only (ADR-061).
 	PlannerPolicy = "cage-planner"
 )
 
@@ -223,7 +223,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 
 	if p.Planner != nil {
 		// No tasks: a planner's run is not a task, and has no task's
-		// worktree (ADR-20261201T141137Z-d5d381f0).
+		// worktree (ADR-061).
 		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model})
 		pc.Tasks = agent.Tasks{}
 		files = append(files, struct {

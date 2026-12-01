@@ -213,7 +213,7 @@ func TestWritePartsReplaces(t *testing.T) {
 	}
 }
 
-// ADR-20261201T141137Z-d5d381f0: with a planner, cage up writes its agent
+// ADR-061: with a planner, cage up writes its agent
 // configuration and its role on the proxy, and needs its prompt; without
 // one, neither is written.
 func TestWritePartsWithAPlanner(t *testing.T) {

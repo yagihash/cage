@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.5.0](https://github.com/yagihash/cage/compare/v0.4.0...v0.5.0) - 2026-12-01
+
+### Features
+- feat(ghmint): give the developer's example policy workflows: write by @yagihash in https://github.com/yagihash/cage/pull/175
+- feat(config): the planner's cage.yaml section, proxy role and policy check by @yagihash in https://github.com/yagihash/cage/pull/176
+- feat(task): write a planner's answer in one transaction by @yagihash in https://github.com/yagihash/cage/pull/177
+- feat(cli): run the planner on a fresh clone of main and read its answer by @yagihash in https://github.com/yagihash/cage/pull/179
+- feat(task): keep the planner's state in the task store and show it in cage task list by @yagihash in https://github.com/yagihash/cage/pull/180
+- feat(dispatch): start the planner when few tasks are under way by @yagihash in https://github.com/yagihash/cage/pull/181
+
 ## [v0.4.0](https://github.com/yagihash/cage/compare/v0.3.0...v0.4.0) - 2026-12-01
 
 ### Features

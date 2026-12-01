@@ -87,7 +87,7 @@ type plannerTask struct {
 }
 
 // planMessage is what the planner is started with: the goals, and the dev
-// tasks, which it does not read itself (ADR-20261201T141137Z-d5d381f0). The
+// tasks, which it does not read itself (ADR-061). The
 // body of a task that has ended is left out: what it did is on main.
 func planMessage(goals string, tasks []state.Task) (string, error) {
 	ts := []plannerTask{}

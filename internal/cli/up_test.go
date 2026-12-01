@@ -544,7 +544,7 @@ func TestRotatingLogFailures(t *testing.T) {
 }
 
 // cage up moves the state store of an older cage to its new name before
-// any part starts (ADR-20261201T161802Z-f81354e5).
+// any part starts (ADR-066).
 func TestUpMovesTheOldStateStore(t *testing.T) {
 	stubUp(t, map[string]error{"gate": errors.New("boom")}, nil, nil)
 	data := t.TempDir()
@@ -566,7 +566,7 @@ func TestUpMovesTheOldStateStore(t *testing.T) {
 }
 
 // At a stop, the proxy stops last: the developers dispatch waits for reach
-// the network through it (ADR-20261201T173357Z-a7929535).
+// the network through it (ADR-067).
 func TestUpStopsTheProxyLast(t *testing.T) {
 	stubUp(t, nil, nil, nil)
 	var mu sync.Mutex
