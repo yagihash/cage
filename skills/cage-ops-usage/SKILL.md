@@ -34,12 +34,12 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - `cage project info`: the project's fixed facts as JSON. Use these values; never look them up or guess them.
 - `cage project check [--json]`: each GitHub-side condition as holds, fails or undecided.
-- `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a review task that cage review gave up on (the reviewer ended without a review as often as it may on the head; `cage task show` says `gave up on:`) and starts the reviewer on that head again. Never touch the store's files.
+- `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a task in `review_stuck` (or its review task) and starts the reviewer on the head again. Never touch the store's files.
 - `cage up`: runs the project in the foreground until Ctrl-C.
 
 ## Task states
 
-`waiting` (queued; starts when its dependencies are merged and a developer is free) · `running` · `pr_open` (waits for review, CI or the user) · `design_question` (the developer needs a decision: answer with `cage task revise NAME --body FILE`, which puts it back in the queue) · `merged` · `closed` · `cancelled`.
+`waiting` (queued; starts when its dependencies are merged and a developer is free) · `running` · `pr_open` (waits for review, CI or the user) · `design_question` (the developer needs a decision: answer with `cage task revise NAME --body FILE`, which puts it back in the queue) · `review_stuck` (cage review gave up on the head: the reviewer ended without a review as often as it may; `cage task retry NAME` starts it again, and a new push does too) · `merged` · `closed` · `cancelled`.
 
 ## Why is it stuck?
 

@@ -39,9 +39,13 @@ const (
 	// DesignQuestion is a task that waits for a design decision (ADR-037):
 	// no developer works on it until the decision is made.
 	DesignQuestion State = "design_question"
+	// ReviewStuck is a task whose pull request's head cage review gave up
+	// on (ADR-20261201T133514Z-6c4560b8): it waits for the user's cage task
+	// retry, or a new push.
+	ReviewStuck State = "review_stuck"
 )
 
-var states = []State{Waiting, Running, PROpen, Merged, Closed, Cancelled, DesignQuestion}
+var states = []State{Waiting, Running, PROpen, Merged, Closed, Cancelled, DesignQuestion, ReviewStuck}
 
 // Valid reports whether s is a state of a task.
 func (s State) Valid() bool {
@@ -61,8 +65,11 @@ func (s State) Ended() bool { return s == Merged || s == Closed || s == Cancelle
 // one may do.
 var moves = map[State][]State{
 	Waiting: {Running, Cancelled},
-	Running: {Running, PROpen, Merged, Closed, DesignQuestion},
-	PROpen:  {Running, Merged, Closed, DesignQuestion},
+	Running: {Running, PROpen, Merged, Closed, DesignQuestion, ReviewStuck},
+	PROpen:  {Running, Merged, Closed, DesignQuestion, ReviewStuck},
+	// The reviewer is started again (cage task retry, or a new push), or
+	// the pull request ends. The developer is not woken in it.
+	ReviewStuck: {PROpen, Merged, Closed},
 	// The decision comes: the task is revised and waits again (Waiting), or
 	// it is cancelled (it was split, or dropped), or the pull request ends
 	// while the task waits. It does not go straight to Running: it is
@@ -1163,6 +1170,58 @@ func (s *Store) End(ctx context.Context, name string, to State) error {
 		return fmt.Errorf("a task ends as %s or %s, not %s", Merged, Closed, to)
 	}
 	return s.move(ctx, name, to)
+}
+
+// StuckOnReview moves the task to review_stuck: cage review gave up on its
+// pull request's head.
+func (s *Store) StuckOnReview(ctx context.Context, name string) error {
+	return s.move(ctx, name, ReviewStuck)
+}
+
+// Retry forgets the give-up of cage review that holds the task name
+// (ADR-20261201T133514Z-6c4560b8). A review task forgets the head it keeps.
+// A dev task in review_stuck forgets it on the review task that gave up on
+// its ready head (the head the gate would pass: the pull request's, while
+// it is stuck), and is pr_open again, in one transaction.
+func (s *Store) Retry(ctx context.Context, name string) (head string, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var k Kind
+		var st State
+		var ready, gaveUp string
+		err := tx.QueryRowContext(ctx, "SELECT kind, state, ready_head, gave_up_head FROM tasks WHERE name = ?", name).Scan(&k, &st, &ready, &gaveUp)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		review := name
+		switch {
+		case k == Review && gaveUp != "":
+			head = gaveUp
+		case k == Dev && st == ReviewStuck && ready != "":
+			head = ready
+			err := tx.QueryRowContext(ctx, "SELECT name FROM tasks WHERE kind = ? AND gave_up_head = ? AND state NOT IN (?, ?, ?) ORDER BY number DESC LIMIT 1",
+				Review, ready, Merged, Closed, Cancelled).Scan(&review)
+			if errors.Is(err, sql.ErrNoRows) {
+				// Forgotten already (the head moved): only the state is left.
+				review = ""
+			} else if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, stamp(time.Now()), name); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("%s: %w", name, ErrNotGivenUp)
+		}
+		if review == "" {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE name = ? AND gave_up_head = ?", stamp(time.Now()), review, head)
+		return err
+	})
+	return head, err
 }
 
 // PROpened moves the task to pr_open: its pull request is open and no

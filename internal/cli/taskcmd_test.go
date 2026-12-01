@@ -672,7 +672,7 @@ func TestTaskWithBothConfigs(t *testing.T) {
 
 // ADR-20261201T133514Z-6c4560b8: cage task show says the head cage review
 // gave up on, and cage task retry forgets it; a review task it has not
-// given up on is refused, and so is a dev task.
+// given up on is refused, and so is a dev task that is not review_stuck.
 func TestTaskRetry(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
@@ -701,7 +701,7 @@ func TestTaskRetry(t *testing.T) {
 		t.Errorf("a second retry: %d %q", code, e)
 	}
 	cageTask(t, dir, "", "add", "a dev task")
-	if _, e, code := cageTask(t, dir, "", "retry", agent.TaskName(2)); code == 0 || !strings.Contains(e, "wrong kind") {
+	if _, e, code := cageTask(t, dir, "", "retry", agent.TaskName(2)); code == 0 || !strings.Contains(e, "has not given up") {
 		t.Errorf("retry of a dev task: %d %q", code, e)
 	}
 }

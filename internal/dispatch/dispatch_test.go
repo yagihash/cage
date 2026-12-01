@@ -803,3 +803,31 @@ func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 		t.Errorf("Round = %v, %d wakes", err, len(r.actor.wakes))
 	}
 }
+
+// ADR-20261201T133514Z-6c4560b8: a head cage review gave up on makes the
+// task review_stuck once, and the user is told; nobody is woken. Once the
+// give-up is lifted, the task is pr_open again and its turn is decided.
+func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
+	r := newRig(t, 2)
+	n := r.add(t, task.PROpen)
+	m := Stuck
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		return Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1"}}, m, "cage review gave up on the head", nil
+	}
+	for i := 0; i < 2; i++ {
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := r.store.Get(ctx, n)
+	if got.State != task.ReviewStuck || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
+		t.Errorf("task %s, %d wakes, told %v", got.State, len(r.actor.wakes), r.notify.told)
+	}
+	m = Reviewer
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.store.Get(ctx, n); got.State != task.PROpen {
+		t.Errorf("after the give-up was lifted: %s", got.State)
+	}
+}
