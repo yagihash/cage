@@ -587,6 +587,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 		"DROP TABLE gate_round",
 		"DROP TABLE gate_pulls",
 		"DROP TABLE gate_plus_ones",
+		"DROP TABLE gate_stops",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := s.db.Exec(q); err != nil {
@@ -1062,7 +1063,7 @@ func TestTheStoreKeepsTheCageVersion(t *testing.T) {
 		t.Errorf("rewritten to %q on an open", v)
 	}
 	// Upgraded from form 10: the upgrader is kept.
-	for _, q := range []string{"DROP TABLE meta", "DROP TABLE gate_round", "DROP TABLE gate_pulls", "DROP TABLE gate_plus_ones", "PRAGMA user_version = 10"} {
+	for _, q := range []string{"DROP TABLE meta", "DROP TABLE gate_round", "DROP TABLE gate_pulls", "DROP TABLE gate_plus_ones", "DROP TABLE gate_stops", "PRAGMA user_version = 10"} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
