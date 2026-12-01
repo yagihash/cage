@@ -102,6 +102,13 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		Repositories: cfg.GitHub.Repositories,
 		Reviewer:     cfg.ReviewerLogin(),
 		User:         cfg.User,
+		GaveUp: func(ctx context.Context, t review.Target) (bool, error) {
+			return gaveUp(ctx, ac, t, *dryRun)
+		},
+		// The store says it, and the dispatcher tells the user. No review is
+		// asked of the user on GitHub: one asked by the reviewer's App makes
+		// the gate want the user's approval for good (ADR-029).
+		GiveUp: func(ctx context.Context, t review.Target) error { return giveUp(ctx, ac, t) },
 		HandOver: func(ctx context.Context, t review.Target) error {
 			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request (ADR-031). The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for (ADR-029).\n\n🤖 Posted by cage review"); err != nil {
 				return err
@@ -137,6 +144,14 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		DryRun: *dryRun,
 		Out:    env.Stdout,
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
+			// The review task first: a try is counted only with it, which
+			// keeps what cage review gives up on.
+			made.Lock()
+			name, err := reviewTask(ctx, ac, t, tok)
+			made.Unlock()
+			if err != nil {
+				return false, err
+			}
 			prompt, err := os.ReadFile(cfg.Prompt)
 			if err != nil {
 				return true, err // counted as a try: it will not mend itself
@@ -146,12 +161,6 @@ func runReview(ctx context.Context, env Env, args []string) error {
 				if blocking, err = gh.ReviewComments(ctx, t.Repo, t.N, t.Previous.ReviewID); err != nil {
 					return false, err // a read: tried again next round
 				}
-			}
-			made.Lock()
-			name, err := reviewTask(ctx, ac, t, tok)
-			made.Unlock()
-			if err != nil {
-				return false, err
 			}
 			if err := checkOut(ctx, ac.TaskWorktree(name), t, tok); err != nil {
 				return false, err
@@ -372,8 +381,53 @@ const reviewTitlePrefix = task.ReviewTitlePrefix
 
 // reviewTitle is the title of the task that reviews the pull request n of
 // repo.
-func reviewTitle(repo string, n int) string {
-	return fmt.Sprintf("%s%s#%d", reviewTitlePrefix, repo, n)
+func reviewTitle(repo string, n int) string { return task.ReviewTitle(repo, n) }
+
+// gaveUp reports whether cage review gave up on t's head. A give-up on
+// another head is forgotten: the head has moved, and the reviewer is
+// started on the new one (ADR-20261201T133514Z-6c4560b8). A dry run only
+// reads, and a store it cannot read gives up on nothing.
+func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bool, error) {
+	var s *task.Store
+	var err error
+	if dry {
+		if s, err = task.OpenReadOnly(ac.StateDir()); err != nil {
+			return false, nil
+		}
+	} else if s, err = openStore(ac); err != nil {
+		return false, err
+	}
+	defer s.Close()
+	k, ok, err := s.ReviewOf(ctx, t.Repo, t.N)
+	switch {
+	case err != nil || !ok || k.GaveUpHead == "":
+		return false, err
+	case k.GaveUpHead == t.Head:
+		return true, nil
+	case !dry:
+		if err := s.ForgetGaveUp(ctx, k.Name, k.GaveUpHead); err != nil && !errors.Is(err, task.ErrNotGivenUp) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// giveUp keeps t's head on its pull request's review task as the head cage
+// review gave up on (ADR-20261201T133514Z-6c4560b8).
+func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
+	s, err := openStore(ac)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	k, ok, err := s.ReviewOf(ctx, t.Repo, t.N)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s has no review task", t)
+	}
+	return s.SetGaveUp(ctx, k.Name, t.Head)
 }
 
 // reviewTask returns the task that reviews t's pull request, and makes its
@@ -394,22 +448,16 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 		return "", err
 	}
 	defer s.Close()
-	title := reviewTitle(t.Repo, t.N)
-	tasks, err := s.ListKind(ctx, task.Review)
+	// One that has ended is the pull request's earlier life (it was closed
+	// and is open again): it is not started again.
+	k, ok, err := s.ReviewOf(ctx, t.Repo, t.N)
 	if err != nil {
 		return "", err
 	}
-	var name string
+	name := k.Name
 	made := false
-	for _, k := range tasks {
-		// One that has ended is the pull request's earlier life (it was
-		// closed and is open again): it is not started again.
-		if k.Title == title && !k.State.Ended() {
-			name = k.Name
-		}
-	}
-	if name == "" {
-		k, err := s.AddReview(ctx, title, "The review of a pull request, made by cage review (ADR-038). It is not for a developer.")
+	if !ok {
+		k, err := s.AddReview(ctx, reviewTitle(t.Repo, t.N), "The review of a pull request, made by cage review (ADR-038). It is not for a developer.")
 		if err != nil {
 			return "", err
 		}

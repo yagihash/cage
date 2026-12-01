@@ -773,23 +773,6 @@ func TestAFailedWakeIsNotCounted(t *testing.T) {
 	}
 }
 
-// Nobody's turn (the reviewer gave up on the head) goes to the user at
-// once, with why as the question; nobody is woken.
-func TestNobodysTurnAsksTheUser(t *testing.T) {
-	r := newRig(t, 2)
-	n := r.add(t, task.PROpen)
-	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
-		return Snapshot{}, Nobody, "cage review stopped starting the reviewer on the head", nil
-	}
-	if err := r.d.Round(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := r.store.Get(ctx, n)
-	if got.State != task.DesignQuestion || !strings.Contains(got.Question, "stopped starting the reviewer") || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
-		t.Errorf("task %+v, %d wakes, told %v", got, len(r.actor.wakes), r.notify.told)
-	}
-}
-
 // A head on which GitHub has not worked out the merge is left alone when it
 // looks like someone else's turn: the head of the last wake is kept.
 func TestAnUnsettledMergeChangesNothing(t *testing.T) {
@@ -818,5 +801,40 @@ func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 	}
 	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
 		t.Errorf("Round = %v, %d wakes", err, len(r.actor.wakes))
+	}
+}
+
+// ADR-20261201T133514Z-6c4560b8: a head cage review gave up on makes the
+// task review_stuck once, and the user is told; nobody is woken. Once the
+// give-up is lifted, the task is pr_open again and its turn is decided.
+func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
+	r := newRig(t, 2)
+	n := r.add(t, task.PROpen)
+	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	m := Stuck
+	r.d.Look = func(context.Context, task.Task) (Snapshot, Mover, string, error) {
+		return Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1"}}, m, "cage review gave up on the head", nil
+	}
+	for i := 0; i < 2; i++ {
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := r.store.Get(ctx, n)
+	if got.State != task.ReviewStuck || len(r.actor.wakes) != 0 || len(r.notify.told) != 1 {
+		t.Errorf("task %s, %d wakes, told %v", got.State, len(r.actor.wakes), r.notify.told)
+	}
+	// As in any other's turn, the head of the last wake is forgotten.
+	if w, _ := r.store.Wakes(ctx, n); w.Head != "" {
+		t.Errorf("wakes = %+v", w)
+	}
+	m = Reviewer
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.store.Get(ctx, n); got.State != task.PROpen {
+		t.Errorf("after the give-up was lifted: %s", got.State)
 	}
 }

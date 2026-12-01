@@ -39,9 +39,13 @@ const (
 	// DesignQuestion is a task that waits for a design decision (ADR-037):
 	// no developer works on it until the decision is made.
 	DesignQuestion State = "design_question"
+	// ReviewStuck is a task whose pull request's head cage review gave up
+	// on (ADR-20261201T133514Z-6c4560b8): it waits for the user's cage task
+	// retry, or a new push.
+	ReviewStuck State = "review_stuck"
 )
 
-var states = []State{Waiting, Running, PROpen, Merged, Closed, Cancelled, DesignQuestion}
+var states = []State{Waiting, Running, PROpen, Merged, Closed, Cancelled, DesignQuestion, ReviewStuck}
 
 // Valid reports whether s is a state of a task.
 func (s State) Valid() bool {
@@ -61,8 +65,11 @@ func (s State) Ended() bool { return s == Merged || s == Closed || s == Cancelle
 // one may do.
 var moves = map[State][]State{
 	Waiting: {Running, Cancelled},
-	Running: {Running, PROpen, Merged, Closed, DesignQuestion},
-	PROpen:  {Running, Merged, Closed, DesignQuestion},
+	Running: {Running, PROpen, Merged, Closed, DesignQuestion, ReviewStuck},
+	PROpen:  {Running, Merged, Closed, DesignQuestion, ReviewStuck},
+	// The reviewer is started again (cage task retry, or a new push), or
+	// the pull request ends. The developer is not woken in it.
+	ReviewStuck: {PROpen, Merged, Closed},
 	// The decision comes: the task is revised and waits again (Waiting), or
 	// it is cancelled (it was split, or dropped), or the pull request ends
 	// while the task waits. It does not go straight to Running: it is
@@ -136,6 +143,11 @@ type Task struct {
 	// run --task). A ready head is kept only for the run that ended: one
 	// that started since is still at work.
 	Starts int `json:"starts,omitempty"`
+	// GaveUpHead is, for a review task, the head commit cage review gave up
+	// on: the reviewer ended without a review as often as it may there. It
+	// is not started on it again until the user says so (cage task retry)
+	// or the head moves (ADR-20261201T133514Z-6c4560b8).
+	GaveUpHead string `json:"gave_up_head,omitempty"`
 }
 
 // Dependency is a task another one depends on, as it is now.
@@ -178,7 +190,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 8
+const schemaVersion = 9
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -358,6 +370,13 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
 				}
+			}
+		}
+		if v < 9 {
+			// Form 9 (ADR-20261201T133514Z-6c4560b8) adds the head cage
+			// review gave up on.
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN gave_up_head TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
 			}
 		}
 		_, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(schemaVersion))
@@ -917,7 +936,7 @@ func reaches(edges map[string][]string, from, to string) bool {
 // listQuery reads the tasks in the order of their ranks. The position is
 // the count of the tasks that wait up to and including the row.
 const listQuery = "SELECT number, name, title, body, kind, state, created_at, updated_at, " +
-	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank, session, ready_head, question, starts FROM tasks"
+	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank, session, ready_head, question, starts, gave_up_head FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
@@ -925,7 +944,7 @@ func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
 	var rank string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.ReadyHead, &t.Question, &t.Starts); err != nil {
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.ReadyHead, &t.Question, &t.Starts, &t.GaveUpHead); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -1153,6 +1172,58 @@ func (s *Store) End(ctx context.Context, name string, to State) error {
 	return s.move(ctx, name, to)
 }
 
+// StuckOnReview moves the task to review_stuck: cage review gave up on its
+// pull request's head.
+func (s *Store) StuckOnReview(ctx context.Context, name string) error {
+	return s.move(ctx, name, ReviewStuck)
+}
+
+// Retry forgets the give-up of cage review that holds the task name
+// (ADR-20261201T133514Z-6c4560b8). A review task forgets the head it keeps.
+// A dev task in review_stuck is pr_open again, and every open review task
+// that gave up on its ready head (the pull request's head, while it is
+// stuck) forgets it, in one transaction: the store does not know which
+// pull request is the task's, and a head given up on twice is retried on
+// both. forgot counts the give-ups forgotten; none means the head had
+// moved already.
+func (s *Store) Retry(ctx context.Context, name string) (head string, forgot int, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var k Kind
+		var st State
+		var ready, gaveUp string
+		err := tx.QueryRowContext(ctx, "SELECT kind, state, ready_head, gave_up_head FROM tasks WHERE name = ?", name).Scan(&k, &st, &ready, &gaveUp)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		now := stamp(time.Now())
+		var r sql.Result
+		switch {
+		case k == Review && gaveUp != "":
+			head = gaveUp
+			r, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE name = ?", now, name)
+		case k == Dev && st == ReviewStuck && ready != "":
+			head = ready
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, now, name); err != nil {
+				return err
+			}
+			r, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE kind = ? AND gave_up_head = ? AND state NOT IN (?, ?, ?)",
+				now, Review, ready, Merged, Closed, Cancelled)
+		default:
+			return fmt.Errorf("%s: %w", name, ErrNotGivenUp)
+		}
+		if err != nil {
+			return err
+		}
+		n, err := r.RowsAffected()
+		forgot = int(n)
+		return err
+	})
+	return head, forgot, err
+}
+
 // PROpened moves the task to pr_open: its pull request is open and no
 // developer runs in it. A developer that starts again makes it running (ADR-036).
 func (s *Store) PROpened(ctx context.Context, name string) error { return s.move(ctx, name, PROpen) }
@@ -1209,6 +1280,72 @@ func (s *Store) SetReadyHead(ctx context.Context, name, head string, starts int)
 			return fmt.Errorf("%s: %w", name, ErrStale)
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE tasks SET ready_head = ? WHERE name = ?", head, name)
+		return err
+	})
+}
+
+// ReviewTitle is the title of the review task of pull request n of repo.
+func ReviewTitle(repo string, n int) string {
+	return fmt.Sprintf("%s%s#%d", ReviewTitlePrefix, repo, n)
+}
+
+// ReviewOf returns the review task of pull request n of repo that has not
+// ended (the newest, if there were more), and false if there is none. The
+// repository's name is matched without case, as GitHub matches it.
+func (s *Store) ReviewOf(ctx context.Context, repo string, n int) (Task, bool, error) {
+	t, err := scan(s.db.QueryRowContext(ctx, "SELECT * FROM ("+listQuery+") WHERE kind = ? AND title = ? COLLATE NOCASE AND state NOT IN (?, ?, ?) ORDER BY number DESC LIMIT 1",
+		Review, ReviewTitle(repo, n), Merged, Closed, Cancelled))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Task{}, false, nil
+	}
+	if err != nil {
+		return Task{}, false, err
+	}
+	t.DependsOn = nil
+	return t, true, nil
+}
+
+// ErrNotGivenUp means the review task does not keep the head as given up
+// on: cage review has not given up, or gave up on another head since.
+var ErrNotGivenUp = errors.New("cage review has not given up on that head")
+
+// ForgetGaveUp forgets that cage review gave up on head, for the review
+// task name: the reviewer may be started on it again. It is ErrNotGivenUp
+// if the task does not keep head.
+func (s *Store) ForgetGaveUp(ctx context.Context, name, head string) error {
+	r, err := s.db.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE name = ? AND kind = ? AND gave_up_head = ? AND gave_up_head != ''", stamp(time.Now()), name, Review, head)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(fmt.Errorf("%s, %.12s: %w", name, head, ErrNotGivenUp), err)
+	}
+	return nil
+}
+
+// SetGaveUp keeps head as the head commit cage review gave up on, for the
+// review task name. A dev task is refused, and so is one that has ended.
+func (s *Store) SetGaveUp(ctx context.Context, name, head string) error {
+	if head == "" {
+		return errors.New("no head to give up on")
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		var k Kind
+		err := tx.QueryRowContext(ctx, "SELECT state, kind FROM tasks WHERE name = ?", name).Scan(&st, &k)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		if k != Review {
+			return fmt.Errorf("%s is a %s task: %w", name, k, ErrKind)
+		}
+		if st.Ended() {
+			return fmt.Errorf("%s is %s: %w", name, st, ErrMove)
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = ?, updated_at = ? WHERE name = ?", head, stamp(time.Now()), name)
 		return err
 	})
 }

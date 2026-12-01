@@ -580,6 +580,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 		"ALTER TABLE tasks DROP COLUMN ready_head",
 		"ALTER TABLE tasks DROP COLUMN question",
 		"ALTER TABLE tasks DROP COLUMN starts",
+		"ALTER TABLE tasks DROP COLUMN gave_up_head",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := s.db.Exec(q); err != nil {
@@ -730,5 +731,86 @@ func TestReadyHeadAndQuestion(t *testing.T) {
 	}
 	if err := s.ForgetReadyHead(ctx, tk.Name); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// ADR-20261201T133514Z-6c4560b8: the head cage review gave up on is kept on
+// the pull request's review task until it is forgotten; a dev task, and a
+// review task that ended, are refused.
+func TestGaveUp(t *testing.T) {
+	s, _, _ := open(t)
+	r, err := s.AddReview(ctx, ReviewTitle("o/r", 7), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := s.ReviewOf(ctx, "o/r", 7); err != nil || !ok || got.Name != r.Name {
+		t.Fatalf("review of #7 = %v, %v, %v", got.Name, ok, err)
+	}
+	if got, ok, _ := s.ReviewOf(ctx, "O/R", 7); !ok || got.Name != r.Name {
+		t.Error("the repository's name was matched with case")
+	}
+	if _, ok, _ := s.ReviewOf(ctx, "o/r", 8); ok {
+		t.Error("found a review of #8")
+	}
+	if err := s.SetGaveUp(ctx, r.Name, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.ReviewOf(ctx, "o/r", 7); got.GaveUpHead != "h1" {
+		t.Errorf("gave up on %q", got.GaveUpHead)
+	}
+	if err := s.ForgetGaveUp(ctx, r.Name, "h0"); !errors.Is(err, ErrNotGivenUp) {
+		t.Errorf("forgot a head it did not give up on: %v", err)
+	}
+	if err := s.ForgetGaveUp(ctx, r.Name, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, r.Name); got.GaveUpHead != "" {
+		t.Errorf("still gave up on %q", got.GaveUpHead)
+	}
+	d, _ := s.Add(ctx, "a", "")
+	if err := s.SetGaveUp(ctx, d.Name, "h1"); !errors.Is(err, ErrKind) {
+		t.Errorf("a dev task: %v", err)
+	}
+	if err := s.AbandonReview(ctx, r.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGaveUp(ctx, r.Name, "h1"); !errors.Is(err, ErrMove) {
+		t.Errorf("an ended review task: %v", err)
+	}
+	if _, ok, _ := s.ReviewOf(ctx, "o/r", 7); ok {
+		t.Error("found an ended review task")
+	}
+}
+
+// ADR-20261201T133514Z-6c4560b8: a dev task in review_stuck is retried by
+// its own name: the give-up on its ready head is forgotten, and it is
+// pr_open again. A task that is not stuck is refused.
+func TestRetryADevTask(t *testing.T) {
+	s, _, _ := open(t)
+	d, _ := s.Add(ctx, "a", "")
+	if err := s.Start(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadyHead(ctx, d.Name, "h1", 1); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.AddReview(ctx, ReviewTitle("o/r", 7), "")
+	if err := s.SetGaveUp(ctx, r.Name, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Retry(ctx, d.Name); !errors.Is(err, ErrNotGivenUp) {
+		t.Errorf("a running task: %v", err)
+	}
+	if err := s.StuckOnReview(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	if head, forgot, err := s.Retry(ctx, d.Name); err != nil || head != "h1" || forgot != 1 {
+		t.Fatalf("retry = %q, %v", head, err)
+	}
+	if got, _ := s.Get(ctx, d.Name); got.State != PROpen {
+		t.Errorf("state %s", got.State)
+	}
+	if got, _ := s.Get(ctx, r.Name); got.GaveUpHead != "" {
+		t.Errorf("the review task still gave up on %q", got.GaveUpHead)
 	}
 }

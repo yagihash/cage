@@ -47,8 +47,18 @@ type Watcher struct {
 	// (a fetch) is tried again next round without counting.
 	Launch func(ctx context.Context, t Target) (started bool, err error)
 	// Attempts is how many times the reviewer is started on one head
-	// commit that it leaves without a review. 0 means 2.
+	// commit that it leaves without a review. 0 means 2. Then cage review
+	// gives up on the head (GiveUp).
 	Attempts int
+	// GaveUp reports whether cage review gave up on t's head; the reviewer
+	// is not started on it. GiveUp records that it gives up on t's head,
+	// where the user and the dispatcher read it
+	// (ADR-20261201T133514Z-6c4560b8). It is kept in the task store, not in
+	// the watcher: a restart does not forget it, and the user forgets it
+	// there (cage task retry). With GiveUp nil, the head waits for a new
+	// push.
+	GaveUp func(ctx context.Context, t Target) (bool, error)
+	GiveUp func(ctx context.Context, t Target) error
 	// User is the user's login.
 	User string
 	// StopAfter is the safety catch (ADR-031): after the reviewer has
@@ -226,15 +236,41 @@ func (w *Watcher) round(ctx context.Context) error {
 				}
 				continue
 			}
+			if w.GaveUp != nil {
+				gave, err := w.GaveUp(ctx, t)
+				if err != nil {
+					w.Log.Warn("cannot read whether cage review gave up", "pr", t.String(), "err", err)
+					continue
+				}
+				if gave {
+					if w.DryRun {
+						fmt.Fprintf(w.Out, "%s was given up on: it waits for cage task retry\n", t)
+					}
+					continue // the user's word, or a new push, starts it again
+				}
+			}
 			if w.DryRun {
 				fmt.Fprintf(w.Out, "%s waits for the reviewer\n", t)
 				continue
 			}
 			pull := fmt.Sprintf("%s#%d", repo, n)
 			w.mu.Lock()
-			skip := w.tried[key] >= max // left without a review: wait for a new push
+			skip := w.tried[key] >= max // left without a review
 			busy := w.running[pull]     // one reviewer to a pull request
 			w.mu.Unlock()
+			if skip && w.GiveUp != nil {
+				if err := w.GiveUp(ctx, t); err != nil {
+					w.Log.Warn("cannot give up on the head", "pr", t.String(), "err", err)
+					continue // tried again next round
+				}
+				w.Log.Warn("the reviewer ended without a review as often as it may; gave up on the head", "pr", t.String(), "tries", max)
+				// The store keeps it now. Once the user forgets it, the
+				// reviewer has its tries again.
+				w.mu.Lock()
+				delete(w.tried, key)
+				w.mu.Unlock()
+				continue
+			}
 			if skip || busy {
 				continue
 			}

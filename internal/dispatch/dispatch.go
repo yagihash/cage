@@ -135,7 +135,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	running := 0
 	idle := map[string]bool{}
 	for _, t := range tasks {
-		if t.State != task.Running && t.State != task.PROpen {
+		if !started(t.State) {
 			continue
 		}
 		busy, err := d.Busy(t.Name)
@@ -214,16 +214,44 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		// changes on a guess.
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
-	switch m {
-	case Nobody:
-		return false, d.escalate(ctx, t, "cage stopped waking the developer: "+why+", and the developer cannot move it")
-	case CI, Reviewer, User, Merge, Done:
-		if s.Unsettled {
-			// GitHub has not worked out whether it conflicts: the turn may
-			// be the developer's. Nothing is changed until it says.
-			d.Log.Debug("GitHub has not worked out the merge yet", "task", t.Name)
+	if s.Unsettled && (m == CI || m == Reviewer || m == User || m == Merge || m == Done || m == Stuck) {
+		// GitHub has not worked out whether it conflicts: the turn may be
+		// the developer's. Nothing is changed until it says.
+		d.Log.Debug("GitHub has not worked out the merge yet", "task", t.Name)
+		return false, nil
+	}
+	switch {
+	case m == Stuck:
+		// The user's cage task retry, or a push, lifts it. As in any
+		// other's turn, the head of the last wake is forgotten.
+		if d.DryRun {
+			if t.State != task.ReviewStuck {
+				d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.ReviewStuck, "why", why)
+			}
 			return false, nil
 		}
+		if err := d.Store.ForgetWakeHead(ctx, t.Name); err != nil {
+			return false, err
+		}
+		if t.State == task.ReviewStuck {
+			return false, nil
+		}
+		return false, d.stick(ctx, t, why)
+	case t.State == task.ReviewStuck:
+		// The head moved, or the give-up was forgotten: the task is open
+		// again, and its turn is decided as any other's. One the user
+		// retried since the round read it is pr_open already.
+		if d.DryRun {
+			d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", task.PROpen)
+		} else if err := d.Store.PROpened(ctx, t.Name); err != nil && !errors.Is(err, task.ErrMove) {
+			return false, err
+		} else {
+			d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", task.PROpen, "turn", m)
+		}
+		t.State = task.PROpen
+	}
+	switch m {
+	case CI, Reviewer, User, Merge, Done:
 		// Someone else's turn. The count of wakes is never forgotten
 		// (ADR-049), but the head of the last wake is: the developer's turn
 		// coming back on the same head is a new event, not a developer that
@@ -286,6 +314,22 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 	return true, d.Store.RecordWake(ctx, t.Name, head)
 }
 
+// started reports whether a task in st has started and not ended: a
+// developer may run in it, and its pull request is read.
+func started(st task.State) bool {
+	return st == task.Running || st == task.PROpen || st == task.ReviewStuck
+}
+
+// stick moves the task to review_stuck, and tells the user
+// (ADR-20261201T133514Z-6c4560b8).
+func (d *Dispatcher) stick(ctx context.Context, t task.Task, why string) error {
+	if err := d.Store.StuckOnReview(ctx, t.Name); err != nil {
+		return err
+	}
+	d.Notify.Notify(ctx, t, why+"; the task is "+string(task.ReviewStuck)+": cage task retry "+t.Name+" starts the reviewer on the head again")
+	return nil
+}
+
 // escalate stops the waking of a task that waking does not mend: the task
 // waits for a design decision, with why as its question, and the user is
 // told.
@@ -318,7 +362,7 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 		return nil
 	}
 	for _, t := range tasks {
-		if t.State != task.Running && t.State != task.PROpen {
+		if !started(t.State) {
 			continue
 		}
 		busy, err := d.Busy(t.Name)

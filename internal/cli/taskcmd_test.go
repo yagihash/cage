@@ -669,3 +669,39 @@ func TestTaskWithBothConfigs(t *testing.T) {
 		t.Errorf("add: %d %q", code, e)
 	}
 }
+
+// ADR-20261201T133514Z-6c4560b8: cage task show says the head cage review
+// gave up on, and cage task retry forgets it; a review task it has not
+// given up on is refused, and so is a dev task that is not review_stuck.
+func TestTaskRetry(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := openStore(ac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.AddReview(context.Background(), task.ReviewTitle("o/r", 7), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGaveUp(context.Background(), r.Name, "0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if out, _, _ := cageTask(t, dir, "", "show", r.Name); !strings.Contains(out, "gave up on: 0123456789abcdef") {
+		t.Errorf("show %q", out)
+	}
+	if out, e, code := cageTask(t, dir, "", "retry", r.Name); code != 0 || out != r.Name+"\tthe reviewer is started on 0123456789ab again\n" {
+		t.Errorf("retry: %d %q %q", code, out, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "retry", r.Name); code == 0 || !strings.Contains(e, "has not given up") {
+		t.Errorf("a second retry: %d %q", code, e)
+	}
+	cageTask(t, dir, "", "add", "a dev task")
+	if _, e, code := cageTask(t, dir, "", "retry", agent.TaskName(2)); code == 0 || !strings.Contains(e, "has not given up") {
+		t.Errorf("retry of a dev task: %d %q", code, e)
+	}
+}

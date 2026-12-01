@@ -18,7 +18,7 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top]   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--kind dev|review | --all] [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck, or its review task: the reviewer is started on the head cage review gave up on again)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -145,7 +145,7 @@ func terminator(fs *flag.FlagSet, args []string) (int, []string) {
 func runTask(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	switch sub {
-	case "add", "list", "show", "cancel", "move", "depend", "revise":
+	case "add", "list", "show", "cancel", "move", "depend", "revise", "retry":
 	default:
 		// Without a subcommand, only the help is answered.
 		if err := parseAll(newFlagSet(env, "task", "cage task", taskUsage), args); err != nil {
@@ -252,6 +252,12 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "created: %s\nupdated: %s\n",
 			t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
 		showDeps(env.Stdout, t)
+		if t.State == task.ReviewStuck {
+			fmt.Fprintf(env.Stdout, "cage review gave up on: %s (cage task retry %s starts the reviewer on it again)\n", t.ReadyHead, t.Name)
+		}
+		if t.GaveUpHead != "" {
+			fmt.Fprintf(env.Stdout, "gave up on: %s (cage task retry %s starts the reviewer on it again)\n", t.GaveUpHead, t.Name)
+		}
 		if t.State == task.DesignQuestion && t.Question != "" {
 			fmt.Fprintf(env.Stdout, "question:\n%s\n", indent(printable(t.Question)))
 		}
@@ -301,6 +307,22 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			return err
 		}
 		fmt.Fprintf(env.Stdout, "%s\tcancelled\n", pos[0])
+	case "retry":
+		// cage review reads it at its next round, and the dispatcher at its
+		// (ADR-20261201T133514Z-6c4560b8).
+		head, forgot, err := s.Retry(ctx, pos[0])
+		if errors.Is(err, task.ErrNotGivenUp) {
+			return fmt.Errorf("cage review has not given up on %s (a review task it gave up on, or a dev task in %s, is retried)", pos[0], task.ReviewStuck)
+		}
+		if err != nil {
+			return err
+		}
+		if forgot == 0 {
+			// The head had moved: the reviewer starts on the new one anyway.
+			fmt.Fprintf(env.Stdout, "%s\tpr_open (cage review no longer holds %.12s as given up on)\n", pos[0], head)
+			break
+		}
+		fmt.Fprintf(env.Stdout, "%s\tthe reviewer is started on %.12s again\n", pos[0], head)
 	}
 	return nil
 }

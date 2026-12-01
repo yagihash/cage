@@ -111,6 +111,6 @@ func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch
 		if err != nil {
 			return nil, err
 		}
-		return &gate.TaskState{Started: t.State == task.Running || t.State == task.PROpen, ReadyHead: t.ReadyHead}, nil
+		return &gate.TaskState{Started: t.State == task.Running || t.State == task.PROpen || t.State == task.ReviewStuck, ReadyHead: t.ReadyHead}, nil
 	}
 }
