@@ -235,6 +235,7 @@ type ghPull struct {
 	} `json:"base"`
 	Head struct {
 		SHA string `json:"sha"`
+		Ref string `json:"ref"`
 	} `json:"head"`
 }
 
@@ -380,7 +381,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 	}
 	pr := PullRequest{
 		Number: p.Number, State: p.state(), Draft: p.Draft, Author: p.User.Login, Base: p.Base.Ref,
-		DefaultBranch: p.Base.Repo.DefaultBranch, HeadSHA: p.Head.SHA, Body: p.Body,
+		DefaultBranch: p.Base.Repo.DefaultBranch, HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref, Body: p.Body,
 		ChangedFiles: p.ChangedFiles, FilesAt: p.Head.SHA,
 	}
 	files, err := list[struct {

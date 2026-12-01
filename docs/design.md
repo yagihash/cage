@@ -276,6 +276,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
   - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く（[ADR-041](./adr/041.md)）。
+  - cage のタスクのブランチ（`cage/<名前>`）の PR なら、タスクが着手中（`running` か `pr_open`）で、developer が ready で終えた head（タスクのデータベースの ready の head）が、PR の head と同じであること。gate はタスクのデータベースを読むだけで、読めないときは通さない（[ADR-20261201T004307Z-c7a5e86a](./adr/draft/20261201T004307Z-c7a5e86a.md)）。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない（ADR-029）。
 - 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る（[ADR-043](./adr/043.md)）。

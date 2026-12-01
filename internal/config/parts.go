@@ -175,6 +175,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		{ps.Reviewer, agentFor(ReviewerRole, p.Reviewer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Gate, gate.Config{
 			GitHub: gh, User: who.User, Reviewer: who.Apps.Reviewer.Slug, App: who.Apps.Gate.Slug, TokenPolicy: gatePolicy, Policy: policyPath,
+			Tasks: ps.Developer,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
 		{ps.Dispatch, dispatch.Config{
