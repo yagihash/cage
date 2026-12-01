@@ -21,9 +21,9 @@ type Snapshot struct {
 	// Ended says, with no open pull request, that the branch has one that
 	// merged or closed.
 	Ended bool
-	// ReviewerGaveUp says cage review stopped starting the reviewer on the
-	// head (ADR-029). Nothing sets it yet: until something does, a head the
-	// reviewer gave up on waits for the reviewer.
+	// ReviewerGaveUp says cage review gave up on the head: the task store
+	// keeps it on the pull request's review task
+	// (ADR-20261201T133514Z-6c4560b8).
 	ReviewerGaveUp bool
 	// CI is the CI App's check on the pull request's head.
 	CI github.CIResult
@@ -64,6 +64,11 @@ func (d *Dispatcher) snapshot(ctx context.Context, t task.Task) (Snapshot, error
 		return s, err
 	}
 	s.Talk = tl.Live()
+	k, ok, err := d.Store.ReviewOf(ctx, d.Repo, s.Pull.Number)
+	if err != nil {
+		return s, err
+	}
+	s.ReviewerGaveUp = ok && k.GaveUpHead == s.Pull.Head
 	// One head for all of it: a push in the middle would pair CI of the
 	// old head with what was said of the new one. The next round reads it
 	// again.

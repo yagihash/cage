@@ -20,8 +20,9 @@ const (
 	CI Mover = "ci"
 	// Reviewer: the head waits for the reviewer's verdict.
 	Reviewer Mover = "reviewer"
-	// User: the reviewer handed the pull request to the user, or the user's
-	// change request is on an older commit; only the user lifts it.
+	// User: the reviewer handed the pull request to the user, cage review
+	// gave up on the head, or the user's change request is on an older
+	// commit; only the user lifts it.
 	User Mover = "user"
 	// Merge: the reviewer approved the head; the gate and the merge (or the
 	// user's approval, which the gate asks for) are next.
@@ -29,10 +30,6 @@ const (
 	// Done: the task's pull request has merged or closed; the round's sync
 	// ends the task.
 	Done Mover = "done"
-	// Nobody: the one whose turn it is has given up on the head, and the
-	// developer cannot move it either; the task goes to the user as a
-	// design question.
-	Nobody Mover = "nobody"
 )
 
 // Turn decides whose move a started task waits for, from its snapshot
@@ -80,7 +77,7 @@ func Turn(t task.Task, s Snapshot, reviewer, user string) (m Mover, why string) 
 	case onHead && prev.State == "APPROVED":
 		return Merge, "the reviewer approved the head"
 	case s.ReviewerGaveUp:
-		return Nobody, "cage review stopped starting the reviewer on the head"
+		return User, "cage review gave up on the head: it waits for cage task retry"
 	}
 	return Reviewer, "the head has no verdict of the reviewer yet"
 }

@@ -99,6 +99,7 @@ $ cage task list [--kind review | --all]|show NAME [--json] --config agent.yaml 
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える（ADR-039）
 $ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある（ADR-039）
+$ cage task retry NAME                                         # cage review があきらめた head に、reviewer を起動し直す（ADR-20261201T133514Z-6c4560b8）
 $ cage jwks export                    # JWKS と OIDC discovery の文書を出す
 git-remote-cage                        # git が push のときに呼ぶ remote helper
 ```
@@ -267,7 +268,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - 承認の数の要件は 0 にする。
   - bypass は、admin の PR からのマージ（ユーザーの名義で大事な場所を変える PR のため）と、gh-infra の App に限る。
 - gate は、ユーザーの Mac の上で `cage gate` として動かし続け、開いている PR を決まった間隔で見る。
-- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
+- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer が同じ head でレビューを出さずに決まった回数終わったら、`cage review` はその head をあきらめたことを、その PR のレビューのタスクに記録する。ユーザーが `cage task retry` で記録を消すか、新しい push が来るまで、その head には起動しない。dispatcher は、それをユーザーの番とし、developer のタスクを `review_stuck` にする（[ADR-20261201T133514Z-6c4560b8](./adr/draft/20261201T133514Z-6c4560b8.md)）。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
 - gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ）。

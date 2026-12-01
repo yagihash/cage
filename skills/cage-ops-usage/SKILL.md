@@ -34,7 +34,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - `cage project info`: the project's fixed facts as JSON. Use these values; never look them up or guess them.
 - `cage project check [--json]`: each GitHub-side condition as holds, fails or undecided.
-- `cage task add|list|show|cancel|move|depend|revise`: the project's tasks. Never touch the store's files.
+- `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a review task that cage review gave up on (the reviewer ended without a review as often as it may on the head; `cage task show` says `gave up on:`) and starts the reviewer on that head again. Never touch the store's files.
 - `cage up`: runs the project in the foreground until Ctrl-C.
 
 ## Task states

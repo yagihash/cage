@@ -47,7 +47,7 @@ func TestTurn(t *testing.T) {
 		"reviewer asks on the head, user on an older one": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
 			say(usr, "CHANGES_REQUESTED", "h0", "no"), say(rev, "CHANGES_REQUESTED", "h1", "")}}, Developer},
 		"merged or closed": {ready, Snapshot{Ended: true}, Done},
-		"reviewer gave up": {ready, Snapshot{Pull: pull, CI: passed, ReviewerGaveUp: true}, Nobody},
+		"reviewer gave up": {ready, Snapshot{Pull: pull, CI: passed, ReviewerGaveUp: true}, User},
 	} {
 		if got, why := Turn(c.t, c.s, rev, usr); got != c.want {
 			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)

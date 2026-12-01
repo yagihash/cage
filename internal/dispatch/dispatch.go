@@ -215,8 +215,6 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
 	switch m {
-	case Nobody:
-		return false, d.escalate(ctx, t, "cage stopped waking the developer: "+why+", and the developer cannot move it")
 	case CI, Reviewer, User, Merge, Done:
 		if s.Unsettled {
 			// GitHub has not worked out whether it conflicts: the turn may

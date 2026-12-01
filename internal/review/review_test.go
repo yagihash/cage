@@ -239,3 +239,38 @@ func TestAFailedHandOverIsRetriedABoundedNumberOfTimes(t *testing.T) {
 		t.Errorf("after a push: %v, want one hand-over", calls)
 	}
 }
+
+// ADR-20261201T133514Z-6c4560b8: after the tries on a head, cage review
+// gives up on it once, where it is kept; it is not started on the head
+// while that stands, and has its tries again once the user forgets it. A
+// give-up that fails is tried again.
+func TestGivingUpIsKeptOutside(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "a", CIOK: true}}}
+	launches, gaveUp, failing := 0, map[Target]bool{}, true
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(context.Context, Target) (bool, error) { launches++; return true, nil },
+		GaveUp: func(_ context.Context, t Target) (bool, error) {
+			return gaveUp[Target{Repo: t.Repo, N: t.N, Head: t.Head}], nil
+		},
+		GiveUp: func(_ context.Context, t Target) error {
+			if failing {
+				failing = false
+				return errors.New("locked")
+			}
+			gaveUp[Target{Repo: t.Repo, N: t.N, Head: t.Head}] = true
+			return nil
+		}}
+	for i := 0; i < 6; i++ {
+		w.Round(context.Background())
+	}
+	if launches != 2 || len(gaveUp) != 1 {
+		t.Fatalf("%d launches, gave up on %v", launches, gaveUp)
+	}
+	gaveUp = map[Target]bool{} // cage review retry
+	for i := 0; i < 3; i++ {
+		w.Round(context.Background())
+	}
+	if launches != 4 || len(gaveUp) != 1 {
+		t.Errorf("after the retry: %d launches, gave up on %v", launches, gaveUp)
+	}
+}

@@ -43,8 +43,8 @@ func snapshotRig(t *testing.T, pulls, checks, pull, timeline string) *rig {
 }
 
 // ADR-20261201T004307Z-c7a5e86a: the snapshot reads the pull request once:
-// its head and draft, CI on the head, the conflict, and what was said,
-// without the dismissed reviews.
+// its head and draft, CI on the head, the conflict, what was said, without
+// the dismissed reviews, and whether cage review gave up on the head.
 func TestSnapshot(t *testing.T) {
 	r := snapshotRig(t,
 		`[{"number":7,"draft":false,"head":{"sha":"h1"}}]`,
@@ -55,12 +55,20 @@ func TestSnapshot(t *testing.T) {
 		  {"event":"reviewed","id":2,"user":{"login":"rev[bot]"},"state":"approved","commit_id":"h1","body":"ok"},
 		  {"event":"commented","actor":{"login":"u"},"body":"hi"}]`)
 	n := r.add(t, task.PROpen)
+	// cage review gave up on the head (ADR-20261201T133514Z-6c4560b8).
+	k, err := r.store.AddReview(ctx, task.ReviewTitle("o/r", 7), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SetGaveUp(ctx, k.Name, "h1"); err != nil {
+		t.Fatal(err)
+	}
 	tk, _ := r.store.Get(ctx, n)
 	s, err := r.d.snapshot(ctx, tk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Pull != (github.OpenPull{Number: 7, Head: "h1"}) || s.CI.State != github.CIPassed || !s.Conflict || s.Base != "main" {
+	if s.Pull != (github.OpenPull{Number: 7, Head: "h1"}) || s.CI.State != github.CIPassed || !s.Conflict || s.Base != "main" || !s.ReviewerGaveUp {
 		t.Errorf("snapshot = %+v", s)
 	}
 	if len(s.Talk) != 2 || s.Talk[0].ReviewID != 2 || s.Talk[1].Body != "hi" {
