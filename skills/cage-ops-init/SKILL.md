@@ -6,7 +6,7 @@ description: Initialize a cages repository for cage, once per repository. Publis
 
 # Initializing a cages repository
 
-You are the operator, working with the user's own identity. Ask the user one question at a time, with your recommendation, for anything that is the user's to decide. Never guess an ID, a slug or a login: read it from a command or ask.
+You are the operator, working with the user's own identity. Ask the user one question at a time, with your recommendation, for anything that is the user's to decide. Commit, push and open pull requests in the cages repository without asking; report what you did. Never guess an ID, a slug or a login: read it from a command or ask.
 
 ## First
 

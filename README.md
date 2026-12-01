@@ -22,7 +22,7 @@ The design is in [docs/design.md](docs/design.md), and the decisions are in [doc
 
 ## Getting started
 
-cage is set up by an *operator*: Claude Code working in your cages repository with your own identity, guided by cage's operator skills. The skills ask you for what only you can decide (your Apps, ports, models), fill in the rest from `cage project info`, and open pull requests for the GitHub side; cage checks the result.
+cage is set up and run by an *operator*: Claude Code working in your cages repository with your own identity, guided by cage's operator skills. The skills ask you for what only you can decide (your Apps, ports, models), fill in the rest from `cage project info`, and open pull requests for the GitHub side; cage checks the result. The operator commits to the cages repository, starts `cage up`, and keeps the project's goals with you, without asking each time.
 
 ### 1. Install cage and create the machine's key
 
@@ -43,8 +43,8 @@ The skills are released with cage's tags; `--pin` installs the ones that go with
 | Skill | What it does |
 |---|---|
 | `cage-ops-init` | Once per cages repository: works out the issuer (the GitHub Pages URL), writes `cages.yaml` with the defaults new projects copy (your login and the three Apps), and exports the JWKS to `.pages/`. |
-| `cage-ops-setup` | Per project: writes `<project>/cage.yaml` and the agents' prompts, then brings the target repository's GitHub side to where `cage project check` holds: ghmint policies, CI and auto-merge by pull request on the target repository, and repository settings and rulesets by pull request on the repository you manage them in. Also used to fix a project whose `cage up` refuses to start. |
-| `cage-ops-usage` | How cage works and what an operator must never do; for questions and for working out why a task or a pull request is stuck. |
+| `cage-ops-setup` | Per project: writes `<project>/cage.yaml` and the agents' prompts, then brings the target repository's GitHub side to where `cage project check` holds: ghmint policies, CI and auto-merge by pull request on the target repository, and repository settings and rulesets by pull request on the repository you manage them in. Then it starts `cage up` and the operator's recurring jobs. Also used to fix a project whose `cage up` refuses to start. |
+| `cage-ops-usage` | How cage works, what the operator does without asking and what it must never do, and its recurring jobs: turning the reviewers' follow-ups into tasks, and watching the progress toward the goals (the check on the planner). Also for working out why a task or a pull request is stuck. |
 
 ### 3. Set up with Claude Code
 
@@ -57,7 +57,7 @@ It is done when `cage project check` reads `holds` on every line, in the project
 
 ### 4. Add tasks and run
 
-In the project directory (the operator can add tasks for you, too):
+In the project directory (the operator adds tasks and starts `cage up` for you, too):
 
 ```sh
 cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
@@ -81,6 +81,7 @@ cages/
     prompts/planner.md     # with a planner: instructions for the planner
     goals.md               # with a planner: what the project is for; you or the operator write it
     policy/gate.rego       # optional: the project's gate policy
+    follow-ups.md          # the operator's record of the reviewers' follow-ups it sorted
 ```
 
 ```yaml
