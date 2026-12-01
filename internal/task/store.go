@@ -124,6 +124,18 @@ type Task struct {
 	// Session is the id of the developer's conversation, kept so that the
 	// developer can be resumed (ADR-037). Empty until it is known.
 	Session string `json:"session,omitempty"`
+	// ReadyHead is the head commit of the pull request when the developer
+	// last ended as ready: what the gate may pass. Empty while the developer
+	// works, after it asked a question, and until it ends as ready
+	// (ADR-20261201T004307Z-c7a5e86a).
+	ReadyHead string `json:"ready_head,omitempty"`
+	// Question is what the task waits for while it waits for a design
+	// decision: the developer's question, or why cage stopped waking it.
+	Question string `json:"question,omitempty"`
+	// Starts counts the runs of a developer on the task (each cage agent
+	// run --task). A ready head is kept only for the run that ended: one
+	// that started since is still at work.
+	Starts int `json:"starts,omitempty"`
 }
 
 // Dependency is a task another one depends on, as it is now.
@@ -166,7 +178,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 7
+const schemaVersion = 8
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -332,6 +344,20 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			// task, not per cause.
 			if err := wakesPerTask(ctx, tx); err != nil {
 				return err
+			}
+		}
+		if v < 8 {
+			// Form 8 (ADR-20261201T004307Z-c7a5e86a) adds the head the
+			// developer ended as ready on, the design question, and the
+			// count of the developer's starts.
+			for _, q := range []string{
+				"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
+				"ALTER TABLE tasks ADD COLUMN question TEXT NOT NULL DEFAULT ''",
+				"ALTER TABLE tasks ADD COLUMN starts INTEGER NOT NULL DEFAULT 0",
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
 			}
 		}
 		_, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(schemaVersion))
@@ -761,13 +787,13 @@ func (s *Store) Revise(ctx context.Context, name string, title, body *string, at
 		}
 		// The rank is the place it had; it is written only if asked for.
 		if at == (Place{}) {
-			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, updated_at = ? WHERE name = ?", t, b, Waiting, now, name)
+			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, ready_head = '', question = '', updated_at = ? WHERE name = ?", t, b, Waiting, now, name)
 		} else {
 			var rank string
 			if rank, err = placeRank(ctx, tx, name, at); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, rank = ?, updated_at = ? WHERE name = ?", t, b, Waiting, rank, now, name)
+			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, rank = ?, ready_head = '', question = '', updated_at = ? WHERE name = ?", t, b, Waiting, rank, now, name)
 		}
 		if err != nil {
 			return err
@@ -891,7 +917,7 @@ func reaches(edges map[string][]string, from, to string) bool {
 // listQuery reads the tasks in the order of their ranks. The position is
 // the count of the tasks that wait up to and including the row.
 const listQuery = "SELECT number, name, title, body, kind, state, created_at, updated_at, " +
-	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank, session FROM tasks"
+	"CASE WHEN state = 'waiting' AND kind = 'dev' THEN SUM(state = 'waiting' AND kind = 'dev') OVER (ORDER BY rank) ELSE 0 END, rank, session, ready_head, question, starts FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
@@ -899,7 +925,7 @@ func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
 	var rank string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank, &t.Session); err != nil {
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.Kind, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.ReadyHead, &t.Question, &t.Starts); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -1105,7 +1131,12 @@ func (s *Store) SetSession(ctx context.Context, name, session string) error {
 
 // Start moves the task to running: cage agent run makes it, for a task that
 // waits, or one whose agent is started again.
-func (s *Store) Start(ctx context.Context, name string) error { return s.move(ctx, name, Running) }
+func (s *Store) Start(ctx context.Context, name string) error {
+	return s.move(ctx, name, Running, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE tasks SET ready_head = '', starts = starts + 1 WHERE name = ?", name)
+		return err
+	})
+}
 
 // Cancel stops the task from being started. Only a task that waits, or
 // waits for a design decision (it was split or dropped), can be
@@ -1126,16 +1157,66 @@ func (s *Store) End(ctx context.Context, name string, to State) error {
 // developer runs in it. A developer that starts again makes it running (ADR-036).
 func (s *Store) PROpened(ctx context.Context, name string) error { return s.move(ctx, name, PROpen) }
 
-// AskDesign moves the task to design_question: the dispatcher has stopped
-// waking its developer, because it stays its turn after the most wakes
-// (ADR-037).
-// The counts of wakes are forgotten, so that they start again when the
-// decision has been made.
-func (s *Store) AskDesign(ctx context.Context, name string) error {
+// AskDesign moves the task to design_question, with what it waits for: the
+// developer's question, or why the dispatcher stopped waking it (ADR-037,
+// ADR-20261201T004307Z-c7a5e86a), as Question cuts it. The counts of wakes
+// are forgotten, so that they start again when the decision has been made,
+// and so is the ready head: nothing of the task is ready until the
+// developer ends as ready again.
+func (s *Store) AskDesign(ctx context.Context, name, question string) error {
 	return s.move(ctx, name, DesignQuestion, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET ready_head = '', question = ? WHERE name = ?", Question(question), name); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name)
 		return err
 	})
+}
+
+// Question is a design question as the store keeps it: trimmed, and cut to
+// MaxBody bytes.
+func Question(q string) string {
+	q = strings.TrimSpace(q)
+	if len(q) > MaxBody {
+		q = strings.ToValidUTF8(q[:MaxBody], "")
+	}
+	return q
+}
+
+// ErrStale means a developer started on the task again since the run whose
+// end was being recorded.
+var ErrStale = errors.New("a developer started on the task again")
+
+// SetReadyHead keeps head as the pull request's head the developer of a
+// started task ended as ready on, in the run that was the task's starts-th:
+// if another has started since, it is ErrStale, and nothing is kept. A task
+// that is not started is refused: its pull request is not to be passed.
+func (s *Store) SetReadyHead(ctx context.Context, name, head string, starts int) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		var n int
+		err := tx.QueryRowContext(ctx, "SELECT state, starts FROM tasks WHERE name = ?", name).Scan(&st, &n)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		if st != Running && st != PROpen {
+			return fmt.Errorf("%s is %s: only a started task ends as ready: %w", name, st, ErrMove)
+		}
+		if n != starts {
+			return fmt.Errorf("%s: %w", name, ErrStale)
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET ready_head = ? WHERE name = ?", head, name)
+		return err
+	})
+}
+
+// ForgetReadyHead forgets the task's ready head: its developer works again.
+func (s *Store) ForgetReadyHead(ctx context.Context, name string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE tasks SET ready_head = '' WHERE name = ?", name)
+	return err
 }
 
 // WakeCount is what the store keeps of the wakes of a task's developer:

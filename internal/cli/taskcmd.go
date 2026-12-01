@@ -252,6 +252,9 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "created: %s\nupdated: %s\n",
 			t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
 		showDeps(env.Stdout, t)
+		if t.State == task.DesignQuestion && t.Question != "" {
+			fmt.Fprintf(env.Stdout, "question:\n%s\n", indent(printable(t.Question)))
+		}
 		if t.Body != "" {
 			fmt.Fprintf(env.Stdout, "\n%s\n", strings.TrimRight(printable(t.Body), "\n"))
 		}
@@ -334,6 +337,11 @@ func listTasks(ctx context.Context, env Env, s *task.Store, kind task.Kind, all,
 		fmt.Fprintf(env.Stdout, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
 	}
 	return nil
+}
+
+// indent puts two spaces before each line of s.
+func indent(s string) string {
+	return "  " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n  ")
 }
 
 // showDeps says what a task waits for, and which of it will never come.

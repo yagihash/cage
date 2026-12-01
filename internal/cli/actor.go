@@ -49,6 +49,9 @@ type AgentActor struct {
 	// may be empty.
 	GitHub *github.Client
 	Repo   string
+	// Ended is told how each run of a developer ended, once it has and its
+	// session is kept; nil tells nobody.
+	Ended func(ctx context.Context, name string, o dispatch.Outcome) error
 
 	wg sync.WaitGroup
 	// inflight counts the runs the actor has in the background for a task,
@@ -198,6 +201,15 @@ func (a *AgentActor) resumeArgs(session, message string) []string {
 	return []string{"--resume", session, "-p", message}
 }
 
+// endSchema is the JSON schema of the developer's structured output: how
+// its run ends (ADR-20261201T004307Z-c7a5e86a). claude holds the developer's
+// last answer to it, and puts it in the result's structured_output.
+const endSchema = `{"type":"object","properties":{` +
+	`"status":{"type":"string","enum":["ready","question"],"description":"ready: the pull request is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +
+	`"question":{"type":"string","description":"With status question: the question for the user, the options, and the one you recommend."},` +
+	`"report":{"type":"string","description":"What you did, and what you left out."}` +
+	`},"required":["status","report"]}`
+
 // result is the part of claude's JSON result that is read: its structure,
 // not the developer's text in result.
 type result struct {
@@ -205,6 +217,11 @@ type result struct {
 	IsError   bool            `json:"is_error"`
 	Error     json.RawMessage `json:"error"`
 	Errors    json.RawMessage `json:"errors"`
+	// Structured is the developer's answer to endSchema.
+	Structured *struct {
+		Status   string `json:"status"`
+		Question string `json:"question"`
+	} `json:"structured_output"`
 }
 
 func readResult(path string) (result, bool) {
@@ -303,6 +320,10 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		report()
 		mu.Unlock()
 		ended <- end{p, err}
+		// After the caller can see the end: Ended reads GitHub.
+		if p != "" {
+			a.ended(name, p)
+		}
 	}()
 	wait := a.LockWait
 	if wait == 0 {
@@ -391,7 +412,7 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		stderr = io.MultiWriter(bestEffort{errFile}, bestEffort{lines})
 	}
 	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
-		"--", "--append-system-prompt", string(prompt), "--output-format", "json"}, claudeArgs...)
+		"--", "--append-system-prompt", string(prompt), "--output-format", "json", "--json-schema", endSchema}, claudeArgs...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
 	err = cmd.Run()
@@ -431,6 +452,29 @@ func (a *AgentActor) keepSession(name, resultPath string, runErr error) {
 		return
 	}
 	log.Info("the developer ended; its session is kept", "session", r.SessionID, "run_err", runErr)
+}
+
+// ended tells Ended how the run whose result is at path ended. A run with
+// no session (it failed before claude ran) is not told: the developer did
+// not run. One with no structured output is an end that said nothing:
+// Ended still reads the pull request.
+func (a *AgentActor) ended(name, path string) {
+	if a.Ended == nil {
+		return
+	}
+	r, ok := readResult(path)
+	if !ok || r.SessionID == "" {
+		return // the developer did not run: its end says nothing of the task
+	}
+	var o dispatch.Outcome
+	if r.Structured != nil {
+		o = dispatch.Outcome{Status: r.Structured.Status, Question: r.Structured.Question}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := a.Ended(ctx, name, o); err != nil {
+		a.Log.Warn("cannot check how the developer ended", "task", name, "result", path, "err", err)
+	}
 }
 
 // Wait waits for the developers started to end and their sessions to be

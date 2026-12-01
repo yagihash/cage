@@ -12,20 +12,34 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 )
 
+// OpenPull is the open pull request of a branch, as OpenPull reads it.
+type OpenPull struct {
+	Number int
+	Head   string
+	Draft  bool
+}
+
 // OpenPullOfBranch reads the open pull request of repo whose head is branch
 // (of repo itself, not a fork). It returns 0 and no head when there is none.
 func (g *Client) OpenPullOfBranch(ctx context.Context, repo, branch string) (int, string, error) {
+	p, err := g.OpenPull(ctx, repo, branch)
+	return p.Number, p.Head, err
+}
+
+// OpenPull reads the open pull request of repo whose head is branch (of
+// repo itself, not a fork). Its Number is 0 when there is none.
+func (g *Client) OpenPull(ctx context.Context, repo, branch string) (OpenPull, error) {
 	owner, _, ok := strings.Cut(repo, "/")
 	if !ok {
-		return 0, "", fmt.Errorf("repository %q is not owner/name", repo)
+		return OpenPull{}, fmt.Errorf("repository %q is not owner/name", repo)
 	}
 	var pulls []pull
 	path := "/repos/" + repo + "/pulls?state=open&per_page=100&head=" + url.QueryEscape(owner+":"+branch)
 	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
-		return 0, "", err
+		return OpenPull{}, err
 	}
 	if len(pulls) == 0 {
-		return 0, "", nil
+		return OpenPull{}, nil
 	}
 	if len(pulls) > 1 {
 		// One task has one branch and one pull request: this is a mistake
@@ -37,7 +51,7 @@ func (g *Client) OpenPullOfBranch(ctx context.Context, repo, branch string) (int
 		g.Logger().Warn("more than one open pull request on one head branch; taking the first",
 			"repo", repo, "branch", branch, "pulls", nums)
 	}
-	return pulls[0].Number, pulls[0].Head.SHA, nil
+	return OpenPull{Number: pulls[0].Number, Head: pulls[0].Head.SHA, Draft: pulls[0].Draft}, nil
 }
 
 // CIFailure is a CI check that concluded badly.

@@ -560,7 +560,10 @@ func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
 	defer s.Close()
 	tk, _ := s.Add(ctx0, "the question", "old")
 	s.Start(ctx0, tk.Name)
-	s.AskDesign(ctx0, tk.Name)
+	s.AskDesign(ctx0, tk.Name, "A or B?\nI recommend A.")
+	if out, _, code := cageTask(t, dir, "", "show", tk.Name); code != 0 || !strings.Contains(out, "question:\n  A or B?\n  I recommend A.\n") {
+		t.Errorf("show of a design question: %d %q", code, out)
+	}
 	if e, code := runAgentTask(t, dir, "--task", tk.Name); code == 0 || !strings.Contains(e, "cage task revise") {
 		t.Errorf("agent run on a design question: %d %s", code, e)
 	}
@@ -594,7 +597,7 @@ func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
 	// A task that waits for a design decision can be cancelled (it was split).
 	tk2, _ := s.Add(ctx0, "split me", "")
 	s.Start(ctx0, tk2.Name)
-	s.AskDesign(ctx0, tk2.Name)
+	s.AskDesign(ctx0, tk2.Name, "q")
 	if out, _, code := cageTask(t, dir, "", "cancel", tk2.Name); code != 0 || strings.TrimSpace(out) != tk2.Name+"\tcancelled" {
 		t.Errorf("cancel of a design question: %d %q", code, out)
 	}

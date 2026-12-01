@@ -113,6 +113,9 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Log:     log,
 		DryRun:  *dryRun,
 	}
+	if a, ok := actor.(*AgentActor); ok {
+		a.Ended = d.Ended
+	}
 	if *once {
 		return d.Round(ctx)
 	}

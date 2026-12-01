@@ -247,6 +247,13 @@ func (d *Dispatcher) one(ctx context.Context, t task.Task, free bool) (bool, err
 		d.Log.Debug("no free developer", "task", t.Name, "reasons", causes)
 		return false, nil
 	}
+	// The developer works again: nothing of the task is ready until it ends
+	// as ready again (ADR-20261201T004307Z-c7a5e86a).
+	if !d.DryRun && t.ReadyHead != "" {
+		if err := d.Store.ForgetReadyHead(ctx, t.Name); err != nil {
+			return false, err
+		}
+	}
 	if err := d.Actor.Wake(ctx, Wake{Task: t, Findings: fix}); err != nil {
 		// A developer that ended before it took the task (claude not found)
 		// is counted: it would fail the same way every round, and the count
@@ -278,12 +285,12 @@ func (d *Dispatcher) escalate(ctx context.Context, t task.Task, reasons []string
 		d.Log.Info("would stop waking and ask for a design decision", "task", t.Name, "reasons", reasons, "stuck", stuck)
 		return nil
 	}
-	if err := d.Store.AskDesign(ctx, t.Name); err != nil {
-		return err
-	}
 	why := fmt.Sprintf("the developer ended without a push (the head commit is the same) after it was woken, and %v still holds", reasons)
 	if stuck {
 		why = fmt.Sprintf("the developer was woken %d times (a wake in which it did not start counts too: see the log), and %v still holds", MaxWakes, reasons)
+	}
+	if err := d.Store.AskDesign(ctx, t.Name, "cage stopped waking the developer: "+why+"."); err != nil {
+		return err
 	}
 	d.Notify.Notify(ctx, t, why+"; waking stops, and the task waits for a design decision")
 	return nil
