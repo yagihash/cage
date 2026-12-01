@@ -395,7 +395,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 13
+const schemaVersion = 14
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-066): a cage too old
@@ -744,6 +744,13 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
 				}
+			}
+		}
+		if v < 14 {
+			// Form 14 (ADR-062) moves the review tasks to
+			// the review queue: the tasks are the developers' only.
+			if err := moveReviewTasks(ctx, tx); err != nil {
+				return err
 			}
 		}
 		// Written only on an upgrade: a store opened at its form keeps who
@@ -1582,8 +1589,9 @@ func (s *Store) Retry(ctx context.Context, name string) (head string, forgot int
 			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, now, name); err != nil {
 				return err
 			}
-			r, err = tx.ExecContext(ctx, "UPDATE tasks SET gave_up_head = '', updated_at = ? WHERE kind = ? AND gave_up_head = ? AND state NOT IN (?, ?, ?)",
-				now, Review, ready, Merged, Closed, Cancelled)
+			// The review queue's open rows (ADR-062).
+			r, err = tx.ExecContext(ctx, "UPDATE reviews SET gave_up_head = '', updated_at = ? WHERE gave_up_head = ? AND state = ?",
+				now, ready, ReviewOpen)
 		default:
 			return fmt.Errorf("%s: %w", name, ErrNotGivenUp)
 		}

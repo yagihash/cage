@@ -382,19 +382,25 @@ func testUpgrade(t *testing.T, form int) {
 	defer s.Close()
 	wantOrder(t, s, agent.TaskName(1), agent.TaskName(5), agent.TaskName(7))
 	all, _ := s.ListAll(ctx)
-	if len(all) != 5 {
+	if len(all) != 3 {
 		t.Fatalf("%d tasks after the upgrade", len(all))
 	}
 	for _, tk := range all {
 		if tk.State != sts[tk.Number] {
 			t.Errorf("%s is %s, was %s", tk.Name, tk.State, sts[tk.Number])
 		}
-		if want := titles[tk.Number] != ""; (tk.Kind == Review) != want {
+		if tk.Kind != Dev {
 			t.Errorf("%s is %s", tk.Name, tk.Kind)
 		}
-		if tk.Kind == Review && tk.Position != 0 {
-			t.Errorf("review task %s has position %d", tk.Name, tk.Position)
-		}
+	}
+	// The review tasks are the review queue's rows now, with their names
+	// (ADR-062).
+	rows, err := s.Reviews().List(ctx, true)
+	if err != nil || len(rows) != 2 || rows[0].Name != agent.TaskName(4) && rows[1].Name != agent.TaskName(4) {
+		t.Errorf("reviews %+v, %v", rows, err)
+	}
+	if r, ok, _ := s.Reviews().Of(ctx, "o/r", 2); !ok || r.Name != agent.TaskName(2) {
+		t.Errorf("review of #2: %+v", r)
 	}
 	// The waiting review task is not one that a developer is given.
 	if st, err := s.Startable(ctx); err != nil || len(st) != 1 || st[0].Name != agent.TaskName(7) {

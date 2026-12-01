@@ -44,7 +44,7 @@ var fetchBase = func(g *safeGit, repo, token string) error {
 // cut from origin/main (ADR-035). It is git run outside the sandbox, with
 // the guards of ADR-028 and ADR-030. Nothing is left of a failed try.
 func createTask(ctx context.Context, c agent.Config, name string, token func(context.Context) (string, error)) error {
-	if !agent.ValidTaskName(name) {
+	if !agent.ValidReviewName(name) { // a task's name, or a review's
 		return fmt.Errorf("%q is not a task name", name)
 	}
 	return cloneOfMain(ctx, c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name), agent.TaskBranch(name), token)

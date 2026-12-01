@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -239,6 +241,72 @@ func oneRow(r sql.Result, name string) error {
 	}
 	if n == 0 {
 		return fmt.Errorf("%s: %w", name, ErrNoReview)
+	}
+	return nil
+}
+
+// moveReviewTasks is form 14 (ADR-062): each review task
+// becomes a row of the review queue, with its name, so that its worktree,
+// generated files and lock stay its own, and leaves the tasks. One never
+// started (cancelled) is dropped. One that has not ended is open, unless
+// its pull request has a newer one (then it is closed: a pull request has
+// one open row). The tasks' numbers stay as they are.
+func moveReviewTasks(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "SELECT name, title, state, gave_up_head, created_at, updated_at FROM tasks WHERE kind = 'review' ORDER BY number DESC")
+	if err != nil {
+		return err
+	}
+	type old struct{ name, title, state, gaveUp, created, updated string }
+	var olds []old
+	for rows.Next() {
+		var o old
+		if err := rows.Scan(&o.name, &o.title, &o.state, &o.gaveUp, &o.created, &o.updated); err != nil {
+			rows.Close()
+			return err
+		}
+		olds = append(olds, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	open := map[string]bool{}
+	for _, o := range olds {
+		pull, ok := strings.CutPrefix(o.title, ReviewTitlePrefix)
+		repo, num, cut := strings.Cut(pull, "#")
+		n, nerr := strconv.Atoi(num)
+		if !ok || !cut || nerr != nil || n <= 0 || !reviewRepoPattern.MatchString(repo) {
+			continue // not a pull request's: nothing reviews it
+		}
+		var st ReviewState
+		switch State(o.state) {
+		case Cancelled:
+			continue
+		case Merged:
+			st = ReviewMerged
+		case Closed:
+			st = ReviewClosed
+		default:
+			st = ReviewOpen
+			if key := strings.ToLower(pull); open[key] {
+				st = ReviewClosed
+			} else {
+				open[key] = true
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO reviews (name, repo, number, state, gave_up_head, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			o.name, repo, n, st, o.gaveUp, o.created, o.updated); err != nil {
+			return err
+		}
+	}
+	for _, q := range []string{
+		"DELETE FROM wakes WHERE task IN (SELECT name FROM tasks WHERE kind = 'review')",
+		"DELETE FROM task_deps WHERE task IN (SELECT name FROM tasks WHERE kind = 'review') OR dep IN (SELECT name FROM tasks WHERE kind = 'review')",
+		"DELETE FROM tasks WHERE kind = 'review'",
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -1,0 +1,94 @@
+package cli
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/cage/internal/review"
+	"github.com/yagihash/cage/internal/state"
+)
+
+// cage agent run --review runs the agent in an open review's worktree,
+// which cage review made, and refuses an ended review, one with no
+// worktree, and a name that is no review's (ADR-062).
+func TestAgentRunInAReview(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	c := loadTaskConfig(t, dir)
+	ctx := context.Background()
+	name, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 1, Head: sha}, reviewToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, code := runAgentTask(t, dir, "--review", name); code != 0 {
+		t.Fatalf("run: %s", e)
+	}
+	if e, code := runAgentTask(t, dir, "--review", name, "--task", "new"); code == 0 {
+		t.Errorf("--review with --task: %s", e)
+	}
+	if e, code := runAgentTask(t, dir, "--review", "nope"); code == 0 || !strings.Contains(e, "review-00042") {
+		t.Errorf("a bad name: %d %s", code, e)
+	}
+	if e, code := runAgentTask(t, dir, "--review", "review-00099"); code == 0 || !strings.Contains(e, "no such review") {
+		t.Errorf("no such review: %d %s", code, e)
+	}
+	store, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	other, err := store.Reviews().Add(ctx, "o/r", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, code := runAgentTask(t, dir, "--review", other.Name); code == 0 || !strings.Contains(e, "no worktree") {
+		t.Errorf("no worktree: %d %s", code, e)
+	}
+	if err := store.Reviews().End(ctx, name, state.ReviewMerged); err != nil {
+		t.Fatal(err)
+	}
+	if e, code := runAgentTask(t, dir, "--review", name); code == 0 || !strings.Contains(e, "merged") {
+		t.Errorf("an ended review: %d %s", code, e)
+	}
+}
+
+// cage review retry forgets the head cage review gave up on for a pull
+// request (ADR-062).
+func TestReviewRetry(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	store, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	r, err := store.Reviews().Add(ctx, "o/r", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry := func(args ...string) (string, string, int) {
+		env, out, errb := testEnv(dir)
+		code := Main(ctx, append([]string{"cage", "review", "retry", "--config", "agent.yaml"}, args...), env)
+		return out.String(), errb.String(), code
+	}
+	if _, e, code := retry("o/r#3"); code == 0 || !strings.Contains(e, "has not given up") {
+		t.Errorf("no give-up: %d %q", code, e)
+	}
+	if err := store.Reviews().SetGaveUp(ctx, r.Name, sha); err != nil {
+		t.Fatal(err)
+	}
+	if out, e, code := retry("O/R#3"); code != 0 || !strings.Contains(out, "started on "+sha[:12]) {
+		t.Errorf("retry: %d %q %q", code, out, e)
+	}
+	if got, _ := store.Reviews().Get(ctx, r.Name); got.GaveUpHead != "" {
+		t.Errorf("kept %q", got.GaveUpHead)
+	}
+	for _, bad := range []string{"o/r", "o/r#x", "-o/r#3", "o/r#0"} {
+		if _, _, code := retry(bad); code == 0 {
+			t.Errorf("%q was taken", bad)
+		}
+	}
+	if _, e, code := retry("o/r#4"); code == 0 || !strings.Contains(e, "no open review") {
+		t.Errorf("no review: %d %q", code, e)
+	}
+}

@@ -35,13 +35,23 @@ const BranchPrefix = "cage/"
 const TaskNew = "new"
 
 var (
-	taskNamePattern = regexp.MustCompile(`^[0-9]{5,}-[a-z]+-[a-z]+$`)
-	tasksRepoRegexp = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+	taskNamePattern   = regexp.MustCompile(`^[0-9]{5,}-[a-z]+-[a-z]+$`)
+	reviewNamePattern = regexp.MustCompile(`^review-[0-9]{5,}$`)
+	tasksRepoRegexp   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 )
 
 // ValidTaskName reports whether s is a task's name as cage makes it: five
 // or more digits, an adjective and a noun.
 func ValidTaskName(s string) bool { return taskNamePattern.MatchString(s) }
+
+// ValidReviewName reports whether s is the name of a row of the review
+// queue (ADR-062): review- and five or more digits, or a
+// task's name, which the rows made from review tasks keep.
+func ValidReviewName(s string) bool { return reviewNamePattern.MatchString(s) || ValidTaskName(s) }
+
+// validWorkName is a name with a worktree, claim and lock: a task's or a
+// review's.
+func validWorkName(s string) bool { return ValidReviewName(s) }
 
 // TaskBranch is the branch of the task name.
 func TaskBranch(name string) string { return BranchPrefix + name }
@@ -106,7 +116,7 @@ func (c Config) ForTask(name string) (Config, error) {
 	if !c.HasTasks() {
 		return c, errors.New("agent.yaml has no tasks: section (repository and base)")
 	}
-	if !ValidTaskName(name) {
+	if !validWorkName(name) {
 		return c, fmt.Errorf("%q is not a task name (like 00042-brave-otter)", name)
 	}
 	c.Worktree = c.TaskWorktree(name)
@@ -120,7 +130,7 @@ func (c Config) Task() string { return c.task }
 // EnsureClaim makes the directory that holds the lock of the task name,
 // which the state store has named (ADR-036).
 func (c Config) EnsureClaim(name string) error {
-	if !ValidTaskName(name) {
+	if !validWorkName(name) {
 		return fmt.Errorf("%q is not a task name", name)
 	}
 	if err := ensurePrivateDir(c.TaskClaims()); err != nil {
@@ -197,7 +207,7 @@ func (c Config) TaskLocked(name string) (bool, error) {
 // lock, or looks at it, goes through the gate one at a time, and holds it only
 // while doing so. It is not the lock: an agent that runs holds no gate.
 func (c Config) openGate(name string) (*os.File, error) {
-	if !ValidTaskName(name) {
+	if !validWorkName(name) {
 		return nil, fmt.Errorf("%q is not a task name", name)
 	}
 	dir := filepath.Join(c.TaskClaims(), name)
@@ -255,7 +265,7 @@ func (c Config) taskFileDirs(name string) []string {
 // runs git: the worktree was the agent's, and is not trusted (ADR-030). The
 // caller holds the task's lock. The claim stays.
 func (c Config) RemoveTask(name string) error {
-	if !ValidTaskName(name) {
+	if !validWorkName(name) {
 		return fmt.Errorf("%q is not a task name", name)
 	}
 	var errs []error

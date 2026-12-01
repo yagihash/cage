@@ -25,7 +25,7 @@ var subcommands = map[string][]string{
 	"jwks":    {"export"},
 	"project": {"info", "check"},
 	"skill":   {"check"},
-	"review":  {"follow-ups"},
+	"review":  {"follow-ups", "retry"},
 }
 
 // Flags whose value is one of a few words, or the name of a task.

@@ -802,8 +802,8 @@ func TestRetryADevTask(t *testing.T) {
 	if err := s.SetReadyHead(ctx, d.Name, "h1", 1); err != nil {
 		t.Fatal(err)
 	}
-	r, _ := s.AddReview(ctx, ReviewTitle("o/r", 7), "")
-	if err := s.SetGaveUp(ctx, r.Name, "h1"); err != nil {
+	r, _ := s.Reviews().Add(ctx, "o/r", 7)
+	if err := s.Reviews().SetGaveUp(ctx, r.Name, "h1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.Retry(ctx, d.Name); !errors.Is(err, ErrNotGivenUp) {
@@ -818,8 +818,8 @@ func TestRetryADevTask(t *testing.T) {
 	if got, _ := s.Get(ctx, d.Name); got.State != PROpen {
 		t.Errorf("state %s", got.State)
 	}
-	if got, _ := s.Get(ctx, r.Name); got.GaveUpHead != "" {
-		t.Errorf("the review task still gave up on %q", got.GaveUpHead)
+	if got, _ := s.Reviews().Get(ctx, r.Name); got.GaveUpHead != "" {
+		t.Errorf("the review still gave up on %q", got.GaveUpHead)
 	}
 }
 

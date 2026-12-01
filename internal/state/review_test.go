@@ -112,3 +112,66 @@ func TestReviewGiveUp(t *testing.T) {
 		t.Errorf("forgot on no row: %v", err)
 	}
 }
+
+// Form 14 moves the review tasks to the review queue with their names and
+// give-ups: an ended one stays ended, a cancelled one goes, and of two open
+// ones of a pull request the older is closed. The dev tasks and their
+// numbers stay (ADR-062).
+func TestReviewTasksMoveToTheQueue(t *testing.T) {
+	s, st, claims := open(t)
+	dev, _ := s.Add(ctx, "dev", "")
+	add := func(pull string) Task {
+		t.Helper()
+		k, err := s.AddReview(ctx, ReviewTitlePrefix+pull, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	old := add("o/r#1")
+	newer := add("O/R#1")
+	merged := add("o/r#2")
+	gone := add("o/r#3")
+	for _, q := range []string{
+		"UPDATE tasks SET gave_up_head = 'h9' WHERE name = '" + newer.Name + "'",
+		"UPDATE tasks SET state = 'merged' WHERE name = '" + merged.Name + "'",
+		"UPDATE tasks SET state = 'cancelled' WHERE name = '" + gone.Name + "'",
+		"DROP TABLE reviews",
+		"PRAGMA user_version = 12",
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	want := map[string]PullReview{
+		old.Name:    {Repo: "o/r", Number: 1, State: ReviewClosed},
+		newer.Name:  {Repo: "O/R", Number: 1, State: ReviewOpen, GaveUpHead: "h9"},
+		merged.Name: {Repo: "o/r", Number: 2, State: ReviewMerged},
+	}
+	rows, err := s.Reviews().List(ctx, false)
+	if err != nil || len(rows) != len(want) {
+		t.Fatalf("rows %+v, %v", rows, err)
+	}
+	for _, r := range rows {
+		w := want[r.Name]
+		if r.Repo != w.Repo || r.Number != w.Number || r.State != w.State || r.GaveUpHead != w.GaveUpHead {
+			t.Errorf("%s: %+v, want %+v", r.Name, r, w)
+		}
+	}
+	all, err := s.ListAll(ctx)
+	if err != nil || len(all) != 1 || all[0].Name != dev.Name {
+		t.Errorf("tasks %+v, %v", all, err)
+	}
+	if k, err := s.Add(ctx, "next", ""); err != nil || k.Number != gone.Number+1 {
+		t.Errorf("next task %+v, %v", k, err)
+	}
+	if r, err := s.Reviews().Add(ctx, "o/r", 5); err != nil || r.Name != "review-00004" {
+		t.Errorf("next review %+v, %v", r, err)
+	}
+}

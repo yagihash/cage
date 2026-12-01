@@ -64,7 +64,7 @@ func (d *Dispatcher) snapshot(ctx context.Context, t state.Task) (Snapshot, erro
 		return s, err
 	}
 	s.Talk = tl.Live()
-	k, ok, err := d.Store.ReviewOf(ctx, d.Repo, s.Pull.Number)
+	k, ok, err := d.Store.Reviews().Of(ctx, d.Repo, s.Pull.Number)
 	if err != nil {
 		return s, err
 	}

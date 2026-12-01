@@ -458,7 +458,7 @@ func TestTaskKinds(t *testing.T) {
 	}
 	ctx := context.Background()
 	dev, _ := s.Add(ctx, "work", "")
-	rev, err := s.AddReview(ctx, reviewTitle("o/r", 5), "")
+	rev, err := s.AddReview(ctx, state.ReviewTitle("o/r", 5), "")
 	if err != nil {
 		t.Fatal(err)
 	}
