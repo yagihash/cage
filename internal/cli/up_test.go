@@ -566,7 +566,7 @@ func TestUpMovesTheOldStateStore(t *testing.T) {
 }
 
 // At a stop, the proxy stops last: the developers dispatch waits for reach
-// the network through it (ADR-20261201T173357Z-a7929535).
+// the network through it (ADR-067).
 func TestUpStopsTheProxyLast(t *testing.T) {
 	stubUp(t, nil, nil, nil)
 	var mu sync.Mutex

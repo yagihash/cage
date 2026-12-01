@@ -172,7 +172,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	// The proxy stops last: the developers a stopping dispatch waits for
-	// reach the network through it (ADR-20261201T173357Z-a7929535).
+	// reach the network through it (ADR-067).
 	proxyCtx, stopProxy := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopProxy()
 	var (

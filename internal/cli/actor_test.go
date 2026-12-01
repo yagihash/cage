@@ -80,7 +80,7 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
 	lines := strings.Split(strings.TrimSuffix(string(args), "\n"), "\n")
 	// The session's id is chosen by cage, before the start
-	// (ADR-20261201T173357Z-a7929535).
+	// (ADR-067).
 	i := slices.Index(lines, "--session-id")
 	if i < 0 || i+1 >= len(lines) || !uuidPattern.MatchString(lines[i+1]) {
 		t.Fatalf("no session id chosen: %q", lines)
@@ -121,7 +121,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89a
 
 // At cage's stop, the actor says which developers it waits for; at the
 // second stop, it stops them, and the session chosen before the start stays
-// recorded (ADR-20261201T173357Z-a7929535).
+// recorded (ADR-067).
 func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 	defer func(g time.Duration) { stopGrace = g }(stopGrace)
 	stopGrace = 2 * time.Second

@@ -16,7 +16,7 @@ func main() {
 	// The first stop signal cancels the context: cage stops, and waits for
 	// what it runs to end. The second stops that too, now; so does a
 	// SIGHUP (the terminal went away: nobody is there to wait)
-	// (ADR-20261201T173357Z-a7929535).
+	// (ADR-067).
 	ctx, cancel := context.WithCancel(context.Background())
 	now := make(chan struct{})
 	var once sync.Once
