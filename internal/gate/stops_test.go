@@ -88,7 +88,7 @@ func TestStopCommands(t *testing.T) {
 		StopCommand{Name: "bad", Command: []string{"sh", "-c", `echo one; echo "main's ci-ok failed"; echo; exit 3`}, OnMain: true},
 		StopCommand{Name: "quiet", Command: []string{"sh", "-c", "exit 4"}, OnMain: true},
 		StopCommand{Name: "env", Command: []string{"sh", "-c", `test "$CAGE_MAIN_SHA" = a && test "$CAGE_REPOSITORY" = o/r`}, OnMain: true},
-		StopCommand{Name: "slow", Command: []string{"sleep", "5"}, OnMain: true, Timeout: 100 * time.Millisecond},
+		StopCommand{Name: "slow", Command: []string{"sleep", "5"}, OnMain: true, Timeout: time.Second},
 	)
 	if st := r.stops(t); len(st) != 5 || !strings.Contains(st[0].Reason, "no result yet") {
 		t.Fatalf("before the first results: %v", st)
@@ -101,7 +101,7 @@ func TestStopCommands(t *testing.T) {
 	want := map[string]string{
 		"stop command bad":   "main's ci-ok failed",
 		"stop command quiet": "exit status 4",
-		"stop command slow":  "took longer than 100ms",
+		"stop command slow":  "took longer than 1s",
 	}
 	if len(got) != len(want) {
 		t.Errorf("stops %v", got)
@@ -159,7 +159,7 @@ func TestStopCommandsRunWhenMainMoves(t *testing.T) {
 // A run of a command is not started while one runs.
 func TestStopCommandsRunOneAtATime(t *testing.T) {
 	r := newStopRig(t, &memRecords{kept: map[string]state.StopResult{}},
-		StopCommand{Name: "every", Command: []string{"sh", "-c", "sleep 0.3"}, Every: time.Millisecond})
+		StopCommand{Name: "every", Command: []string{"sh", "-c", "sleep 0.3"}, Every: time.Minute})
 	for range 5 {
 		r.stops(t)
 	}
@@ -223,6 +223,10 @@ func TestValidateStops(t *testing.T) {
 		{{Name: "a", OnMain: true}},
 		{{Command: []string{"true"}, OnMain: true}},
 		{ok, ok},
+		{{Name: "main/ci", Command: []string{"true"}, OnMain: true}},
+		{{Name: "a\nb", Command: []string{"true"}, OnMain: true}},
+		{{Name: "a", Command: []string{"true"}, Every: 10}},
+		{{Name: "a", Command: []string{"true"}, OnMain: true, Timeout: 30}},
 	} {
 		if ValidateStops(bad) == nil {
 			t.Errorf("%+v passed", bad)

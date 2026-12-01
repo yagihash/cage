@@ -375,7 +375,11 @@ func listTasks(ctx context.Context, env Env, s *state.Store, kind state.Kind, al
 	}
 	for _, r := range stops {
 		if !r.OK {
-			fmt.Fprintf(env.Stderr, "gate: stop command %s stops every pull request: %s (main %.7s, %s)\n", printable(r.Name), printable(r.Reason), r.MainSHA, r.At.Local().Format(time.DateTime))
+			on := ""
+			if r.MainSHA != "" {
+				on = fmt.Sprintf("main %.7s, ", r.MainSHA)
+			}
+			fmt.Fprintf(env.Stderr, "gate: stop command %s stops every pull request: %s (%s%s)\n", printable(r.Name), printable(r.Reason), on, r.At.Local().Format(time.DateTime))
 		}
 	}
 	return nil

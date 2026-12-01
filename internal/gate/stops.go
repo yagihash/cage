@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,17 +39,24 @@ type StopCommand struct {
 // DefaultStopTimeout is a stop command's Timeout when it sets none.
 const DefaultStopTimeout = 30 * time.Minute
 
-// Validate checks c: a name, a command, and one of OnMain and Every.
+// stopName is what a stop command's name may be: it names files, and is in
+// the public check.
+var stopName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// Validate checks c: a name, a command, and one of OnMain and Every, with
+// times that make sense (a bare number would be nanoseconds).
 func (c StopCommand) Validate() error {
 	switch {
-	case c.Name == "":
-		return errors.New("a stop command with no name")
+	case !stopName.MatchString(c.Name):
+		return fmt.Errorf("stop command %q: a name is letters, digits, '.', '_' and '-', 64 at most", c.Name)
 	case len(c.Command) == 0 || c.Command[0] == "":
 		return fmt.Errorf("stop command %s: no command", c.Name)
 	case c.OnMain == (c.Every > 0):
 		return fmt.Errorf("stop command %s: set one of on_main and every", c.Name)
-	case c.Every < 0 || c.Timeout < 0:
-		return fmt.Errorf("stop command %s: a negative time", c.Name)
+	case c.Every != 0 && c.Every < time.Minute:
+		return fmt.Errorf("stop command %s: every is a duration of 1m or more", c.Name)
+	case c.Timeout != 0 && c.Timeout < time.Second:
+		return fmt.Errorf("stop command %s: timeout is a duration of 1s or more", c.Name)
 	}
 	return nil
 }
@@ -117,13 +125,6 @@ func (c *CommandStops) load(ctx context.Context) {
 	if c.invalid = ValidateStops(c.Commands); c.invalid != nil {
 		return
 	}
-	var names []string
-	for _, cmd := range c.Commands {
-		names = append(names, cmd.Name)
-	}
-	if err := c.Records.GateForgetStops(ctx, names); err != nil {
-		c.Log.Warn("cannot forget the results of the stop commands no longer there", "err", err)
-	}
 	kept, err := c.Records.GateStopResults(ctx)
 	if err != nil {
 		c.Log.Warn("cannot read the stop commands' last results: they run again", "err", err)
@@ -133,10 +134,17 @@ func (c *CommandStops) load(ctx context.Context) {
 	for _, cmd := range c.Commands {
 		hashes[cmd.Name] = cmd.hash()
 	}
+	var current []string
 	for _, r := range kept {
 		if hashes[r.Name] == r.DefHash {
 			c.last[r.Name] = r
+			current = append(current, r.Name)
 		}
+	}
+	// A result of another definition is not shown (cage task list) as if
+	// it were this one's.
+	if err := c.Records.GateForgetStops(ctx, current); err != nil {
+		c.Log.Warn("cannot forget the results of changed stop commands", "err", err)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/yagihash/cage/internal/layout"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/token"
 )
@@ -96,14 +96,28 @@ func runGate(ctx context.Context, env Env, args []string) error {
 			defer st.Close()
 			r.Records = st
 			if len(cfg.Stops) > 0 {
+				// What a gate stopped hard (no deferred removal) left behind.
+				if err := os.RemoveAll(stopCheckouts(ac)); err != nil {
+					return err
+				}
 				cs := &gate.CommandStops{
 					Commands: cfg.Stops, Repo: ac.Tasks.Repository, Records: st, Log: r.Log,
-					MainHead: func(ctx context.Context) (string, error) { return r.GitHub.MainHead(ctx, ac.Tasks.Repository) },
+					// The branch the checkout has (taskBase), not GitHub's default.
+					MainHead: func(ctx context.Context) (string, error) {
+						return r.GitHub.BranchHead(ctx, ac.Tasks.Repository, taskBase)
+					},
 					Checkout: stopCheckout(ac, ghLoginToken(env)),
 				}
 				r.Stops = append(r.Stops, cs)
 				// The runs end before the store closes.
 				defer cs.Close()
+				if *once {
+					// One round decides on results: the commands run first.
+					if _, err := cs.Stops(ctx); err != nil {
+						return err
+					}
+					cs.Wait()
+				}
 			}
 		} else if len(cfg.Stops) > 0 {
 			r.Log.Info("a dry run runs no stop commands")
@@ -142,6 +156,9 @@ func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch
 	}
 }
 
+// stopCheckouts is the directory of the stop commands' checkouts.
+func stopCheckouts(ac agent.Config) string { return filepath.Join(ac.StateDir(), "gate-stops") }
+
 // stopCheckout makes, for a stop command, a clone of main from the
 // project's base clone, at commit sha (ADR-064). It reads GitHub with the
 // user's gh login, as the planner's clone does: the commands run as the
@@ -151,7 +168,7 @@ func stopCheckout(ac agent.Config, tok func(context.Context, string) (string, er
 		if !commitPattern.MatchString(sha) {
 			return "", nil, fmt.Errorf("%q is not a commit", sha)
 		}
-		parent := filepath.Join(ac.StateDir(), "gate-stops")
+		parent := stopCheckouts(ac)
 		if err := layout.EnsurePrivateDir(parent); err != nil {
 			return "", nil, err
 		}
