@@ -5,6 +5,7 @@ cage is a harness that lets AI coding agents develop software on your Mac. Each 
 - **developer**: implements a task and opens a pull request.
 - **reviewer**: reviews pull requests.
 - **gate**: decides whether a pull request may be merged, and reports the `cage/gate` check. It is not an LLM.
+- **planner** (optional): reads the project's goals and stacks the next tasks, and reorders the waiting ones. It only reads GitHub.
 
 GitHub's auto-merge merges only the pull requests that pass `cage/gate`. The AI that wrote a change never merges it itself, and you review the AI's pull requests as a reviewer, not as their author.
 
@@ -15,7 +16,7 @@ The design is in [docs/design.md](docs/design.md), and the decisions are in [doc
 - macOS on Apple Silicon (the key lives in the Secure Enclave), and [Homebrew](https://brew.sh/)
 - [gh](https://cli.github.com/), logged in as you (used for setup and checks)
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-- [ghmint](https://github.com/yagihash/ghmint): exchanges ID tokens for GitHub App tokens. Run one that can mint tokens for cage's three Apps.
+- [ghmint](https://github.com/yagihash/ghmint): exchanges ID tokens for GitHub App tokens. Run one that can mint tokens for cage's three Apps, and, for the planner, for its default App (installed on the target repository too).
 - Three GitHub Apps (developer, reviewer, gate), installed on the target repository. Note each App's slug and ID (shown on the App's settings page).
 - A cages repository: a git repository that holds cage's configuration and publishes the JWKS on GitHub Pages.
 
@@ -63,7 +64,7 @@ cage task add "Write the README" --body task.md   # queue a task; see --help for
 cage up                                            # runs in the foreground; Ctrl-C stops it
 ```
 
-`cage up` starts only when every line of `cage project check` reads `holds`. What it prints also goes to `~/.local/share/cage/projects/<project>/logs/up.log` (rotated at 10 MB, five old files kept). It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
+`cage up` starts only when every line of `cage project check` reads `holds`. What it prints also goes to `~/.local/share/cage/projects/<project>/logs/up.log` (rotated at 10 MB, five old files kept). It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task, and, with a planner and `goals.md`, the planner when few tasks are left. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 
 ## What the setup makes
 
@@ -77,6 +78,8 @@ cages/
     cage.yaml
     prompts/developer.md   # instructions for the developer
     prompts/reviewer.md    # instructions for the reviewer
+    prompts/planner.md     # with a planner: instructions for the planner
+    goals.md               # with a planner: what the project is for; you or the operator write it
     policy/gate.rego       # optional: the project's gate policy
 ```
 
@@ -110,8 +113,8 @@ planner:   {port: 18203, model: opus}  # optional: the planner (see below)
 - Ports differ between projects that run at the same time.
 - `model` is passed to `claude --model`: an alias (`fable`, `opus`, `sonnet`) follows the latest model; a full model name stays fixed.
 - `claude` is the path of Claude Code itself. Without it, cage looks `claude` up on PATH, and that may find a wrapper (a terminal's shim, for example) that looks for the real claude on PATH again and fails inside the sandbox. `type -a claude` lists every `claude` on PATH.
-- `allow_read` lists directories (with everything under them) or files that the agents of both roles may read in the sandbox, read only. Each is absolute or starts with `~/`. `~/.local/share/mise/installs/jactionlint` is always included, and its `latest` is on the agents' PATH, so the agents run the jactionlint the user installed with mise. An entry that would open the home directory, a temp directory or cage's own files is refused when the agent starts.
-- `planner` turns on the project's planner (ADR-20261201T141137Z-d5d381f0). It needs `prompts/planner.md` in the project directory, and a ghmint policy `cage-planner` in the target repository: copy `.github/ghmint/cage-planner.rego`, which names no App, so ghmint uses its default App, read only. `cage project check` refuses a planner policy that names an App or gives any write. The planner plans for `goals.md` in the project directory, which only you write; without it, the planner is not started. `cage dispatch` starts it when fewer than 3 tasks are startable or started, and again only when goals.md changes, a task is added, or a task ends. It adds tasks and reorders the waiting ones; `cage task list` says how it stands.
+- `allow_read` lists directories (with everything under them) or files that every agent of the project may read in the sandbox, read only. Each is absolute or starts with `~/`. `~/.local/share/mise/installs/jactionlint` is always included, and its `latest` is on the agents' PATH, so the agents run the jactionlint the user installed with mise. An entry that would open the home directory, a temp directory or cage's own files is refused when the agent starts.
+- `planner` turns on the project's planner (ADR-20261201T141137Z-d5d381f0). It needs `prompts/planner.md` in the project directory, and a ghmint policy `cage-planner` in the target repository: copy `.github/ghmint/cage-planner.rego`, which names no App, so ghmint uses its default App, read only. `cage project check` refuses a planner policy that names an App or gives any write. The planner plans for `goals.md` in the project directory, which you or the operator write (cage's agents cannot); without it, the planner is not started. `cage dispatch` starts it when fewer than 3 tasks are startable or started, and again only when goals.md changes, a task is added, or a task ends. It adds tasks and reorders the waiting ones; `cage task list` says how it stands.
 - `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
 - `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); examples of the policies and workflows are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
 - `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, and each App ID in `cage.yaml` being that App's.
