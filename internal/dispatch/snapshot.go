@@ -13,7 +13,7 @@ import (
 // Snapshot is what GitHub says of a started task, read once a round: whose
 // turn it is and what the developer is told both come from it, so that
 // they cannot disagree, and a task's pull request is read once
-// (ADR-20261201T004307Z-c7a5e86a).
+// (ADR-057).
 type Snapshot struct {
 	// Pull is the task branch's open pull request; its Number is 0 when
 	// there is none, and then only Ended is read.
@@ -23,7 +23,7 @@ type Snapshot struct {
 	Ended bool
 	// ReviewerGaveUp says cage review gave up on the head: the task store
 	// keeps it on the pull request's review task
-	// (ADR-20261201T133514Z-6c4560b8).
+	// (ADR-059).
 	ReviewerGaveUp bool
 	// CI is the CI App's check on the pull request's head.
 	CI github.CIResult

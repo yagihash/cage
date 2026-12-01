@@ -34,7 +34,7 @@ func endedRig(t *testing.T, pulls string) *rig {
 	return r
 }
 
-// ADR-20261201T004307Z-c7a5e86a: a run that ends saying ready, with the pull
+// ADR-057: a run that ends saying ready, with the pull
 // request ready for review, makes its head the task's ready head; one that
 // said nothing (killed), or left a draft or no pull request, changes nothing.
 func TestEndedReadyKeepsTheHead(t *testing.T) {

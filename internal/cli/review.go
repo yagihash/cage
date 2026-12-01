@@ -385,7 +385,7 @@ func reviewTitle(repo string, n int) string { return task.ReviewTitle(repo, n) }
 
 // gaveUp reports whether cage review gave up on t's head. A give-up on
 // another head is forgotten: the head has moved, and the reviewer is
-// started on the new one (ADR-20261201T133514Z-6c4560b8). A dry run only
+// started on the new one (ADR-059). A dry run only
 // reads, and a store it cannot read gives up on nothing.
 func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bool, error) {
 	var s *task.Store
@@ -413,7 +413,7 @@ func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bo
 }
 
 // giveUp keeps t's head on its pull request's review task as the head cage
-// review gave up on (ADR-20261201T133514Z-6c4560b8).
+// review gave up on (ADR-059).
 func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 	s, err := openStore(ac)
 	if err != nil {

@@ -701,7 +701,7 @@ func TestTakeBackLeavesAnIgnoredSIGTTOUIgnored(t *testing.T) {
 	}
 }
 
-// ADR-20261201T135138Z-85b43464: allow_read names files as well as
+// ADR-060: allow_read names files as well as
 // directories; a file's Read rule is the file alone, and what is not there
 // yet gets both.
 func TestAllowReadTakesFiles(t *testing.T) {

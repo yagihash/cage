@@ -10,7 +10,7 @@ import (
 )
 
 // The two ways a developer's run ends, as it says in its structured output
-// (ADR-20261201T004307Z-c7a5e86a).
+// (ADR-057).
 const (
 	// StatusReady: the pull request is ready for review. cage does not take
 	// its word for it: it reads the pull request.
@@ -29,7 +29,7 @@ type Outcome struct {
 }
 
 // Ended checks how the developer's run on the task ended, once it has
-// (ADR-20261201T004307Z-c7a5e86a):
+// (ADR-057):
 //
 //   - a question, whatever the pull request is, sends the task to the user;
 //   - ready, with an open pull request that is ready for review, makes the

@@ -10,7 +10,7 @@ import (
 	"github.com/yagihash/cage/internal/task"
 )
 
-// ADR-20261201T004307Z-c7a5e86a: only the others' turns are listed, each on
+// ADR-057: only the others' turns are listed, each on
 // the head the developer ended as ready on; anything else is the
 // developer's.
 func TestTurn(t *testing.T) {

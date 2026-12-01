@@ -48,7 +48,7 @@ type Config struct {
 	AllowRead []string `yaml:"allow_read"`
 	// Path are directories put on the agent's PATH after its own bin and
 	// before the system's. Each must be inside allow_read
-	// (ADR-20261201T135138Z-85b43464).
+	// (ADR-060).
 	Path []string `yaml:"path"`
 	// Git is the identity of the agent's commits. Empty means a name made
 	// from the role.
@@ -559,7 +559,7 @@ func checkAllowRead(a string, fences []string) error {
 
 // markFiles marks the files among paths in files: allow_read takes files as
 // well as directories, and a file's Read rule is the file alone
-// (ADR-20261201T135138Z-85b43464). What is not there yet goes in
+// (ADR-060). What is not there yet goes in
 // missing: it may become either, and gets both rules.
 func markFiles(files, missing map[string]bool, paths []string) {
 	for _, p := range paths {

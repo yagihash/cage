@@ -219,7 +219,7 @@ func TestRoundStartsOnlyWhatIsStartable(t *testing.T) {
 	}
 }
 
-// ADR-20261201T004307Z-c7a5e86a: the developer's turn wakes the developer
+// ADR-057: the developer's turn wakes the developer
 // once, with the one goal; someone else's turn wakes nobody.
 func TestWakeMessages(t *testing.T) {
 	conflict := &reasonOf{name: "conflict", on: map[string]bool{}}
@@ -571,7 +571,7 @@ func TestWakesOncePerHead(t *testing.T) {
 }
 
 // The count and the head are the task's, not a reason's
-// (ADR-20261201T004307Z-c7a5e86a): a task still the developer's on the head
+// (ADR-057): a task still the developer's on the head
 // it was woken at goes to a design question, whichever reason holds now.
 func TestOneReasonUnmovedStopsTheWake(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
@@ -804,7 +804,7 @@ func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 	}
 }
 
-// ADR-20261201T133514Z-6c4560b8: a head cage review gave up on makes the
+// ADR-059: a head cage review gave up on makes the
 // task review_stuck once, and the user is told; nobody is woken. Once the
 // give-up is lifted, the task is pr_open again and its turn is decided.
 func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {

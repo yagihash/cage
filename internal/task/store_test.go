@@ -554,7 +554,7 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 }
 
-// Form 6 counted the wakes per cause; form 7 (ADR-20261201T004307Z-c7a5e86a)
+// Form 6 counted the wakes per cause; form 7 (ADR-057)
 // counts them per task. A task keeps the largest of its counts, so that the
 // upgrade alone sends no task to the user, and the head is dropped, so that
 // the first wake after the upgrade is not taken for a repeat.
@@ -682,7 +682,7 @@ func TestRevise(t *testing.T) {
 	}
 }
 
-// ADR-20261201T004307Z-c7a5e86a: the ready head is kept only for a started
+// ADR-057: the ready head is kept only for a started
 // task, and is forgotten when the developer works again, asks a question,
 // or the task is revised; the question is kept until the revision.
 func TestReadyHeadAndQuestion(t *testing.T) {
@@ -734,7 +734,7 @@ func TestReadyHeadAndQuestion(t *testing.T) {
 	}
 }
 
-// ADR-20261201T133514Z-6c4560b8: the head cage review gave up on is kept on
+// ADR-059: the head cage review gave up on is kept on
 // the pull request's review task until it is forgotten; a dev task, and a
 // review task that ended, are refused.
 func TestGaveUp(t *testing.T) {
@@ -782,7 +782,7 @@ func TestGaveUp(t *testing.T) {
 	}
 }
 
-// ADR-20261201T133514Z-6c4560b8: a dev task in review_stuck is retried by
+// ADR-059: a dev task in review_stuck is retried by
 // its own name: the give-up on its ready head is forgotten, and it is
 // pr_open again. A task that is not stuck is refused.
 func TestRetryADevTask(t *testing.T) {

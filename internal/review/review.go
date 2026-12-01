@@ -53,7 +53,7 @@ type Watcher struct {
 	// GaveUp reports whether cage review gave up on t's head; the reviewer
 	// is not started on it. GiveUp records that it gives up on t's head,
 	// where the user and the dispatcher read it
-	// (ADR-20261201T133514Z-6c4560b8). It is kept in the task store, not in
+	// (ADR-059). It is kept in the task store, not in
 	// the watcher: a restart does not forget it, and the user forgets it
 	// there (cage task retry). With GiveUp nil, the head waits for a new
 	// push.

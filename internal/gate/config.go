@@ -42,7 +42,7 @@ type Config struct {
 	Policy string `yaml:"policy"`
 	// Tasks is the agent.yaml of the project's developers, whose task store
 	// says which head of a task's pull request may pass
-	// (ADR-20261201T004307Z-c7a5e86a). Empty reads no tasks. A relative path
+	// (ADR-057). Empty reads no tasks. A relative path
 	// is relative to gate.yaml.
 	Tasks string `yaml:"tasks,omitempty"`
 	// Interval is the time between rounds, 60s by default. Reads that have
