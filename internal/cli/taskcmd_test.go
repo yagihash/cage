@@ -731,7 +731,7 @@ func TestTaskListShowsThePlanner(t *testing.T) {
 	}
 	for i := 0; i < task.MaxPlanFailures; i++ {
 		s, _ = openStore(ac)
-		s.RecordPlanFailure(context.Background(), "g", "no answer")
+		s.RecordPlanFailure(context.Background(), "g", "0/0", "no answer")
 		s.Close()
 	}
 	if _, e, _ := cageTask(t, dir, "", "list"); !strings.Contains(e, "planner: stopped after 3 failed runs") {

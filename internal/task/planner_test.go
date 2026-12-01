@@ -11,7 +11,7 @@ func TestPlannerState(t *testing.T) {
 		t.Fatalf("before any run: %+v, %v", p, err)
 	}
 	for i := 1; i <= MaxPlanFailures; i++ {
-		if n, err := s.RecordPlanFailure(ctx, "g1", "no answer"); err != nil || n != i {
+		if n, err := s.RecordPlanFailure(ctx, "g1", "0/0", "no answer"); err != nil || n != i {
 			t.Fatalf("failure %d: %d, %v", i, n, err)
 		}
 	}
@@ -19,8 +19,15 @@ func TestPlannerState(t *testing.T) {
 	if !p.Stopped("g1") || p.Stopped("g2") {
 		t.Errorf("stopped on g1 %v, on g2 %v", p.Stopped("g1"), p.Stopped("g2"))
 	}
-	if n, _ := s.RecordPlanFailure(ctx, "g2", "no answer"); n != 1 {
+	if err := s.RecordPlanAnswer(ctx, "reached", "g1", "0/0", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.RecordPlanFailure(ctx, "g2", "0/1", "no answer"); n != 1 {
 		t.Errorf("a failure on new goals counted %d", n)
+	}
+	// The answer was on other goals: it is not kept with these.
+	if p, _ := s.PlannerState(ctx); p.Answer != "" || p.Goals != "g2" || p.Seen != "0/1" {
+		t.Errorf("after a failure: %+v", p)
 	}
 	if err := s.RecordPlanAnswer(ctx, "wait", "g2", "0/1", "PR #3 first"); err != nil {
 		t.Fatal(err)

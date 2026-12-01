@@ -25,7 +25,7 @@ const MaxPlanFailures = 3
 // (ADR-20261201T141137Z-d5d381f0), so that a restart forgets none of it.
 type PlannerState struct {
 	// Answer is the planner's last answer that was written: stack, wait or
-	// reached; empty before the first.
+	// reached; empty before the first, and after a failure.
 	Answer string
 	// Goals is the hash of the goals of the last answer or failure, and
 	// Seen what the tasks were then (Seen of the store).
@@ -83,9 +83,10 @@ func (s *Store) RecordPlanAnswer(ctx context.Context, answer, goals, seen, repor
 }
 
 // RecordPlanFailure counts a run on goals that ended without an answer
-// that was written, and returns the failures in a row. A failure on other
-// goals counts from one. The last answer is kept.
-func (s *Store) RecordPlanFailure(ctx context.Context, goals, why string) (int, error) {
+// that was written, when the tasks were seen, and returns the failures in
+// a row. A failure on other goals counts from one. The last answer is
+// forgotten: it was given on what has changed since.
+func (s *Store) RecordPlanFailure(ctx context.Context, goals, seen, why string) (int, error) {
 	var n int
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var was string
@@ -99,9 +100,9 @@ func (s *Store) RecordPlanFailure(ctx context.Context, goals, why string) (int, 
 			n = 0
 		}
 		n++
-		_, err = tx.ExecContext(ctx, `INSERT INTO planner (id, goals, failures, report, at) VALUES (1, ?, ?, ?, ?)
-			ON CONFLICT (id) DO UPDATE SET goals = excluded.goals, failures = excluded.failures, report = excluded.report, at = excluded.at`,
-			goals, n, Question(why), stamp(time.Now()))
+		_, err = tx.ExecContext(ctx, `INSERT INTO planner (id, answer, goals, seen, failures, report, at) VALUES (1, '', ?, ?, ?, ?, ?)
+			ON CONFLICT (id) DO UPDATE SET answer = '', goals = excluded.goals, seen = excluded.seen, failures = excluded.failures, report = excluded.report, at = excluded.at`,
+			goals, seen, n, Question(why), stamp(time.Now()))
 		return err
 	})
 	return n, err
