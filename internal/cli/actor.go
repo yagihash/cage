@@ -62,6 +62,7 @@ type AgentActor struct {
 	mu       sync.Mutex
 	inflight map[string]int
 	procs    map[*exec.Cmd]string // the developers running, by task
+	stopping bool                 // StopNow was called: a developer that starts is stopped
 }
 
 // Running reports whether the actor has a run in the background for the task.
@@ -214,6 +215,9 @@ func (a *AgentActor) startArgs(session, message string) []string {
 // midway, or a cage that went down, leaves a session to resume
 // (ADR-20261201T173357Z-a7929535).
 func (a *AgentActor) newSession(ctx context.Context, name string) (string, error) {
+	if ctx.Err() != nil {
+		return "", errors.New("not started: cage is stopping")
+	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
@@ -448,12 +452,19 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	// A group of its own: the terminal's Ctrl-C does not reach it; cage
 	// stops it, at the second stop signal (StopNow).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A child the developer left that holds its output does not keep cage
+	// waiting.
+	cmd.WaitDelay = 5 * time.Second
 	if err = cmd.Start(); err == nil {
 		a.mu.Lock()
 		if a.procs == nil {
 			a.procs = map[*exec.Cmd]string{}
 		}
 		a.procs[cmd] = name
+		if a.stopping {
+			// Started as StopNow stopped the others: stopped too.
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
 		a.mu.Unlock()
 		err = cmd.Wait()
 		a.mu.Lock()
@@ -528,13 +539,15 @@ func (a *AgentActor) Wait() {
 }
 
 // stopGrace is how long the developers stopped by StopNow have to end
-// before they are killed.
-var stopGrace = 10 * time.Second
+// before they are killed: longer than cage agent run takes to end claude
+// itself (SIGTERM, then SIGKILL after agent.KillAfter), which only it can
+// do: claude runs in a group of its own.
+var stopGrace = agent.KillAfter + agent.GroupGrace + 10*time.Second
 
 // WaitOrStop is Wait at cage's stop (ADR-20261201T173357Z-a7929535): it
 // says which developers it waits for, and stops them when now is closed
-// (the second stop signal).
-func (a *AgentActor) WaitOrStop(now <-chan struct{}) {
+// (the second stop signal). ctx is the dispatcher's: done when cage stops.
+func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
 	done := make(chan struct{})
 	go func() {
 		a.wg.Wait()
@@ -545,8 +558,13 @@ func (a *AgentActor) WaitOrStop(now <-chan struct{}) {
 		return
 	default:
 	}
-	if names := a.runningNames(); len(names) > 0 {
-		a.Log.Info(fmt.Sprintf("stopping: waiting for %d developer(s) to end (%s); stop again (Ctrl-C, or SIGINT) to stop them now", len(names), strings.Join(names, ", ")))
+	if names := a.runningNames(); len(names) > 0 && ctx.Err() != nil {
+		how := "stop again (Ctrl-C, SIGINT or SIGTERM) to stop them now"
+		if !errors.Is(context.Cause(ctx), context.Canceled) {
+			// Stopped by a part that failed, not by a signal.
+			how = "stop cage twice (Ctrl-C, SIGINT or SIGTERM) to stop them now"
+		}
+		a.Log.Info(fmt.Sprintf("stopping: waiting for %d developer(s) to end (%s); %s", len(names), strings.Join(names, ", "), how))
 	}
 	select {
 	case <-done:
@@ -584,20 +602,16 @@ func (a *AgentActor) runningNames() []string {
 // are, and their sessions, recorded before they started, are resumed later.
 func (a *AgentActor) StopNow() {
 	a.mu.Lock()
-	var pids []int
+	a.stopping = true
 	var names []string
 	for cmd, n := range a.procs {
-		pids = append(pids, cmd.Process.Pid)
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		names = append(names, n)
 	}
 	a.mu.Unlock()
-	if len(pids) == 0 {
-		return
-	}
-	sort.Strings(names)
-	a.Log.Info("stopping the developers now; their tasks stay running, and their sessions are resumed at the next start", "tasks", strings.Join(names, ", "))
-	for _, pid := range pids {
-		syscall.Kill(-pid, syscall.SIGTERM)
+	if len(names) > 0 {
+		sort.Strings(names)
+		a.Log.Info("stopping the developers now; their tasks stay running, and their sessions are resumed at the next start", "tasks", strings.Join(names, ", "))
 	}
 	deadline := time.Now().Add(stopGrace)
 	for time.Now().Before(deadline) {
@@ -609,7 +623,10 @@ func (a *AgentActor) StopNow() {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	for _, pid := range pids {
-		syscall.Kill(-pid, syscall.SIGKILL)
+	// Only those still running: an ended one's pid may be another's now.
+	a.mu.Lock()
+	for cmd := range a.procs {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
+	a.mu.Unlock()
 }

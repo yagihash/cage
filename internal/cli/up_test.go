@@ -564,3 +564,45 @@ func TestUpMovesTheOldStateStore(t *testing.T) {
 		t.Errorf("not moved: %v; stderr %q", err, errb.String())
 	}
 }
+
+// At a stop, the proxy stops last: the developers dispatch waits for reach
+// the network through it (ADR-20261201T173357Z-a7929535).
+func TestUpStopsTheProxyLast(t *testing.T) {
+	stubUp(t, nil, nil, nil)
+	var mu sync.Mutex
+	var order []string
+	upParts.proxy = func(ctx context.Context, _ Env, _ []string) error {
+		<-ctx.Done()
+		mu.Lock()
+		order = append(order, "proxy")
+		mu.Unlock()
+		return nil
+	}
+	started := make(chan struct{})
+	upParts.dispatch = func(ctx context.Context, _ Env, _ []string) error {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(200 * time.Millisecond) // waits for its developers
+		mu.Lock()
+		order = append(order, "dispatch")
+		mu.Unlock()
+		return nil
+	}
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	env, _, _ := testEnv(writeProject(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int)
+	go func() { done <- Main(ctx, []string{"cage", "up"}, env) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatch did not start")
+	}
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 2 || order[0] != "dispatch" {
+		t.Errorf("stopped in the order %v", order)
+	}
+}

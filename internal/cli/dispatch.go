@@ -86,9 +86,6 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 			AgentYAML: cfg.Agent, Prompt: cfg.Prompt, Cage: env.Cage, Stderr: stderr, Busy: busy,
 			GitHub: gh, Repo: cfg.Repository,
 		}
-		// The developers started or woken end, and their sessions are kept, before
-		// the store is closed; at a second stop signal, they are stopped.
-		defer a.WaitOrStop(stopNow(ctx))
 		actor = a
 		// A task the actor has a run for is busy, even in the moment between
 		// two of its runs when no lock is held.
@@ -126,6 +123,13 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		// The planner started ends, and its answer is written, before the
 		// store is closed.
 		defer d.WaitPlans()
+	}
+	if a, ok := actor.(*AgentActor); ok {
+		// The developers started or woken end, and their sessions are
+		// kept, before the store is closed; at a second stop signal, they
+		// are stopped. Deferred last, it runs first: what it says of the
+		// wait does not wait for the planner.
+		defer a.WaitOrStop(ctx, stopNow(ctx))
 	}
 	if *once {
 		return d.Round(ctx)

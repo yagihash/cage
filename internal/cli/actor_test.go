@@ -132,8 +132,10 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 	}
 	now := make(chan struct{})
 	done := make(chan struct{})
+	stopped, stop := context.WithCancel(ctx0)
+	stop() // cage is stopping
 	go func() {
-		r.a.WaitOrStop(now)
+		r.a.WaitOrStop(stopped, now)
 		close(done)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
