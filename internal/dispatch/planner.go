@@ -22,6 +22,16 @@ const PlanBelow = 3
 // the planner's failure.
 var ErrPlannerRuns = errors.New("a planner runs already")
 
+// ErrNoAnswer is a planner's run that ended without an answer cage could
+// read: the planner's failure, which is counted. Any other error (GitHub,
+// the network, the clone) is not the planner's, is not counted, and the
+// planner is started again after PlanRetry.
+var ErrNoAnswer = errors.New("the planner gave no answer")
+
+// PlanRetry is how long a planner's run that failed for something else
+// than its answer waits before the next.
+const PlanRetry = 10 * time.Minute
+
 // Planner runs the project's planner once on goals and the tasks, and
 // returns its answer (task.PlanStack, PlanWait or PlanReached), what to
 // write, and its report. An error is a run that gave no answer.
@@ -29,13 +39,15 @@ type Planner interface {
 	Plan(ctx context.Context, goals string, tasks []task.Task) (answer string, plan task.Plan, report string, err error)
 }
 
-// planner is the dispatcher's planner: what starts it, and the run.
-type planner struct {
+// PlanRunner is the dispatcher's planner: what starts it, and the run.
+type PlanRunner struct {
 	Planner Planner
 	// Goals is the goals.md the planner plans for.
 	Goals   string
 	running chan struct{} // holds one token while a planner runs
 	wg      sync.WaitGroup
+	mu      sync.Mutex
+	retry   time.Time // a run that failed, not for its answer: not before
 }
 
 // maybePlan starts the planner in the background when the tasks under
@@ -57,17 +69,17 @@ func (d *Dispatcher) maybePlan(ctx context.Context, tasks []task.Task) error {
 	goals := string(b)
 	sum := sha256.Sum256(b)
 	hash := hex.EncodeToString(sum[:])
-	startable, err := d.Store.Startable(ctx)
-	if err != nil {
-		return err
-	}
-	under := len(startable)
+	// One read of the tasks: a task that starts in between is counted once.
+	under := 0
 	waited := map[string]time.Time{}
 	for _, t := range tasks {
 		switch {
 		case t.Kind != task.Dev || t.State.Ended():
 		case t.State == task.Waiting:
 			waited[t.Name] = t.UpdatedAt
+			if !t.Blocked() {
+				under++ // startable
+			}
 		default:
 			under++ // started, whatever it waits for
 		}
@@ -89,6 +101,12 @@ func (d *Dispatcher) maybePlan(ctx context.Context, tasks []task.Task) error {
 	case st.Answer != "" && st.Failures == 0 && st.Goals == hash && st.Seen == seen:
 		return nil // nothing it read has changed since its answer
 	}
+	p.mu.Lock()
+	wait := time.Now().Before(p.retry)
+	p.mu.Unlock()
+	if wait {
+		return nil
+	}
 	if d.DryRun {
 		d.Log.Info("would start the planner", "under_way", under)
 		return nil
@@ -102,16 +120,24 @@ func (d *Dispatcher) maybePlan(ctx context.Context, tasks []task.Task) error {
 	go func() {
 		defer p.wg.Done()
 		defer func() { <-p.running }()
-		d.plan(ctx, goals, hash, tasks, waited)
+		d.plan(ctx, goals, hash, seen, tasks, waited)
 	}()
 	return nil
 }
 
 // plan runs the planner and writes its answer, or counts its failure.
-func (d *Dispatcher) plan(ctx context.Context, goals, hash string, tasks []task.Task, waited map[string]time.Time) {
+// seen is what the tasks were when it was started.
+func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks []task.Task, waited map[string]time.Time) {
 	d.Log.Info("starting the planner")
 	answer, plan, report, err := d.Plan.Planner.Plan(ctx, goals, tasks)
 	if errors.Is(err, ErrPlannerRuns) || ctx.Err() != nil {
+		return
+	}
+	if err != nil && !errors.Is(err, ErrNoAnswer) {
+		d.Plan.mu.Lock()
+		d.Plan.retry = time.Now().Add(PlanRetry)
+		d.Plan.mu.Unlock()
+		d.Log.Warn("the planner could not run; it is started again later, and this is not counted", "after", PlanRetry, "err", err)
 		return
 	}
 	if err == nil && answer != task.PlanReached {
@@ -122,16 +148,12 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash string, tasks []task.
 		}
 	}
 	if err != nil {
-		d.failedPlan(ctx, hash, err)
+		d.failedPlan(ctx, hash, seen, err)
 		return
 	}
-	// What the tasks are now, with the answer written: it starts again
-	// when they change.
-	seen, err := d.Store.Seen(ctx)
-	if err == nil {
-		err = d.Store.RecordPlanAnswer(ctx, answer, hash, seen, report)
-	}
-	if err != nil {
+	// What the tasks were when it read them, with its own added: a task
+	// added or ended while it ran is a change, and starts it again.
+	if err := d.Store.RecordPlanAnswer(ctx, answer, hash, task.SeenPlus(seen, len(plan.Tasks)), report); err != nil {
 		d.Log.Warn("cannot keep the planner's answer", "err", err)
 		return
 	}
@@ -141,12 +163,7 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash string, tasks []task.
 	}
 }
 
-func (d *Dispatcher) failedPlan(ctx context.Context, hash string, err error) {
-	seen, rerr := d.Store.Seen(ctx)
-	if rerr != nil {
-		d.Log.Warn("cannot count the planner's failure", "err", rerr)
-		return
-	}
+func (d *Dispatcher) failedPlan(ctx context.Context, hash, seen string, err error) {
 	n, rerr := d.Store.RecordPlanFailure(ctx, hash, seen, err.Error())
 	if rerr != nil {
 		d.Log.Warn("cannot count the planner's failure", "err", rerr)
@@ -160,8 +177,8 @@ func (d *Dispatcher) failedPlan(ctx context.Context, hash string, err error) {
 }
 
 // NewPlan gives the dispatcher a planner, for goals.
-func NewPlan(p Planner, goals string) *planner {
-	return &planner{Planner: p, Goals: goals, running: make(chan struct{}, 1)}
+func NewPlan(p Planner, goals string) *PlanRunner {
+	return &PlanRunner{Planner: p, Goals: goals, running: make(chan struct{}, 1)}
 }
 
 // WaitPlans waits for the planner the dispatcher started, if any.

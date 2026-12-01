@@ -134,6 +134,6 @@ func (c Config) MaxDevelopers() int {
 func (c Config) IntervalDuration() time.Duration { return c.interval }
 
 // fixed is what a change of the file does not change until a restart.
-func (c Config) fixed() [5]string {
-	return [5]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User}
+func (c Config) fixed() [8]string {
+	return [8]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User, c.Planner, c.PlannerPrompt, c.Goals}
 }

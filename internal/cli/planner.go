@@ -147,6 +147,9 @@ func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []task.Task) (
 		return "", task.Plan{}, "", err
 	}
 	plan, err := a.Plan()
+	if err != nil {
+		err = fmt.Errorf("%w: %w", dispatch.ErrNoAnswer, err)
+	}
 	return a.Status, plan, a.Report, err
 }
 
@@ -217,11 +220,13 @@ func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, 
 	}
 	if err != nil {
 		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return a, logPath, fmt.Errorf("the planner took longer than %s: %w", plannerTimeout, err)
+			return a, logPath, fmt.Errorf("the planner took longer than %s: %w: %w", plannerTimeout, dispatch.ErrNoAnswer, err)
 		}
 		return a, logPath, err
 	}
-	a, err = readPlan(logPath)
+	if a, err = readPlan(logPath); err != nil {
+		err = fmt.Errorf("%w: %w", dispatch.ErrNoAnswer, err)
+	}
 	return a, logPath, err
 }
 
