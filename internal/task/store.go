@@ -166,7 +166,7 @@ var (
 // which is the directory of the claims (agent.Config.TaskClaims).
 const DBFile = "task-store.sqlite"
 
-const schemaVersion = 6
+const schemaVersion = 7
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -327,9 +327,39 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				return err
 			}
 		}
+		if v < 7 {
+			// Form 7 (ADR-20261201T004307Z-c7a5e86a) counts the wakes per
+			// task, not per cause.
+			if err := wakesPerTask(ctx, tx); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(schemaVersion))
 		return err
 	})
+}
+
+// wakesPerTask is form 7: one count of wakes per task. A task keeps the
+// largest of its counts by cause: under form 6 each stayed below its limit,
+// so no task goes to the user on the upgrade alone. The head of the last
+// wake is dropped, because the causes' heads need not agree, and the empty
+// string matches no head.
+func wakesPerTask(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []string{
+		`CREATE TABLE task_wakes (
+			task TEXT NOT NULL PRIMARY KEY REFERENCES tasks(name),
+			n    INTEGER NOT NULL,
+			head TEXT NOT NULL DEFAULT ''
+		)`,
+		"INSERT INTO task_wakes (task, n) SELECT task, MAX(n) FROM wakes GROUP BY task",
+		"DROP TABLE wakes",
+		"ALTER TABLE task_wakes RENAME TO wakes",
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addOrder is form 3 (ADR-039): every task gets a rank, in the order of
@@ -1097,7 +1127,8 @@ func (s *Store) End(ctx context.Context, name string, to State) error {
 func (s *Store) PROpened(ctx context.Context, name string) error { return s.move(ctx, name, PROpen) }
 
 // AskDesign moves the task to design_question: the dispatcher has stopped
-// waking its developer, because a cause stays after the most wakes (ADR-037).
+// waking its developer, because it stays its turn after the most wakes
+// (ADR-037).
 // The counts of wakes are forgotten, so that they start again when the
 // decision has been made.
 func (s *Store) AskDesign(ctx context.Context, name string) error {
@@ -1107,56 +1138,52 @@ func (s *Store) AskDesign(ctx context.Context, name string) error {
 	})
 }
 
-// WakeCount is what the store keeps of the wakes for one cause.
+// WakeCount is what the store keeps of the wakes of a task's developer:
+// one count per task, not per cause (ADR-20261201T004307Z-c7a5e86a).
 type WakeCount struct {
-	// N is how many times the developer was woken for it over the task's
-	// life, until the task goes to a design question.
+	// N is how many times the developer was woken over the task's life,
+	// until the task goes to a design question.
 	N int
-	// Head is the head commit of the pull request at the last wake; empty
-	// if it is not known.
+	// Head is the head commit at the last wake in which the developer ran;
+	// empty if not known, or forgotten. Empty matches no head.
 	Head string
 }
 
-// ForgetWakeHeads forgets the head commit of the last wake for each of
-// causes, and keeps their counts: the causes are gone or wait for someone
-// else now, so a later return on the same head is a new event, not a
-// developer that ended without a push.
-func (s *Store) ForgetWakeHeads(ctx context.Context, name string, causes []string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range causes {
-			if _, err := tx.ExecContext(ctx, "UPDATE wakes SET head = '' WHERE task = ? AND cause = ? AND head != ''", name, c); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+// ForgetWakeHead forgets the head commit of the task's last wake, and keeps
+// its count: the task is someone else's turn now, so a later turn of the
+// developer on the same head is a new event, not a developer that ended
+// without a push.
+func (s *Store) ForgetWakeHead(ctx context.Context, name string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE wakes SET head = '' WHERE task = ? AND head != ''", name)
+	return err
 }
 
-// Wakes returns, by cause, how many times the dispatcher has woken the
-// task's developer for it, and at which head commit it did last (ADR-037,
-// ADR-049). It is the store's, not the dispatcher's memory, so that a
-// restart loses nothing.
-func (s *Store) Wakes(ctx context.Context, name string) (map[string]WakeCount, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT cause, n, head FROM wakes WHERE task = ?", name)
-	if err != nil {
-		return nil, err
+// Wakes returns how many times the dispatcher has woken the task's
+// developer, and at which head commit it did last (ADR-037, ADR-049). It is
+// the store's, not the dispatcher's memory, so that a restart loses nothing.
+func (s *Store) Wakes(ctx context.Context, name string) (WakeCount, error) {
+	var w WakeCount
+	err := s.db.QueryRowContext(ctx, "SELECT n, head FROM wakes WHERE task = ?", name).Scan(&w.N, &w.Head)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WakeCount{}, nil
 	}
-	defer rows.Close()
-	out := map[string]WakeCount{}
-	for rows.Next() {
-		var c string
-		var w WakeCount
-		if err := rows.Scan(&c, &w.N, &w.Head); err != nil {
-			return nil, err
-		}
-		out[c] = w
-	}
-	return out, rows.Err()
+	return w, err
 }
 
-// RecordWake counts one more wake of the task's developer for each cause in
-// heads, and keeps the head commit it was at (empty if not known).
-func (s *Store) RecordWake(ctx context.Context, name string, heads map[string]string) error {
+// RecordWake counts one more wake of the task's developer, in which it ran,
+// and keeps the head commit it was at (empty if not known).
+func (s *Store) RecordWake(ctx context.Context, name, head string) error {
+	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, head) VALUES (?, 1, ?) ON CONFLICT (task) DO UPDATE SET n = n + 1, head = excluded.head", name, head)
+}
+
+// RecordWakeNotStarted counts one more wake of the task's developer, in which
+// it did not run (it ended before it took the task). The head of the last
+// wake in which it ran is kept: this one could not have pushed.
+func (s *Store) RecordWakeNotStarted(ctx context.Context, name string) error {
+	return s.countWake(ctx, name, "INSERT INTO wakes (task, n) VALUES (?, 1) ON CONFLICT (task) DO UPDATE SET n = n + 1", name)
+}
+
+func (s *Store) countWake(ctx context.Context, name, q string, args ...any) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", name).Scan(&n); err != nil {
@@ -1165,11 +1192,7 @@ func (s *Store) RecordWake(ctx context.Context, name string, heads map[string]st
 		if n == 0 {
 			return fmt.Errorf("%s: %w", name, ErrNotFound)
 		}
-		for c, head := range heads {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO wakes (task, cause, n, head) VALUES (?, ?, 1, ?) ON CONFLICT (task, cause) DO UPDATE SET n = n + 1, head = excluded.head", name, c, head); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err := tx.ExecContext(ctx, q, args...)
+		return err
 	})
 }

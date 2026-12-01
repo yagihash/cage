@@ -385,39 +385,44 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if err := s.Start(ctx, tk.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordWake(ctx, tk.Name, map[string]string{"a": "h1", "b": "h1"}); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordWake(ctx, tk.Name, map[string]string{"a": "h2"}); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, "h2"}) || got["b"] != (WakeCount{1, "h1"}) || len(got) != 2 {
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{2, "h2"}) {
 		t.Errorf("wakes = %v", got)
 	}
-	// Forgetting the heads keeps the counts, and only of the given causes.
-	if err := s.ForgetWakeHeads(ctx, tk.Name, []string{"a"}); err != nil {
+	// Forgetting the head keeps the count.
+	if err := s.ForgetWakeHead(ctx, tk.Name); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got["a"] != (WakeCount{2, ""}) || got["b"] != (WakeCount{1, "h1"}) {
-		t.Errorf("wakes after ForgetWakeHeads = %v", got)
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{2, ""}) {
+		t.Errorf("wakes after ForgetWakeHead = %v", got)
 	}
-	if err := s.RecordWake(ctx, tk.Name, map[string]string{"a": "h2"}); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
 		t.Fatal(err)
 	}
-	// The counts survive the store being opened again.
+	// A wake in which the developer did not run is counted, and keeps the
+	// head of the last one in which it ran.
+	if err := s.RecordWakeNotStarted(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	// The count survives the store being opened again.
 	s.Close()
 	s2, err := Open(state, claims)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	if got, _ := s2.Wakes(ctx, tk.Name); got["a"] != (WakeCount{3, "h2"}) {
+	if got, _ := s2.Wakes(ctx, tk.Name); got != (WakeCount{4, "h2"}) {
 		t.Errorf("wakes after reopening = %v", got)
 	}
 	if err := s2.AskDesign(ctx, tk.Name); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s2.Wakes(ctx, tk.Name); len(got) != 0 {
+	if got, _ := s2.Wakes(ctx, tk.Name); got != (WakeCount{}) {
 		t.Errorf("a design question kept the wakes: %v", got)
 	}
 	// The way out is a revision (or a cancel, when it was split); the task
@@ -428,7 +433,10 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if err := s2.Cancel(ctx, tk.Name); err != nil {
 		t.Errorf("a task that waits for a decision was not cancelled: %v", err)
 	}
-	if err := s2.RecordWake(ctx, "00099-brave-otter", map[string]string{"a": "h"}); !errors.Is(err, ErrNotFound) {
+	if err := s2.RecordWake(ctx, "00099-brave-otter", "h"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a wake of no task: %v", err)
+	}
+	if err := s2.RecordWakeNotStarted(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
 	}
 }
@@ -546,41 +554,54 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 }
 
-// A store of form 5 is taken to form 6: its wakes are kept, with no head
-// commit, which matches no head, so that the first wake after the upgrade is
-// not taken for a repeat.
-func TestUpgradeFromForm5(t *testing.T) {
+// Form 6 counted the wakes per cause; form 7 (ADR-20261201T004307Z-c7a5e86a)
+// counts them per task. A task keeps the largest of its counts, so that the
+// upgrade alone sends no task to the user, and the head is dropped, so that
+// the first wake after the upgrade is not taken for a repeat.
+func TestUpgradeFromForm6(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
 	s, err := Open(state, filepath.Join(state, "tasks"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	tk, _ := s.Add(ctx, "t", "")
-	if err := s.RecordWake(ctx, tk.Name, map[string]string{"ci": "h1"}); err != nil {
-		t.Fatal(err)
-	}
-	// Make the store the form 5 left: the wakes have no head.
-	for _, q := range []string{"ALTER TABLE wakes DROP COLUMN head", "PRAGMA user_version = 5"} {
+	a, _ := s.Add(ctx, "a", "")
+	b, _ := s.Add(ctx, "b", "")
+	// Make the store the form 6 left: a count per cause, with its head.
+	for _, q := range []string{
+		"DROP TABLE wakes",
+		`CREATE TABLE wakes (
+			task  TEXT NOT NULL REFERENCES tasks(name),
+			cause TEXT NOT NULL,
+			n     INTEGER NOT NULL,
+			head  TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (task, cause)
+		)`,
+		"INSERT INTO wakes VALUES ('" + a.Name + "', 'ci', 2, 'h1'), ('" + a.Name + "', 'conflict', 3, 'h1')",
+		"PRAGMA user_version = 6",
+	} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s.Close()
-	if _, err := OpenReadOnly(state); err == nil || !strings.Contains(err.Error(), "form 5") {
-		t.Errorf("a dry run read a store of form 5: %v", err)
+	if _, err := OpenReadOnly(state); err == nil || !strings.Contains(err.Error(), "form 6") {
+		t.Errorf("a dry run read a store of form 6: %v", err)
 	}
 	s, err = Open(state, filepath.Join(state, "tasks"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got, _ := s.Wakes(ctx, tk.Name); got["ci"] != (WakeCount{1, ""}) {
-		t.Fatalf("wakes after the upgrade = %v", got)
+	if got, _ := s.Wakes(ctx, a.Name); got != (WakeCount{3, ""}) {
+		t.Errorf("wakes of a after the upgrade = %v", got)
 	}
-	if err := s.RecordWake(ctx, tk.Name, map[string]string{"ci": "h2"}); err != nil {
+	if got, _ := s.Wakes(ctx, b.Name); got != (WakeCount{}) {
+		t.Errorf("wakes of b after the upgrade = %v", got)
+	}
+	if err := s.RecordWake(ctx, a.Name, "h2"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got["ci"] != (WakeCount{2, "h2"}) {
+	if got, _ := s.Wakes(ctx, a.Name); got != (WakeCount{4, "h2"}) {
 		t.Errorf("wakes = %v", got)
 	}
 }
@@ -597,7 +618,7 @@ func TestRevise(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetSession(ctx, b.Name, "sess-b")
-	s.RecordWake(ctx, b.Name, map[string]string{"ci-ok": "h"})
+	s.RecordWake(ctx, b.Name, "h")
 	title, body := "b revised", "new body"
 	if err := s.Revise(ctx, b.Name, &title, &body, Place{Top: true}); !errors.Is(err, ErrMove) {
 		t.Fatalf("a running task was revised: %v", err)
@@ -605,7 +626,7 @@ func TestRevise(t *testing.T) {
 	if err := s.AskDesign(ctx, b.Name); err != nil {
 		t.Fatal(err)
 	}
-	s.RecordWake(ctx, b.Name, map[string]string{"ci-ok": "h"})
+	s.RecordWake(ctx, b.Name, "h")
 	if err := s.Revise(ctx, b.Name, nil, nil, Place{}); err == nil {
 		t.Error("a revision of nothing")
 	}
@@ -624,7 +645,7 @@ func TestRevise(t *testing.T) {
 	if got.State != Waiting || got.Title != "b" || got.Body != body || got.Session != "sess-b" || got.Position != 2 {
 		t.Errorf("revised task = %+v", got)
 	}
-	if w, _ := s.Wakes(ctx, b.Name); len(w) != 0 {
+	if w, _ := s.Wakes(ctx, b.Name); w != (WakeCount{}) {
 		t.Errorf("wakes = %v", w)
 	}
 	// A task that waits is rewritten and stays; it is not placed.
