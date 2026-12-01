@@ -31,27 +31,32 @@ type Plan struct {
 // ErrPlan means the plan does not hold: nothing of it is written.
 var ErrPlan = errors.New("the plan does not hold")
 
+// maxKey bounds a plan task's key.
+const maxKey = 64
+
 // ApplyPlan writes the plan in one transaction, or nothing of it
 // (ADR-20261201T141137Z-d5d381f0). waited are the tasks that waited when the
-// planner read the list.
+// planner read the list, with when each was last changed then.
 //
-// A task of the order that waited then and does not now (it was started or
-// cancelled since) is left out of the order: the round that started the
-// planner starts tasks too. A task of the order that did not wait then, a
-// dependency on a task that ended without being merged, on a review task, on
-// a task that is not there, or one that would make a cycle, fails the whole
-// plan. New tasks go to the bottom; then the tasks of the order take the
-// places they held between them, in the plan's order, and every other task
-// keeps its place. It returns the names of the new tasks, by key.
-func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited []string) (map[string]string, error) {
+// A task of the order that has changed since (it was started, cancelled,
+// or revised) is left out of the order: the round that started the planner
+// starts tasks too. A task of the order that did not wait then, a
+// dependency that can never be met (on a task that ended without being
+// merged, or that waits on one, however far down), on a review task, on a
+// task that is not there, or one that would make a cycle, fails the whole
+// plan. The tasks of the order take the places they held between them, in
+// the plan's order, new ones counted at the bottom; every other task keeps
+// its place, and a new task not in the order goes to the bottom. It
+// returns the names of the new tasks, by key.
+func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited map[string]time.Time) (map[string]string, error) {
 	keys := map[string]bool{}
 	for _, t := range p.Tasks {
-		if t.Key == "" || keys[t.Key] {
-			return nil, fmt.Errorf("a task's key %q is empty or given twice: %w", t.Key, ErrPlan)
+		if t.Key == "" || keys[t.Key] || len(t.Key) > maxKey || CheckText(t.Key, "") != nil {
+			return nil, fmt.Errorf("a task's key %q is empty, too long, not text, or given twice: %w", t.Key, ErrPlan)
 		}
 		keys[t.Key] = true
 		if err := CheckText(t.Title, t.Body); err != nil {
-			return nil, fmt.Errorf("%s: %w: %w", t.Key, err, ErrPlan)
+			return nil, fmt.Errorf("%q: %w: %w", t.Key, err, ErrPlan)
 		}
 	}
 	names := map[string]string{}
@@ -62,7 +67,7 @@ func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited []string) (map[str
 				return err
 			}
 			if n > 0 {
-				return fmt.Errorf("the key %s is a task's name: %w", t.Key, ErrPlan)
+				return fmt.Errorf("the key %q is a task's name: %w", t.Key, ErrPlan)
 			}
 		}
 		now := stamp(time.Now())
@@ -90,27 +95,50 @@ func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited []string) (map[str
 		for _, t := range p.Tasks {
 			var on []string
 			for _, d := range t.DependsOn {
-				d = resolve(d)
-				var st State
-				err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", d).Scan(&st)
-				if errors.Is(err, sql.ErrNoRows) {
-					return fmt.Errorf("%s depends on %s, which is not there: %w", t.Key, d, ErrPlan)
-				}
-				if err != nil {
-					return err
-				}
-				// It would never start, and would hold the planner back
-				// with it.
-				if st == Closed || st == Cancelled {
-					return fmt.Errorf("%s depends on %s, which is %s: %w", t.Key, d, st, ErrPlan)
-				}
-				on = append(on, d)
+				on = append(on, resolve(d))
 			}
-			if err := addDeps(ctx, tx, names[t.Key], on); err != nil {
-				return fmt.Errorf("%s: %w: %w", t.Key, err, ErrPlan)
+			err := addDeps(ctx, tx, names[t.Key], on)
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrKind) || errors.Is(err, ErrCycle) {
+				return fmt.Errorf("%q: %w: %w", t.Key, err, ErrPlan)
+			}
+			if err != nil {
+				return err
 			}
 		}
-		return reorder(ctx, tx, p.Order, waited, names)
+		// A new task that waits on a task that ended without being merged,
+		// however far down, would never start, and would hold the planner
+		// back with it.
+		for _, t := range p.Tasks {
+			lost, err := lostBelow(ctx, tx, names[t.Key])
+			if err != nil {
+				return err
+			}
+			if lost != "" {
+				return fmt.Errorf("%q waits on %s, which ended without being merged: %w", t.Key, lost, ErrPlan)
+			}
+		}
+		if err := reorder(ctx, tx, p.Order, waited, names); err != nil {
+			return err
+		}
+		// A new task not in the order goes to the bottom, below the new
+		// tasks the order placed.
+		listed := map[string]bool{}
+		for _, ref := range p.Order {
+			listed[ref] = true
+		}
+		for _, t := range p.Tasks {
+			if listed[t.Key] {
+				continue
+			}
+			rank, err := placeRank(ctx, tx, names[t.Key], Place{Bottom: true})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET rank = ? WHERE name = ?", rank, names[t.Key]); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -118,28 +146,61 @@ func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited []string) (map[str
 	return names, nil
 }
 
+// lostBelow returns a task that name waits on, however far down, that
+// ended without being merged ("" if there is none).
+func lostBelow(ctx context.Context, tx *sql.Tx, name string) (string, error) {
+	edges, err := loadEdges(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	seen := map[string]bool{}
+	stack := append([]string{}, edges[name]...)
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		var st State
+		if err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", n).Scan(&st); err != nil {
+			return "", err
+		}
+		switch st {
+		case Closed, Cancelled:
+			return n, nil
+		case Merged:
+			continue // met: what it waited on does not matter
+		}
+		stack = append(stack, edges[n]...)
+	}
+	return "", nil
+}
+
 // reorder puts the tasks of order in the places they hold between them, in
 // that order, in tx.
-func reorder(ctx context.Context, tx *sql.Tx, order, waited []string, names map[string]string) error {
+func reorder(ctx context.Context, tx *sql.Tx, order []string, waited map[string]time.Time, names map[string]string) error {
 	var moving, ranks []string
 	seen := map[string]bool{}
 	for _, ref := range order {
 		name, isNew := names[ref]
+		var then time.Time
 		if !isNew {
 			name = ref
-			if !slices.Contains(waited, name) {
-				return fmt.Errorf("%s did not wait when the planner read the tasks: %w", name, ErrPlan)
+			var ok bool
+			if then, ok = waited[name]; !ok {
+				return fmt.Errorf("%q did not wait when the planner read the tasks: %w", name, ErrPlan)
 			}
 		}
 		if seen[name] {
-			return fmt.Errorf("%s is in the order twice: %w", name, ErrPlan)
+			return fmt.Errorf("%q is in the order twice: %w", name, ErrPlan)
 		}
 		seen[name] = true
 		var st State
 		var k Kind
-		var rank string
-		err := tx.QueryRowContext(ctx, "SELECT state, kind, rank FROM tasks WHERE name = ?", name).Scan(&st, &k, &rank)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && st != Waiting {
+		var rank, updated string
+		err := tx.QueryRowContext(ctx, "SELECT state, kind, rank, updated_at FROM tasks WHERE name = ?", name).Scan(&st, &k, &rank, &updated)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (st != Waiting || !isNew && updated != stamp(then)) {
 			continue // changed since the planner read it: its place stays
 		}
 		if err != nil {
