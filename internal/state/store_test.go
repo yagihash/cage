@@ -937,3 +937,94 @@ func TestTwoStoresAreRefused(t *testing.T) {
 		t.Error("OpenReadOnly took one of two stores")
 	}
 }
+
+// An older cage has no lock file: its open connection is told by the store
+// staying in WAL mode, and nothing is moved.
+func TestMoveOldRefusesAnOlderCagesConnection(t *testing.T) {
+	defer func(w time.Duration) { moveWait = w }(moveWait)
+	moveWait = 100 * time.Millisecond
+	st, _ := oldStore(t)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(st, oldDBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("SELECT count(*) FROM tasks"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := MoveOld(st); !errors.Is(err, ErrStoreInUse) || moved {
+		t.Errorf("moved %v, %v", moved, err)
+	}
+	if isMoved(filepath.Join(st, oldDBFile)) {
+		t.Error("marked anyway")
+	}
+}
+
+// Two cage ups at once move the store once, and lose nothing.
+func TestMoveOldTwiceAtOnce(t *testing.T) {
+	st, claims := oldStore(t)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := MoveOld(st); err != nil && !errors.Is(err, ErrStoreInUse) {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+}
+
+// A move that stopped after the mark is ended by the next, and until then
+// nothing opens a store.
+func TestMoveOldEndsAStoppedMove(t *testing.T) {
+	st, claims := oldStore(t)
+	if _, err := MoveOld(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(st, DBFile), filepath.Join(st, movingFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(st, claims); err == nil || !strings.Contains(err.Error(), "did not end") {
+		t.Errorf("opened mid-move: %v", err)
+	}
+	if moved, err := MoveOld(st); err != nil || !moved {
+		t.Fatalf("moved %v, %v", moved, err)
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+}
+
+// A stray -wal at the new name is not applied to the moved store.
+func TestMoveOldDropsStrayFiles(t *testing.T) {
+	st, claims := oldStore(t)
+	if err := os.WriteFile(filepath.Join(st, DBFile+"-wal"), []byte("not a wal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MoveOld(st); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
+		t.Errorf("tasks %v, %v", ts, err)
+	}
+}
