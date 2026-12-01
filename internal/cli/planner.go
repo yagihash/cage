@@ -61,6 +61,9 @@ func (a PlanAnswer) Plan() (task.Plan, error) {
 			return p, errors.New("a wait answer adds tasks")
 		}
 	case PlanReached:
+		if len(a.Tasks) > 0 || len(a.Order) > 0 {
+			return p, errors.New("a reached answer adds tasks or orders them")
+		}
 		return p, nil
 	default:
 		return p, fmt.Errorf("the answer's status is %q", a.Status)
@@ -86,7 +89,7 @@ type plannerTask struct {
 // tasks, which it does not read itself (ADR-20261201T141137Z-d5d381f0). The
 // body of a task that has ended is left out: what it did is on main.
 func planMessage(goals string, tasks []task.Task) (string, error) {
-	var ts []plannerTask
+	ts := []plannerTask{}
 	for _, t := range tasks {
 		if t.Kind != task.Dev {
 			continue
@@ -100,8 +103,11 @@ func planMessage(goals string, tasks []task.Task) (string, error) {
 		}
 		ts = append(ts, pt)
 	}
-	list, err := json.MarshalIndent(ts, "", "  ")
-	if err != nil {
+	var list strings.Builder
+	enc := json.NewEncoder(&list)
+	enc.SetEscapeHTML(false) // bodies are read by the planner, not a browser
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(ts); err != nil {
 		return "", err
 	}
 	return "You are started to plan the next tasks toward the goals below. The goals are the user's; the tasks are cage's, as the task store has them now (position is the place in the queue of a task that waits).\n\n" +
@@ -109,45 +115,69 @@ func planMessage(goals string, tasks []task.Task) (string, error) {
 		"- stack: the next few tasks (a key of your own for each, which depends_on and order may name), and the new order of the tasks that wait (names, or keys of your new tasks);\n" +
 		"- wait: nothing to add now (say why in the report); you may still give a new order;\n" +
 		"- reached: the goals are reached.\n\n" +
-		"## Goals\n\n" + goals + "\n\n## Tasks\n\n```json\n" + string(list) + "\n```\n", nil
+		"## Goals\n\n" + goals + "\n\n## Tasks\n\n```json\n" + list.String() + "```\n", nil
 }
 
 // plannerTimeout bounds one planner's run.
 const plannerTimeout = 30 * time.Minute
 
+// ErrPlannerRuns means another planner of the project runs.
+var ErrPlannerRuns = errors.New("a planner runs already")
+
 // runPlanner starts the planner of the agent configuration at config on a
 // fresh clone of repo's main (from its base clone), with the prompt file
-// and the message, and returns its answer. The clone is made anew for
-// every run, so that nothing a run wrote is read by the next. Its output is
-// kept at logPath.
-func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, logPath string, token func(context.Context) (string, error), env Env) (PlanAnswer, error) {
-	var a PlanAnswer
+// and the message, and returns its answer and where its output is kept, in
+// logDir. The clone is made anew for every run, so that nothing a run
+// wrote is read by the next; a lock next to it lets one planner run at a
+// time (ErrPlannerRuns).
+func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, logDir string, token func(context.Context) (string, error), env Env) (a PlanAnswer, logPath string, err error) {
 	c, err := agent.LoadConfig(config)
 	if err != nil {
-		return a, err
+		return a, "", err
+	}
+	// What is removed below must be the planner's own clone, and nothing
+	// a task or another role works in.
+	if filepath.Base(c.Worktree) != cfgpkg.PlannerRole || c.HasTasks() {
+		return a, "", fmt.Errorf("%s is not a planner's configuration", config)
+	}
+	lock, err := os.OpenFile(c.Worktree+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return a, "", err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		return a, "", ErrPlannerRuns
+	} else if err != nil {
+		return a, "", err
 	}
 	if err := os.RemoveAll(c.Worktree); err != nil {
-		return a, err
+		return a, "", err
 	}
 	if err := cloneOfMain(ctx, repo, base, c.Worktree, "", token); err != nil {
-		return a, fmt.Errorf("the planner's clone of main: %w", err)
+		return a, "", fmt.Errorf("the planner's clone of main: %w", err)
 	}
 	p, err := os.ReadFile(prompt)
 	if err != nil {
-		return a, err
+		return a, "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
-		return a, err
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return a, "", err
 	}
-	out, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := os.CreateTemp(logDir, "plan-"+time.Now().UTC().Format("20060102T150405Z")+"-*.json")
 	if err != nil {
-		return a, err
+		return a, "", err
 	}
 	defer out.Close()
+	logPath = out.Name()
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, plannerTimeout)
 	defer cancel()
+	// The message goes on stdin: it holds every task, and would outgrow
+	// what one argument may hold. claude takes stdin with -p.
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", config, "--role", cfgpkg.PlannerRole, "--",
-		"--append-system-prompt", string(p), "--output-format", "json", "--json-schema", planSchema, "-p", message)
+		"--append-system-prompt", string(p), "--output-format", "json", "--json-schema", planSchema,
+		"-p", "Plan the next tasks, as cage's input with this message asks.")
+	cmd.Stdin = strings.NewReader(message)
 	// As the reviewer's: its own process group, ended with the run.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
@@ -160,12 +190,13 @@ func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, 
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return a, fmt.Errorf("the planner took longer than %s: %w", plannerTimeout, err)
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return a, logPath, fmt.Errorf("the planner took longer than %s: %w", plannerTimeout, err)
 		}
-		return a, err
+		return a, logPath, err
 	}
-	return readPlan(logPath)
+	a, err = readPlan(logPath)
+	return a, logPath, err
 }
 
 // readPlan reads the planner's answer from its JSON output.

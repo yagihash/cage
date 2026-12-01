@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/yagihash/cage/internal/task"
@@ -48,7 +50,7 @@ func TestPlanAnswer(t *testing.T) {
 	if err != nil || len(p.Tasks) != 1 || p.Tasks[0].DependsOn[0] != "00001-a" || p.Order[0] != "x" {
 		t.Errorf("stack = %+v, %v", p, err)
 	}
-	for _, bad := range []string{`{"status":"stack","report":"r"}`, `{"status":"wait","tasks":[{"key":"x","title":"X","body":""}],"report":"r"}`, `{"status":"maybe","report":"r"}`} {
+	for _, bad := range []string{`{"status":"stack","report":"r"}`, `{"status":"reached","order":["x"],"report":"r"}`, `{"status":"wait","tasks":[{"key":"x","title":"X","body":""}],"report":"r"}`, `{"status":"maybe","report":"r"}`} {
 		if _, err := parse(bad).Plan(); err == nil {
 			t.Errorf("%s was taken", bad)
 		}
@@ -74,5 +76,52 @@ func TestReadPlan(t *testing.T) {
 		if _, err := readPlan(write(bad)); err == nil {
 			t.Errorf("%s was taken", bad)
 		}
+	}
+}
+
+// With no tasks yet, the planner is shown an empty list; bodies are not
+// escaped for HTML.
+func TestPlanMessageEmptyAndPlain(t *testing.T) {
+	msg, err := planMessage("g", nil)
+	if err != nil || !strings.Contains(msg, "```json\n[]\n```") {
+		t.Errorf("no tasks:\n%s (%v)", msg, err)
+	}
+	msg, _ = planMessage("g", []task.Task{{Name: "00001-a", Title: "t", State: task.Waiting, Kind: task.Dev, Body: "a < b && c"}})
+	if !strings.Contains(msg, "a < b && c") {
+		t.Errorf("escaped:\n%s", msg)
+	}
+}
+
+// runPlanner removes only a planner's own clone, and one planner runs at a
+// time.
+func TestRunPlannerGuards(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, worktree string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("proxy: proxy.yaml\nworktree: "+worktree+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	env, _, _ := testEnv(dir)
+	keep := filepath.Join(dir, "dev")
+	os.MkdirAll(keep, 0o700)
+	if _, _, err := runPlanner(ctx0, "cage", write("dev.yaml", "dev"), "o/r", dir, "p", "m", dir, nil, env); err == nil || !strings.Contains(err.Error(), "not a planner's") {
+		t.Errorf("another role's config: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("removed: %v", err)
+	}
+	plan := write("plan.yaml", "plan")
+	lock, err := os.OpenFile(filepath.Join(dir, "plan.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runPlanner(ctx0, "cage", plan, "o/r", dir, "p", "m", dir, nil, env); !errors.Is(err, ErrPlannerRuns) {
+		t.Errorf("with the lock held: %v", err)
 	}
 }
