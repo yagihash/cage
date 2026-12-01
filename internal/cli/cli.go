@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,18 @@ import (
 
 // Version is set at build time.
 var Version = "dev"
+
+// The state store keeps the version that upgrades its form: set it once,
+// before anything runs. A cage built without the version (go install)
+// takes its module's.
+func init() {
+	if Version == "dev" {
+		if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+			Version = bi.Main.Version
+		}
+	}
+	state.CageVersion = Version
+}
 
 // Env is what a command runs with.
 type Env struct {

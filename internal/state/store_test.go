@@ -583,6 +583,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 		"ALTER TABLE tasks DROP COLUMN starts",
 		"ALTER TABLE tasks DROP COLUMN gave_up_head",
 		"DROP TABLE planner",
+		"DROP TABLE meta",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := s.db.Exec(q); err != nil {
@@ -1029,5 +1030,75 @@ func TestMoveOldTwiceAtOnce(t *testing.T) {
 	defer s.Close()
 	if ts, err := s.List(ctx); err != nil || len(ts) != 1 {
 		t.Errorf("tasks %v, %v", ts, err)
+	}
+}
+
+// The store keeps the version of the cage that last upgraded its form,
+// and a cage too old for the form names it when it is a release.
+func TestTheStoreKeepsTheCageVersion(t *testing.T) {
+	defer func(v string) { CageVersion = v }(CageVersion)
+	dir := t.TempDir()
+	st, claims := filepath.Join(dir, "state"), filepath.Join(dir, "claims")
+	open := func(v string) *Store {
+		t.Helper()
+		CageVersion = v
+		s, err := Open(st, claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open("1.2.3")
+	if v := upgradedBy(ctx, s.db); v != "1.2.3" {
+		t.Errorf("made by %q", v)
+	}
+	s.Close()
+	// Opened at its form: who upgraded it stays.
+	s = open("1.2.4")
+	if v := upgradedBy(ctx, s.db); v != "1.2.3" {
+		t.Errorf("rewritten to %q on an open", v)
+	}
+	// Upgraded from form 10: the upgrader is kept.
+	for _, q := range []string{"DROP TABLE meta", "PRAGMA user_version = 10"} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	s = open("1.3.0")
+	if v := upgradedBy(ctx, s.db); v != "1.3.0" {
+		t.Errorf("upgraded by %q", v)
+	}
+	if _, err := s.db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	CageVersion = "1.0.0"
+	for _, open := range []func() error{
+		func() error { _, err := Open(st, claims); return err },
+		func() error { _, err := OpenReadOnly(st); return err },
+	} {
+		if err := open(); err == nil || !strings.Contains(err.Error(), "use cage 1.3.0 or newer") {
+			t.Errorf("err %v", err)
+		}
+	}
+}
+
+// A version that is not a release is not named as the cage to use.
+func TestANonReleaseVersionIsNotNamed(t *testing.T) {
+	defer func(v string) { CageVersion = v }(CageVersion)
+	CageVersion = "0.0.0-check\x1b[31m"
+	dir := t.TempDir()
+	st := filepath.Join(dir, "state")
+	s, err := Open(st, filepath.Join(dir, "claims"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := OpenReadOnly(st); err == nil || !strings.Contains(err.Error(), "use a newer cage") {
+		t.Errorf("err %v", err)
 	}
 }

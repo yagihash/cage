@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -394,7 +395,42 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 10
+const schemaVersion = 11
+
+// CageVersion is the version of this cage, which a store keeps when this
+// cage upgrades its form (ADR-20261201T161802Z-f81354e5): a cage too old
+// for the store's form can say which one is needed. cage sets it once, at
+// start.
+var CageVersion = "dev"
+
+// releasePattern is a release's version: only such a version is named to
+// the user as the cage to use.
+var releasePattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
+// queryer is what upgradedBy reads through: a database or a transaction.
+type queryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// upgradedBy is the version of the cage that last upgraded the store's
+// form, or "" when the store does not say (a store of form 10 or older, or
+// of a newer form that keeps it elsewhere).
+func upgradedBy(ctx context.Context, q queryer) string {
+	var v string
+	if err := q.QueryRowContext(ctx, "SELECT cage_version FROM meta WHERE id = 1").Scan(&v); err != nil {
+		return ""
+	}
+	return v
+}
+
+// tooNew is the error for a store of a form newer than this cage knows.
+// It names the cage that upgraded the form when that was a release.
+func tooNew(ctx context.Context, q queryer, v int) error {
+	if by := upgradedBy(ctx, q); releasePattern.MatchString(by) {
+		return fmt.Errorf("the database is of form %d, from cage %s; this cage knows %d (use cage %s or newer)", v, by, schemaVersion, by)
+	}
+	return fmt.Errorf("the database is of form %d; this cage knows %d (use a newer cage)", v, schemaVersion)
+}
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
@@ -509,6 +545,11 @@ func OpenReadOnly(stateDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
+	if v > schemaVersion {
+		err := tooNew(context.Background(), db, v)
+		db.Close()
+		return nil, fmt.Errorf("state store %s: %w", path, err)
+	}
 	if v != schemaVersion {
 		db.Close()
 		return nil, fmt.Errorf("state store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
@@ -526,7 +567,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			return err
 		}
 		if v > schemaVersion {
-			return fmt.Errorf("the database is of form %d; this cage knows %d (use a newer cage)", v, schemaVersion)
+			return tooNew(ctx, tx, v)
 		}
 		if v == schemaVersion {
 			return nil
@@ -630,6 +671,22 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			)`); err != nil {
 				return err
 			}
+		}
+		if v < 11 {
+			// Form 11 (ADR-20261201T161802Z-f81354e5) keeps the version of
+			// the cage that last upgraded the form: one row.
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE meta (
+				id           INTEGER PRIMARY KEY CHECK (id = 1),
+				cage_version TEXT NOT NULL
+			)`); err != nil {
+				return err
+			}
+		}
+		// Written only on an upgrade: a store opened at its form keeps who
+		// upgraded it.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (id, cage_version) VALUES (1, ?)
+			ON CONFLICT (id) DO UPDATE SET cage_version = excluded.cage_version`, CageVersion); err != nil {
+			return err
 		}
 		_, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(schemaVersion))
 		return err
