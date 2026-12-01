@@ -40,7 +40,7 @@ To re-set up a project whose `cage up` refuses to start, go straight to "The Git
 
 ## The GitHub side
 
-Run `cage project check --json` in the project directory. For each check that does not hold, fix it as below, then run the check again. Stop when every check holds, then start `cage up` yourself in the background and tell the user it runs.
+Run `cage project check --json` in the project directory. For each check that does not hold, fix it as below, then run the check again. Stop when every check holds, then start `cage up` yourself in the background, set up the recurring jobs of the cage-ops-usage skill (follow-ups, progress), and tell the user it runs.
 
 - **ghmint policies** (`.github/ghmint/<ghmint_policy>.rego` in the target repository, one per role in `roles`): write them from the examples in yagihash/cage's `.github/ghmint/`, at the tag of the installed cage (`cage version` prints `cage X.Y.Z`: read `gh api 'repos/yagihash/cage/contents/.github/ghmint/<file>?ref=vX.Y.Z' -q .content | base64 -d`; use `main` for a `dev` cage). Replace the issuer, App, repository and owner IDs, `machine_subject` (as `sub`), `cage_role` and `cage_host` with the values from `cage project info`; keep everything else, in particular: never give the developer or reviewer `checks` or `statuses` write. Open a pull request on the target repository with them (`gh` as the user) and ask the user to review and merge it.
 - **CI**: the target repository needs a check named `ci-ok` that passes when CI passes. If it has none, propose a workflow (see `.github/workflows/ci.yml` in yagihash/cage) in the same kind of pull request.

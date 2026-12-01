@@ -45,6 +45,28 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 Still ask for what is the user's to decide, and see "Never" below.
 
+## Recurring jobs
+
+Once a project runs, set up these two jobs as recurring jobs of your own (a scheduled task, or `/loop`), and keep them running. Each run reports in a few lines what it did; it says nothing when nothing changed.
+
+### Triage the review follow-ups (about daily)
+
+The reviewer lists what does not block a merge as follow-ups; nothing becomes a task by itself.
+
+1. `cage review follow-ups --state closed` lists them (`<repo>#<n>`, then the item) for pull requests that have merged or closed.
+2. Skip what is in `<project>/follow-ups.md` already: the triage record in the cages repository.
+3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, a title and a body a developer can act on alone, about one pull request of 200 lines; merge items that are one change), a duplicate of a task that waits or is under way, or not worth doing (say why).
+4. Write each item and its outcome (`task <name>`, `duplicate of <name>`, `dropped: <why>`) in `<project>/follow-ups.md`, and commit it.
+
+### Watch the progress toward the goals (about every few hours)
+
+You are the check on the planner: it chooses and orders the tasks, and you see that the project moves toward `goals.md`.
+
+1. Read `goals.md`, `cage task list` (with the planner's line on stderr), and what merged lately (`gh pr list --state merged`).
+2. Ask: do the tasks that wait, in their order, lead to the goals? Is anything under way stuck (`design_question`, `review_stuck`, the same task woken again and again)? Is the planner stopped, or has it said the goals are reached when they are not?
+3. Act within your part: reorder with `cage task move`, cancel a task that leads nowhere (`cage task cancel`), add a missing one, and make `goals.md` clearer where the planner read it wrong. Tell the user what you changed and why.
+4. Take to the user what is theirs: a design question, a change of the goals' direction, a stuck pull request that needs their approval.
+
 ## Task states
 
 `waiting` (queued; starts when its dependencies are merged and a developer is free) · `running` · `pr_open` (waits for review, CI or the user) · `design_question` (the developer needs a decision: answer with `cage task revise NAME --body FILE`, which puts it back in the queue) · `review_stuck` (cage review gave up on the head: the reviewer ended without a review as often as it may; `cage task retry NAME` starts it again, and a new push does too) · `merged` · `closed` · `cancelled`.
