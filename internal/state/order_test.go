@@ -296,7 +296,7 @@ func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 // ADR-039 (1), ADR-044 (1): a store made by ADR-036 (form 1), ADR-037 (form
 // 2, with the wakes) ADR-039 (form 3, with the order) or ADR-037 (form 4, with the session, form 5, with the kind) is taken to form 7 (one count of wakes per task, with its head):
 // the tasks have ranks in the order of their numbers, the tasks whose title
-// is a review's are review tasks and have left the order (and any
+// is a review's are the review queue's rows and have left the tasks (and any
 // dependency), none changes state, and the store goes on as before.
 func TestUpgradeToKindsFromForm1(t *testing.T) { testUpgrade(t, 1) }
 
@@ -420,8 +420,8 @@ func testUpgrade(t *testing.T, form int) {
 	if v != schemaVersion {
 		t.Errorf("form %d, want %d", v, schemaVersion)
 	}
-	// The rank is UNIQUE among the dev tasks in the database, not only by
-	// the code's care; the review tasks have none.
+	// The rank is UNIQUE among the tasks in the database, not only by
+	// the code's care.
 	if _, err := s.db.Exec("UPDATE tasks SET rank = (SELECT rank FROM tasks WHERE number = 1) WHERE number = 5"); err == nil {
 		t.Error("two tasks were given one rank")
 	}

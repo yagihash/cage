@@ -234,7 +234,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	case "show":
 		t, err := s.Get(ctx, pos[0])
 		if err != nil {
-			return err
+			return notATask(ctx, s, pos[0], err)
 		}
 		if *asJSON {
 			return printJSON(env.Stdout, t)
@@ -307,7 +307,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			return fmt.Errorf("cage review has not given up on %s (a task in %s is retried; a pull request with no task, with cage review retry OWNER/NAME#N)", pos[0], state.ReviewStuck)
 		}
 		if err != nil {
-			return err
+			return notATask(ctx, s, pos[0], err)
 		}
 		if forgot == 0 {
 			// The head had moved: the reviewer starts on the new one anyway.
@@ -317,6 +317,20 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "%s\tthe reviewer is started on %.12s again\n", pos[0], head)
 	}
 	return nil
+}
+
+// notATask is err, with a pointer to cage review when name is a review's:
+// a review task of before the review queue keeps its name
+// there (ADR-062).
+func notATask(ctx context.Context, s *state.Store, name string, err error) error {
+	if !errors.Is(err, state.ErrNotFound) {
+		return err
+	}
+	r, rerr := s.Reviews().Get(ctx, name)
+	if rerr != nil {
+		return err
+	}
+	return fmt.Errorf("%s is no task but the review of %s, which is %s: see cage review list, and cage review retry %s", name, printable(r.String()), r.State, printable(r.String()))
 }
 
 func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error {

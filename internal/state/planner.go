@@ -65,7 +65,7 @@ func (s *Store) PlannerState(ctx context.Context) (PlannerState, error) {
 }
 
 // Seen is what the planner's starting depends on in the tasks now: how
-// many dev tasks there are, and how many of them have ended. A task added,
+// many tasks there are, and how many of them have ended. A task added,
 // or one that ended, changes it.
 func (s *Store) Seen(ctx context.Context) (string, error) {
 	var all, ended int

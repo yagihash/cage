@@ -42,7 +42,7 @@ const maxKey = 64
 // or revised) is left out of the order: the round that started the planner
 // starts tasks too. A task of the order that did not wait then, a
 // dependency that can never be met (on a task that ended without being
-// merged, or that waits on one, however far down), on a review task, on a
+// merged, or that waits on one, however far down), on a
 // task that is not there, or one that would make a cycle, fails the whole
 // plan. The tasks of the order take the places they held between them, in
 // the plan's order, new ones counted at the bottom; every other task keeps

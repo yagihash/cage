@@ -100,6 +100,7 @@ $ cage task cancel NAME --config agent.yaml                    # 着手を待つ
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える（ADR-039）
 $ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある（ADR-039）
 $ cage task retry NAME                                         # cage review があきらめた head に、reviewer を起動し直す（ADR-059）
+$ cage review list [--all] [--json]                            # レビューのキューを読む（あきらめた head も出す。ADR-062）
 $ cage review retry OWNER/NAME#N                               # タスクのない PR で、同じことをする（ADR-062）
 $ cage agent run --config agent.yaml --role review --review NAME  # レビューのキューの行の作業場所で起動する（cage review が使う。ADR-062）
 $ cage jwks export                    # JWKS と OIDC discovery の文書を出す

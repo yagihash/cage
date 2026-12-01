@@ -19,13 +19,13 @@ const completeCommand = "__complete"
 // subcommands are the commands' subcommands, for completion.
 var subcommands = map[string][]string{
 	"agent":   {"run", "clean", "check"},
-	"task":    {"add", "list", "show", "cancel", "move", "depend", "revise"},
+	"task":    {"add", "list", "show", "cancel", "move", "depend", "revise", "retry"},
 	"key":     {"create", "show"},
 	"token":   {"id", "mint"},
 	"jwks":    {"export"},
 	"project": {"info", "check"},
 	"skill":   {"check"},
-	"review":  {"follow-ups", "retry"},
+	"review":  {"follow-ups", "retry", "list"},
 }
 
 // Flags whose value is one of a few words, or the name of a task.
@@ -36,7 +36,7 @@ var (
 	}
 	taskNameFlags = map[string]bool{"--before": true, "--after": true, "--on": true, "--remove": true, "--depends-on": true, "--task": true}
 	// The task subcommands whose argument is a task's name.
-	taskNameArgs = map[string]bool{"show": true, "cancel": true, "move": true, "depend": true, "revise": true}
+	taskNameArgs = map[string]bool{"show": true, "cancel": true, "move": true, "depend": true, "revise": true, "retry": true}
 )
 
 const completionUsage = "usage: cage completion bash|zsh|fish"

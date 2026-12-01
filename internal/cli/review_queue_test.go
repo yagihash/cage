@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/review"
 	"github.com/yagihash/cage/internal/state"
 )
@@ -93,6 +95,43 @@ func TestReviewRetry(t *testing.T) {
 	}
 }
 
+// cage review list shows the open reviews, with the head cage review gave
+// up on; --all the ended ones too; --json the rows (ADR-062).
+func TestReviewList(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	s, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	a, _ := s.Reviews().Add(ctx, "o/r", 1)
+	b, _ := s.Reviews().Add(ctx, "o/r", 2)
+	if err := s.Reviews().SetGaveUp(ctx, b.Name, sha); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reviews().End(ctx, a.Name, state.ReviewMerged); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	list := func(args ...string) string {
+		env, out, errb := testEnv(dir)
+		if code := Main(ctx, append([]string{"cage", "review", "list", "--config", "agent.yaml"}, args...), env); code != 0 {
+			t.Fatalf("%v: %d %q", args, code, errb.String())
+		}
+		return out.String()
+	}
+	if got, want := list(), "o/r#2\t"+b.Name+"\topen\tgave up on "+sha[:12]+" (cage review retry o/r#2)\n"; got != want {
+		t.Errorf("list %q, want %q", got, want)
+	}
+	if got := list("--all"); !strings.HasPrefix(got, "o/r#1\t"+a.Name+"\tmerged\n") {
+		t.Errorf("list --all %q", got)
+	}
+	var rows []state.PullReview
+	if err := json.Unmarshal([]byte(list("--json")), &rows); err != nil || len(rows) != 1 || rows[0].GaveUpHead != sha {
+		t.Errorf("json %+v, %v", rows, err)
+	}
+}
+
 // cage task list shows the tasks only: the reviews are not tasks, and
 // there are no kinds to choose (ADR-062).
 func TestTaskListHasNoReviews(t *testing.T) {
@@ -153,7 +192,12 @@ func TestTaskRetry(t *testing.T) {
 	if _, e, code := cageTask(t, dir, "", "retry", d.Name); code == 0 || !strings.Contains(e, "cage review retry") {
 		t.Errorf("a second retry: %d %q", code, e)
 	}
-	if _, e, code := cageTask(t, dir, "", "retry", r.Name); code == 0 || !strings.Contains(e, "no such task") {
-		t.Errorf("retry of a review: %d %q", code, e)
+	for _, sub := range []string{"retry", "show"} {
+		if _, e, code := cageTask(t, dir, "", sub, r.Name); code == 0 || !strings.Contains(e, "review of o/r#7") || !strings.Contains(e, "cage review retry o/r#7") {
+			t.Errorf("%s of a review: %d %q", sub, code, e)
+		}
+	}
+	if _, e, code := cageTask(t, dir, "", "show", agent.TaskName(99)); code == 0 || !strings.Contains(e, "no such task") {
+		t.Errorf("show of nothing: %d %q", code, e)
 	}
 }
