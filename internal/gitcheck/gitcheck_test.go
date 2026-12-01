@@ -195,8 +195,13 @@ func TestARepositoryInsideGitReachedByALink(t *testing.T) {
 	}
 }
 
+// On a file system that does not tell cases apart (macOS's, where cage
+// runs), .GIT is .git.
 func TestALinkIntoGitInAnyCase(t *testing.T) {
 	w := clone(t)
+	if _, err := os.Stat(filepath.Join(w, ".GIT")); err != nil {
+		t.Skip("the file system tells cases apart: .GIT is not .git here (CI's Linux; go-macos runs this)")
+	}
 	if err := os.Symlink(filepath.Join(".GIT", "refs"), filepath.Join(w, "sub")); err != nil {
 		t.Fatal(err)
 	}
