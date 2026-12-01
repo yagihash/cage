@@ -59,10 +59,12 @@ type Dispatcher struct {
 	Log  *slog.Logger
 	// DryRun changes nothing in the store: the log says what would be done.
 	DryRun bool
+	// Plan is the project's planner (NewPlan); nil when it has none.
+	Plan *PlanRunner
 
 	last   *Config   // the last config that was read well
-	first  [5]string // what the first one fixed (Config.fixed)
-	warned [5]string // what a change was last warned of
+	first  [8]string // what the first one fixed (Config.fixed)
+	warned [8]string // what a change was last warned of
 }
 
 // Run does a round every interval until ctx is done. A round that fails is
@@ -110,7 +112,7 @@ func (d *Dispatcher) config() (Config, error) {
 		d.warned = f // back to the start values: a new change is warned of again
 	} else if f != d.warned {
 		d.warned = f
-		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, user); restart to apply it")
+		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, user, the planner's); restart to apply it")
 	}
 	d.last = &cfg
 	return cfg, nil
@@ -186,6 +188,14 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			continue
 		}
 		slots--
+	}
+	// The planner reads the tasks as they are now, with this round's
+	// starts.
+	if tasks, err = d.Store.List(ctx); err == nil {
+		err = d.maybePlan(ctx, tasks)
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("planner: %w", err))
 	}
 	return errors.Join(errs...)
 }

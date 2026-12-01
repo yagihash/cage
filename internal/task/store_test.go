@@ -581,6 +581,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 		"ALTER TABLE tasks DROP COLUMN question",
 		"ALTER TABLE tasks DROP COLUMN starts",
 		"ALTER TABLE tasks DROP COLUMN gave_up_head",
+		"DROP TABLE planner",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := s.db.Exec(q); err != nil {

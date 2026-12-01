@@ -22,6 +22,11 @@ import (
 const (
 	DeveloperPrompt = "prompts/developer.md"
 	ReviewerPrompt  = "prompts/reviewer.md"
+	// PlannerPrompt is required with a planner, and Goals is what it plans
+	// for: without it, the planner is not started
+	// (ADR-20261201T141137Z-d5d381f0). Only the user writes it.
+	PlannerPrompt = "prompts/planner.md"
+	Goals         = "goals.md"
 	// GatePolicy is optional: without it, the gate has no project policy.
 	GatePolicy = "policy/gate.rego"
 )
@@ -33,6 +38,9 @@ const (
 	DeveloperRole = "dev"
 	ReviewerRole  = "review"
 	GateRole      = "gate"
+	// PlannerRole has no App of cage's: its ghmint policy names none, and
+	// ghmint gives its default App, read only (ADR-20261201T141137Z-d5d381f0).
+	PlannerRole = "plan"
 )
 
 // The ghmint policies of the roles' tokens in the target repositories
@@ -41,6 +49,9 @@ const (
 	developerPolicy = "cage-developer"
 	reviewerPolicy  = "cage-reviewer"
 	gatePolicy      = "cage-gate"
+	// PlannerPolicy is the planner's: it names no App, and gives read
+	// only (ADR-20261201T141137Z-d5d381f0).
+	PlannerPolicy = "cage-planner"
 )
 
 // Role is one of cage's roles that has a GitHub App.
@@ -81,6 +92,9 @@ func (a Apps) Of(role string) App {
 type Parts struct {
 	Dir                                                string
 	Proxy, Developer, Reviewer, Gate, Review, Dispatch string
+	// Planner is the planner's agent configuration; empty when the project
+	// has no planner.
+	Planner string
 }
 
 // AgentDataDir is the data_dir of the agents' configuration cage up
@@ -116,7 +130,11 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		return Parts{}, fmt.Errorf("%s: cage up runs a project with one repository for now; this one has %d", ProjectFile, len(p.Repositories))
 	}
 	repo := p.Repositories[0]
-	for _, f := range []string{DeveloperPrompt, ReviewerPrompt} {
+	prompts := []string{DeveloperPrompt, ReviewerPrompt}
+	if p.Planner != nil {
+		prompts = append(prompts, PlannerPrompt)
+	}
+	for _, f := range prompts {
 		fi, err := os.Stat(filepath.Join(w.ProjectDir, f))
 		if err != nil {
 			return Parts{}, fmt.Errorf("%s is required in the project directory: %w", f, err)
@@ -167,17 +185,29 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	if p.Reviewer.Parallel != nil {
 		reviewCfg.Parallel = *p.Reviewer.Parallel
 	}
+	dispatchCfg := dispatch.Config{
+		Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
+		Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
+	}
+	if p.Planner != nil {
+		ps.Planner = filepath.Join(dir, "agent-planner.yaml")
+		dispatchCfg.Planner, dispatchCfg.PlannerPrompt, dispatchCfg.Goals = ps.Planner, filepath.Join(w.ProjectDir, PlannerPrompt), filepath.Join(w.ProjectDir, Goals)
+	}
+	roles := map[string]proxy.RoleConfig{
+		DeveloperRole: {Listen: fmt.Sprintf("127.0.0.1:%d", p.Developer.Port), Policy: developerPolicy},
+		ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: reviewerPolicy},
+	}
+	if p.Planner != nil {
+		roles[PlannerRole] = proxy.RoleConfig{Listen: fmt.Sprintf("127.0.0.1:%d", p.Planner.Port), Policy: PlannerPolicy}
+	}
 	files := []struct {
 		path string
 		v    any
 		load func(string) error
 	}{
 		{ps.Proxy, proxy.Config{
-			CADir: l.CA(),
-			Roles: map[string]proxy.RoleConfig{
-				DeveloperRole: {Listen: fmt.Sprintf("127.0.0.1:%d", p.Developer.Port), Policy: developerPolicy},
-				ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: reviewerPolicy},
-			},
+			CADir:  l.CA(),
+			Roles:  roles,
 			Log:    &proxy.LogConfig{Path: filepath.Join(l.Logs(), "access.jsonl")},
 			GitHub: &gh,
 		}, func(s string) error { _, err := proxy.LoadConfig(s); return err }},
@@ -188,10 +218,19 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Tasks: ps.Developer,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
-		{ps.Dispatch, dispatch.Config{
-			Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
-			Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
-		}, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
+		{ps.Dispatch, dispatchCfg, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
+	}
+
+	if p.Planner != nil {
+		// No tasks: a planner's run is not a task, and has no task's
+		// worktree (ADR-20261201T141137Z-d5d381f0).
+		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model})
+		pc.Tasks = agent.Tasks{}
+		files = append(files, struct {
+			path string
+			v    any
+			load func(string) error
+		}{ps.Planner, pc, func(s string) error { _, err := agent.LoadConfig(s); return err }})
 	}
 
 	// Write the whole set into a fresh directory, then put it in place:

@@ -19,9 +19,10 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 ## What runs
 
-- Roles, each with its own GitHub App: developer (implements a task, opens a PR), reviewer (reviews PRs), gate (reports the `cage/gate` check; not an LLM). The developer and reviewer run in a sandbox and reach GitHub only through cage's proxy.
+- Roles, each with its own GitHub App: developer (implements a task, opens a PR), reviewer (reviews PRs), gate (reports the `cage/gate` check; not an LLM). With `planner:` in cage.yaml, the planner too: it reads `goals.md`, main and the merged PRs, stacks the next tasks and reorders the waiting ones; it reads GitHub with ghmint's default App, read only. The agents run in a sandbox and reach GitHub only through cage's proxy.
 - `cage up` in a project directory runs the proxy, gate, review and dispatch together. It refuses to start unless `cage project check` holds in full.
-- Flow: a task waits → dispatch starts a developer → PR → reviewer approves or asks for changes → gate passes `cage/gate` → GitHub auto-merges. Dispatch wakes the developer again on a CI failure, a conflict, or a change request.
+- Flow: a task waits → dispatch starts a developer → PR → reviewer approves or asks for changes → gate passes `cage/gate` → GitHub auto-merges. Each round, dispatch decides whose turn each started task is (CI, the reviewer, the user, the merge, or the developer) and wakes the developer whenever it is the developer's, with one goal: make the PR ready for review, or ask a question. The gate passes only the head the developer ended as ready on.
+- With a planner, dispatch starts it when fewer than 3 tasks are startable or started, and again only when goals.md changes, a task is added, or a task ends.
 - A change to a key place (`.github/**`, and what the project's `policy/gate.rego` lists) also needs the user's approval. Only the user gives it.
 
 ## Where things are
@@ -46,6 +47,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 - A task does not start: see `cage task show NAME` (dependencies, state); `developer.parallel: 0` in cage.yaml pauses dispatch; is `cage up` running?
 - A PR does not merge: read the `cage/gate` check's text on the PR; it says what is missing (reviewer's approval, the user's approval, CI, a dependency, size).
 - `cage up` will not start: run `cage project check` and fix what does not hold with the cage-ops-setup skill.
+- The queue runs dry with a planner: `cage task list` prints the planner's state on stderr. `wait` or `reached`: it waits for a change (goals.md, a task added or ended); `stopped after N failed runs`: its answers could not be written (see `logs/up.log` and `state/planner/`), and a change of goals.md starts it again. Without `goals.md`, it is not started.
 
 ## Never
 

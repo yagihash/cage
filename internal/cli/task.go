@@ -43,13 +43,21 @@ var fetchBase = func(g *safeGit, repo, token string) error {
 // a git clone --shared of the base clone (ADR-028), on the task's branch,
 // cut from origin/main (ADR-035). It is git run outside the sandbox, with
 // the guards of ADR-028 and ADR-030. Nothing is left of a failed try.
-func createTask(ctx context.Context, c agent.Config, name string, token func(context.Context) (string, error)) (err error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+func createTask(ctx context.Context, c agent.Config, name string, token func(context.Context) (string, error)) error {
 	if !agent.ValidTaskName(name) {
 		return fmt.Errorf("%q is not a task name", name)
 	}
-	repo, base, dest := c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name)
+	return cloneOfMain(ctx, c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name), agent.TaskBranch(name), token)
+}
+
+// cloneOfMain makes dest a git clone --shared of the base clone of repo
+// (ADR-028), at origin/main as GitHub has it now: on a new branch, or
+// detached when branch is empty (the planner's,
+// ADR-20261201T141137Z-d5d381f0). Only the branch and origin/main are left
+// of the base clone's refs. Nothing is left of a failed try.
+func cloneOfMain(ctx context.Context, repo, base, dest, branch string, token func(context.Context) (string, error)) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
 	if _, err := os.Lstat(dest); err == nil {
 		return fmt.Errorf("%s exists already", dest)
 	}
@@ -106,13 +114,16 @@ func createTask(ctx context.Context, c agent.Config, name string, token func(con
 	if err != nil {
 		return err
 	}
-	branch := agent.TaskBranch(name)
+	checkout := []string{"checkout", "--quiet", "--detach", sha}
+	if branch != "" {
+		checkout = []string{"checkout", "--quiet", "--no-track", "-b", branch, sha}
+	}
 	for _, args := range [][]string{
 		// The clone's origin is the base clone; the agent fetches and
 		// pushes GitHub's.
 		{"config", "remote.origin.url", "https://github.com/" + repo + ".git"},
 		{"update-ref", "refs/remotes/origin/" + taskBase, sha},
-		{"checkout", "--quiet", "--no-track", "-b", branch, sha},
+		checkout,
 	} {
 		if _, err := g.run(nil, args...); err != nil {
 			return err
@@ -126,7 +137,7 @@ func createTask(ctx context.Context, c agent.Config, name string, token func(con
 	}
 	for _, ref := range strings.Fields(refs) {
 		switch {
-		case ref == "refs/heads/"+branch || ref == "refs/remotes/origin/"+taskBase:
+		case branch != "" && ref == "refs/heads/"+branch || ref == "refs/remotes/origin/"+taskBase:
 		case strings.HasPrefix(ref, "refs/heads/"):
 			_, err = g.run(nil, "branch", "-D", "--quiet", strings.TrimPrefix(ref, "refs/heads/"))
 		default:

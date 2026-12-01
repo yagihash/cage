@@ -212,3 +212,52 @@ func TestWritePartsReplaces(t *testing.T) {
 		t.Errorf("config/ has %v (%v), want 6 files", files, err)
 	}
 }
+
+// ADR-20261201T141137Z-d5d381f0: with a planner, cage up writes its agent
+// configuration and its role on the proxy, and needs its prompt; without
+// one, neither is written.
+func TestWritePartsWithAPlanner(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18203, model: m-plan}\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layout.Layout{Base: filepath.Join(tmp, "rivus")}
+	if _, err := w.WriteParts(l); err == nil || !strings.Contains(err.Error(), PlannerPrompt) {
+		t.Fatalf("without the planner's prompt: %v", err)
+	}
+	writePrompts(t, dir, PlannerPrompt)
+	ps, err := w.WriteParts(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := agent.LoadConfig(ps.Planner)
+	if err != nil || a.Model != "m-plan" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" {
+		t.Errorf("planner = %+v, %v", a, err)
+	}
+	p, err := proxy.LoadConfig(ps.Proxy)
+	if err != nil || p.Roles[PlannerRole].Listen != "127.0.0.1:18203" || p.Roles[PlannerRole].Policy != "cage-planner" {
+		t.Errorf("proxy roles = %+v, %v", p.Roles, err)
+	}
+	dc, err := dispatch.LoadConfig(ps.Dispatch)
+	if err != nil || dc.Planner != ps.Planner || dc.Goals != filepath.Join(dir, Goals) || dc.PlannerPrompt != filepath.Join(dir, PlannerPrompt) {
+		t.Errorf("dispatch = %+v, %v", dc, err)
+	}
+
+	dir = writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	if w, err = Load(dir); err != nil {
+		t.Fatal(err)
+	}
+	if ps, err = w.WriteParts(l); err != nil || ps.Planner != "" {
+		t.Errorf("without a planner: %q, %v", ps.Planner, err)
+	}
+	if p, _ := proxy.LoadConfig(ps.Proxy); len(p.Roles) != 2 {
+		t.Errorf("proxy roles without a planner = %v", p.Roles)
+	}
+}

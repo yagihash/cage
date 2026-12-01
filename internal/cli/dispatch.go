@@ -117,6 +117,16 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	if a, ok := actor.(*AgentActor); ok {
 		a.Ended = d.Ended
 	}
+	if cfg.Planner != "" {
+		// The planner's stderr goes through the dispatcher's writer, one
+		// line at a time with the rest.
+		penv := env
+		penv.Stderr = stderr
+		d.Plan = dispatch.NewPlan(cliPlanner{cfg: cfg, base: ac.Tasks.Base, env: penv, logs: filepath.Join(ac.StateDir(), "planner")}, cfg.Goals)
+		// The planner started ends, and its answer is written, before the
+		// store is closed.
+		defer d.WaitPlans()
+	}
 	if *once {
 		return d.Round(ctx)
 	}

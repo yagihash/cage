@@ -84,6 +84,8 @@ func TestLoadErrors(t *testing.T) {
 		{"no app id", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "slug: a-gate, id: 3", "slug: a-gate", 1), "github.apps.gate.id"},
 		{"no ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + who, "developer.port"},
 		{"same ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18201}\n" + who, "must differ"},
+		{"planner on a role's port", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18202}\n" + agents, "planner.port must differ"},
+		{"planner without a port", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {model: m}\n" + agents, "planner.port 0"},
 		{"relative allow_read", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nallow_read: [tools]\n" + agents, "must be absolute or start with ~/"},
 		{"the home in allow_read", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nallow_read: [~/]\n" + agents, "would open the home"},
 		{"negative parallel", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201, parallel: -1}\nreviewer: {port: 18202}\n" + who, "developer.parallel"},

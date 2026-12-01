@@ -18,7 +18,7 @@ ADR は、書くときは仮の ID（`YYYYMMDDTHHMMSSZ-xxxx`）で `docs/adr/dra
 
 | 役割 | 担うこと | 実行主体 | GitHub App |
 |---|---|---|---|
-| planner | ゴールの文書からタスクを切り出す。タスク間の依存関係を登録する | LLM エージェント | （未定。reviewer 共用を想定） |
+| planner | `goals.md` から次のタスクを積み、依存を付け、着手を待つタスクの順番を入れ替える | LLM エージェント | ghmint の既定の App（読み取りだけのポリシー。[ADR-20261201T141137Z-d5d381f0](./adr/draft/20261201T141137Z-d5d381f0.md)） |
 | dev | タスクを実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
 | review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
 | auditor | main に入ったコードや、main 全体をレビューしてタスクを作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
@@ -42,7 +42,7 @@ yagihash/cages/                   (git 管理)
     cage.yaml                     # 対象リポジトリ（複数可）、役割と App の対応、proxy、エージェント、指標
     policy/*.rego                 # gate / dispatch / 監視 のポリシー
     prompts/                      # 各役割のプロンプト
-    goals.md                      # ゴールと方針（planner が読む。ユーザーだけが書き換える）
+    goals.md                      # ゴールと方針（planner が読む。ユーザーか operator が書き、cage のエージェントは書けない）
 
 ~/.local/share/cage/projects/rivus/   (git 管理外)
   ca/ logs/ state/                # エージェントに見せない（state/ にタスクのデータベース task-store.sqlite と、タスクごとのロック state/tasks/。ADR-036）
@@ -298,7 +298,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - `cage dispatch` が、タスクのデータベースを読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。着手したタスクは、見回りのたびに PR を 1 回だけ読み、誰の番か（developer、CI、reviewer、ユーザー、マージ、終わり）を決める。ほかの者の番として並べたもの以外は、すべて developer の番である。ほかの者の番は、developer が ready で終えた head（タスクに記録する）の上でだけ成り立つ。developer の番なら、1 つのゴール（PR を ready for review にするか、ユーザーへの問いで終わる）と、読んだ事実を渡して起こす。developer は、構造化出力で終わり方を返す。起こした回数は、タスクごとに数え、dispatcher が戻さない。戻るのは、設計の相談待ちに答えてタスクを組み直したときだけである。上限の回数まで起こしても developer の番のとき、また、developer が動いた起こしのあと head が動かず、まだ developer の番のときは、起こすのをやめ、タスクを設計の相談待ちにする。ほかの者の番のあいだは、最後に起こした head だけを忘れる（[ADR-057](./adr/draft/20261201T004307Z-c7a5e86a.md)、ADR-049）。設計の相談待ちには、タスクを組み直して答える（`cage task revise` で書き直す、`cage task cancel` で取り消す、`cage task add --depends-on` で分ける）。書き直したタスクは、待ちの列の元の場所に戻り、着手すると、記録された session を、書き直されたことを伝えて resume する（ADR-048）。起こしたときは、タスク、誰の番かの理由、PR の番号、head、続ける session（なければ新しい session）をログ（Info）に書く。
   - 見回りの最初に、着手したタスク（`running`、`pr_open`、`review_stuck`）の状態を GitHub に合わせる（ADR-042 の続き）。ブランチの PR がマージされた、またはマージされずに閉じたタスクは `merged`、`closed` にし、作業場所と生成物を `cage agent clean` と同じコードで消す。これで、そのタスクに依存するタスクが同じ見回りで着手できる。開いている PR があって developer が動いていない `running` のタスクは、`pr_open` にする。developer が動いているタスクには触らない。GitHub の読み取りが失敗したタスクはそのままにして、ログに書き、ほかのタスクへ進む。`--dry-run` は、動かすはずのものをログに書くだけで、何も書かない。
   - `pr_open` は、PR が開いていて、developer が動いていない（レビューやユーザーを待っている）状態である。developer の数は、状態ではなくタスクのロックで数える（ADR-037）ので、`pr_open` のタスクは数に入らない。起こした developer が `cage agent run --task` で動くと `running` に戻り、次の見回りで、また動いていなければ `pr_open` になる。
-- **planner**: `goals.md` を読み取り専用で受け取って、タスクを切り出し、依存関係を登録する。
+- **planner**（[ADR-20261201T141137Z-d5d381f0](./adr/draft/20261201T141137Z-d5d381f0.md)）: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態はタスク DB に置き、`cage task list` に出す。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。
@@ -330,7 +330,7 @@ yagihash/.github（gh-infra）で管理するもの:
 ## 未決事項
 
 - reviewer がレビューする観点（`prompts/` で定義する。B を作るときに決める）。
-- planner と auditor の App の割り当て。
+- auditor の App の割り当て。
 - remote helper でのマージコミットとサブモジュールの扱い。
 - 実機で確かめること:
   - 画面を長時間ロックしたときに Secure Enclave で署名できるか（約 1 分のロックでは署名できた）

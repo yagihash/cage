@@ -52,6 +52,13 @@ type Config struct {
 	Developers *int `yaml:"developers"`
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
+	// Planner is the planner's agent.yaml, PlannerPrompt its instructions
+	// and Goals the goals.md it plans for (ADR-20261201T141137Z-d5d381f0).
+	// The three go together; with none, there is no planner. They are what
+	// the dispatcher started with.
+	Planner       string `yaml:"planner"`
+	PlannerPrompt string `yaml:"planner_prompt"`
+	Goals         string `yaml:"goals"`
 
 	interval time.Duration
 }
@@ -72,7 +79,7 @@ func LoadConfig(path string) (Config, error) {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	dir := filepath.Dir(path)
-	for _, p := range []*string{&c.Agent, &c.Prompt} {
+	for _, p := range []*string{&c.Agent, &c.Prompt, &c.Planner, &c.PlannerPrompt, &c.Goals} {
 		if *p == "" {
 			continue
 		}
@@ -106,6 +113,9 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Errorf("%s is required", name))
 		}
 	}
+	if (c.Planner == "") != (c.PlannerPrompt == "") || (c.Planner == "") != (c.Goals == "") {
+		errs = append(errs, errors.New("planner, planner_prompt and goals go together"))
+	}
 	if err := errors.Join(errs...); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
@@ -124,6 +134,6 @@ func (c Config) MaxDevelopers() int {
 func (c Config) IntervalDuration() time.Duration { return c.interval }
 
 // fixed is what a change of the file does not change until a restart.
-func (c Config) fixed() [5]string {
-	return [5]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User}
+func (c Config) fixed() [8]string {
+	return [8]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User, c.Planner, c.PlannerPrompt, c.Goals}
 }

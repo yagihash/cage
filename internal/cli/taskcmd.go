@@ -358,7 +358,36 @@ func listTasks(ctx context.Context, env Env, s *task.Store, kind task.Kind, all,
 		}
 		fmt.Fprintf(env.Stdout, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
 	}
+	// The planner's state, where the user looks (ADR-20261201T141137Z-d5d381f0):
+	// on stderr, so that the list stays one task a line.
+	p, err := s.PlannerState(ctx)
+	if err != nil {
+		return err
+	}
+	if line := plannerLine(p); line != "" {
+		fmt.Fprintln(env.Stderr, line)
+	}
 	return nil
+}
+
+// plannerLine says how the planner stands, in a line; "" before any run.
+func plannerLine(p task.PlannerState) string {
+	report, _, _ := strings.Cut(printable(p.Report), "\n")
+	if report != "" {
+		report = ": " + report
+	}
+	at := p.At.Format("2006-01-02 15:04Z")
+	switch {
+	case p.Failures >= task.MaxPlanFailures:
+		return fmt.Sprintf("planner: stopped after %d failed runs in a row (%s); a change of goals.md starts it again%s", p.Failures, at, report)
+	case p.Failures > 0:
+		return fmt.Sprintf("planner: the last run failed (%d in a row, %s)%s", p.Failures, at, report)
+	case p.Answer == task.PlanReached:
+		return fmt.Sprintf("planner: the goals are reached (%s); it starts again when goals.md changes, a task is added, or a task ends%s", at, report)
+	case p.Answer != "":
+		return fmt.Sprintf("planner: %s (%s)%s", p.Answer, at, report)
+	}
+	return ""
 }
 
 // indent puts two spaces before each line of s.

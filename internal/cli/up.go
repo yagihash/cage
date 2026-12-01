@@ -136,6 +136,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		fmt.Sprintf("127.0.0.1:%d", w.Project.Developer.Port),
 		fmt.Sprintf("127.0.0.1:%d", w.Project.Reviewer.Port),
 	}
+	if pl := w.Project.Planner; pl != nil {
+		ports = append(ports, fmt.Sprintf("127.0.0.1:%d", pl.Port))
+	}
 	// Readiness is told by the ports taking connections: something else on
 	// them would pass for this proxy.
 	for _, a := range ports {

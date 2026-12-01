@@ -32,7 +32,7 @@ var subcommands = map[string][]string{
 var (
 	flagWords = map[string][]string{
 		"--kind":  {"dev", "review"},
-		"--role":  {"dev", "review"},
+		"--role":  {"dev", "review", "plan"},
 		"--state": {"open", "closed", "all"},
 	}
 	taskNameFlags = map[string]bool{"--before": true, "--after": true, "--on": true, "--remove": true, "--depends-on": true, "--task": true}
