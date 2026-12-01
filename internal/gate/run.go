@@ -22,6 +22,10 @@ type Runner struct {
 	// repository and branch: nil when the branch is not a task's. Nil Tasks
 	// reads none.
 	Tasks func(ctx context.Context, repo, headRepo, branch string) (*TaskState, error)
+	// Records are the gate's records in the state store, by which a user's
+	// +1 is bound to a head (ADR-20261201T154554Z-ffddefed). Nil Records
+	// honors no +1.
+	Records Records
 	// Interval is the time between rounds.
 	Interval time.Duration
 	Log      *slog.Logger
@@ -99,8 +103,29 @@ func (r *Runner) Withdraw(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// Records are the gate's own records (state.Store).
+type Records interface {
+	// GateRound starts a round and returns its number.
+	GateRound(ctx context.Context) (int64, error)
+	// GateSee records a pull request's head and the user's +1s in round,
+	// and reports whether one of them stands for the head.
+	GateSee(ctx context.Context, repo string, n int, head string, plusOnes []int64, round int64) (bool, error)
+	// GateForget drops the records of repo's pull requests not in open.
+	GateForget(ctx context.Context, repo string, open []int) error
+}
+
 // Round decides on every open pull request of every repository once.
 func (r *Runner) Round(ctx context.Context) error {
+	var round int64
+	if r.Records != nil && !r.DryRun { // a dry run writes nothing
+		n, err := r.Records.GateRound(ctx)
+		if err != nil {
+			// No +1 counts this round; the rest is decided as ever.
+			r.Log.Warn("cannot start the round in the gate's records: no +1 counts in it", "err", err)
+		} else {
+			round = n
+		}
+	}
 	stops := Stops(ctx, r.Stops...)
 	for _, st := range stops {
 		r.Log.Info("stopped", "source", st.Source, "reason", st.Reason)
@@ -113,18 +138,33 @@ func (r *Runner) Round(ctx context.Context) error {
 			continue
 		}
 		for _, n := range pulls {
-			if err := r.one(ctx, repo, n, stops); err != nil {
+			if err := r.one(ctx, repo, n, stops, round); err != nil {
 				errs = append(errs, fmt.Errorf("%s#%d: %w", repo, n, err))
+			}
+		}
+		if round > 0 {
+			if err := r.Records.GateForget(ctx, repo, pulls); err != nil {
+				r.Log.Warn("cannot forget the records of closed pull requests", "repo", repo, "err", err)
 			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop) error {
+func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, round int64) error {
 	pr, err := r.GitHub.PullRequest(ctx, repo, n)
 	if errors.Is(err, errMoved) {
 		return nil // read again next round
+	}
+	if err == nil && r.Records != nil && round > 0 && !r.DryRun {
+		// The head is recorded whether or not the user +1'd: a +1 counts
+		// only for a head seen in an earlier round. A record that cannot
+		// be written counts no +1.
+		ids := pr.PlusOnes[strings.ToLower(r.Gate.who.User)]
+		if pr.PlusOne, err = r.Records.GateSee(ctx, repo, n, pr.HeadSHA, ids, round); err != nil {
+			r.Log.Warn("cannot record the pull request in the gate's records: no +1 counts for it", "repo", repo, "pr", n, "err", err)
+			pr.PlusOne, err = false, nil
+		}
 	}
 	if err == nil && r.Tasks != nil {
 		// A task that cannot be read is not decided on: it does not pass.

@@ -9,6 +9,8 @@ cage is a harness that lets AI coding agents develop software on your Mac. Each 
 
 GitHub's auto-merge merges only the pull requests that pass `cage/gate`. The AI that wrote a change never merges it itself, and you review the AI's pull requests as a reviewer, not as their author.
 
+Where a pull request needs your approval, you can approve it on GitHub, or add a +1 reaction to its description. The +1 counts for the head you saw, until a new commit is pushed. It also works on your own pull requests, which you cannot approve on GitHub, and it lets that one pull request through while a stop holds the rest. The reviewer's approval and CI are still required.
+
 The design is in [docs/design.md](docs/design.md), and the decisions are in [docs/adr/](docs/adr/) (both in Japanese).
 
 ## Requirements

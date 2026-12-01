@@ -75,12 +75,25 @@ func runGate(ctx context.Context, env Env, args []string) error {
 		DryRun:       *dryRun,
 		Out:          env.Stdout,
 	}
+	if cfg.Tasks == "" && !*dryRun {
+		// The gate's records are in the state store
+		// (ADR-20261201T161802Z-f81354e5): without one, it does not start.
+		return errors.New("the gate needs the project's state store: set tasks in gate.yaml (cage up does)")
+	}
 	if cfg.Tasks != "" {
 		ac, err := agent.LoadConfig(cfg.Tasks)
 		if err != nil {
 			return err
 		}
 		r.Tasks = gateTasks(ac)
+		if !*dryRun {
+			st, err := state.OpenForGate(ac.StateDir())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			r.Records = st
+		}
 	}
 	if *once {
 		return r.Round(ctx)

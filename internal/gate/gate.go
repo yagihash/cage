@@ -116,6 +116,12 @@ type PullRequest struct {
 	// Task is the cage task whose branch the pull request is from, as the
 	// state store says; nil for a pull request that is not a task's.
 	Task *TaskState
+	// PlusOnes are the ids of the +1 reactions on the body, by login
+	// (lower case).
+	PlusOnes map[string][]int64
+	// PlusOne: one of the user's +1s stands for HeadSHA, as the gate's
+	// records say (Runner).
+	PlusOne bool
 }
 
 // TaskState is what the gate reads of a cage task (ADR-057).
@@ -163,6 +169,10 @@ type Decision struct {
 	KeyFiles []string
 	// NeedsUser is whether the user's approval is needed.
 	NeedsUser bool
+	// PlusOne: the user's +1 stood for their approval of the head, and
+	// IgnoredStops are the stops it lifted for this pull request.
+	PlusOne      bool
+	IgnoredStops []Stop
 }
 
 // Stop is a signal that nothing may be merged: tests that run on the Mac
@@ -249,6 +259,7 @@ type input struct {
 	TaskStarted            bool     `json:"task_started"`
 	TaskReady              bool     `json:"task_ready"`
 	AuthorIsUser           bool     `json:"author_is_user"`
+	UserPlusOne            bool     `json:"user_plus_one"`
 	Files                  []string `json:"files"`
 	Changes                []change `json:"changes"`
 	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
@@ -300,6 +311,7 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		TaskStarted:            pr.Task != nil && pr.Task.Started,
 		TaskReady:              pr.Task != nil && pr.Task.ReadyHead == pr.HeadSHA,
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
+		UserPlusOne:            pr.PlusOne,
 		Files:                  append([]string{}, pr.Files...),
 		Changes:                []change{},
 		UnmergedDependencies:   []int{},
@@ -333,7 +345,14 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 	if err != nil {
 		return Decision{}, err
 	}
-	return toDecision(v)
+	d, err := toDecision(v)
+	if err != nil {
+		return Decision{}, err
+	}
+	if pr.PlusOne {
+		d.PlusOne, d.IgnoredStops = true, append([]Stop(nil), stops...)
+	}
+	return d, nil
 }
 
 func toDecision(v any) (Decision, error) {

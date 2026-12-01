@@ -108,15 +108,22 @@ missing contains "ci-ok has not passed on the head commit" if not input.ci_ok
 
 missing contains "the reviewer has not approved the head commit" if not input.reviewer_approved
 
-missing contains "the user's approval is needed, and the user cannot approve their own pull request: merge it with the bypass" if {
+# The user's +1 on the pull request's body, bound to this head, stands for
+# the user's approval, also of their own pull request, and lifts the stops
+# for this pull request (ADR-20261201T154554Z-ffddefed). Nothing else.
+missing contains "the user's approval is needed, and the user cannot approve their own pull request: +1 its description" if {
 	needs_user
 	input.author_is_user
+	not input.user_plus_one
 }
 
 # The user's change request stands until the user approves or dismisses
 # it, whatever the pull request changes (a dismissal by anyone else does
 # not count).
-missing contains "the user requested changes" if input.user_requested_changes
+missing contains "the user requested changes" if {
+	input.user_requested_changes
+	not input.user_plus_one
+}
 
 missing contains msg if {
 	some line in input.unreadable_dependencies
@@ -127,6 +134,7 @@ missing contains msg if {
 	needs_user
 	not input.author_is_user
 	not input.user_approved
+	not input.user_plus_one
 	msg := user_approval_msg
 }
 
@@ -142,6 +150,7 @@ missing contains msg if {
 # A stop (the Mac's tests, a scheduled workflow, the monitor) holds every
 # pull request.
 missing contains msg if {
+	not input.user_plus_one
 	some st in input.stops
 	msg := sprintf("stopped by %s: %s", [st.source, st.reason])
 }

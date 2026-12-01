@@ -93,7 +93,17 @@ func TestDecide(t *testing.T) {
 		}, true, ""},
 		"the developer asked for the user": {func(p *PullRequest) { p.Requests = []ReviewRequest{{dev, user}} }, true, ""},
 		"user's own PR":                    {func(p *PullRequest) { p.Author = user }, true, ""},
-		"user's own PR, key place":         {func(p *PullRequest) { p.Author = user; p.Files = []string{"docs/adr/030-x.md"} }, false, "bypass"},
+		"user's own PR, key place":         {func(p *PullRequest) { p.Author = user; p.Files = []string{"docs/adr/030-x.md"} }, false, "+1 its description"},
+		"user's own PR, key place, +1":     {func(p *PullRequest) { p.Author = user; p.Files = []string{"docs/adr/030-x.md"}; p.PlusOne = true }, true, ""},
+		"key place, +1":                    {func(p *PullRequest) { p.Files = []string{".github/x"}; p.PlusOne = true }, true, ""},
+		"the user asked for changes, +1": {func(p *PullRequest) {
+			p.Reviews = append(p.Reviews, Review{user, "CHANGES_REQUESTED", head, 0})
+			p.PlusOne = true
+		}, true, ""},
+		"+1, no review":      {func(p *PullRequest) { p.Reviews = nil; p.PlusOne = true }, false, "reviewer has not approved"},
+		"+1, ci not passed":  {func(p *PullRequest) { p.CIOK = false; p.PlusOne = true }, false, "ci-ok"},
+		"+1, draft":          {func(p *PullRequest) { p.Draft = true; p.PlusOne = true }, false, "draft"},
+		"+1, task not ready": {func(p *PullRequest) { p.Task = &TaskState{Started: true}; p.PlusOne = true }, false, "has not ended as ready"},
 		"depends on an open PR": {func(p *PullRequest) {
 			p.Body = "Depends-On: #5"
 			p.Merged = func(int) (bool, error) { return false, nil }

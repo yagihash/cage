@@ -450,6 +450,24 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 			pr.Talk = append(pr.Talk, Talk{Login: e.Actor.Login, Body: e.Body})
 		}
 	}
+	reactions, err := list[struct {
+		ID      int64  `json:"id"`
+		User    ghUser `json:"user"`
+		Content string `json:"content"`
+	}](ctx, g, repo, "/repos/"+repo+"/issues/"+strconv.Itoa(n)+"/reactions?content=%2B1")
+	if err != nil {
+		return PullRequest{}, err
+	}
+	for _, r := range reactions {
+		if r.Content != "+1" {
+			continue
+		}
+		if pr.PlusOnes == nil {
+			pr.PlusOnes = map[string][]int64{}
+		}
+		login := strings.ToLower(r.User.Login)
+		pr.PlusOnes[login] = append(pr.PlusOnes[login], r.ID)
+	}
 	if pr.CIOK, err = g.ciPassed(ctx, repo, pr.HeadSHA); err != nil {
 		return PullRequest{}, err
 	}
@@ -602,6 +620,15 @@ func describe(d Decision) (string, string) {
 		b.WriteString("Waiting for:\n\n")
 		for _, m := range d.Missing {
 			fmt.Fprintf(&b, "- %s\n", m)
+		}
+	}
+	if d.PlusOne {
+		b.WriteString("\nThe user's +1 on the description stands for their approval of this head.\n")
+		if len(d.IgnoredStops) > 0 {
+			b.WriteString("\nStops not looked at for this pull request, because of the +1:\n\n")
+			for _, st := range d.IgnoredStops {
+				fmt.Fprintf(&b, "- %s: %s\n", st.Source, st.Reason)
+			}
 		}
 	}
 	if len(d.KeyFiles) > 0 {
