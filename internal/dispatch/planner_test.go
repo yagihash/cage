@@ -104,7 +104,7 @@ func TestThePlannerWaitsForItsTurn(t *testing.T) {
 // MaxPlanFailures, until the goals change, and that is told once.
 func TestThePlannerReachesAndFails(t *testing.T) {
 	p := &fakePlanner{answer: task.PlanReached}
-	r, goals := planRig(t, p)
+	r, _ := planRig(t, p)
 	r.round(t)
 	r.round(t)
 	if p.count() != 1 || len(r.notify.told) != 1 {
@@ -112,7 +112,7 @@ func TestThePlannerReachesAndFails(t *testing.T) {
 	}
 
 	p = &fakePlanner{err: fmt.Errorf("%w: bad json", ErrNoAnswer)}
-	r, goals = planRig(t, p)
+	r, goals := planRig(t, p)
 	for i := 0; i < task.MaxPlanFailures+2; i++ {
 		r.round(t)
 	}
