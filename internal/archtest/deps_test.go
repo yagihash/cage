@@ -75,7 +75,7 @@ func TestPartsDoNotImportHarness(t *testing.T) {
 }
 
 // The state store is touched through internal/state only (ADR-033,
-// ADR-036, ADR-20261201T161802Z-f81354e5): every check of what goes in is there, in the transaction of the
+// ADR-036, ADR-069): every check of what goes in is there, in the transaction of the
 // write. No other package, tests included, imports the SQL driver or
 // database/sql.
 func TestOnlyStateImportsTheSQLDriver(t *testing.T) {

@@ -1,5 +1,5 @@
 // Package state is the state store (ADR-033, ADR-036,
-// ADR-20261201T161802Z-f81354e5): the one package that touches the SQLite
+// ADR-069): the one package that touches the SQLite
 // database of the project's running state: its tasks, and more. Every check of what
 // goes in is here, in the transaction of the write, so that processes that
 // write at once cannot get past it.
@@ -192,7 +192,7 @@ var (
 )
 
 // DBFile is the state store's name in the state directory
-// (ADR-20261201T161802Z-f81354e5). It is not "tasks", which is the
+// (ADR-069). It is not "tasks", which is the
 // directory of the claims (agent.Config.TaskClaims).
 const DBFile = "state.sqlite"
 
@@ -248,7 +248,7 @@ func inUse(err error) bool {
 var moveWait = 5 * time.Second
 
 // MoveOld moves the store of an older cage (oldDBFile) to DBFile, and
-// reports whether it did (ADR-20261201T161802Z-f81354e5). cage up calls it
+// reports whether it did (ADR-069). cage up calls it
 // at its start, before any part runs; nothing else moves the store.
 //
 // It holds a lock only cage ups take, so two never move at once. It takes
@@ -398,7 +398,7 @@ func syncDir(dir string) error { return syncFile(dir) }
 const schemaVersion = 12
 
 // CageVersion is the version of this cage, which a store keeps when this
-// cage upgrades its form (ADR-20261201T161802Z-f81354e5): a cage too old
+// cage upgrades its form (ADR-069): a cage too old
 // for the store's form can say which one is needed. cage sets it once, at
 // start.
 var CageVersion = "dev"
@@ -658,7 +658,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 10 {
-			// Form 10 (ADR-20261201T141137Z-d5d381f0) keeps the planner's
+			// Form 10 (ADR-067) keeps the planner's
 			// state: one row.
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE planner (
 				id       INTEGER PRIMARY KEY CHECK (id = 1),
@@ -673,7 +673,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 11 {
-			// Form 11 (ADR-20261201T161802Z-f81354e5) keeps the version of
+			// Form 11 (ADR-069) keeps the version of
 			// the cage that last upgraded the form: one row.
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE meta (
 				id           INTEGER PRIMARY KEY CHECK (id = 1),

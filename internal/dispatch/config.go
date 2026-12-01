@@ -53,7 +53,7 @@ type Config struct {
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
 	// Planner is the planner's agent.yaml, PlannerPrompt its instructions
-	// and Goals the goals.md it plans for (ADR-20261201T141137Z-d5d381f0).
+	// and Goals the goals.md it plans for (ADR-067).
 	// The three go together; with none, there is no planner. They are what
 	// the dispatcher started with.
 	Planner       string `yaml:"planner"`

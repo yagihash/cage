@@ -358,7 +358,7 @@ func listTasks(ctx context.Context, env Env, s *state.Store, kind state.Kind, al
 		}
 		fmt.Fprintf(env.Stdout, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
 	}
-	// The planner's state, where the user looks (ADR-20261201T141137Z-d5d381f0):
+	// The planner's state, where the user looks (ADR-067):
 	// on stderr, so that the list stays one task a line.
 	p, err := s.PlannerState(ctx)
 	if err != nil {

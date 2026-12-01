@@ -60,7 +60,7 @@ type RoleInfo struct {
 	// AppID is the App's ID: a ruleset's integration_id for its checks.
 	AppID int64 `json:"app_id"`
 	// ReadOnly says the role's policy gives read only: the planner's. Its
-	// App is empty: ghmint's default one (ADR-20261201T141137Z-d5d381f0).
+	// App is empty: ghmint's default one (ADR-067).
 	ReadOnly bool `json:"read_only,omitempty"`
 }
 

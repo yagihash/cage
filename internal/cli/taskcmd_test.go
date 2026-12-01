@@ -706,7 +706,7 @@ func TestTaskRetry(t *testing.T) {
 	}
 }
 
-// ADR-20261201T141137Z-d5d381f0: cage task list says how the planner
+// ADR-067: cage task list says how the planner
 // stands, on stderr, once it has run.
 func TestTaskListShowsThePlanner(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")

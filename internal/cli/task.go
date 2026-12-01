@@ -53,7 +53,7 @@ func createTask(ctx context.Context, c agent.Config, name string, token func(con
 // cloneOfMain makes dest a git clone --shared of the base clone of repo
 // (ADR-028), at origin/main as GitHub has it now: on a new branch, or
 // detached when branch is empty (the planner's,
-// ADR-20261201T141137Z-d5d381f0). Only the branch and origin/main are left
+// ADR-067). Only the branch and origin/main are left
 // of the base clone's refs. Nothing is left of a failed try.
 func cloneOfMain(ctx context.Context, repo, base, dest, branch string, token func(context.Context) (string, error)) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)

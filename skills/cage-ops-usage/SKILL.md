@@ -41,7 +41,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 ## What you do without asking
 
 - Start, stop and restart `cage up` in the project directory (run it in the background; its log is `logs/up.log`).
-- Write and update the project's `goals.md`, with what you and the user settled (ADR-20261201T145833Z-74cddfc7). It is what the planner plans for. cage's agents cannot write it.
+- Write and update the project's `goals.md`, with what you and the user settled (ADR-068). It is what the planner plans for. cage's agents cannot write it.
 - Commit, push and open pull requests in the cages repository (the project's configuration, prompts and goals). Report what you did; do not ask first.
 
 Still ask for what is the user's to decide, and see "Never" below.

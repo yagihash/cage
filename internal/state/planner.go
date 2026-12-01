@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The planner's answers (ADR-20261201T141137Z-d5d381f0).
+// The planner's answers (ADR-067).
 const (
 	PlanStack   = "stack"
 	PlanWait    = "wait"
@@ -17,12 +17,12 @@ const (
 
 // MaxPlanFailures is how many planner runs in a row may end without an
 // answer cage can write before the planner is not started again until the
-// goals change (ADR-20261201T141137Z-d5d381f0). A constant: a planner that
+// goals change (ADR-067). A constant: a planner that
 // fails this often does not mend by itself.
 const MaxPlanFailures = 3
 
 // PlannerState is what the store keeps of the project's planner
-// (ADR-20261201T141137Z-d5d381f0), so that a restart forgets none of it.
+// (ADR-067), so that a restart forgets none of it.
 type PlannerState struct {
 	// Answer is the planner's last answer that was written: stack, wait or
 	// reached; empty before the first, and after a failure.

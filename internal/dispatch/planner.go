@@ -14,7 +14,7 @@ import (
 
 // PlanBelow is how many tasks a project may have under way, startable or
 // started, before the planner is started to stack more
-// (ADR-20261201T141137Z-d5d381f0). A constant: it keeps the planner from
+// (ADR-067). A constant: it keeps the planner from
 // planning far ahead, where main will have moved.
 const PlanBelow = 3
 
@@ -52,7 +52,7 @@ type PlanRunner struct {
 
 // maybePlan starts the planner in the background when the tasks under
 // way are fewer than PlanBelow, and what it read last time has changed
-// since its last answer (ADR-20261201T141137Z-d5d381f0). It returns at
+// since its last answer (ADR-067). It returns at
 // once; the run writes its answer when it ends.
 func (d *Dispatcher) maybePlan(ctx context.Context, tasks []state.Task) error {
 	p := d.Plan
