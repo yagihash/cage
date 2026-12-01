@@ -114,6 +114,10 @@ developer: {port: 18201, model: sonnet, parallel: 1}   # parallel: 0 stops new t
 reviewer:  {port: 18202, model: opus,   parallel: 1}
 allow_read: [~/.config/some-tool]    # optional: more directories or files the agents may read
 planner:   {port: 18203, model: opus}  # optional: the planner (see below)
+gate:                                # optional: local commands that stop every pull request while they fail (see below)
+  stops:
+    - {name: main-ci, command: [scripts/main-ci-ok.sh], every: 10m}
+    - {name: regress, command: [make, regress], on_main: true, timeout: 1h}
 ```
 
 - Ports differ between projects that run at the same time.
@@ -121,6 +125,10 @@ planner:   {port: 18203, model: opus}  # optional: the planner (see below)
 - `claude` is the path of Claude Code itself. Without it, cage looks `claude` up on PATH, and that may find a wrapper (a terminal's shim, for example) that looks for the real claude on PATH again and fails inside the sandbox. `type -a claude` lists every `claude` on PATH.
 - `allow_read` lists directories (with everything under them) or files that every agent of the project may read in the sandbox, read only. Each is absolute or starts with `~/`. `~/.local/share/mise/installs/jactionlint` is always included, and its `latest` is on the agents' PATH, so the agents run the jactionlint the user installed with mise. An entry that would open the home directory, a temp directory or cage's own files is refused when the agent starts.
 - `planner` turns on the project's planner (ADR-061). It needs `prompts/planner.md` in the project directory, and a ghmint policy `cage-planner` in the target repository: copy `.github/ghmint/cage-planner.rego`, which names no App, so ghmint uses its default App, read only. `cage project check` refuses a planner policy that names an App or gives any write. The planner plans for `goals.md` in the project directory, which you or the operator write (cage's agents cannot); without it, the planner is not started. `cage dispatch` starts it when fewer than 3 tasks are startable or started, and again only when goals.md changes, a task is added, or a task ends. It adds tasks and reorders the waiting ones; `cage task list` says how it stands.
+- `gate.stops` are local commands whose failure stops every pull request until they pass (ADR-064): for example, a check that main's CI passes, so that work stops while main is broken, or a regression test too heavy for CI. Each has a `name`, a `command` (the program and its arguments; no shell), and either `on_main: true` (run when main's head moves) or `every` (a duration). `timeout` is 30m by default; a run that takes longer fails.
+  - **Where they run:** the gate runs them outside the sandbox, as you, on a fresh checkout of main, with `CAGE_MAIN_SHA` and `CAGE_REPOSITORY` set. Do not run a pull request's code in them.
+  - **Results:** a command with no result yet stops too. One that fails gives the last line it printed as the reason. That reason appears in the public `cage/gate` check, so keep secrets and local paths out of it. `cage task list` shows the failing ones.
+  - **The fix itself:** to merge the pull request that fixes the failure, add your +1 to its description: a +1 lifts the stops for that pull request only.
 - `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
 - `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); examples of the policies and workflows are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
 - `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, each App ID in `cage.yaml` being that App's, and no ghmint policy in the cages repository that takes cage's ID tokens (an agent must get no token for it).

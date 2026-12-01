@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
@@ -735,6 +736,33 @@ func TestTaskListShowsThePlanner(t *testing.T) {
 		s.Close()
 	}
 	if _, e, _ := cageTask(t, dir, "", "list"); !strings.Contains(e, "planner: stopped after 3 failed runs") {
+		t.Errorf("stderr %q", e)
+	}
+}
+
+// cage task list says which stop commands stop every pull request.
+func TestTaskListShowsStops(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	cageTask(t, dir, "", "list")
+	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := state.OpenForGate(ac.StateDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []state.StopResult{
+		{Name: "main-ci", OK: false, Reason: "main's ci-ok failed", MainSHA: "0123456789", At: time.Now()},
+		{Name: "fine", OK: true, At: time.Now()},
+	} {
+		if err := st.GateRecordStop(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	_, e, _ := cageTask(t, dir, "", "list")
+	if !strings.Contains(e, "gate: stop command main-ci stops every pull request: main's ci-ok failed (main 0123456") || strings.Contains(e, "fine") {
 		t.Errorf("stderr %q", e)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
@@ -366,6 +367,16 @@ func listTasks(ctx context.Context, env Env, s *state.Store, kind state.Kind, al
 	}
 	if line := plannerLine(p); line != "" {
 		fmt.Fprintln(env.Stderr, line)
+	}
+	// The gate's stop commands that stop every pull request (ADR-064).
+	stops, err := s.GateStopResults(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range stops {
+		if !r.OK {
+			fmt.Fprintf(env.Stderr, "gate: stop command %s stops every pull request: %s (main %.7s, %s)\n", printable(r.Name), printable(r.Reason), r.MainSHA, r.At.Local().Format(time.DateTime))
+		}
 	}
 	return nil
 }
