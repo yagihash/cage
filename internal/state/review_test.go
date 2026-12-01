@@ -1,0 +1,108 @@
+package state
+
+import (
+	"errors"
+	"testing"
+)
+
+// A pull request has one open row at most; a row is found without the
+// case of the repository's name, ends as its pull request did, and a pull
+// request opened again gets a new row with a new name (ADR-062).
+func TestReviewRows(t *testing.T) {
+	s, _, _ := open(t)
+	q := s.Reviews()
+	a, err := q.Add(ctx, "Owner/Repo", 4)
+	if err != nil || a.Name != "review-00001" || a.State != ReviewOpen || a.String() != "Owner/Repo#4" {
+		t.Fatalf("add: %+v, %v", a, err)
+	}
+	if _, err := q.Add(ctx, "owner/repo", 4); err == nil {
+		t.Error("a second open row of the same pull request")
+	}
+	if _, err := q.Add(ctx, "not a repo", 4); err == nil {
+		t.Error("a bad repository")
+	}
+	got, ok, err := q.Of(ctx, "owner/REPO", 4)
+	if err != nil || !ok || got.Name != a.Name {
+		t.Fatalf("of: %+v, %v, %v", got, ok, err)
+	}
+	if err := q.End(ctx, a.Name, ReviewOpen); err == nil {
+		t.Error("ended as open")
+	}
+	if err := q.End(ctx, a.Name, ReviewMerged); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.End(ctx, a.Name, ReviewClosed); !errors.Is(err, ErrNoReview) {
+		t.Errorf("ended twice: %v", err)
+	}
+	if _, ok, _ := q.Of(ctx, "owner/repo", 4); ok {
+		t.Error("an ended row is open")
+	}
+	b, err := q.Add(ctx, "owner/repo", 4)
+	if err != nil || b.Name != "review-00002" {
+		t.Fatalf("again: %+v, %v", b, err)
+	}
+	if all, err := q.List(ctx, false); err != nil || len(all) != 2 || all[0].State != ReviewMerged {
+		t.Errorf("list: %+v, %v", all, err)
+	}
+	if open, err := q.List(ctx, true); err != nil || len(open) != 1 || open[0].Name != b.Name {
+		t.Errorf("open: %+v, %v", open, err)
+	}
+	// An abandoned row goes, and its name does not come back.
+	if err := q.Abandon(ctx, b.Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Get(ctx, b.Name); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get after abandon: %v", err)
+	}
+	if c, err := q.Add(ctx, "owner/repo", 4); err != nil || c.Name != "review-00003" {
+		t.Errorf("after abandon: %+v, %v", c, err)
+	}
+	// The rows are not tasks.
+	if ts, err := s.ListAll(ctx); err != nil || len(ts) != 0 {
+		t.Errorf("tasks: %+v, %v", ts, err)
+	}
+}
+
+// cage review's give-up is kept on the open row, forgotten only for the
+// head it holds, and retried by the pull request (ADR-059).
+func TestReviewGiveUp(t *testing.T) {
+	s, _, _ := open(t)
+	q := s.Reviews()
+	r, err := q.Add(ctx, "o/r", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Retry(ctx, "o/r", 7); !errors.Is(err, ErrNotGivenUp) {
+		t.Errorf("retry with no give-up: %v", err)
+	}
+	if err := q.SetGaveUp(ctx, r.Name, ""); err == nil {
+		t.Error("gave up on no head")
+	}
+	if err := q.SetGaveUp(ctx, r.Name, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.ForgetGaveUp(ctx, r.Name, "other"); !errors.Is(err, ErrNotGivenUp) {
+		t.Errorf("forgot another head: %v", err)
+	}
+	if head, err := q.Retry(ctx, "O/R", 7); err != nil || head != "abc" {
+		t.Errorf("retry: %q, %v", head, err)
+	}
+	if got, _ := q.Get(ctx, r.Name); got.GaveUpHead != "" {
+		t.Errorf("kept %q", got.GaveUpHead)
+	}
+	if err := q.SetGaveUp(ctx, r.Name, "def"); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.ForgetGaveUp(ctx, r.Name, "def"); err != nil {
+		t.Error(err)
+	}
+	if _, err := q.Retry(ctx, "o/r", 8); !errors.Is(err, ErrNoReview) {
+		t.Errorf("retry of no row: %v", err)
+	}
+	if err := q.End(ctx, r.Name, ReviewClosed); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetGaveUp(ctx, r.Name, "x"); !errors.Is(err, ErrNoReview) {
+		t.Errorf("gave up on an ended row: %v", err)
+	}
+}

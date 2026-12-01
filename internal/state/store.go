@@ -395,7 +395,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 12
+const schemaVersion = 13
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-066): a cage too old
@@ -717,6 +717,29 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 					reason   TEXT NOT NULL,
 					at       TEXT NOT NULL
 				)`,
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+		}
+		if v < 13 {
+			// Form 13 (ADR-062) holds the review queue:
+			// one row per life of a pull request (a pull request opened again
+			// gets a new row), apart from the tasks. A pull request has one
+			// open row at most.
+			for _, q := range []string{
+				`CREATE TABLE reviews (
+					id           INTEGER PRIMARY KEY AUTOINCREMENT,
+					name         TEXT NOT NULL UNIQUE,
+					repo         TEXT NOT NULL,
+					number       INTEGER NOT NULL,
+					state        TEXT NOT NULL,
+					gave_up_head TEXT NOT NULL DEFAULT '',
+					created_at   TEXT NOT NULL,
+					updated_at   TEXT NOT NULL
+				)`,
+				"CREATE UNIQUE INDEX reviews_open ON reviews (repo COLLATE NOCASE, number) WHERE state = 'open'",
 			} {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
