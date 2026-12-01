@@ -59,6 +59,9 @@ type RoleInfo struct {
 	Agent bool `json:"agent"`
 	// AppID is the App's ID: a ruleset's integration_id for its checks.
 	AppID int64 `json:"app_id"`
+	// ReadOnly says the role's policy gives read only: the planner's. Its
+	// App is empty: ghmint's default one (ADR-20261201T141137Z-d5d381f0).
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // Machine is where cage runs, as its ID tokens tell it.
@@ -100,6 +103,9 @@ func Gather(ctx context.Context, gh *GitHub, w *config.Workspace, audience strin
 		// user's login.
 		app := w.Project.GitHub.Apps.Of(role.Name)
 		info.Roles = append(info.Roles, RoleInfo{Role: role.Name, CageRole: role.CageRole, Policy: role.Policy, App: app.Slug, AppID: app.ID, Agent: role.Agent})
+	}
+	if w.Project.Planner != nil {
+		info.Roles = append(info.Roles, RoleInfo{Role: "planner", CageRole: config.PlannerRole, Policy: config.PlannerPolicy, Agent: true, ReadOnly: true})
 	}
 	return info, nil
 }

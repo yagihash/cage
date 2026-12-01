@@ -237,7 +237,7 @@ func TestWritePartsWithAPlanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := agent.LoadConfig(ps.Planner)
-	if err != nil || a.Model != "m-plan" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) {
+	if err != nil || a.Model != "m-plan" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" {
 		t.Errorf("planner = %+v, %v", a, err)
 	}
 	p, err := proxy.LoadConfig(ps.Proxy)

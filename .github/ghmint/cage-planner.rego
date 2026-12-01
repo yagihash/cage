@@ -9,14 +9,11 @@ issuer := "https://yagihash.github.io/cages"
 # No app: ghmint gives its default App (ADR-003). The planner needs no App of its own, because it only reads; what it may do
 # is bounded by the permissions below, not by the App.
 
-# Read only: no contents, pull_requests or issues write, so it cannot push, open, review or merge; no checks or statuses
-# write (ADR-019).
+# Read only, and only what the planner reads: the code and the pull requests. It cannot push, open, review or merge, and
+# cage project check refuses any write here (ADR-019).
 permissions := {
 	"contents": "read",
 	"pull_requests": "read",
-	"issues": "read",
-	"checks": "read",
-	"actions": "read",
 }
 
 # As for the dev role: sub is the machine (`cage key show` prints it); the other claims say what the token is for.
