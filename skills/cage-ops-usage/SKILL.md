@@ -49,7 +49,7 @@ Still ask for what is the user's to decide, and see "Never" below.
 
 Once a project runs, set up these two jobs as recurring jobs of your own (a scheduled task, or `/loop`), and keep them running. Each run reports in a few lines what it did; it says nothing when nothing changed.
 
-### Triage the review follow-ups (every hour)
+### Triage the review follow-ups (every 6 hours)
 
 The reviewer lists what does not block a merge as follow-ups; nothing becomes a task by itself.
 
