@@ -42,6 +42,8 @@ func TestLoadConfigRefuses(t *testing.T) {
 		"no app":              "github: {repositories: [o/r], issuer: https://example.com/i}\nuser: u\nreviewer: r\n",
 		"too short a round":   minimal + "interval: 1s\n",
 		"an unknown field":    minimal + "merge: yes\n",
+		"stops without tasks": minimal + "stops: [{name: a, command: [true], on_main: true}]\n",
+		"a stop with no when": minimal + "tasks: a.yaml\nstops: [{name: a, command: [true]}]\n",
 	} {
 		if _, err := LoadConfig(writeConfig(t, body)); err == nil {
 			t.Errorf("%s: taken", name)

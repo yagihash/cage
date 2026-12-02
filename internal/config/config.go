@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/yagihash/cage/internal/gate"
 )
 
 const (
@@ -116,6 +118,16 @@ type Project struct {
 	// Planner is how the planner runs (ADR-061). Nil
 	// means the project has no planner.
 	Planner *Planner `yaml:"planner"`
+	// Gate is what the gate does besides its checks.
+	Gate Gate `yaml:"gate"`
+}
+
+// Gate is the project's settings of the gate.
+type Gate struct {
+	// Stops are local commands whose failure stops every pull request
+	// until they pass (ADR-064). They run outside the sandbox, as the
+	// user, on a checkout of main.
+	Stops []gate.StopCommand `yaml:"stops"`
 }
 
 // Planner is how the project's one planner runs.
@@ -252,6 +264,9 @@ func (w *Workspace) validate() error {
 	}
 	if p.Developer.Port != 0 && p.Developer.Port == p.Reviewer.Port {
 		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))
+	}
+	if err := gate.ValidateStops(p.Gate.Stops); err != nil {
+		errs = append(errs, fmt.Errorf("%s: gate.stops: %w", ProjectFile, err))
 	}
 	if pl := p.Planner; pl != nil {
 		switch {
