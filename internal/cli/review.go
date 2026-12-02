@@ -139,6 +139,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err := cleanReviews(ctx, ac, gh, repo, keep, log); err != nil {
 				log.Warn("cannot remove the worktrees of ended pull requests", "repo", repo, "err", err)
 			}
+			if err := endFollowUps(ctx, gh, cfg.FollowUps, repo, keep); err != nil {
+				log.Warn("cannot record the end of pull requests with follow-ups", "repo", repo, "err", err)
+			}
 		},
 		Log:    log,
 		DryRun: *dryRun,
@@ -324,6 +327,66 @@ func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, logPath string,
 	return review.Append(file, review.RecordsOf(report, t, state, time.Now()))
 }
 
+// endFollowUps keeps the follow-ups' pull request states up to date
+// (ADR-20261201T182203Z-e385771a): for each pull request of repo whose
+// latest review listed items, it adds an Ended record with GitHub's state
+// when the records say open but keep does not name it (it is no longer
+// open), and one that says open when the records say it ended but keep
+// names it (reopened). A pull request GitHub does not find is closed for
+// the records. One that cannot be read is tried again next round; at the
+// rate limit, the rest wait for the next round.
+func endFollowUps(ctx context.Context, gh *gate.GitHub, file, repo string, keep func(int) bool) error {
+	if file == "" || ctx.Err() != nil {
+		return nil
+	}
+	recs, _, err := review.ReadRecords(file)
+	if err != nil {
+		return err
+	}
+	var add []review.Record
+	var errs []error
+	stamp := func(p review.PullState) time.Time {
+		// After the latest record, even if the clock went back.
+		now := time.Now().UTC()
+		if !now.After(p.Last) {
+			now = p.Last.Add(time.Nanosecond)
+		}
+		return now
+	}
+	for _, p := range review.Pulls(recs, repo) {
+		if ctx.Err() != nil {
+			break
+		}
+		open := p.State == gate.StateOpen
+		switch {
+		case open && !keep(p.N):
+			st, err := gh.State(ctx, repo, p.N)
+			if gate.IsNotFound(err) {
+				st, err = gate.StateClosed, nil
+			}
+			var limit *gate.RateLimitError
+			if errors.As(err, &limit) {
+				errs = append(errs, err)
+				goto done
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("#%d: %w", p.N, err))
+				continue
+			}
+			if st == gate.StateMerged || st == gate.StateClosed {
+				add = append(add, review.Record{Repo: repo, N: p.N, State: st, Time: stamp(p), Ended: true})
+			}
+		case !open && keep(p.N):
+			add = append(add, review.Record{Repo: repo, N: p.N, State: gate.StateOpen, Time: stamp(p), Ended: true})
+		}
+	}
+done:
+	if len(add) > 0 {
+		errs = append(errs, review.Append(file, add))
+	}
+	return errors.Join(errs...)
+}
+
 // runFollowUps is cage review follow-ups: the findings the reviewer left
 // for later (ADR-031), until cage's tasks hold them (ADR-014). It reads the
 // file cage review appends them to; the latest review of each pull request
@@ -332,7 +395,7 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 	const usage = "usage: cage review follow-ups [--config review.yaml] [--state open|closed|all]"
 	fs := newFlagSet(env, "review", "cage review follow-ups", usage)
 	configPath := fs.String("config", "review.yaml", "the review configuration file")
-	state := fs.String("state", "all", "which pull requests, by their state when last reviewed: open, closed (merged too) or all")
+	state := fs.String("state", "all", "which pull requests, by their state as cage review last saw it: open, closed (merged too) or all")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}

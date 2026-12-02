@@ -20,11 +20,16 @@ type Record struct {
 	Repo string `json:"repo"`
 	N    int    `json:"pr"`
 	Head string `json:"head"`
-	// State is the pull request's state when the review ended: open,
-	// merged or closed.
+	// State is the pull request's state when the record was made: when
+	// the review ended (open, or merged or closed if it ended meanwhile),
+	// or, in an Ended record, merged or closed.
 	State string    `json:"state"`
 	Item  string    `json:"item"`
 	Time  time.Time `json:"time"`
+	// Ended marks the record cage review adds when it finds the pull
+	// request merged or closed: it has no item, and is no review
+	// (ADR-20261201T182203Z-e385771a).
+	Ended bool `json:"ended,omitempty"`
 }
 
 // ResultText returns the "result" field of claude's JSON output
@@ -58,35 +63,101 @@ func RecordsOf(report string, t Target, state string, now time.Time) []Record {
 	return recs
 }
 
+// key is a pull request, its repository in any case.
+type key struct {
+	repo string
+	n    int
+}
+
+func keyOf(r Record) key { return key{strings.ToLower(r.Repo), r.N} }
+
 // LatestRecords returns, for each pull request, the items of its latest
 // review (each review repeats the ones still open, as in ADR-031), in the
 // order the pull requests first appear. The records of one review share
 // their Time. States, when not empty, keeps the pull requests whose state
-// is in it.
+// is in it: the state of their latest record, an Ended one included
+// (ADR-20261201T182203Z-e385771a).
 func LatestRecords(recs []Record, states ...string) []Record {
-	type key struct {
-		repo string
-		n    int
-	}
-	latest := map[key]time.Time{}
+	review := map[key]time.Time{} // the latest review's
+	stateAt := map[key]Record{}   // the latest record, an Ended one too
 	var order []key
 	for _, r := range recs {
-		k := key{r.Repo, r.N}
-		t, seen := latest[k]
+		k := keyOf(r)
+		last, seen := stateAt[k]
 		if !seen {
 			order = append(order, k)
 		}
-		if !seen || r.Time.After(t) {
-			latest[k] = r.Time
+		if !seen || !r.Time.Before(last.Time) {
+			stateAt[k] = r
+		}
+		if t, ok := review[k]; !r.Ended && (!ok || r.Time.After(t)) {
+			review[k] = r.Time
 		}
 	}
 	var out []Record
 	for _, k := range order {
+		if len(states) > 0 && !slices.Contains(states, stateAt[k].State) {
+			continue
+		}
+		t, ok := review[k]
+		if !ok {
+			continue
+		}
 		for _, r := range recs {
-			if (key{r.Repo, r.N}) == k && r.Time.Equal(latest[k]) && r.Item != "" && (len(states) == 0 || slices.Contains(states, r.State)) {
+			if keyOf(r) == k && !r.Ended && r.Time.Equal(t) && r.Item != "" {
+				r.State = stateAt[k].State
 				out = append(out, r)
 			}
 		}
+	}
+	return out
+}
+
+// PullState is what the records say of one pull request of a repository.
+type PullState struct {
+	N int
+	// State is the state of its latest record.
+	State string
+	// Last is the time of its latest record: an Ended record goes after it.
+	Last time.Time
+}
+
+// Pulls returns the pull requests of repo whose latest review listed
+// items, with their state as the records say.
+func Pulls(recs []Record, repo string) []PullState {
+	repo = strings.ToLower(repo)
+	last := map[int]Record{}
+	items := map[int]time.Time{}
+	reviewed := map[int]time.Time{}
+	var order []int
+	for _, r := range recs {
+		if strings.ToLower(r.Repo) != repo {
+			continue
+		}
+		l, seen := last[r.N]
+		if !seen {
+			order = append(order, r.N)
+		}
+		if !seen || !r.Time.Before(l.Time) {
+			last[r.N] = r
+		}
+		if !r.Ended {
+			if t, ok := reviewed[r.N]; !ok || r.Time.After(t) {
+				reviewed[r.N] = r.Time
+			}
+			if r.Item != "" {
+				if t, ok := items[r.N]; !ok || r.Time.After(t) {
+					items[r.N] = r.Time
+				}
+			}
+		}
+	}
+	var out []PullState
+	for _, n := range order {
+		if t, ok := items[n]; !ok || !t.Equal(reviewed[n]) {
+			continue // its latest review listed nothing
+		}
+		out = append(out, PullState{N: n, State: last[n].State, Last: last[n].Time})
 	}
 	return out
 }

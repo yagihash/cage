@@ -371,6 +371,10 @@ func (g *GitHub) pullFresh(ctx context.Context, repo string, n int) (ghPull, err
 // errNotFound is returned for an answer of 404.
 var errNotFound = errors.New("not found")
 
+// IsNotFound reports whether err is GitHub's answer that there is no such
+// thing (or none the token may see).
+func IsNotFound(err error) bool { return errors.Is(err, errNotFound) }
+
 // errMoved is returned when a pull request's head moved while it was read.
 var errMoved = errors.New("the head commit moved while the pull request was read")
 

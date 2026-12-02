@@ -105,3 +105,35 @@ func TestLoadConfigDefaultsTheFollowUpsFileNextToTheLogs(t *testing.T) {
 		t.Errorf("%q %v", c.FollowUps, err)
 	}
 }
+
+// An Ended record gives the pull request's state; the items are the latest
+// review's (ADR-20261201T182203Z-e385771a).
+func TestLatestRecordsTakesTheEnd(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	recs := []Record{
+		{Repo: "o/r", N: 1, State: "open", Item: "old", Time: t0},
+		{Repo: "o/r", N: 1, State: "open", Item: "a", Time: t0.Add(time.Hour)},
+		{Repo: "o/r", N: 1, State: "open", Item: "b", Time: t0.Add(time.Hour)},
+		{Repo: "o/r", N: 1, State: "merged", Ended: true, Time: t0.Add(2 * time.Hour)},
+		{Repo: "o/r", N: 2, State: "open", Item: "c", Time: t0},
+	}
+	closed := LatestRecords(recs, "merged", "closed")
+	if len(closed) != 2 || closed[0].Item != "a" || closed[1].Item != "b" || closed[0].State != "merged" {
+		t.Errorf("closed: %+v", closed)
+	}
+	open := LatestRecords(recs, "open")
+	if len(open) != 1 || open[0].Item != "c" {
+		t.Errorf("open: %+v", open)
+	}
+	ps := Pulls(append(recs,
+		Record{Repo: "o/r", N: 3, State: "open", Time: t0}, // a review with no items
+		Record{Repo: "O/R", N: 2, State: "merged", Ended: true, Time: t0.Add(time.Hour)},
+	), "O/R")
+	if len(ps) != 2 || ps[0].N != 1 || ps[0].State != "merged" || ps[1].N != 2 || ps[1].State != "merged" {
+		t.Errorf("pulls: %+v", ps)
+	}
+	// An end written in another case is the same pull request's.
+	if got := LatestRecords(append(recs, Record{Repo: "O/R", N: 2, State: "closed", Ended: true, Time: t0.Add(time.Hour)}), "closed"); len(got) != 1 || got[0].Item != "c" {
+		t.Errorf("closed in another case: %+v", got)
+	}
+}
