@@ -54,7 +54,7 @@ Once a project runs, set up these two jobs as recurring jobs of your own (a sche
 
 The reviewer lists what does not block a merge as follow-ups; nothing becomes a task by itself.
 
-1. `cage review follow-ups --state closed` lists them (`<repo>#<n>`, then the item) for pull requests that have merged or closed.
+1. `cage review follow-ups --state closed` lists them (`<repo>#<n>`, then the item) for pull requests that have merged or closed. A pull request counts as closed from the first `cage review` round after it ended (cage up must be running).
 2. Skip what is in `<project>/follow-ups.md` already: the triage record in the cages repository.
 3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, a title and a body a developer can act on alone, about one pull request of 200 lines; merge items that are one change), a duplicate of a task that waits or is under way, or not worth doing (say why).
 4. Write each item and its outcome (`task <name>`, `duplicate of <name>`, `dropped: <why>`) in `<project>/follow-ups.md`, and commit it.
@@ -76,6 +76,7 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 
 - A task does not start: see `cage task show NAME` (dependencies, state); `developer.parallel: 0` in cage.yaml pauses dispatch; is `cage up` running?
 - A PR does not merge: read the `cage/gate` check's text on the PR; it says what is missing (reviewer's approval, the user's approval, CI, a dependency, size, a stop). The user's approval can also be a +1 from the user on the PR's description, bound to the head they saw: it works on the user's own PRs (yours too, which use the user's account), and it lifts the stops for that PR only. It never replaces the reviewer's approval or CI. Ask the user for it; never add it.
+- Every PR is stopped by a "stop command" (cage.yaml's `gate.stops`, also on `cage task list`'s stderr): the user's local check failed, for example main's CI. Find and fix the cause; ask the user to +1 the PR that fixes it. Do not change or remove the command to get past it.
 - `cage up` will not start: run `cage project check` and fix what does not hold with the cage-ops-setup skill.
 - The queue runs dry with a planner: `cage task list` prints the planner's state on stderr. `wait` or `reached`: it waits for a change (goals.md, a task added or ended); `stopped after N failed runs`: its answers could not be written (see `logs/up.log` and `state/planner/`), and a change of goals.md starts it again. Without `goals.md`, it is not started.
 

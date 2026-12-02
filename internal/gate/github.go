@@ -371,6 +371,10 @@ func (g *GitHub) pullFresh(ctx context.Context, repo string, n int) (ghPull, err
 // errNotFound is returned for an answer of 404.
 var errNotFound = errors.New("not found")
 
+// IsNotFound reports whether err is GitHub's answer that there is no such
+// thing (or none the token may see).
+func IsNotFound(err error) bool { return errors.Is(err, errNotFound) }
+
 // errMoved is returned when a pull request's head moved while it was read.
 var errMoved = errors.New("the head commit moved while the pull request was read")
 
@@ -767,4 +771,21 @@ func (g *GitHub) MergedSinceMergeBase(ctx context.Context, repo, base, head stri
 		out = append(out, m.MergedPull)
 	}
 	return out, nil
+}
+
+// BranchHead is the head of branch of repo, answered from the ETag cache
+// when it did not change.
+func (g *GitHub) BranchHead(ctx context.Context, repo, branch string) (string, error) {
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := g.do(ctx, repo, "GET", "/repos/"+repo+"/git/ref/heads/"+url.PathEscape(branch), nil, &ref); err != nil {
+		return "", err
+	}
+	if ref.Object.SHA == "" {
+		return "", errors.New("no head")
+	}
+	return ref.Object.SHA, nil
 }

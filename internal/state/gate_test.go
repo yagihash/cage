@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gateStore(t *testing.T) (*Store, string) {
@@ -207,5 +208,40 @@ func TestGateForgetRepos(t *testing.T) {
 	s.db.QueryRow("SELECT count(*) FROM gate_pulls WHERE repo = 'o/a'").Scan(&m)
 	if n != 0 || m != 1 {
 		t.Errorf("o/b %d, o/a %d", n, m)
+	}
+}
+
+// The stop commands' results are kept by name, replaced by the next, and
+// forgotten when the command is gone.
+func TestGateStopResults(t *testing.T) {
+	s, st := gateStore(t)
+	at := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	for _, r := range []StopResult{
+		{Name: "ci", DefHash: "h1", MainSHA: "a", OK: false, Reason: "main's ci-ok failed", At: at},
+		{Name: "ci", DefHash: "h1", MainSHA: "b", OK: true, At: at.Add(time.Minute)},
+		{Name: "regress", DefHash: "h2", MainSHA: "b", OK: false, Reason: "exit 1", At: at},
+	} {
+		if err := s.GateRecordStop(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Anyone reads them: a store opened as cage task list does.
+	r, err := OpenReadOnly(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	got, err := r.GateStopResults(ctx)
+	if err != nil || len(got) != 2 || got[0].Name != "ci" || !got[0].OK || got[0].MainSHA != "b" || !got[0].At.Equal(at.Add(time.Minute)) || got[1].Reason != "exit 1" {
+		t.Fatalf("results %+v, %v", got, err)
+	}
+	if err := s.GateForgetStops(ctx, []string{"regress"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.GateStopResults(ctx); len(got) != 1 || got[0].Name != "regress" {
+		t.Errorf("after forgetting: %+v", got)
+	}
+	if err := s.GateRecordStop(ctx, StopResult{}); err == nil {
+		t.Error("a result with no name was kept")
 	}
 }

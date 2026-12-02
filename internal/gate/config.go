@@ -48,6 +48,10 @@ type Config struct {
 	// Interval is the time between rounds, 60s by default. Reads that have
 	// not changed cost no rate limit (conditional requests).
 	Interval string `yaml:"interval"`
+	// Stops are the commands whose failure stops every pull request
+	// (ADR-064), from cage.yaml's gate.stops. They need Tasks: they run
+	// on a checkout from the project's base clone.
+	Stops []StopCommand `yaml:"stops,omitempty"`
 
 	interval time.Duration
 }
@@ -93,6 +97,12 @@ func LoadConfig(path string) (Config, error) {
 	var errs []error
 	if c.interval, err = time.ParseDuration(c.Interval); err != nil || c.interval < 5*time.Second {
 		errs = append(errs, fmt.Errorf("interval %q must be a duration of 5s or more", c.Interval))
+	}
+	if err := ValidateStops(c.Stops); err != nil {
+		errs = append(errs, err)
+	}
+	if len(c.Stops) > 0 && c.Tasks == "" {
+		errs = append(errs, errors.New("stops need tasks: they run on a checkout from the project's base clone"))
 	}
 	if len(c.GitHub.Repositories) == 0 {
 		errs = append(errs, errors.New("github.repositories is required"))

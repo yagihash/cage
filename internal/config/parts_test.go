@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
@@ -259,5 +260,33 @@ func TestWritePartsWithAPlanner(t *testing.T) {
 	}
 	if p, _ := proxy.LoadConfig(ps.Proxy); len(p.Roles) != 2 {
 		t.Errorf("proxy roles without a planner = %v", p.Roles)
+	}
+}
+
+// cage.yaml's gate.stops go to gate.yaml, and a bad one is refused
+// (ADR-064).
+func TestWritePartsWithStops(t *testing.T) {
+	stops := "gate:\n  stops:\n    - {name: main-ci, command: [gh, run, list], every: 10m, timeout: 1m}\n    - {name: regress, command: [make, regress], on_main: true}\n"
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+stops+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := gate.LoadConfig(ps.Gate)
+	if err != nil || len(g.Stops) != 2 || g.Stops[0].Every != 10*time.Minute || g.Stops[0].Timeout != time.Minute || !g.Stops[1].OnMain || g.Stops[1].Command[1] != "regress" {
+		t.Errorf("stops = %+v, %v", g.Stops, err)
+	}
+	bad := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngate: {stops: [{name: a, command: [x], on_main: true, every: 1m}]}\n"+agents)
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "gate.stops") {
+		t.Errorf("both on_main and every: %v", err)
 	}
 }

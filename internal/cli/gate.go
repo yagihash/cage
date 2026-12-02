@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/token"
 )
@@ -93,6 +95,32 @@ func runGate(ctx context.Context, env Env, args []string) error {
 			}
 			defer st.Close()
 			r.Records = st
+			if len(cfg.Stops) > 0 {
+				// What a gate stopped hard (no deferred removal) left behind.
+				if err := os.RemoveAll(stopCheckouts(ac)); err != nil {
+					return err
+				}
+				cs := &gate.CommandStops{
+					Commands: cfg.Stops, Repo: ac.Tasks.Repository, Records: st, Log: r.Log,
+					// The branch the checkout has (taskBase), not GitHub's default.
+					MainHead: func(ctx context.Context) (string, error) {
+						return r.GitHub.BranchHead(ctx, ac.Tasks.Repository, taskBase)
+					},
+					Checkout: stopCheckout(ac, ghLoginToken(env)),
+				}
+				r.Stops = append(r.Stops, cs)
+				// The runs end before the store closes.
+				defer cs.Close()
+				if *once {
+					// One round decides on results: the commands run first.
+					if _, err := cs.Stops(ctx); err != nil {
+						return err
+					}
+					cs.Wait()
+				}
+			}
+		} else if len(cfg.Stops) > 0 {
+			r.Log.Info("a dry run runs no stop commands")
 		}
 	}
 	if *once {
@@ -125,5 +153,44 @@ func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch
 			return nil, err
 		}
 		return &gate.TaskState{Started: t.State == state.Running || t.State == state.PROpen || t.State == state.ReviewStuck, ReadyHead: t.ReadyHead}, nil
+	}
+}
+
+// stopCheckouts is the directory of the stop commands' checkouts.
+func stopCheckouts(ac agent.Config) string { return filepath.Join(ac.StateDir(), "gate-stops") }
+
+// stopCheckout makes, for a stop command, a clone of main from the
+// project's base clone, at commit sha (ADR-064). It reads GitHub with the
+// user's gh login, as the planner's clone does: the commands run as the
+// user.
+func stopCheckout(ac agent.Config, tok func(context.Context, string) (string, error)) func(ctx context.Context, name, sha string) (string, func(), error) {
+	return func(ctx context.Context, name, sha string) (string, func(), error) {
+		if !commitPattern.MatchString(sha) {
+			return "", nil, fmt.Errorf("%q is not a commit", sha)
+		}
+		parent := stopCheckouts(ac)
+		if err := layout.EnsurePrivateDir(parent); err != nil {
+			return "", nil, err
+		}
+		tmp, err := os.MkdirTemp(parent, name+"-")
+		if err != nil {
+			return "", nil, err
+		}
+		remove := func() { os.RemoveAll(tmp) }
+		dest := filepath.Join(tmp, "main")
+		repo := ac.Tasks.Repository
+		if err := cloneOfMain(ctx, repo, ac.Tasks.Base, dest, "", func(ctx context.Context) (string, error) { return tok(ctx, repo) }); err != nil {
+			remove()
+			return "", nil, err
+		}
+		g, err := newSafeGit(ctx, dest)
+		if err == nil {
+			_, err = g.run(nil, "checkout", "--quiet", "--detach", sha)
+		}
+		if err != nil {
+			remove()
+			return "", nil, fmt.Errorf("checking %s out: %w", sha, err)
+		}
+		return dest, remove, nil
 	}
 }

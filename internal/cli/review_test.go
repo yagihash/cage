@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,5 +221,63 @@ func TestFollowUpsInAProjectDirectory(t *testing.T) {
 	env, _, errb = testEnv(dir)
 	if code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env); code == 0 || !strings.Contains(errb.String(), "both here") {
 		t.Errorf("cage.yaml and review.yaml: %d %q", code, errb.String())
+	}
+}
+
+// cage review records the end of each pull request whose follow-ups still
+// say open, once GitHub says it is merged or closed (or does not find it),
+// only once, and records a reopened one as open again; one whose latest
+// review listed nothing is not read (ADR-20261201T182203Z-e385771a).
+func TestEndFollowUps(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "f.jsonl")
+	t0 := time.Now().Add(-time.Hour).UTC()
+	if err := review.Append(file, []review.Record{
+		{Repo: "O/R", N: 4, State: "open", Item: "merged later", Time: t0},
+		{Repo: "o/r", N: 5, State: "open", Item: "still open", Time: t0},
+		{Repo: "o/r", N: 6, State: "open", Item: "cannot read", Time: t0},
+		{Repo: "o/r", N: 7, State: "open", Item: "gone", Time: t0},
+		{Repo: "o/r", N: 8, State: "open", Time: t0}, // nothing listed
+		{Repo: "o/r", N: 9, State: "open", Item: "reopened", Time: t0},
+		{Repo: "o/r", N: 9, State: "closed", Ended: true, Time: t0.Add(time.Minute)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reads []string
+	gh := &gate.GitHub{Base: "https://api.github.com", Token: func(context.Context, string) (string, error) { return "t", nil },
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			reads = append(reads, r.URL.Path)
+			code, body := 200, `{"number":4,"state":"closed","merged":true,"base":{"repo":{"full_name":"o/r"}}}`
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/6"):
+				code, body = 500, "{}"
+			case strings.HasSuffix(r.URL.Path, "/7"):
+				code, body = 404, `{"message":"Not Found"}`
+			}
+			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+		})}}
+	open := func(n int) bool { return n == 5 || n == 9 }
+	if err := endFollowUps(context.Background(), gh, file, "o/r", open); err == nil {
+		t.Error("the unreadable pull request was not reported")
+	}
+	for _, p := range reads {
+		if strings.HasSuffix(p, "/8") || strings.HasSuffix(p, "/5") || strings.HasSuffix(p, "/9") {
+			t.Errorf("read %s", p)
+		}
+	}
+	recs, _, _ := review.ReadRecords(file)
+	var closed []int
+	for _, r := range review.LatestRecords(recs, gate.StateMerged, gate.StateClosed) {
+		closed = append(closed, r.N)
+	}
+	if !slices.Equal(closed, []int{4, 7}) {
+		t.Errorf("closed follow-ups of %v", closed)
+	}
+	if o := review.LatestRecords(recs, gate.StateOpen); len(o) != 3 { // 5, 6 (unread), 9 (reopened)
+		t.Errorf("open follow-ups: %+v", o)
+	}
+	reads = nil
+	endFollowUps(context.Background(), gh, file, "o/r", open)
+	if len(reads) != 1 { // #6 only, again
+		t.Errorf("second round read %v", reads)
 	}
 }
