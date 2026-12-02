@@ -97,7 +97,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 			r.Records = st
 			if len(cfg.Stops) > 0 {
 				// What a gate stopped hard (no deferred removal) left behind.
-				if err := os.RemoveAll(stopCheckouts(ac)); err != nil {
+				if err := agent.RemoveAll(stopCheckouts(ac)); err != nil {
 					return err
 				}
 				cs := &gate.CommandStops{
@@ -176,7 +176,7 @@ func stopCheckout(ac agent.Config, tok func(context.Context, string) (string, er
 		if err != nil {
 			return "", nil, err
 		}
-		remove := func() { os.RemoveAll(tmp) }
+		remove := func() { agent.RemoveAll(tmp) }
 		dest := filepath.Join(tmp, "main")
 		repo := ac.Tasks.Repository
 		if err := cloneOfMain(ctx, repo, ac.Tasks.Base, dest, "", func(ctx context.Context) (string, error) { return tok(ctx, repo) }); err != nil {

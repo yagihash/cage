@@ -142,7 +142,7 @@ func Executable(l Launch) (string, error) {
 // background and the terminal's signals reach only cage, so they are passed
 // on too. It returns the agent's exit code, 128+n when signal n ended it.
 func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	defer os.RemoveAll(l.TmpDir)
+	defer RemoveAll(l.TmpDir)
 	exe, err := Executable(l)
 	if err != nil {
 		return 0, err
