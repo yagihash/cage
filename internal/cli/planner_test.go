@@ -124,3 +124,18 @@ func TestRunPlannerGuards(t *testing.T) {
 		t.Errorf("with the lock held: %v", err)
 	}
 }
+
+// With no Cage set, as under cage up, the planner and the developers run
+// this binary: an empty name would run nothing ("exec: no command").
+func TestSelfIsThisBinary(t *testing.T) {
+	this, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (Env{}).self(); err != nil || got != this {
+		t.Errorf("self = %q, %v; want %q", got, err, this)
+	}
+	if got, _ := (Env{Cage: "/x/cage"}).self(); got != "/x/cage" {
+		t.Errorf("self = %q", got)
+	}
+}

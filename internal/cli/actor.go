@@ -411,11 +411,9 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	exe := a.Cage
-	if exe == "" {
-		if exe, err = os.Executable(); err != nil {
-			return "", err
-		}
+	exe, err := (Env{Cage: a.Cage}).self()
+	if err != nil {
+		return "", err
 	}
 	dir := filepath.Join(a.Agent.StateDir(), "sessions")
 	if err := layout.EnsurePrivateDir(dir); err != nil {

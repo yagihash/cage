@@ -61,9 +61,17 @@ type Env struct {
 	// GH runs the gh command with args and returns its standard output.
 	// Nil means the gh in PATH.
 	GH func(ctx context.Context, args ...string) ([]byte, error)
-	// Cage is the cage binary that cage dispatch runs to start a developer.
-	// Empty means this one.
+	// Cage is the cage binary that cage dispatch runs to start a developer
+	// or the planner. Empty means this one (self).
 	Cage string
+}
+
+// self is the cage binary to run for an agent: Cage, or this one.
+func (env Env) self() (string, error) {
+	if env.Cage != "" {
+		return env.Cage, nil
+	}
+	return os.Executable()
 }
 
 func (e Env) gh(ctx context.Context, args ...string) ([]byte, error) {

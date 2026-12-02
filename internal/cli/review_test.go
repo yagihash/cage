@@ -16,6 +16,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/review"
 )
 
@@ -192,6 +193,34 @@ func TestRecordFollowUpsKeepsTheReportsItems(t *testing.T) {
 	os.WriteFile(logPath, b, 0o600)
 	if err := recordFollowUps(context.Background(), gh, file, logPath, review.Target{Repo: "o/r", N: 4, Head: sha}); err == nil {
 		t.Error("a report without the section was accepted")
+	}
+}
+
+// In a project directory, cage review follow-ups reads the project's file
+// without --config, as cage task finds the project's store.
+func TestFollowUpsInAProjectDirectory(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dir := writeProject(t)
+	l, err := layout.For("rivus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := review.Append(l.FollowUps(), []review.Record{{Repo: "o/r", N: 1, State: "open", Item: "here", Time: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	env, out, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env); code != 0 || out.String() != "o/r#1\there\n" {
+		t.Errorf("exit code %d, out %q, stderr %q", code, out.String(), errb.String())
+	}
+	env, _, errb = testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "review", "follow-ups", "--config", "review.yaml"}, env); code == 0 || !strings.Contains(errb.String(), "review.yaml") {
+		t.Errorf("--config review.yaml where there is none: %d %q", code, errb.String())
+	}
+	// With a review.yaml here too, which is meant cannot be told.
+	writeFollowUpsConfig(t, dir)
+	env, _, errb = testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "review", "follow-ups"}, env); code == 0 || !strings.Contains(errb.String(), "both here") {
+		t.Errorf("cage.yaml and review.yaml: %d %q", code, errb.String())
 	}
 }
 
