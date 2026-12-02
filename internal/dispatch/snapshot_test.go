@@ -56,11 +56,11 @@ func TestSnapshot(t *testing.T) {
 		  {"event":"commented","actor":{"login":"u"},"body":"hi"}]`)
 	n := r.add(t, state.PROpen)
 	// cage review gave up on the head (ADR-059).
-	k, err := r.store.AddReview(ctx, state.ReviewTitle("o/r", 7), "")
+	k, err := r.store.Reviews().Add(ctx, "o/r", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.SetGaveUp(ctx, k.Name, "h1"); err != nil {
+	if err := r.store.Reviews().SetGaveUp(ctx, k.Name, "h1"); err != nil {
 		t.Fatal(err)
 	}
 	tk, _ := r.store.Get(ctx, n)

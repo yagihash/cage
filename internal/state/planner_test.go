@@ -41,7 +41,6 @@ func TestPlannerState(t *testing.T) {
 func TestSeen(t *testing.T) {
 	s, _, _ := open(t)
 	a, _ := s.Add(ctx, "a", "")
-	s.AddReview(ctx, ReviewTitle("o/r", 1), "")
 	if got, _ := s.Seen(ctx); got != "0/1" {
 		t.Errorf("seen %q", got)
 	}

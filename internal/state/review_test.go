@@ -2,7 +2,10 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/yagihash/cage/internal/agent"
 )
 
 // A pull request has one open row at most; a row is found without the
@@ -58,7 +61,7 @@ func TestReviewRows(t *testing.T) {
 		t.Errorf("after abandon: %+v, %v", c, err)
 	}
 	// The rows are not tasks.
-	if ts, err := s.ListAll(ctx); err != nil || len(ts) != 0 {
+	if ts, err := s.List(ctx); err != nil || len(ts) != 0 {
 		t.Errorf("tasks: %+v, %v", ts, err)
 	}
 }
@@ -110,5 +113,76 @@ func TestReviewGiveUp(t *testing.T) {
 	}
 	if err := q.ForgetGaveUp(ctx, "review-99999", "def"); !errors.Is(err, ErrNoReview) {
 		t.Errorf("forgot on no row: %v", err)
+	}
+}
+
+// Form 14 moves the review tasks to the review queue with their names and
+// give-ups: an ended one stays ended, a cancelled one goes, and of two open
+// ones of a pull request the older is closed. The dev tasks and their
+// numbers stay (ADR-062).
+func TestReviewTasksMoveToTheQueue(t *testing.T) {
+	s, st, claims := open(t)
+	dev, _ := s.Add(ctx, "dev", "")
+	// The tasks of form 13: with kinds and give-ups, and the review tasks
+	// of cage review, started, apart from the order.
+	stmts := []string{
+		"DROP INDEX tasks_rank",
+		"ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'dev'",
+		"ALTER TABLE tasks ADD COLUMN gave_up_head TEXT NOT NULL DEFAULT ''",
+		"CREATE UNIQUE INDEX tasks_rank ON tasks (rank) WHERE kind = 'dev'",
+		"DROP TABLE reviews",
+		"PRAGMA user_version = 12",
+	}
+	type old struct {
+		Task
+		gaveUp string
+	}
+	add := func(n int, pull string, st State, gaveUp string) old {
+		k := Task{Number: n, Name: agent.TaskName(n)}
+		stmts = append(stmts, fmt.Sprintf("INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank, kind, gave_up_head) VALUES (%d, '%s', '%s', '', '%s', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '', 'review', '%s')",
+			n, k.Name, reviewTitlePrefix+pull, st, gaveUp))
+		return old{k, gaveUp}
+	}
+	padded := add(2, "o/r#01", Running, "") // the same pull request, written otherwise
+	older := add(3, "o/r#1", Running, "")
+	newer := add(4, "O/R#1", Running, "h9")
+	merged := add(5, "o/r#2", Merged, "")
+	gone := add(6, "o/r#3", Cancelled, "")
+	for _, q := range stmts {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	want := map[string]PullReview{
+		padded.Name: {Repo: "o/r", Number: 1, State: ReviewClosed},
+		older.Name:  {Repo: "o/r", Number: 1, State: ReviewClosed},
+		newer.Name:  {Repo: "O/R", Number: 1, State: ReviewOpen, GaveUpHead: "h9"},
+		merged.Name: {Repo: "o/r", Number: 2, State: ReviewMerged},
+	}
+	rows, err := s.Reviews().List(ctx, false)
+	if err != nil || len(rows) != len(want) {
+		t.Fatalf("rows %+v, %v", rows, err)
+	}
+	for _, r := range rows {
+		w := want[r.Name]
+		if r.Repo != w.Repo || r.Number != w.Number || r.State != w.State || r.GaveUpHead != w.GaveUpHead {
+			t.Errorf("%s: %+v, want %+v", r.Name, r, w)
+		}
+	}
+	all, err := s.List(ctx)
+	if err != nil || len(all) != 1 || all[0].Name != dev.Name {
+		t.Errorf("tasks %+v, %v", all, err)
+	}
+	if k, err := s.Add(ctx, "next", ""); err != nil || k.Number != gone.Number+1 {
+		t.Errorf("next task %+v, %v", k, err)
+	}
+	if r, err := s.Reviews().Add(ctx, "o/r", 5); err != nil || r.Name != "review-00005" {
+		t.Errorf("next review %+v, %v", r, err)
 	}
 }

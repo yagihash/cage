@@ -74,7 +74,7 @@ func (d *Dispatcher) maybePlan(ctx context.Context, tasks []state.Task) error {
 	waited := map[string]time.Time{}
 	for _, t := range tasks {
 		switch {
-		case t.Kind != state.Dev || t.State.Ended():
+		case t.State.Ended():
 		case t.State == state.Waiting:
 			waited[t.Name] = t.UpdatedAt
 			if !t.Blocked() {

@@ -50,18 +50,22 @@ func TestEachPullRequestHasItsOwnWorktree(t *testing.T) {
 	if t1.Worktree == t2.Worktree {
 		t.Errorf("both use %s", t1.Worktree)
 	}
-	// A pull request whose task ended (closed, then opened again) gets a
-	// new one: an ended task is not started again.
+	// A pull request whose review ended (closed, then opened again) gets a
+	// new one: an ended review is not used again (ADR-062).
 	store, err := openStore(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.End(ctx, two, state.Closed); err != nil {
+	if err := store.Reviews().End(ctx, two, state.ReviewClosed); err != nil {
 		t.Fatal(err)
 	}
 	if reopened, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 2, Head: sha}, reviewToken); err != nil || reopened == two {
-		t.Errorf("a reopened pull request got %s, %v; want a new task", reopened, err)
+		t.Errorf("a reopened pull request got %s, %v; want a new review", reopened, err)
+	}
+	// The reviews are no tasks.
+	if ts, _ := store.List(ctx); len(ts) != 0 {
+		t.Errorf("tasks %+v", ts)
 	}
 	// What the first review left in its worktree stays for the next head,
 	// and is not made again.
@@ -98,7 +102,7 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 	c := loadTaskConfig(t, dir)
 	ctx := context.Background()
 	names := map[int]string{}
-	for n := 1; n <= 6; n++ {
+	for n := 1; n <= 7; n++ {
 		name, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: n, Head: sha}, reviewToken)
 		if err != nil {
 			t.Fatal(err)
@@ -116,6 +120,18 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 		"/repos/o/r/pulls/4": strings.Replace(merged, "%d", "4", 1),
 		// 5 is kept by the caller; 6 cannot be read
 	})}}
+	// 7 ended with its files left (closed when the review tasks moved to
+	// the queue): they go, and GitHub is not asked.
+	{
+		store, err := openStore(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Reviews().End(ctx, names[7], state.ReviewClosed); err != nil {
+			t.Fatal(err)
+		}
+		store.Close()
+	}
 	c.EnsureClaim(names[4])
 	lock, err := c.LockTask(names[4]) // a reviewer runs in 4
 	if err != nil {
@@ -127,7 +143,7 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 	if err := cleanReviews(ctx, c, gh, "o/r", keep, log); err == nil {
 		t.Error("an unreadable pull request was not reported")
 	}
-	for n, want := range map[int]bool{1: false, 2: false, 3: true, 4: true, 5: true, 6: true} {
+	for n, want := range map[int]bool{1: false, 2: false, 3: true, 4: true, 5: true, 6: true, 7: false} {
 		_, err := os.Lstat(c.TaskWorktree(names[n]))
 		if present := err == nil; present != want {
 			t.Errorf("pull request %d: worktree present %v, want %v", n, present, want)
@@ -142,9 +158,9 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	for n, want := range map[int]state.State{1: state.Merged, 2: state.Closed, 3: state.Running, 4: state.Running} {
-		if got, err := store.Get(ctx, names[n]); err != nil || got.State != want {
-			t.Errorf("pull request %d: task %+v, err %v; want %s", n, got, err, want)
+	for n, want := range map[int]state.ReviewState{1: state.ReviewMerged, 2: state.ReviewClosed, 3: state.ReviewOpen, 4: state.ReviewOpen} {
+		if got, err := store.Reviews().Get(ctx, names[n]); err != nil || got.State != want {
+			t.Errorf("pull request %d: review %+v, err %v; want %s", n, got, err, want)
 		}
 	}
 	// A repository other than the one asked about is left alone.
@@ -156,8 +172,9 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 	}
 }
 
-// Decision 2: the reviewer is started in the pull request's task, so that
-// its generated files are the pull request's own.
+// Decision 2: the reviewer is started in the pull request's review
+// (ADR-062), so that its generated files are the pull
+// request's own.
 func TestTheReviewerStartsInThePullRequestsTask(t *testing.T) {
 	dir := t.TempDir()
 	writeFollowUpsConfig(t, dir)
@@ -174,15 +191,15 @@ func TestTheReviewerStartsInThePullRequestsTask(t *testing.T) {
 	}
 	b, _ := os.ReadFile(argsFile)
 	got := strings.Split(strings.TrimSpace(string(b)), "\n")
-	want := []string{"agent", "run", "--config", cfg.Agent, "--role", "review", "--task", "00007-keen-otter", "--"}
+	want := []string{"agent", "run", "--config", cfg.Agent, "--role", "review", "--review", "00007-keen-otter", "--"}
 	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("args %q, want them to start %q", got, want)
 	}
 }
 
-// ADR-044 (2): a review task is added started, and a worktree that cannot
-// be made cancels it; a retry makes a new one.
-func TestReviewTaskWhoseWorktreeFailsIsCancelled(t *testing.T) {
+// A review whose worktree cannot be made is removed; a retry makes a new
+// one, under a new name (ADR-062).
+func TestReviewWhoseWorktreeFailsIsRemoved(t *testing.T) {
 	dir, _, _ := taskFixture(t, "claude")
 	c := loadTaskConfig(t, dir)
 	ctx := context.Background()
@@ -198,18 +215,17 @@ func TestReviewTaskWhoseWorktreeFailsIsCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	all, _ := store.ListAll(ctx)
-	if len(all) != 1 || all[0].Kind != state.Review || all[0].State != state.Cancelled {
-		t.Fatalf("tasks %+v", all)
+	if rows, _ := store.Reviews().List(ctx, false); len(rows) != 0 {
+		t.Fatalf("reviews %+v", rows)
 	}
 	name, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 1, Head: sha}, reviewToken)
-	if err != nil || name == all[0].Name {
+	if err != nil || name != "review-00002" {
 		t.Fatalf("retry: %s, %v", name, err)
 	}
-	if got, _ := store.Get(ctx, name); got.State != state.Running || got.Kind != state.Review {
-		t.Errorf("task %+v", got)
+	if got, _ := store.Reviews().Get(ctx, name); got.State != state.ReviewOpen {
+		t.Errorf("review %+v", got)
 	}
-	if ts, _ := store.Startable(ctx); len(ts) != 0 {
-		t.Errorf("startable %v", ts)
+	if ts, _ := store.List(ctx); len(ts) != 0 {
+		t.Errorf("tasks %+v", ts)
 	}
 }
