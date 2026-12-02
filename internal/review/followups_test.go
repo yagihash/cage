@@ -107,7 +107,7 @@ func TestLoadConfigDefaultsTheFollowUpsFileNextToTheLogs(t *testing.T) {
 }
 
 // An Ended record gives the pull request's state; the items are the latest
-// review's (ADR-20261201T182203Z-e385771a).
+// review's (ADR-068).
 func TestLatestRecordsTakesTheEnd(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	recs := []Record{

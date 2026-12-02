@@ -388,7 +388,7 @@ func projectFollowUps(wd, configPath string) (string, bool, error) {
 }
 
 // endFollowUps keeps the follow-ups' pull request states up to date
-// (ADR-20261201T182203Z-e385771a): for each pull request of repo whose
+// (ADR-068): for each pull request of repo whose
 // latest review listed items, it adds an Ended record with GitHub's state
 // when the records say open but keep does not name it (it is no longer
 // open), and one that says open when the records say it ended but keep
