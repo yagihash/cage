@@ -99,13 +99,11 @@ func TestApplyPlanRefuses(t *testing.T) {
 	if err := s.Cancel(ctx, d.Name); err != nil {
 		t.Fatal(err)
 	}
-	r, _ := s.AddReview(ctx, ReviewTitle("o/r", 1), "")
 	w, _ := s.AddAt(ctx, "w", "", Place{}, []string{d.Name})
 	for name, p := range map[string]Plan{
 		"cancelled":         {Tasks: []PlanTask{{Key: "x", Title: "x", DependsOn: []string{d.Name}}}},
 		"below a cancelled": {Tasks: []PlanTask{{Key: "x", Title: "x", DependsOn: []string{w.Name}}}},
 		"a bad key":         {Tasks: []PlanTask{{Key: "x\ny", Title: "x"}}},
-		"review":            {Tasks: []PlanTask{{Key: "x", Title: "x", DependsOn: []string{r.Name}}}},
 		"missing":           {Tasks: []PlanTask{{Key: "x", Title: "x", DependsOn: []string{"nope"}}}},
 		"cycle":             {Tasks: []PlanTask{{Key: "x", Title: "x", DependsOn: []string{"y"}}, {Key: "y", Title: "y", DependsOn: []string{"x"}}}},
 		"same key":          {Tasks: []PlanTask{{Key: "x", Title: "x"}, {Key: "x", Title: "y"}}},

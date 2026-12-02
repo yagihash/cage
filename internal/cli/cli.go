@@ -286,7 +286,7 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) 
 
 // runAgent runs Claude Code for a role inside its sandbox (ADR-026).
 func runAgent(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--task new|NAME] [--dry-run] [-- claude arguments] | cage agent clean [--config agent.yaml] [--task NAME] [--dry-run] | cage agent check --worktree DIR"
+	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--task new|NAME | --review NAME] [--dry-run] [-- claude arguments] | cage agent clean [--config agent.yaml] [--task NAME] [--dry-run] | cage agent check --worktree DIR"
 	sub, rest := subcommand(args)
 	if sub == "check" {
 		return runAgentCheck(env, rest)
@@ -302,10 +302,11 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	role := fs.String("role", "", "the role, as in proxy.yaml (required)")
 	dryRun := fs.Bool("dry-run", false, "write the settings and show how the agent would start, without starting it")
 	task := fs.String("task", "", "\"new\" makes a task and runs the agent in it; a task's name runs it there again (ADR-035)")
+	rev := fs.String("review", "", "the name of an open review of the review queue, whose worktree cage review made: runs the agent there (ADR-062)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
-	if sub == "" || *role == "" {
+	if sub == "" || *role == "" || (*task != "" && *rev != "") {
 		return errors.New(usageLine)
 	}
 	if *task == agent.TaskNew && *dryRun {
@@ -334,6 +335,15 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 		}
 		// Held until the agent has ended: no second agent in the task, and
 		// agent clean does not remove it from under this one.
+		defer lock.Close()
+	}
+	if *rev != "" {
+		var lock *os.File
+		if c, lock, err = openReview(ctx, env, c, *rev); err != nil {
+			return err
+		}
+		// Held until the agent has ended, as a task's: cage review does
+		// not remove the worktree from under it.
 		defer lock.Close()
 	}
 	tmp, err := agent.NewTempDir()
@@ -471,6 +481,55 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	}
 	fmt.Fprintf(env.Stderr, "cage: task %s (branch %s, worktree %s)\n", name, agent.TaskBranch(name), tc.Worktree)
 	return tc, lock, nil
+}
+
+// openReview takes the open review row name for an agent (ADR-062): its worktree, which cage review made, is the
+// agent's, and its lock is held until the agent ends.
+func openReview(ctx context.Context, env Env, c agent.Config, name string) (agent.Config, *os.File, error) {
+	if !c.HasTasks() {
+		return c, nil, errors.New("agent.yaml has no tasks: section (repository and base)")
+	}
+	if !agent.ValidReviewName(name) {
+		return c, nil, fmt.Errorf("--review %q: use the name of a review (like review-00042)", name)
+	}
+	s, err := openStore(c)
+	if err != nil {
+		return c, nil, err
+	}
+	defer s.Close()
+	// A name the queue does not have makes no claim.
+	if _, err := s.Reviews().Get(ctx, name); err != nil {
+		return c, nil, err
+	}
+	if err := c.EnsureClaim(name); err != nil {
+		return c, nil, err
+	}
+	lock, err := c.LockTask(name)
+	if err != nil {
+		return c, nil, err
+	}
+	// Read again under the lock: cage review ends a review and removes its
+	// worktree holding the lock, so what is seen now holds while the agent
+	// runs.
+	r, err := s.Reviews().Get(ctx, name)
+	if err == nil && r.State != state.ReviewOpen {
+		err = fmt.Errorf("review %s of %s is %s", name, r, r.State)
+	}
+	if err == nil {
+		if fi, lerr := os.Lstat(c.TaskWorktree(name)); lerr != nil || !fi.IsDir() {
+			err = fmt.Errorf("review %s has no worktree (cage review makes it)", name)
+		}
+	}
+	var rc agent.Config
+	if err == nil {
+		rc, err = c.ForTask(name)
+	}
+	if err != nil {
+		lock.Close()
+		return c, nil, err
+	}
+	fmt.Fprintf(env.Stderr, "cage: review %s of %s (worktree %s)\n", name, r, rc.Worktree)
+	return rc, lock, nil
 }
 
 // shellQuote quotes s for a POSIX shell.

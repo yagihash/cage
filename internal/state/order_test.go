@@ -296,7 +296,7 @@ func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 // ADR-039 (1), ADR-044 (1): a store made by ADR-036 (form 1), ADR-037 (form
 // 2, with the wakes) ADR-039 (form 3, with the order) or ADR-037 (form 4, with the session, form 5, with the kind) is taken to form 7 (one count of wakes per task, with its head):
 // the tasks have ranks in the order of their numbers, the tasks whose title
-// is a review's are review tasks and have left the order (and any
+// is a review's are the review queue's rows and have left the tasks (and any
 // dependency), none changes state, and the store goes on as before.
 func TestUpgradeToKindsFromForm1(t *testing.T) { testUpgrade(t, 1) }
 
@@ -334,7 +334,7 @@ func testUpgrade(t *testing.T, form int) {
 	// Numbers with a gap, and states of every kind. Tasks 2 and 4 are the
 	// reviews of pull requests, as cage review made them (ADR-038).
 	sts := map[int]State{1: Merged, 2: Running, 4: Waiting, 5: Cancelled, 7: Waiting}
-	titles := map[int]string{2: ReviewTitlePrefix + "o/r#2", 4: ReviewTitlePrefix + "o/r#4"}
+	titles := map[int]string{2: reviewTitlePrefix + "o/r#2", 4: reviewTitlePrefix + "o/r#4"}
 	rank := ""
 	for _, n := range []int{1, 2, 4, 5, 7} {
 		title := titles[n]
@@ -381,20 +381,23 @@ func testUpgrade(t *testing.T, form int) {
 	}
 	defer s.Close()
 	wantOrder(t, s, agent.TaskName(1), agent.TaskName(5), agent.TaskName(7))
-	all, _ := s.ListAll(ctx)
-	if len(all) != 5 {
+	all, _ := s.List(ctx)
+	if len(all) != 3 {
 		t.Fatalf("%d tasks after the upgrade", len(all))
 	}
 	for _, tk := range all {
 		if tk.State != sts[tk.Number] {
 			t.Errorf("%s is %s, was %s", tk.Name, tk.State, sts[tk.Number])
 		}
-		if want := titles[tk.Number] != ""; (tk.Kind == Review) != want {
-			t.Errorf("%s is %s", tk.Name, tk.Kind)
-		}
-		if tk.Kind == Review && tk.Position != 0 {
-			t.Errorf("review task %s has position %d", tk.Name, tk.Position)
-		}
+	}
+	// The review tasks are the review queue's rows now, with their names
+	// (ADR-062).
+	rows, err := s.Reviews().List(ctx, true)
+	if err != nil || len(rows) != 2 || rows[0].Name != agent.TaskName(4) && rows[1].Name != agent.TaskName(4) {
+		t.Errorf("reviews %+v, %v", rows, err)
+	}
+	if r, ok, _ := s.Reviews().Of(ctx, "o/r", 2); !ok || r.Name != agent.TaskName(2) {
+		t.Errorf("review of #2: %+v", r)
 	}
 	// The waiting review task is not one that a developer is given.
 	if st, err := s.Startable(ctx); err != nil || len(st) != 1 || st[0].Name != agent.TaskName(7) {
@@ -417,14 +420,14 @@ func testUpgrade(t *testing.T, form int) {
 	if v != schemaVersion {
 		t.Errorf("form %d, want %d", v, schemaVersion)
 	}
-	// The rank is UNIQUE among the dev tasks in the database, not only by
-	// the code's care; the review tasks have none.
+	// The rank is UNIQUE among the tasks in the database, not only by
+	// the code's care.
 	if _, err := s.db.Exec("UPDATE tasks SET rank = (SELECT rank FROM tasks WHERE number = 1) WHERE number = 5"); err == nil {
 		t.Error("two tasks were given one rank")
 	}
 	// Numbers go on, the new task is at the bottom, and it can be moved.
 	tk, err := s.Add(ctx, "new", "")
-	if err != nil || tk.Number != 8 || tk.Position != 2 || tk.Kind != Dev {
+	if err != nil || tk.Number != 8 || tk.Position != 2 {
 		t.Fatalf("add: %+v %v", tk, err)
 	}
 	if err := s.Move(ctx, tk.Name, Place{Before: agent.TaskName(7)}); err != nil {
@@ -439,92 +442,6 @@ func testUpgrade(t *testing.T, form int) {
 	}
 	defer s2.Close()
 	wantOrder(t, s2, agent.TaskName(1), agent.TaskName(5), tk.Name, agent.TaskName(7))
-}
-
-// ADR-044 (2): a review task is added started and is not in the order: it
-// has no position, cannot be moved or depended on, has no dependency, and
-// the dispatcher's calls never return it. It shares the numbers with the dev
-// tasks.
-func TestReviewTasksAreApartFromTheOrder(t *testing.T) {
-	s, _, _ := open(t)
-	d1, _ := s.Add(ctx, "dev 1", "")
-	r, err := s.AddReview(ctx, ReviewTitlePrefix+"o/r#1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d2, _ := s.Add(ctx, "dev 2", "")
-	if r.Kind != Review || r.State != Running || r.Position != 0 || r.Number != 2 || d2.Number != 3 || d2.Position != 2 {
-		t.Errorf("review %+v, dev %+v", r, d2)
-	}
-	if _, err := s.AddReview(ctx, "not a review's title", ""); err == nil {
-		t.Error("a review task was added with a title that is not a review's")
-	}
-	if err := s.Move(ctx, r.Name, Place{Top: true}); !errors.Is(err, ErrKind) {
-		t.Errorf("move of a review task: %v", err)
-	}
-	if err := s.Move(ctx, d2.Name, Place{Before: r.Name}); !errors.Is(err, ErrKind) {
-		t.Errorf("move against a review task: %v", err)
-	}
-	if err := s.Depend(ctx, r.Name, []string{d1.Name}, nil); !errors.Is(err, ErrKind) {
-		t.Errorf("a review task depends on a dev task: %v", err)
-	}
-	if err := s.Depend(ctx, d2.Name, []string{r.Name}, nil); !errors.Is(err, ErrKind) {
-		t.Errorf("a dev task depends on a review task: %v", err)
-	}
-	if _, err := s.AddAt(ctx, "dev 3", "", Place{}, []string{r.Name}); !errors.Is(err, ErrKind) {
-		t.Errorf("add with a review task as dependency: %v", err)
-	}
-	if got, _ := s.List(ctx); strings.Join(names(got), " ") != d1.Name+" "+d2.Name {
-		t.Errorf("list %v", names(got))
-	}
-	if got, _ := s.ListKind(ctx, Review); strings.Join(names(got), " ") != r.Name {
-		t.Errorf("reviews %v", names(got))
-	}
-	if got, _ := s.ListAll(ctx); len(got) != 3 {
-		t.Errorf("all %v", names(got))
-	}
-	// A new dev task goes below the last dev task, a review task's empty rank
-	// notwithstanding, and is placed against dev tasks only.
-	if err := s.Move(ctx, d2.Name, Place{Top: true}); err != nil {
-		t.Fatal(err)
-	}
-	wantOrder(t, s, d2.Name, d1.Name)
-	// Many review tasks: they have no rank to share.
-	for i := range 3 {
-		if _, err := s.AddReview(ctx, fmt.Sprintf("%so/r#%d", ReviewTitlePrefix, i+10), ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// A review task that waits (made by an older cage) is not startable.
-	if _, err := s.db.Exec("UPDATE tasks SET state = 'waiting' WHERE name = ?", r.Name); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := s.Startable(ctx); len(st) != 2 || st[0].Kind != Dev || st[1].Kind != Dev {
-		t.Errorf("startable %v", names(st))
-	}
-}
-
-// ADR-044 (2): a review task whose worktree could not be made is cancelled,
-// and a dev task is not cancelled this way.
-func TestAbandonReview(t *testing.T) {
-	s, _, _ := open(t)
-	r, _ := s.AddReview(ctx, ReviewTitlePrefix+"o/r#1", "")
-	d, _ := s.Add(ctx, "dev", "")
-	if err := s.AbandonReview(ctx, d.Name); !errors.Is(err, ErrKind) {
-		t.Errorf("abandon of a dev task: %v", err)
-	}
-	if err := s.AbandonReview(ctx, r.Name); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.Get(ctx, r.Name); got.State != Cancelled {
-		t.Errorf("state %s", got.State)
-	}
-	if err := s.AbandonReview(ctx, r.Name); !errors.Is(err, ErrMove) {
-		t.Errorf("abandon again: %v", err)
-	}
-	if err := s.AbandonReview(ctx, "00099-no-such"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("abandon of nothing: %v", err)
-	}
 }
 
 // A database that is made now, with claims, is ranked in the order of the

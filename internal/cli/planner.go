@@ -86,15 +86,12 @@ type plannerTask struct {
 	Body      string   `json:"body,omitempty"`
 }
 
-// planMessage is what the planner is started with: the goals, and the dev
+// planMessage is what the planner is started with: the goals, and the
 // tasks, which it does not read itself (ADR-061). The
 // body of a task that has ended is left out: what it did is on main.
 func planMessage(goals string, tasks []state.Task) (string, error) {
 	ts := []plannerTask{}
 	for _, t := range tasks {
-		if t.Kind != state.Dev {
-			continue
-		}
 		pt := plannerTask{Name: t.Name, Title: t.Title, State: string(t.State), Position: t.Position}
 		for _, d := range t.DependsOn {
 			pt.DependsOn = append(pt.DependsOn, d.Name)

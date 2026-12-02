@@ -42,7 +42,7 @@ const maxKey = 64
 // or revised) is left out of the order: the round that started the planner
 // starts tasks too. A task of the order that did not wait then, a
 // dependency that can never be met (on a task that ended without being
-// merged, or that waits on one, however far down), on a review task, on a
+// merged, or that waits on one, however far down), on a
 // task that is not there, or one that would make a cycle, fails the whole
 // plan. The tasks of the order take the places they held between them, in
 // the plan's order, new ones counted at the bottom; every other task keeps
@@ -81,8 +81,8 @@ func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited map[string]time.Ti
 				return err
 			}
 			names[t.Key] = agent.TaskName(n)
-			if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-				n, names[t.Key], t.Title, t.Body, Waiting, now, now, rank, Dev); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				n, names[t.Key], t.Title, t.Body, Waiting, now, now, rank); err != nil {
 				return err
 			}
 		}
@@ -98,7 +98,7 @@ func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited map[string]time.Ti
 				on = append(on, resolve(d))
 			}
 			err := addDeps(ctx, tx, names[t.Key], on)
-			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrKind) || errors.Is(err, ErrCycle) {
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrCycle) {
 				return fmt.Errorf("%q: %w: %w", t.Key, err, ErrPlan)
 			}
 			if err != nil {
@@ -197,17 +197,13 @@ func reorder(ctx context.Context, tx *sql.Tx, order []string, waited map[string]
 		}
 		seen[name] = true
 		var st State
-		var k Kind
 		var rank, updated string
-		err := tx.QueryRowContext(ctx, "SELECT state, kind, rank, updated_at FROM tasks WHERE name = ?", name).Scan(&st, &k, &rank, &updated)
+		err := tx.QueryRowContext(ctx, "SELECT state, rank, updated_at FROM tasks WHERE name = ?", name).Scan(&st, &rank, &updated)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (st != Waiting || !isNew && updated != stamp(then)) {
 			continue // changed since the planner read it: its place stays
 		}
 		if err != nil {
 			return err
-		}
-		if k != Dev {
-			return fmt.Errorf("%s is a %s task, which is not in the order: %w", name, k, ErrPlan)
 		}
 		moving = append(moving, name)
 		ranks = append(ranks, rank)

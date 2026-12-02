@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -33,10 +34,15 @@ const reviewWaitDelay = time.Minute
 // on each pull request that waits for its review (ADR-029). It is a process
 // apart from cage gate.
 func runReview(ctx context.Context, env Env, args []string) error {
-	if sub, rest := subcommand(args); sub == "follow-ups" {
+	switch sub, rest := subcommand(args); sub {
+	case "follow-ups":
 		return runFollowUps(ctx, env, rest)
+	case "retry":
+		return runReviewRetry(ctx, env, rest)
+	case "list":
+		return runReviewList(ctx, env, rest)
 	}
-	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run] | cage review follow-ups [--config review.yaml] [--state open|closed|all]")
+	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run] | cage review follow-ups [--config review.yaml] [--state open|closed|all] | "+reviewListUsage+" | "+reviewRetryUsage)
 	configPath := fs.String("config", "review.yaml", "the review configuration file")
 	once := fs.Bool("once", false, "do one round and exit")
 	dryRun := fs.Bool("dry-run", false, "print the pull requests that wait for the reviewer and start nothing; read with the user's gh login")
@@ -147,7 +153,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		DryRun: *dryRun,
 		Out:    env.Stdout,
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
-			// The review task first: a try is counted only with it, which
+			// The review first (its row in the queue): a try is counted only with it, which
 			// keeps what cage review gives up on.
 			made.Lock()
 			name, err := reviewTask(ctx, ac, t, tok)
@@ -280,7 +286,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	defer out.Close()
 	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--task", taskName, "--",
+	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--review", taskName, "--",
 		"--append-system-prompt", prompt, "--output-format", "json", "-p", task)
 	// Its own process group: on the timeout, SIGTERM goes to claude as well,
 	// and whatever is left of the group after the run is killed, so no
@@ -438,14 +444,6 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 	return nil
 }
 
-// reviewTitlePrefix starts the title of every task that reviews a pull
-// request: the title is what ties a pull request to its task (ADR-038).
-const reviewTitlePrefix = state.ReviewTitlePrefix
-
-// reviewTitle is the title of the task that reviews the pull request n of
-// repo.
-func reviewTitle(repo string, n int) string { return state.ReviewTitle(repo, n) }
-
 // gaveUp reports whether cage review gave up on t's head. A give-up on
 // another head is forgotten: the head has moved, and the reviewer is
 // started on the new one (ADR-059). A dry run only
@@ -461,21 +459,21 @@ func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bo
 		return false, err
 	}
 	defer s.Close()
-	k, ok, err := s.ReviewOf(ctx, t.Repo, t.N)
+	k, ok, err := s.Reviews().Of(ctx, t.Repo, t.N)
 	switch {
 	case err != nil || !ok || k.GaveUpHead == "":
 		return false, err
 	case k.GaveUpHead == t.Head:
 		return true, nil
 	case !dry:
-		if err := s.ForgetGaveUp(ctx, k.Name, k.GaveUpHead); err != nil && !errors.Is(err, state.ErrNotGivenUp) {
+		if err := s.Reviews().ForgetGaveUp(ctx, k.Name, k.GaveUpHead); err != nil && !errors.Is(err, state.ErrNotGivenUp) {
 			return false, err
 		}
 	}
 	return false, nil
 }
 
-// giveUp keeps t's head on its pull request's review task as the head cage
+// giveUp keeps t's head on its pull request's review row as the head cage
 // review gave up on (ADR-059).
 func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 	s, err := openStore(ac)
@@ -483,25 +481,24 @@ func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 		return err
 	}
 	defer s.Close()
-	k, ok, err := s.ReviewOf(ctx, t.Repo, t.N)
+	k, ok, err := s.Reviews().Of(ctx, t.Repo, t.N)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%s has no review task", t)
+		return fmt.Errorf("%s has no review", t)
 	}
-	return s.SetGaveUp(ctx, k.Name, t.Head)
+	return s.Reviews().SetGaveUp(ctx, k.Name, t.Head)
 }
 
-// reviewTask returns the task that reviews t's pull request, and makes its
-// worktree when there is none: the way a developer's task is made (ADR-035),
-// from the base clone, with the same guarded git and checks. The next head
-// of the pull request finds it there (ADR-038). The task is in the task
-// store (ADR-036), which gives its name, as a review task (ADR-044): added
-// started, so that it never waits for a developer to take it, and apart from
-// the order. A task made here whose worktree cannot be made is cancelled, not
-// left behind. The caller makes one at a time, as the base clone is fetched
-// into.
+// reviewTask returns the name of the review row of t's pull request, and
+// makes its worktree when there is none: the way a developer's task is made
+// (ADR-035), from the base clone, with the same guarded git and checks. The
+// next head of the pull request finds it there (ADR-038).
+// The row is in the review queue of the state store (ADR-062),
+// which names it; a pull request opened again gets a new one. A row made
+// here whose worktree cannot be made is removed, not left behind. The
+// caller makes one at a time, as the base clone is fetched into.
 func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(context.Context, string) (string, error)) (string, error) {
 	if !repoPattern.MatchString(t.Repo) || t.N <= 0 {
 		return "", fmt.Errorf("%s: not a pull request to review", t)
@@ -512,15 +509,15 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 	}
 	defer s.Close()
 	// One that has ended is the pull request's earlier life (it was closed
-	// and is open again): it is not started again.
-	k, ok, err := s.ReviewOf(ctx, t.Repo, t.N)
+	// and is open again): it is not used again.
+	k, ok, err := s.Reviews().Of(ctx, t.Repo, t.N)
 	if err != nil {
 		return "", err
 	}
 	name := k.Name
 	made := false
 	if !ok {
-		k, err := s.AddReview(ctx, reviewTitle(t.Repo, t.N), "The review of a pull request, made by cage review (ADR-038). It is not for a developer.")
+		k, err := s.Reviews().Add(ctx, t.Repo, t.N)
 		if err != nil {
 			return "", err
 		}
@@ -530,58 +527,60 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 		if err := createTask(ctx, ac, name, func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
 			err = fmt.Errorf("worktree of %s: %w", t.String(), err)
 			if made {
-				if cerr := s.AbandonReview(context.WithoutCancel(ctx), name); cerr != nil {
-					err = errors.Join(err, fmt.Errorf("cancelling %s: %w", name, cerr))
+				if cerr := s.Reviews().Abandon(context.WithoutCancel(ctx), name); cerr != nil {
+					err = errors.Join(err, fmt.Errorf("removing %s: %w", name, cerr))
 				}
 			}
 			return "", err
 		}
 	}
-	if made {
-		return name, nil // added started
-	}
-	return name, s.Start(ctx, name)
+	return name, nil
 }
 
-// cleanReviews removes the worktree and generated files of each review task
-// of repo whose pull request is merged or closed, and that keep does not
-// name, and tells the state store the pull request's end (ADR-038). It runs
-// no git (ADR-030), and leaves a task an agent runs in. A pull request whose
-// state cannot be read is left.
+// cleanReviews removes the worktree and generated files of each open review
+// row of repo whose pull request is merged or closed, and that keep does
+// not name, and ends the row (ADR-038, ADR-062). The files an ended row still has (one closed
+// when the review tasks were moved to the queue) go too. It runs no git
+// (ADR-030), and leaves a row an agent runs in. A pull request whose state
+// cannot be read is left.
 func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo string, keep func(int) bool, log interface{ Info(string, ...any) }) error {
 	s, err := openStore(ac)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	tasks, err := s.ListKind(ctx, state.Review)
+	rows, err := s.Reviews().List(ctx, false)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, k := range tasks {
-		pull, ok := strings.CutPrefix(k.Title, reviewTitlePrefix)
-		if !ok || k.State.Ended() {
+	for _, k := range rows {
+		n := k.Number
+		if !strings.EqualFold(k.Repo, repo) {
 			continue
 		}
-		r, num, ok := strings.Cut(pull, "#")
-		n, nerr := strconv.Atoi(num)
-		if !ok || r != repo || nerr != nil || keep(n) {
+		var to state.ReviewState
+		var prState string
+		if k.State != state.ReviewOpen {
+			if !ac.TaskPresent(k.Name) {
+				continue
+			}
+			prState = string(k.State) // ended: only its files are left
+		} else if keep(n) {
 			continue
-		}
-		prState, err := gh.State(ctx, repo, n)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		var to state.State
-		switch prState {
-		case gate.StateMerged:
-			to = state.Merged
-		case gate.StateClosed:
-			to = state.Closed
-		default:
-			continue
+		} else {
+			if prState, err = gh.State(ctx, repo, n); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			switch prState {
+			case gate.StateMerged:
+				to = state.ReviewMerged
+			case gate.StateClosed:
+				to = state.ReviewClosed
+			default:
+				continue
+			}
 		}
 		if err := ac.EnsureClaim(k.Name); err != nil {
 			errs = append(errs, err)
@@ -597,16 +596,63 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 		}
 		err = ac.RemoveTask(k.Name)
 		lock.Close()
-		if err == nil && k.State == state.Waiting {
-			err = s.Cancel(ctx, k.Name) // never started: nothing to end
-		} else if err == nil {
-			err = endTask(ctx, s, k.Name, to)
+		if err == nil && to != "" {
+			err = s.Reviews().End(ctx, k.Name, to)
 		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		log.Info("removed the worktree of an ended pull request", "pr", pull, "task", k.Name, "state", prState)
+		log.Info("removed the worktree of an ended pull request", "pr", k.String(), "review", k.Name, "state", prState)
 	}
 	return errors.Join(errs...)
+}
+
+const reviewRetryUsage = "cage review retry OWNER/NAME#N [--config agent.yaml] (in a project directory, the project's reviews without --config)"
+
+// runReviewRetry is cage review retry: it forgets the head cage review gave
+// up on for a pull request (ADR-059), so that the reviewer is
+// started on it again at cage review's next round. A pull request of a
+// task is retried with cage task retry, which also moves the task out of
+// review_stuck (ADR-062).
+func runReviewRetry(ctx context.Context, env Env, args []string) error {
+	fs := newFlagSet(env, "review", "cage review retry", "usage: "+reviewRetryUsage)
+	configPath := fs.String("config", "agent.yaml", "the agent configuration file (its data_dir holds the state store); in a project directory, without it, the project's")
+	// The pull request, before or after the flags.
+	var pull string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		pull, args = args[0], args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if pull == "" && fs.NArg() == 1 {
+		pull = fs.Arg(0)
+	} else if fs.NArg() != 0 || pull == "" {
+		fs.Usage()
+		return exitCode(2)
+	}
+	repo, num, ok := strings.Cut(pull, "#")
+	n, err := strconv.Atoi(num)
+	if !ok || err != nil || n <= 0 || !repoPattern.MatchString(repo) {
+		return fmt.Errorf("%q: give the pull request as owner/name#number", pull)
+	}
+	explicit := false
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "config" })
+	s, err := openTaskStore(env, *configPath, explicit)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	head, err := s.Reviews().Retry(ctx, repo, n)
+	switch {
+	case errors.Is(err, state.ErrNotGivenUp):
+		return fmt.Errorf("cage review has not given up on %s#%d", repo, n)
+	case errors.Is(err, state.ErrNoReview):
+		return fmt.Errorf("%s#%d has no open review", repo, n)
+	case err != nil:
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "%s#%d\tthe reviewer is started on %.12s again\n", repo, n, head)
+	return nil
 }

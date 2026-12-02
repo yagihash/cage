@@ -64,7 +64,7 @@ func TestTaskCommands(t *testing.T) {
 		t.Errorf("list %q, want %q", out, want)
 	}
 	out, _, code = cageTask(t, dir, "", "show", agent.TaskName(1))
-	if code != 0 || !strings.HasPrefix(out, "name: "+agent.TaskName(1)+"\nkind: dev\nstate: waiting\ntitle: first task\n") || !strings.HasSuffix(out, "\n\nDo the thing.\n\nCarefully.\n") {
+	if code != 0 || !strings.HasPrefix(out, "name: "+agent.TaskName(1)+"\nstate: waiting\ntitle: first task\n") || !strings.HasSuffix(out, "\n\nDo the thing.\n\nCarefully.\n") {
 		t.Errorf("show %q", out)
 	}
 	out, _, code = cageTask(t, dir, "", "cancel", agent.TaskName(2))
@@ -447,60 +447,6 @@ func TestTaskMoveAtOnce(t *testing.T) {
 	}
 }
 
-// ADR-044 (2), (3): cage task list shows the dev tasks; --kind review and
-// --all show the review tasks; --json has the kind; a review task cannot be
-// moved or depended on, and nothing can depend on it.
-func TestTaskKinds(t *testing.T) {
-	dir := agentFixture(t, "/nonexistent/claude")
-	c := loadTaskConfig(t, dir)
-	s, err := openStore(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	dev, _ := s.Add(ctx, "work", "")
-	rev, err := s.AddReview(ctx, reviewTitle("o/r", 5), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-
-	out, _, _ := cageTask(t, dir, "", "list")
-	if out != "1\t"+dev.Name+"\twaiting\twork\n" {
-		t.Errorf("list %q", out)
-	}
-	out, _, _ = cageTask(t, dir, "", "list", "--kind", "review")
-	if out != "-\t"+rev.Name+"\trunning\tcage review: o/r#5\n" {
-		t.Errorf("list --kind review %q", out)
-	}
-	out, _, _ = cageTask(t, dir, "", "list", "--all")
-	if strings.Count(out, "\n") != 2 || !strings.Contains(out, dev.Name) || !strings.Contains(out, rev.Name) {
-		t.Errorf("list --all %q", out)
-	}
-	if _, _, code := cageTask(t, dir, "", "list", "--kind", "nope"); code == 0 {
-		t.Error("an unknown kind was listed")
-	}
-	out, _, _ = cageTask(t, dir, "", "list", "--all", "--json")
-	var got []state.Task
-	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 2 || got[0].Kind != state.Dev || got[1].Kind != state.Review {
-		t.Errorf("json %q, %v", out, err)
-	}
-	if out, _, _ := cageTask(t, dir, "", "show", rev.Name); !strings.Contains(out, "kind: review\n") {
-		t.Errorf("show %q", out)
-	}
-	for _, args := range [][]string{
-		{"move", rev.Name, "--top"},
-		{"move", dev.Name, "--after", rev.Name},
-		{"depend", rev.Name, "--on", dev.Name},
-		{"depend", dev.Name, "--on", rev.Name},
-		{"add", "x", "--depends-on", rev.Name},
-	} {
-		if _, _, code := cageTask(t, dir, "", args...); code == 0 {
-			t.Errorf("%v was allowed", args)
-		}
-	}
-}
-
 // ADR-044 (5): cage agent run --task new that cannot make the worktree
 // cancels its placeholder task, and does not leave it waiting.
 func TestAgentRunNewTaskCancelledWhenTheWorktreeFails(t *testing.T) {
@@ -668,42 +614,6 @@ func TestTaskWithBothConfigs(t *testing.T) {
 	}
 	if _, e, code := cageTask(t, dir, "", "add", "x"); code == 0 || !strings.Contains(e, "both here") {
 		t.Errorf("add: %d %q", code, e)
-	}
-}
-
-// ADR-059: cage task show says the head cage review
-// gave up on, and cage task retry forgets it; a review task it has not
-// given up on is refused, and so is a dev task that is not review_stuck.
-func TestTaskRetry(t *testing.T) {
-	dir := agentFixture(t, "/nonexistent/claude")
-	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := openStore(ac)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := s.AddReview(context.Background(), state.ReviewTitle("o/r", 7), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetGaveUp(context.Background(), r.Name, "0123456789abcdef"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	if out, _, _ := cageTask(t, dir, "", "show", r.Name); !strings.Contains(out, "gave up on: 0123456789abcdef") {
-		t.Errorf("show %q", out)
-	}
-	if out, e, code := cageTask(t, dir, "", "retry", r.Name); code != 0 || out != r.Name+"\tthe reviewer is started on 0123456789ab again\n" {
-		t.Errorf("retry: %d %q %q", code, out, e)
-	}
-	if _, e, code := cageTask(t, dir, "", "retry", r.Name); code == 0 || !strings.Contains(e, "has not given up") {
-		t.Errorf("a second retry: %d %q", code, e)
-	}
-	cageTask(t, dir, "", "add", "a dev task")
-	if _, e, code := cageTask(t, dir, "", "retry", agent.TaskName(2)); code == 0 || !strings.Contains(e, "has not given up") {
-		t.Errorf("retry of a dev task: %d %q", code, e)
 	}
 }
 

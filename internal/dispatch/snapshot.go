@@ -22,7 +22,7 @@ type Snapshot struct {
 	// merged or closed.
 	Ended bool
 	// ReviewerGaveUp says cage review gave up on the head: the state store
-	// keeps it on the pull request's review task
+	// keeps it on the pull request's row of the review queue (ADR-062)
 	// (ADR-059).
 	ReviewerGaveUp bool
 	// CI is the CI App's check on the pull request's head.
@@ -64,7 +64,7 @@ func (d *Dispatcher) snapshot(ctx context.Context, t state.Task) (Snapshot, erro
 		return s, err
 	}
 	s.Talk = tl.Live()
-	k, ok, err := d.Store.ReviewOf(ctx, d.Repo, s.Pull.Number)
+	k, ok, err := d.Store.Reviews().Of(ctx, d.Repo, s.Pull.Number)
 	if err != nil {
 		return s, err
 	}
