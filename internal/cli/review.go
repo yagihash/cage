@@ -39,8 +39,10 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return runFollowUps(ctx, env, rest)
 	case "retry":
 		return runReviewRetry(ctx, env, rest)
+	case "list":
+		return runReviewList(ctx, env, rest)
 	}
-	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run] | cage review follow-ups [--config review.yaml] [--state open|closed|all] | "+reviewRetryUsage)
+	fs := newFlagSet(env, "review", "cage review", "usage: cage review [--config review.yaml] [--once] [--dry-run] | cage review follow-ups [--config review.yaml] [--state open|closed|all] | "+reviewListUsage+" | "+reviewRetryUsage)
 	configPath := fs.String("config", "review.yaml", "the review configuration file")
 	once := fs.Bool("once", false, "do one round and exit")
 	dryRun := fs.Bool("dry-run", false, "print the pull requests that wait for the reviewer and start nothing; read with the user's gh login")
@@ -148,7 +150,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		DryRun: *dryRun,
 		Out:    env.Stdout,
 		Launch: func(ctx context.Context, t review.Target) (bool, error) {
-			// The review task first: a try is counted only with it, which
+			// The review first (its row in the queue): a try is counted only with it, which
 			// keeps what cage review gives up on.
 			made.Lock()
 			name, err := reviewTask(ctx, ac, t, tok)

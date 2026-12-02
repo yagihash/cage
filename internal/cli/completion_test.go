@@ -26,7 +26,6 @@ func TestComplete(t *testing.T) {
 		{[]string{"ta"}, "task"},
 		{[]string{"task", "sh"}, "show"},
 		{[]string{"task", "add", "--b"}, "--before\n--body"},
-		{[]string{"task", "list", "--kind", ""}, "dev\nreview"},
 		{[]string{"project", "check", "--j"}, "--json"},
 		{[]string{"review", "follow-ups", "--state", "c"}, "closed"},
 		// A file name: the shell completes it.

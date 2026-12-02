@@ -272,7 +272,7 @@ func moveReviewTasks(ctx context.Context, tx *sql.Tx) error {
 	}
 	open := map[string]bool{}
 	for _, o := range olds {
-		pull, ok := strings.CutPrefix(o.title, ReviewTitlePrefix)
+		pull, ok := strings.CutPrefix(o.title, reviewTitlePrefix)
 		repo, num, cut := strings.Cut(pull, "#")
 		n, nerr := strconv.Atoi(num)
 		if !ok || !cut || nerr != nil || n <= 0 || !reviewRepoPattern.MatchString(repo) {

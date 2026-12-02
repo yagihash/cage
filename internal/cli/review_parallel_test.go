@@ -64,7 +64,7 @@ func TestEachPullRequestHasItsOwnWorktree(t *testing.T) {
 		t.Errorf("a reopened pull request got %s, %v; want a new review", reopened, err)
 	}
 	// The reviews are no tasks.
-	if ts, _ := store.ListAll(ctx); len(ts) != 0 {
+	if ts, _ := store.List(ctx); len(ts) != 0 {
 		t.Errorf("tasks %+v", ts)
 	}
 	// What the first review left in its worktree stays for the next head,
@@ -225,7 +225,7 @@ func TestReviewWhoseWorktreeFailsIsRemoved(t *testing.T) {
 	if got, _ := store.Reviews().Get(ctx, name); got.State != state.ReviewOpen {
 		t.Errorf("review %+v", got)
 	}
-	if ts, _ := store.ListAll(ctx); len(ts) != 0 {
+	if ts, _ := store.List(ctx); len(ts) != 0 {
 		t.Errorf("tasks %+v", ts)
 	}
 }

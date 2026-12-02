@@ -22,7 +22,7 @@ type Snapshot struct {
 	// merged or closed.
 	Ended bool
 	// ReviewerGaveUp says cage review gave up on the head: the state store
-	// keeps it on the pull request's review task
+	// keeps it on the pull request's row of the review queue (ADR-062)
 	// (ADR-059).
 	ReviewerGaveUp bool
 	// CI is the CI App's check on the pull request's head.
