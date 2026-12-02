@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // OpenForGate opens the store for the gate, which writes its own tables
@@ -218,6 +219,94 @@ func (s *Store) GateForgetRepos(ctx context.Context, keep []string) error {
 				if _, err := tx.ExecContext(ctx, q, r); err != nil {
 					return err
 				}
+			}
+		}
+		return nil
+	})
+}
+
+// StopResult is the last result of one of the gate's stop commands
+// (ADR-064).
+type StopResult struct {
+	// Name is the command's name in cage.yaml.
+	Name string
+	// DefHash is the hash of the command's definition when it ran: a
+	// result of another definition is not reused.
+	DefHash string
+	// MainSHA is the head of main it ran on.
+	MainSHA string
+	// OK: it passed. Otherwise it stops every pull request, for Reason.
+	OK     bool
+	Reason string
+	At     time.Time
+}
+
+// GateStopResults are the stop commands' last results, by name. Anyone may
+// read them (cage task list shows the stops).
+func (s *Store) GateStopResults(ctx context.Context) ([]StopResult, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT name, def_hash, main_sha, ok, reason, at FROM gate_stops ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StopResult
+	for rows.Next() {
+		var r StopResult
+		var at string
+		if err := rows.Scan(&r.Name, &r.DefHash, &r.MainSHA, &r.OK, &r.Reason, &at); err != nil {
+			return nil, err
+		}
+		r.At, _ = time.Parse(time.RFC3339Nano, at)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GateRecordStop keeps r as its command's last result. Only the gate
+// writes it.
+func (s *Store) GateRecordStop(ctx context.Context, r StopResult) error {
+	if r.Name == "" {
+		return errors.New("a stop result with no name")
+	}
+	return s.gateTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO gate_stops (name, def_hash, main_sha, ok, reason, at) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (name) DO UPDATE SET def_hash = excluded.def_hash, main_sha = excluded.main_sha, ok = excluded.ok,
+				reason = excluded.reason, at = excluded.at`,
+			r.Name, r.DefHash, r.MainSHA, r.OK, r.Reason, r.At.UTC().Format(time.RFC3339Nano))
+		return err
+	})
+}
+
+// GateForgetStops removes the results of the commands not in keep: ones
+// cage.yaml no longer has.
+func (s *Store) GateForgetStops(ctx context.Context, keep []string) error {
+	return s.gateTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, "SELECT name FROM gate_stops")
+		if err != nil {
+			return err
+		}
+		k := map[string]bool{}
+		for _, n := range keep {
+			k[n] = true
+		}
+		var gone []string
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				rows.Close()
+				return err
+			}
+			if !k[n] {
+				gone = append(gone, n)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, n := range gone {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM gate_stops WHERE name = ?", n); err != nil {
+				return err
 			}
 		}
 		return nil
