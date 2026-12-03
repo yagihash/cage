@@ -105,7 +105,7 @@ var nouns = []string{
 
 // TaskName makes a name for task number n, with words chosen at random, so
 // that the first tasks of every project do not share their names. The
-// state store gives the numbers and keeps the names (ADR-036, ADR-20261203T160533Z-79933f5d).
+// state store gives the numbers and keeps the names (ADR-036, ADR-069).
 func TaskName(n int) string {
 	var w [8]byte
 	if predictableNames.Load() {
