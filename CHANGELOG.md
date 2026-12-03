@@ -4,6 +4,13 @@
 
 ### Features
 - feat(agent): scan agents' commits for secrets with gitleaks by @yagihash in https://github.com/yagihash/cage/pull/210
+### Dependencies
+- chore: check-actions-security を v0.3.0 に更新する by @yagihash in https://github.com/yagihash/cage/pull/212
+
+## [v0.8.0](https://github.com/yagihash/cage/compare/v0.7.0...v0.8.0) - 2026-12-03
+
+### Features
+- feat(agent): scan agents' commits for secrets with gitleaks by @yagihash in https://github.com/yagihash/cage/pull/210
 
 ## [v0.7.0](https://github.com/yagihash/cage/compare/v0.6.0...v0.7.0) - 2026-12-03
 
