@@ -39,11 +39,12 @@ func claimN(t *testing.T, c Config, n int) string {
 	return name
 }
 
-// ADR-036: the name has the form, and follows from its number alone.
+// ADR-036, ADR-20261203T160533Z-79933f5d: the name has the form, and its words are chosen at
+// random.
 func TestTaskNamesAreCages(t *testing.T) {
 	c := taskConfig(t)
 	name := claimN(t, c, 1)
-	if name != TaskName(1) || !strings.HasPrefix(name, "00001-") || !ValidTaskName(name) {
+	if !strings.HasPrefix(name, "00001-") || !ValidTaskName(name) {
 		t.Errorf("first name %q", name)
 	}
 	if got := TaskBranch(name); got != "cage/"+name {
@@ -62,8 +63,12 @@ func TestTaskNamesAreCages(t *testing.T) {
 			t.Fatalf("TaskName(%d) = %q", n, TaskName(n))
 		}
 	}
-	if seven := TaskName(7); seven != TaskName(7) || seven == TaskName(8) {
-		t.Error("a name must follow from its number alone, and differ from the next")
+	words := map[string]bool{}
+	for range 20 {
+		words[strings.TrimPrefix(TaskName(1), "00001-")] = true
+	}
+	if len(words) < 2 {
+		t.Errorf("task 1 got the same words 20 times: %v", words)
 	}
 }
 
