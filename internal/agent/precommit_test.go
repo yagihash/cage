@@ -63,14 +63,10 @@ func TestPreCommitStopsSecrets(t *testing.T) {
 
 // A gitleaks that fails is not taken for a secret found.
 func TestPreCommitGitleaksFails(t *testing.T) {
-	gl, err := exec.LookPath("gitleaks")
-	if err != nil {
-		t.Skip("no gitleaks")
-	}
 	bin := t.TempDir()
 	// A gitleaks that fails as one would on a broken .gitleaks.toml.
 	os.WriteFile(filepath.Join(bin, "gitleaks"), []byte("#!/bin/sh\necho FTL unable to load gitleaks config >&2\nexit 1\n"), 0o700)
-	ok, out := commitWithHook(t, "hello\n", bin+":"+filepath.Dir(gl)+":/usr/bin:/bin")
+	ok, out := commitWithHook(t, "hello\n", bin+":/usr/bin:/bin")
 	if ok || !strings.Contains(out, "gitleaks failed") || strings.Contains(out, "found a secret") {
 		t.Errorf("a failing gitleaks: %v %s", ok, out)
 	}
