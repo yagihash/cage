@@ -18,6 +18,7 @@ The design is in [docs/design.md](docs/design.md), and the decisions are in [doc
 - macOS on Apple Silicon (the key lives in the Secure Enclave), and [Homebrew](https://brew.sh/)
 - [gh](https://cli.github.com/), logged in as you (used for setup and checks)
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+- [gitleaks](https://github.com/gitleaks/gitleaks) 8.19 or later (`brew install gitleaks`, in `/opt/homebrew/bin` or a directory of the agent's `path`): the agents' pre-commit hook scans what they commit for secrets, and refuses every commit when gitleaks is missing.
 - [ghmint](https://github.com/yagihash/ghmint): exchanges ID tokens for GitHub App tokens. Run one that can mint tokens for cage's three Apps, and, for the planner, for its default App (installed on the target repository too).
 - Three GitHub Apps (developer, reviewer, gate), installed on the target repository. Note each App's slug and ID (shown on the App's settings page).
 - A cages repository: a git repository that holds cage's configuration and publishes the JWKS on GitHub Pages.

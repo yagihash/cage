@@ -244,7 +244,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 - cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ（ADR-028）。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
 - ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
-- ユーザーの環境から写して渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。
+- ユーザーの環境にならって渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。gitleaks の hook は cage が書くもので、ユーザーの hook と違い、gitleaks がないときも commit を止める（[ADR-20261203T172002Z-286630f7](./adr/draft/20261203T172002Z-286630f7.md)）。
 - ユーザーの skills は渡さない。エージェント向けに作り直した skills を、`cages/<project>/` か、全プロジェクト共通の `_shared/` に置く。
 - ユーザーの permissions の拒否（`npx` などのパッケージマネージャー）は持ち込まない。sandbox で制御する。
 

@@ -59,6 +59,9 @@ func Write(l Launch) error {
 	if err := writeFile(filepath.Join(l.Dir, hooksDir, "reference-transaction"), l.Hook, 0o700); err != nil {
 		return err
 	}
+	if err := writeFile(filepath.Join(l.Dir, hooksDir, "pre-commit"), []byte(preCommitHook), 0o700); err != nil {
+		return err
+	}
 	return replaceSymlink(l.Cage, filepath.Join(l.Dir, binDir, remotehelper.Name))
 }
 

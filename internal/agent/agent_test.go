@@ -182,7 +182,7 @@ func TestRunGivesTheAgentOnlyItsEnvironment(t *testing.T) {
 	if err := Write(l); err != nil {
 		t.Fatal(err)
 	}
-	for f, mode := range map[string]os.FileMode{"settings.json": 0o600, "gitconfig": 0o600, "hooks/reference-transaction": 0o700} {
+	for f, mode := range map[string]os.FileMode{"settings.json": 0o600, "gitconfig": 0o600, "hooks/reference-transaction": 0o700, "hooks/pre-commit": 0o700} {
 		if fi, err := os.Stat(filepath.Join(l.Dir, f)); err != nil || fi.Mode().Perm() != mode {
 			t.Errorf("%s: %v %v", f, fi.Mode(), err)
 		}
