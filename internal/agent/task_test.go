@@ -39,7 +39,7 @@ func claimN(t *testing.T, c Config, n int) string {
 	return name
 }
 
-// ADR-036, ADR-20261203T160533Z-79933f5d: the name has the form, and its words are chosen at
+// ADR-036, ADR-069: the name has the form, and its words are chosen at
 // random.
 func TestTaskNamesAreCages(t *testing.T) {
 	c := taskConfig(t)

@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.7.0](https://github.com/yagihash/cage/compare/v0.6.0...v0.7.0) - 2026-12-03
+
+### Features
+- feat(agent): choose task names' words at random, from larger lists by @yagihash in https://github.com/yagihash/cage/pull/209
+### Bug Fixes
+- fix(agent): remove trees with read-only directories by @yagihash in https://github.com/yagihash/cage/pull/207
+
 ## [v0.6.0](https://github.com/yagihash/cage/compare/v0.5.0...v0.6.0) - 2026-12-02
 
 ## [v0.5.0](https://github.com/yagihash/cage/compare/v0.4.0...v0.5.0) - 2026-12-01
