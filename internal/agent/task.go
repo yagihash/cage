@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -56,25 +58,74 @@ func validWorkName(s string) bool { return ValidReviewName(s) }
 // TaskBranch is the branch of the task name.
 func TaskBranch(name string) string { return BranchPrefix + name }
 
-var adjectives = []string{"agile", "amber", "bold", "brave", "bright", "calm", "clever", "cosmic", "crisp", "daring", "eager", "fancy",
-	"fierce", "gentle", "golden", "happy", "humble", "jolly", "keen", "kind", "lively", "lucky", "mellow", "merry",
-	"mighty", "nimble", "noble", "plucky", "proud", "quick", "quiet", "rapid", "sharp", "shiny", "silent", "smooth",
-	"snowy", "steady", "sunny", "swift", "tidy", "vivid", "warm", "wild", "wise", "witty", "young", "zesty"}
+var adjectives = []string{
+	"agile", "amber", "bold", "brave", "bright", "calm", "clever", "cosmic", "crisp", "daring", "eager",
+	"fancy", "fierce", "gentle", "golden", "happy", "humble", "jolly", "keen", "kind", "lively", "lucky",
+	"mellow", "merry", "mighty", "nimble", "noble", "plucky", "proud", "quick", "quiet", "rapid", "sharp",
+	"shiny", "silent", "smooth", "snowy", "steady", "sunny", "swift", "tidy", "vivid", "warm", "wild", "wise",
+	"witty", "young", "zesty", "able", "airy", "alert", "ample", "ancient", "arctic", "ardent", "astral",
+	"atomic", "azure", "balmy", "bouncy", "brainy", "breezy", "brisk", "bubbly", "busy", "candid", "cheery",
+	"chilly", "cobalt", "comfy", "cozy", "crafty", "curious", "dainty", "dapper", "dashing", "dazzling", "deft",
+	"dreamy", "dusky", "dynamic", "earnest", "electric", "elegant", "epic", "exotic", "fabled", "fearless",
+	"feisty", "festive", "fiery", "fluffy", "flying", "fond", "fresh", "frisky", "frosty", "funky", "fuzzy",
+	"gallant", "giant", "giddy", "glad", "gleaming", "glossy", "graceful", "grand", "groovy", "hardy", "hasty",
+	"hearty", "heroic", "hidden", "hopeful", "icy", "indigo", "jade", "jaunty", "jazzy", "joyful", "jumpy",
+	"laser", "lofty", "loyal", "lunar", "magic", "majestic", "mystic", "neat", "neon", "nifty", "nocturnal",
+	"nomadic", "novel", "oaken", "olive", "orbital", "patient", "peppy", "perky", "placid", "playful", "plush",
+	"polar", "polite", "primal", "prime", "quirky", "radiant", "regal", "robust", "rosy", "royal", "ruby",
+	"rustic", "rusty", "saffron", "savvy", "scarlet", "serene", "sleek", "sly", "snappy", "snug", "solar",
+	"sonic", "sparkly", "speedy", "spicy", "spry", "stellar", "stoic", "stormy", "sturdy", "subtle", "super",
+	"tawny", "tender", "thrifty", "tiny", "topaz", "tranquil", "trusty", "turbo", "upbeat", "valiant", "velvet",
+	"verdant", "violet", "virtuous", "wandering", "wavy", "whimsical", "windy", "wiry", "wondrous", "zany",
+	"zealous", "zippy",
+}
 
-var nouns = []string{"albatross", "badger", "beaver", "bison", "condor", "coyote", "crane", "dolphin", "eagle", "falcon", "ferret", "finch",
-	"gecko", "heron", "ibis", "jackal", "koala", "lemur", "lynx", "marten", "narwhal", "newt", "ocelot", "orca",
-	"otter", "owl", "panda", "parrot", "pelican", "puffin", "quail", "raven", "salmon", "seal", "sparrow", "stork",
-	"swan", "tapir", "toucan", "turtle", "viper", "walrus", "weasel", "wolf", "wombat", "yak", "zebra"}
+var nouns = []string{
+	"albatross", "badger", "beaver", "bison", "condor", "coyote", "crane", "dolphin", "eagle", "falcon",
+	"ferret", "finch", "gecko", "heron", "ibis", "jackal", "koala", "lemur", "lynx", "marten", "narwhal",
+	"newt", "ocelot", "orca", "otter", "owl", "panda", "parrot", "pelican", "puffin", "quail", "raven",
+	"salmon", "seal", "sparrow", "stork", "swan", "tapir", "toucan", "turtle", "viper", "walrus", "weasel",
+	"wolf", "wombat", "yak", "zebra", "aardvark", "alpaca", "anteater", "antelope", "armadillo", "axolotl",
+	"baboon", "barracuda", "bat", "bear", "beetle", "bobcat", "buffalo", "butterfly", "camel", "capybara",
+	"caracal", "cardinal", "caribou", "cassowary", "catfish", "chameleon", "cheetah", "chinchilla", "chipmunk",
+	"cicada", "clam", "cobra", "cockatoo", "cougar", "crab", "cricket", "crow", "cuckoo", "deer", "dingo",
+	"dodo", "donkey", "dove", "dragonfly", "duck", "dugong", "egret", "eland", "elephant", "elk", "emu",
+	"firefly", "flamingo", "fox", "frog", "gazelle", "gerbil", "gibbon", "giraffe", "gnu", "goat", "goose",
+	"gopher", "gorilla", "grouse", "gull", "hamster", "hare", "hawk", "hedgehog", "hippo", "hornet", "horse",
+	"hyena", "iguana", "impala", "jaguar", "jay", "jellyfish", "kangaroo", "kestrel", "kingfisher", "kiwi",
+	"kudu", "ladybug", "lark", "leopard", "lion", "lizard", "llama", "lobster", "magpie", "mallard", "manatee",
+	"mantis", "meerkat", "mink", "mole", "mongoose", "monkey", "moose", "moth", "mouse", "mule", "ostrich",
+	"octopus", "okapi", "opossum", "oriole", "oryx", "osprey", "oyster", "panther", "peacock", "penguin",
+	"pheasant", "pika", "platypus", "pony", "porcupine", "possum", "quokka", "quoll", "rabbit", "raccoon",
+	"ram", "reindeer", "rhino", "robin", "sardine", "scorpion", "seahorse", "shark", "sheep", "shrimp", "skunk",
+	"sloth", "snail", "snipe", "squid", "squirrel", "starling", "stingray", "swallow", "tamarin",
+	"termite", "tiger", "toad", "tortoise", "trout", "tuna", "unicorn", "urchin", "vole", "vulture", "wallaby",
+	"warbler", "wasp", "whale", "wolverine", "woodpecker", "wren",
+}
 
-// TaskName makes the name of task number n. The words follow from the
-// number, so that the number alone decides the name. The state store gives
-// the numbers (ADR-036).
+// TaskName makes a name for task number n, with words chosen at random, so
+// that the first tasks of every project do not share their names. The
+// state store gives the numbers and keeps the names (ADR-036, ADR-20261203T160533Z-79933f5d).
 func TaskName(n int) string {
-	h := sha256.Sum256([]byte(strconv.Itoa(n)))
-	a := binary.BigEndian.Uint32(h[0:4])
-	b := binary.BigEndian.Uint32(h[4:8])
+	var w [8]byte
+	if predictableNames.Load() {
+		h := sha256.Sum256([]byte(strconv.Itoa(n)))
+		copy(w[:], h[:])
+	} else {
+		rand.Read(w[:]) // never fails (crypto/rand)
+	}
+	a := binary.BigEndian.Uint32(w[0:4])
+	b := binary.BigEndian.Uint32(w[4:8])
 	return fmt.Sprintf("%05d-%s-%s", n, adjectives[int(a%uint32(len(adjectives)))], nouns[int(b%uint32(len(nouns)))])
 }
+
+// predictableNames makes TaskName's words follow from the number alone.
+var predictableNames atomic.Bool
+
+// PredictableTaskNamesForTests makes TaskName's words follow from the
+// number alone, so that a test knows a task's name before the store gives
+// it. Only tests call it, from TestMain.
+func PredictableTaskNamesForTests() { predictableNames.Store(true) }
 
 // dataRoot is where the generated files and the tasks' state go: data_dir,
 // or agent.yaml's directory.

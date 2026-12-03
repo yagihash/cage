@@ -33,6 +33,7 @@ func open(t *testing.T) (*Store, string, string) {
 // The helper of TestTwoProcessesAdd: it adds tasks to the store it is told of
 // and prints their names, as another cage task add would.
 func TestMain(m *testing.M) {
+	agent.PredictableTaskNamesForTests()
 	if dir := os.Getenv("CAGE_TASK_TEST_HELPER"); dir != "" {
 		s, err := Open(filepath.Join(dir, "state"), filepath.Join(dir, "state", "tasks"))
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/identity/identitytest"
@@ -17,6 +18,7 @@ import (
 
 func TestMain(m *testing.M) {
 	identitytest.RunIfFake()
+	agent.PredictableTaskNamesForTests()
 	os.Exit(m.Run())
 }
 
