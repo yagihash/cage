@@ -180,7 +180,7 @@ func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, 
 	} else if err != nil {
 		return a, "", err
 	}
-	if err := os.RemoveAll(c.Worktree); err != nil {
+	if err := agent.RemoveAll(c.Worktree); err != nil {
 		return a, "", err
 	}
 	if err := cloneOfMain(ctx, repo, base, c.Worktree, "", token); err != nil {

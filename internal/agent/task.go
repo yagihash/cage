@@ -271,7 +271,7 @@ func (c Config) RemoveTask(name string) error {
 	var errs []error
 	// RemoveAll on a symbolic link removes the link, not what it names.
 	for _, d := range append([]string{c.TaskWorktree(name)}, c.taskFileDirs(name)...) {
-		if err := os.RemoveAll(d); err != nil {
+		if err := RemoveAll(d); err != nil {
 			errs = append(errs, err)
 		}
 	}
