@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.9.1](https://github.com/yagihash/cage/compare/v0.9.0...v0.9.1) - 2026-12-04
+
+### Bug Fixes
+- fix(git): read only git's stdout and keep git's maintenance off the clones by @yagihash in https://github.com/yagihash/cage/pull/223
+
 ## [v0.9.0](https://github.com/yagihash/cage/compare/v0.8.0...v0.9.0) - 2026-12-04
 
 ### Features
