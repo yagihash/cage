@@ -58,8 +58,7 @@ func validWorkName(s string) bool { return ValidReviewName(s) }
 
 // TaskBranch is the branch of the task name in the form before stacks
 // (ADR-035): a task that has it keeps it, and cannot stack
-// (ADR-20261204T033039Z-486406ff). cage still makes it, until it makes
-// StackBranch(name, 1) for a new task.
+// (ADR-20261204T033039Z-486406ff). A new task gets StackBranch(name, 1).
 func TaskBranch(name string) string { return BranchPrefix + name }
 
 // StackBranch is the branch of the task name's n-th pull request of a stack,

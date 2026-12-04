@@ -39,14 +39,16 @@ var fetchBase = func(g *safeGit, repo, token string) error {
 }
 
 // createTask makes the worktree of the task name, which cage has claimed:
-// a git clone --shared of the base clone (ADR-028), on the task's branch,
-// cut from origin/main (ADR-035). It is git run outside the sandbox, with
+// a git clone --shared of the base clone (ADR-028), on the task's first
+// branch, cut from origin/main (ADR-035): a task's stack starts on
+// cage/<name>/1 (ADR-20261204T033039Z-486406ff); a review's worktree is on
+// cage/<name>, which no stack builds on. It is git run outside the sandbox, with
 // the guards of ADR-028 and ADR-030. Nothing is left of a failed try.
-func createTask(ctx context.Context, c agent.Config, name string, token func(context.Context) (string, error)) error {
+func createTask(ctx context.Context, c agent.Config, name, branch string, token func(context.Context) (string, error)) error {
 	if !agent.ValidReviewName(name) { // a task's name, or a review's
 		return fmt.Errorf("%q is not a task name", name)
 	}
-	return cloneOfMain(ctx, c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name), agent.TaskBranch(name), token)
+	return cloneOfMain(ctx, c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name), branch, token)
 }
 
 // cloneOfMain makes dest a git clone --shared of the base clone of repo

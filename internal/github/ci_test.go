@@ -1,14 +1,11 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -99,34 +96,6 @@ func TestCIState(t *testing.T) {
 		if err != nil || got.State != c.want || (got.State == CIFailed) != (len(got.Failures) > 0) {
 			t.Errorf("%s: %+v, %v; want state %d", name, got, err, c.want)
 		}
-	}
-}
-
-func TestOpenPullOfBranch(t *testing.T) {
-	testenv.NeedsPorts(t)
-	var query string
-	var pulls []map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query = r.URL.Query().Get("head") + " " + r.URL.Query().Get("state")
-		json.NewEncoder(w).Encode(pulls)
-	}))
-	defer srv.Close()
-	g := ciGitHub(t, srv)
-	if n, sha, err := g.OpenPullOfBranch(context.Background(), repo, "cage/x"); n != 0 || sha != "" || err != nil {
-		t.Errorf("none: %d %q %v", n, sha, err)
-	}
-	pulls = []map[string]any{{"number": 7, "draft": true, "head": map[string]any{"sha": "abc"}}, {"number": 8, "head": map[string]any{"sha": "def"}}}
-	var logged bytes.Buffer
-	g.Log = slog.New(slog.NewTextHandler(&logged, nil))
-	n, sha, err := g.OpenPullOfBranch(context.Background(), repo, "cage/x")
-	if n != 7 || sha != "abc" || err != nil || query != "o:cage/x open" {
-		t.Errorf("got %d %q %v, query %q", n, sha, err, query)
-	}
-	if !strings.Contains(logged.String(), "more than one open pull request") {
-		t.Errorf("two pulls on one branch were not logged: %q", logged.String())
-	}
-	if _, _, err := g.OpenPullOfBranch(context.Background(), "norepo", "b"); err == nil {
-		t.Error("a repository without an owner was accepted")
 	}
 }
 

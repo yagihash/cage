@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +18,10 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 var ctx0 = context.Background()
@@ -466,5 +472,32 @@ func TestAgentActorDoesNotTellARunThatDidNotRun(t *testing.T) {
 	r.a.Wait()
 	if told != 0 {
 		t.Errorf("Ended was told %d times", told)
+	}
+}
+
+// A new session is told every open pull request of the task's branches
+// (ADR-20261204T033039Z-486406ff).
+func TestFreshMessageListsTheStack(t *testing.T) {
+	testenv.NeedsPorts(t)
+	name := agent.TaskName(42)
+	b1, b2 := agent.StackBranch(name, 1), agent.StackBranch(name, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("head") {
+		case "":
+			fmt.Fprintf(w, `[{"ref":"refs/heads/%s","object":{"sha":"a"}},{"ref":"refs/heads/%s","object":{"sha":"b"}}]`, b1, b2)
+		case "o:" + b1:
+			w.Write([]byte(`[{"number":7,"head":{"sha":"a"},"base":{"ref":"main"}}]`))
+		default:
+			fmt.Fprintf(w, `[{"number":8,"head":{"sha":"b"},"base":{"ref":"%s"}}]`, b1)
+		}
+	}))
+	defer srv.Close()
+	a := &AgentActor{LogActor: dispatch.LogActor{Log: slog.New(slog.DiscardHandler)}, Repo: "o/r",
+		GitHub: github.New(&gate.GitHub{Base: srv.URL, HTTPClient: srv.Client(), Token: func(context.Context, string) (string, error) { return "t", nil }})}
+	got := a.freshMessage(context.Background(), state.Task{Name: name, Title: "t"}, "wake")
+	for _, want := range []string{"#7", "branch " + b1 + ", base main", "#8", "base " + b1, "Read them"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
 	}
 }

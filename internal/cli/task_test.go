@@ -103,7 +103,7 @@ func TestAgentRunNewTask(t *testing.T) {
 	if filepath.Base(wt) != name || filepath.Base(filepath.Dir(wt)) != "tasks" {
 		t.Errorf("worktree %s", wt)
 	}
-	if got := git(t, wt, "branch", "--show-current"); got != "cage/"+name {
+	if got := git(t, wt, "branch", "--show-current"); got != agent.StackBranch(name, 1) {
 		t.Errorf("branch %q", got)
 	}
 	if got := git(t, wt, "rev-parse", "HEAD"); got != newMain {
@@ -112,7 +112,7 @@ func TestAgentRunNewTask(t *testing.T) {
 	if got := git(t, wt, "rev-parse", "origin/main"); got != newMain {
 		t.Errorf("origin/main %s", got)
 	}
-	if got := git(t, wt, "for-each-ref", "--format=%(refname)"); got != "refs/heads/cage/"+name+"\nrefs/remotes/origin/main" {
+	if got := git(t, wt, "for-each-ref", "--format=%(refname)"); got != "refs/heads/"+agent.StackBranch(name, 1)+"\nrefs/remotes/origin/main" {
 		t.Errorf("refs %q", got)
 	}
 	if got := git(t, wt, "config", "remote.origin.url"); got != "https://github.com/o/r.git" {
@@ -128,7 +128,7 @@ func TestAgentRunNewTask(t *testing.T) {
 	// The agent ran in the worktree, on the branch, with main's files.
 	b, _ := os.ReadFile(marker)
 	real, _ := filepath.EvalSymlinks(wt)
-	if want := real + "\ncage/" + name + "\ntwo\n"; string(b) != want {
+	if want := real + "\n" + agent.StackBranch(name, 1) + "\ntwo\n"; string(b) != want {
 		t.Errorf("the agent saw %q, want %q", b, want)
 	}
 	// Its files are the task's own.
@@ -145,7 +145,7 @@ func TestCreateTaskSharesTheBase(t *testing.T) {
 	cloneArgs = []string{"--shared"}
 	c := loadTaskConfig(t, dir)
 	name := claimTask(t, c)
-	if err := createTask(context.Background(), c, name, func(context.Context) (string, error) { return "tok", nil }); err != nil {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), func(context.Context) (string, error) { return "tok", nil }); err != nil {
 		t.Fatal(err)
 	}
 	wt := c.TaskWorktree(name)
@@ -184,7 +184,7 @@ func TestAgentRunTaskAgain(t *testing.T) {
 	}
 	b, _ := os.ReadFile(log)
 	// The second run is in the same worktree: it finds what the first left.
-	if lines := strings.Split(strings.TrimSpace(string(b)), "\n"); len(lines) != 2 || lines[0] != "cage/"+name+" " || lines[1] != "cage/"+name+" seen" {
+	if lines := strings.Split(strings.TrimSpace(string(b)), "\n"); len(lines) != 2 || lines[0] != agent.StackBranch(name, 1)+" " || lines[1] != agent.StackBranch(name, 1)+" seen" {
 		t.Errorf("runs: %q", b)
 	}
 	if code, e := run("--task", "new"); code != 0 {
@@ -231,7 +231,7 @@ func TestAgentRunNewTasksAtOnce(t *testing.T) {
 		t.Fatalf("names %v", names)
 	}
 	for _, n := range names {
-		if got := git(t, c.TaskWorktree(n), "branch", "--show-current"); got != "cage/"+n {
+		if got := git(t, c.TaskWorktree(n), "branch", "--show-current"); got != agent.StackBranch(n, 1) {
 			t.Errorf("%s is on %s", n, got)
 		}
 	}
@@ -279,7 +279,7 @@ func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	name := claimTask(t, c)
 	git(t, base, "config", "core.fsmonitor", "touch /tmp/pwned")
 	tok := func(context.Context) (string, error) { return "tok", nil }
-	if err := createTask(context.Background(), c, name, tok); err == nil || !strings.Contains(err.Error(), "refused") && !strings.Contains(err.Error(), "not a plain clone") {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), tok); err == nil || !strings.Contains(err.Error(), "refused") && !strings.Contains(err.Error(), "not a plain clone") {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := os.Lstat(c.TaskWorktree(name)); err == nil {
@@ -288,7 +288,7 @@ func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	// And one that fails half-way leaves nothing.
 	git(t, base, "config", "--unset", "core.fsmonitor")
 	fetchBase = func(*safeGit, string, string) error { return io.ErrUnexpectedEOF }
-	if err := createTask(context.Background(), c, name, tok); err == nil {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), tok); err == nil {
 		t.Error("a failed fetch went on")
 	}
 	if _, err := os.Lstat(c.TaskWorktree(name)); err == nil {
@@ -296,7 +296,7 @@ func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	}
 	// An existing path is not taken over.
 	os.MkdirAll(c.TaskWorktree(name), 0o700)
-	if err := createTask(context.Background(), c, name, tok); err == nil || !strings.Contains(err.Error(), "exists") {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), tok); err == nil || !strings.Contains(err.Error(), "exists") {
 		t.Errorf("err = %v", err)
 	}
 }
