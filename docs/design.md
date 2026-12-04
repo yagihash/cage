@@ -79,7 +79,7 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 - 全部のブランチで、署名つきコミットが必須になっている。
 - dev、review、auditor の ghmint のポリシーが、`checks` と `statuses` の書き込みの権限を渡さない（読み取りはよい。reviewer は CI の結果を読む）。
 - cages リポジトリに、cage 用の ghmint のポリシーがない。
-- App がインストールされている。
+- auto-merge が有効で、App がインストールされている。
 
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
@@ -274,6 +274,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
 - reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer が同じ head でレビューを出さずに決まった回数終わったら、`cage review` はその head をあきらめたことを、状態 DB のレビューのキューの、その PR の行に記録する（[ADR-062](./adr/062.md)）。レビューはタスクではなく、PR ごとの作業場所もこの行に属する。ユーザーが `cage task retry`（タスクのない PR なら `cage review retry`）で記録を消すか、新しい push が来るまで、その head には起動しない。dispatcher は、それをユーザーの番とし、developer のタスクを `review_stuck` にする（[ADR-059](./adr/059.md)）。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
 - gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
+  - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない。[ADR-20261204T141522Z-f2a4f118](./adr/draft/20261204T141522Z-f2a4f118.md)）。
   - CI の `ci-ok` が通っていること。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
@@ -283,10 +284,10 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない（ADR-029）。
 - 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る（[ADR-043](./adr/043.md)）。
-- GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。 gate のマージは `internal/gate` に置くが、gate の App のトークンとは別のトークンの関数と別のクライアントで行い、互いのトークンを使わない。
+- GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
 - ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-065](./adr/draft/20261201T154554Z-ffddefed.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
 - ユーザーは、`cage.yaml` の `gate.stops` に、止める信号を出すローカルのコマンドを書ける（[ADR-064](./adr/064.md)）。gate は、main が動いたとき、または決まった間隔で、main の checkout でそれを sandbox の外で回し、失敗している間（結果がまだないときも）、どの PR も通さない。結果は状態 DB の gate の表に置き、`cage task list` にも出す。
-- マージは、gate が、PR を通したその見回りの中で行う（[ADR-20261204T130554Z-5e016af8](./adr/draft/20261204T130554Z-5e016af8.md)、[ADR-20261204T133125Z-6d536242](./adr/draft/20261204T133125Z-6d536242.md)）。GitHub は stack の PR に auto-merge を付けさせないからである。マージのトークンは gate の App のものではなく、ghmint の既定の App のものである（gate の App の権限は増やさない）。stack に入っていない PR（base が default branch）は通したらそのままマージし、stack は、同じ見回りでまだマージされていない PR をすべて通したときに、一番上の PR を stack のマージでまとめてマージする。gate は base を条件にしない。stack の PR は、どれも main の ruleset で判定される。
+- マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。ただし、auto-merge を付けても安全なのは、必須の check がある default branch に入る PR だけである。stacked PR の上の PR は、下の PR のブランチに入り、そこには必須の check がない。auto-merge が付いているとすぐにマージされるので、ワークフローは base が default branch の PR にだけ auto-merge を付け、ほかの base の PR では外す。上の PR には、下の PR がマージされて base が default branch に付け替わったとき（`edited`）に付ける。
 - マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。
 
 ## 自律ループ
@@ -313,7 +314,8 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
 yagihash/.github（gh-infra）で管理するもの:
 
 - ruleset（上記）。main の `cage/gate` の必須の check と、全部のブランチの署名つきコミットの必須
-- `delete_branch_on_merge`、マージ方式の設定
+- `allow_auto_merge`、`delete_branch_on_merge`、マージ方式の設定
+- auto-merge を有効にするワークフローの配布（FileSet）
 - ghmint のポリシーの配布
 
 手動で行うもの:
