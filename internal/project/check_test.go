@@ -68,7 +68,6 @@ func testInfo() Info {
 			{Role: "developer", CageRole: "dev", Policy: "cage-developer", App: "a-dev", AppID: 1, Agent: true},
 			{Role: "reviewer", CageRole: "review", Policy: "cage-reviewer", App: "a-review", AppID: 2, Agent: true},
 			{Role: "gate", CageRole: "gate", Policy: "cage-gate", App: "a-gate", AppID: 3},
-			{Role: "merger", CageRole: "merge", Policy: "cage-merger", Merges: true},
 		},
 	}
 }
@@ -103,7 +102,6 @@ func goodRoutes() map[string]string {
 		"repos/o/r/contents/.github/ghmint/cage-developer.rego": ghmintPolicy("a-dev", "dev", `{"contents": "write", "checks": "read"}`),
 		"repos/o/r/contents/.github/ghmint/cage-reviewer.rego":  ghmintPolicy("a-review", "review", `{"pull_requests": "write"}`),
 		"repos/o/r/contents/.github/ghmint/cage-gate.rego":      ghmintPolicy("a-gate", "gate", `{"checks": "write"}`),
-		"repos/o/r/contents/.github/ghmint/cage-merger.rego":    noAppPolicy("merge", `{"contents": "write", "pull_requests": "write"}`),
 		"apps/a-dev":    js(map[string]any{"id": 1, "slug": "a-dev"}),
 		"apps/a-review": js(map[string]any{"id": 2, "slug": "a-review"}),
 		"apps/a-gate":   js(map[string]any{"id": 3, "slug": "a-gate"}),
@@ -119,7 +117,7 @@ func TestCheckHolds(t *testing.T) {
 			t.Errorf("%s: %s (%s)", r.Check, r.State, r.Reason)
 		}
 	}
-	if len(rs) != 15 || !Ready(rs) {
+	if len(rs) != 13 || !Ready(rs) {
 		t.Errorf("%d results, ready %v", len(rs), Ready(rs))
 	}
 }
@@ -295,41 +293,15 @@ func TestCheckCagesRepository(t *testing.T) {
 	}
 }
 
-// noAppPolicy is a ghmint policy for role that names no App: ghmint gives
-// its default one.
-func noAppPolicy(role, perms string) string {
-	return strings.Replace(ghmintPolicy("", role, perms), "app := \"\"\n", "", 1)
-}
-
-// The gate's merge token is ghmint's default App's
-// (ADR-20261204T133125Z-6d536242): its policy names no App.
-func TestCheckTheMerger(t *testing.T) {
-	r := goodRoutes()
-	for _, c := range []struct{ name, policy, want string }{
-		{"an App", ghmintPolicy("a-gate", "merge", `{"contents": "write", "pull_requests": "write"}`), `its app is "a-gate": it names none`},
-		{"no pull request write", noAppPolicy("merge", `{"contents": "write", "pull_requests": "read"}`), "it does not give pull_requests: write"},
-		{"checks", noAppPolicy("merge", `{"contents": "write", "pull_requests": "write", "checks": "write"}`), "it gives checks: write"},
-	} {
-		r["repos/o/r/contents/.github/ghmint/cage-merger.rego"] = c.policy
-		var got string
-		for _, res := range Check(context.Background(), fakeGitHub(t, r), testInfo(), mintOK) {
-			if res.Check == "ghmint-cage-merger" {
-				got = res.Reason
-			}
-		}
-		if !strings.Contains(got, c.want) {
-			t.Errorf("%s: %q", c.name, got)
-		}
-	}
-}
-
 // ADR-061: the planner's policy names no App, so that
 // ghmint gives its default one, and gives read only; its App has no ID to
 // check.
 func TestCheckThePlanner(t *testing.T) {
 	info := testInfo()
 	info.Roles = append(info.Roles, RoleInfo{Role: "planner", CageRole: "plan", Policy: "cage-planner", Agent: true, ReadOnly: true})
-	noApp := func(perms string) string { return noAppPolicy("plan", perms) }
+	noApp := func(perms string) string {
+		return strings.Replace(ghmintPolicy("", "plan", perms), "app := \"\"\n", "", 1)
+	}
 	r := goodRoutes()
 	r["repos/o/r/contents/.github/ghmint/cage-planner.rego"] = noApp(`{"contents": "read", "pull_requests": "read"}`)
 	rs := Check(context.Background(), fakeGitHub(t, r), info, mintOK)

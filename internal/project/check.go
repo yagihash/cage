@@ -262,14 +262,7 @@ func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo
 	if !v.Allow {
 		bad = append(bad, "it does not allow this machine's "+role.CageRole+" token")
 	}
-	if role.Merges {
-		for _, p := range []string{"contents", "pull_requests"} {
-			if v.Permissions[p] != "write" {
-				bad = append(bad, fmt.Sprintf("it does not give %s: write, which a merge needs", p))
-			}
-		}
-	}
-	if role.Agent || role.Merges {
+	if role.Agent {
 		for _, p := range []string{"checks", "statuses"} {
 			if lvl, ok := v.Permissions[p]; ok && lvl != "read" {
 				bad = append(bad, fmt.Sprintf("it gives %s: %s", p, lvl))

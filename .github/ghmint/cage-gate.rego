@@ -8,8 +8,7 @@ issuer := "https://yagihash.github.io/cages"
 app := "yagihash-cage-gate"
 
 # Read the pull requests, their files, reviews and timeline, and the CI's check runs; write only check runs. Nothing that
-# changes code, pull requests or settings: the gate decides, and merges with another token, ghmint's default App's
-# (cage-merger.rego), never this App's (ADR-009).
+# changes code, pull requests or settings: the gate decides, GitHub's auto-merge merges (ADR-009).
 permissions := {
 	"checks": "write",
 	"pull_requests": "read",

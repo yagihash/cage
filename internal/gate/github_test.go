@@ -2,7 +2,6 @@ package gate
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,13 +32,6 @@ type fakeGitHub struct {
 	auth    []string
 
 	failTimeline bool
-
-	// base is pull request 7's base, main if empty.
-	base string
-	// merges are the merges asked for, with their tokens; failMerge
-	// refuses them.
-	merges    []map[string]any
-	failMerge bool
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +56,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"number": 7, "state": "open", "draft": false, "body": "Depends-On: #5", "changed_files": 2,
 			"user": map[string]any{"login": "yagihash-cage-developer[bot]"},
-			"base": map[string]any{"ref": cmp.Or(f.base, "main"), "repo": map[string]any{"full_name": "o/r", "default_branch": "main"}},
+			"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "o/r", "default_branch": "main"}},
 			"head": map[string]any{"sha": head},
 		})
 	case r.Method == http.MethodGet && path == "/repos/o/r/pulls/5":
@@ -123,16 +115,6 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			last[k] = v
 		}
 		w.Write([]byte("{}"))
-	case r.Method == http.MethodPut && path == "/repos/o/r/pulls/7/merge":
-		if f.failMerge {
-			http.Error(w, `{"message": "Base branch was modified"}`, http.StatusMethodNotAllowed)
-			return
-		}
-		var body map[string]any
-		json.NewDecoder(r.Body).Decode(&body)
-		body["token"] = r.Header.Get("Authorization")
-		f.merges = append(f.merges, body)
-		w.Write([]byte(`{"merged": true}`))
 	default:
 		http.Error(w, "unexpected "+r.Method+" "+path, http.StatusNotFound)
 	}
@@ -573,54 +555,5 @@ func TestAnUnboundPlusOneIsTold(t *testing.T) {
 	out, _ := f.runs[0]["output"].(map[string]any)
 	if s, _ := out["summary"].(string); !strings.Contains(s, "remove it and add it again") {
 		t.Errorf("summary %q", s)
-	}
-}
-
-// The gate merges what it passed into the default branch, in the same
-// round, with its own token and on the head it decided on
-// (ADR-20261204T133125Z-6d536242).
-func TestRoundMergesWhatItPassed(t *testing.T) {
-	ctx := context.Background()
-	f, g := newFake(t, head)
-	g.Reactions = true
-	merger := &GitHub{Base: g.Base, HTTPClient: g.HTTPClient, Token: func(context.Context, string) (string, error) { return "the-merge-token", nil }}
-	r := &Runner{Gate: newGate(t, project), GitHub: g, Merger: merger, Repositories: []string{repo}, Log: discard(), Records: &fakeRecords{stands: true}}
-	if err := r.Round(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.runs) != 1 || f.runs[0]["conclusion"] != "success" {
-		t.Fatalf("runs %v", f.runs)
-	}
-	if len(f.merges) != 1 || f.merges[0]["sha"] != head || f.merges[0]["merge_method"] != "merge" || f.merges[0]["token"] != "Bearer the-merge-token" {
-		t.Fatalf("merges %v", f.merges)
-	}
-	for _, a := range f.auth[:len(f.auth)-1] {
-		if a != "Bearer the-gate-token" {
-			t.Errorf("the gate read or reported with %q", a)
-		}
-	}
-
-	// A merge GitHub refuses is logged, and the round goes on.
-	f.failMerge = true
-	if err := r.Round(ctx); err != nil {
-		t.Errorf("a refused merge failed the round: %v", err)
-	}
-
-	// Not into the default branch: not merged.
-	f.failMerge, f.merges, f.base = false, nil, "feat/below"
-	if err := r.Round(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.merges) != 0 {
-		t.Errorf("merged into %s: %v", f.base, f.merges)
-	}
-
-	// Without a Merger, nothing is merged.
-	f.base, r.Merger = "", nil
-	if err := r.Round(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.merges) != 0 {
-		t.Errorf("merged with no Merger: %v", f.merges)
 	}
 }
