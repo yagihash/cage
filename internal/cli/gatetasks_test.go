@@ -49,6 +49,8 @@ func TestGateTasks(t *testing.T) {
 	}{
 		"started":            {repo, repo, agent.TaskBranch(started.Name), 7, &gate.TaskState{Started: true, ReadyHead: "h1"}},
 		"another pull":       {repo, repo, agent.TaskBranch(started.Name), 8, &gate.TaskState{Started: true}},
+		"a stack's":          {repo, repo, agent.StackBranch(started.Name, 2), 7, &gate.TaskState{Started: true, ReadyHead: "h1"}},
+		"not a stack's":      {repo, repo, agent.StackBranch(started.Name, 2) + "/x", 7, nil},
 		"waits":              {repo, repo, agent.TaskBranch(waits.Name), 7, &gate.TaskState{}},
 		"no such task":       {repo, repo, agent.TaskBranch("00099-noble-otter"), 7, nil},
 		"not a task's":       {repo, repo, "feat/x", 7, nil},

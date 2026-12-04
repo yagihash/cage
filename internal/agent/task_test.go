@@ -297,3 +297,31 @@ func TestTaskLockedNeverRefusesAStartingAgent(t *testing.T) {
 		l.Close()
 	}
 }
+
+// One rule tells a task's branch, in either form (ADR-20261204T033039Z-486406ff).
+func TestTaskOfBranch(t *testing.T) {
+	const name = "00042-brave-otter"
+	for branch, want := range map[string]bool{
+		TaskBranch(name):        true,
+		StackBranch(name, 1):    true,
+		StackBranch(name, 12):   true,
+		"cage/" + name + "/0":   false,
+		"cage/" + name + "/01":  false,
+		"cage/" + name + "/2/x": false,
+		"cage/" + name + "/x":   false,
+		"cage/" + name + "/":    false,
+		"cage/" + name + "-2":   false,
+		"cage/00042-brave":      false,
+		"feat/" + name:          false,
+		"cage/" + name + "/-1":  false,
+		"cage/" + name + "/1 ":  false,
+	} {
+		got, ok := TaskOfBranch(branch)
+		if ok != want || ok && got != name {
+			t.Errorf("TaskOfBranch(%q) = %q, %v; want %v", branch, got, ok, want)
+		}
+		if IsTaskBranch(name, branch) != want || IsTaskBranch("00043-brave-otter", branch) {
+			t.Errorf("IsTaskBranch(%q) is not %v", branch, want)
+		}
+	}
+}

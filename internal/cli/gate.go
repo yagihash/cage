@@ -136,7 +136,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 // repository, not a fork's, is a task's.
 func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch string, number int) (*gate.TaskState, error) {
 	return func(ctx context.Context, repo, headRepo, branch string, number int) (*gate.TaskState, error) {
-		name, ok := strings.CutPrefix(branch, agent.BranchPrefix)
+		name, ok := agent.TaskOfBranch(branch)
 		if !ok || !strings.EqualFold(repo, ac.Tasks.Repository) || !strings.EqualFold(headRepo, repo) {
 			return nil, nil
 		}

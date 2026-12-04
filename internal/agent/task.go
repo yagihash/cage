@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 )
@@ -55,8 +56,41 @@ func ValidReviewName(s string) bool { return reviewNamePattern.MatchString(s) ||
 // review's.
 func validWorkName(s string) bool { return ValidReviewName(s) }
 
-// TaskBranch is the branch of the task name.
+// TaskBranch is the branch of the task name in the form before stacks
+// (ADR-035): a task that has it keeps it, and cannot stack
+// (ADR-20261204T033039Z-486406ff). cage still makes it, until it makes
+// StackBranch(name, 1) for a new task.
 func TaskBranch(name string) string { return BranchPrefix + name }
+
+// StackBranch is the branch of the task name's n-th pull request of a stack,
+// from 1 at the bottom (ADR-20261204T033039Z-486406ff).
+func StackBranch(name string, n int) string { return BranchPrefix + name + "/" + strconv.Itoa(n) }
+
+// stackSuffix is the part of a stack's branch after the task's name: a
+// number from 1, with no leading zero.
+var stackSuffix = regexp.MustCompile(`^/[1-9][0-9]*$`)
+
+// TaskOfBranch is the one rule that tells a task's branch
+// (ADR-20261204T033039Z-486406ff): it returns the task's
+// name, and ok, for cage/<name>/<n> and the earlier cage/<name>. Any other
+// branch (cage/<name>-x, cage/<name>/2/x) is no task's.
+func TaskOfBranch(branch string) (name string, ok bool) {
+	rest, ok := strings.CutPrefix(branch, BranchPrefix)
+	if !ok {
+		return "", false
+	}
+	name, n, stacked := strings.Cut(rest, "/")
+	if !ValidTaskName(name) || stacked && !stackSuffix.MatchString("/"+n) {
+		return "", false
+	}
+	return name, true
+}
+
+// IsTaskBranch reports whether branch is one of the task name's branches.
+func IsTaskBranch(name, branch string) bool {
+	n, ok := TaskOfBranch(branch)
+	return ok && n == name
+}
 
 var adjectives = []string{
 	"agile", "amber", "bold", "brave", "bright", "calm", "clever", "cosmic", "crisp", "daring", "eager",
