@@ -1673,6 +1673,74 @@ func (s *Store) SetReadyHeads(ctx context.Context, name string, pulls []Pull, st
 	})
 }
 
+// SawPulls keeps pulls as pull requests of the task that were seen open,
+// so that the task's end can read them after their branches are gone
+// (ADR-20261204T033039Z-486406ff). Each must be of one of the task's
+// branches. Their ready heads are not touched, and their heads are not
+// kept, but for one of the branch of before stacks: the ready head form 16
+// kept as number 0 becomes its own.
+func (s *Store) SawPulls(ctx context.Context, name string, pulls []Pull) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		for _, p := range pulls {
+			if p.Number <= 0 || !agent.IsTaskBranch(name, p.Branch) {
+				return fmt.Errorf("%s: pull request #%d of %q is not the task's", name, p.Number, p.Branch)
+			}
+			ready := ""
+			if p.Branch == oldBranchPrefix+name {
+				err := tx.QueryRowContext(ctx, "DELETE FROM task_pulls WHERE task = ? AND number = 0 RETURNING ready_head", name).Scan(&ready)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_pulls (task, number, branch, ready_head) VALUES (?, ?, ?, ?)
+				ON CONFLICT (task, number) DO UPDATE SET branch = excluded.branch,
+					ready_head = CASE WHEN excluded.ready_head <> '' THEN excluded.ready_head ELSE ready_head END`, name, p.Number, p.Branch, ready); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Pulls returns the task's pull requests that were seen open or ended as
+// ready, in the order of their numbers, or ErrNotFound. Head is the ready
+// head, empty if the pull request is not ready. The ready head form 16 kept
+// as number 0 is not one: its pull request is not known.
+func (s *Store) Pulls(ctx context.Context, name string) ([]Pull, error) {
+	var out []Pull
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		out = nil
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT number, branch, ready_head FROM task_pulls WHERE task = ? AND number > 0 ORDER BY number", name)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p Pull
+			if err := rows.Scan(&p.Number, &p.Branch, &p.Head); err != nil {
+				return err
+			}
+			out = append(out, p)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // ErrNotGivenUp means cage review has not given up on the head: not at
 // all, or on another head since.
 var ErrNotGivenUp = errors.New("cage review has not given up on that head")

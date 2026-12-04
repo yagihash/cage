@@ -875,6 +875,56 @@ func TestUpgradeKeepsTheReadyHead(t *testing.T) {
 	}
 }
 
+// The pull requests seen open are kept with those ended as ready on, and
+// seeing one again keeps its ready head.
+func TestSawPulls(t *testing.T) {
+	s, _, _ := open(t)
+	d, _ := s.Add(ctx, "a", "")
+	if err := s.Start(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	b1, b2 := agent.StackBranch(d.Name, 1), agent.StackBranch(d.Name, 2)
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{8, b2, "h8"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SawPulls(ctx, d.Name, []Pull{{7, b1, "ignored"}, {8, b2, ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Pulls(ctx, d.Name); err != nil || !slices.Equal(got, []Pull{{7, b1, ""}, {8, b2, "h8"}}) {
+		t.Errorf("pulls = %v, %v", got, err)
+	}
+	if err := s.SawPulls(ctx, "00099-brave-otter", []Pull{{7, b1, ""}}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a pull of no task: %v", err)
+	}
+	if err := s.SawPulls(ctx, d.Name, []Pull{{0, b1, ""}}); err == nil {
+		t.Error("a pull with no number was kept")
+	}
+	if err := s.SawPulls(ctx, d.Name, []Pull{{9, "feat/x", ""}}); err == nil {
+		t.Error("a pull of another branch was kept")
+	}
+	if _, err := s.Pulls(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the pulls of no task: %v", err)
+	}
+	// The ready head form 16 kept as number 0 becomes that of the pull
+	// request of the branch of before stacks, once seen.
+	old, _ := s.Add(ctx, "old", "")
+	if _, err := s.db.Exec("INSERT INTO task_pulls (task, number, branch, ready_head) VALUES (?, 0, ?, 'h0')", old.Name, agent.TaskBranch(old.Name)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Pulls(ctx, old.Name); err != nil || len(got) != 0 {
+		t.Errorf("pulls with only number 0 = %v, %v", got, err)
+	}
+	if err := s.SawPulls(ctx, old.Name, []Pull{{5, agent.TaskBranch(old.Name), ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, old.Name); !maps.Equal(got.ReadyHeads, map[int]string{5: "h0"}) {
+		t.Errorf("ready heads = %v", got.ReadyHeads)
+	}
+	if got, _ := s.Pulls(ctx, old.Name); !slices.Equal(got, []Pull{{5, agent.TaskBranch(old.Name), "h0"}}) {
+		t.Errorf("pulls = %v", got)
+	}
+}
+
 // oldStore makes a store at the old name (oldDBFile) holding one task,
 // with the task still in the WAL, as a crashed cage leaves it: the files
 // are copied while the store is open.

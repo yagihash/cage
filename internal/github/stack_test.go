@@ -1,0 +1,65 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+
+	"github.com/yagihash/cage/internal/testenv"
+)
+
+// A task's branches are those of the one rule, and its open pull requests
+// those of its branches, all of them (ADR-20261204T033039Z-486406ff).
+func TestTaskBranchesAndPulls(t *testing.T) {
+	testenv.NeedsPorts(t)
+	const name = "00042-brave-otter"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/o/r/git/matching-refs/heads/cage/"+name:
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"ref": "refs/heads/cage/" + name + "/1", "object": map[string]any{"sha": "a1"}},
+				{"ref": "refs/heads/cage/" + name + "/2", "object": map[string]any{"sha": "a2"}},
+				{"ref": "refs/heads/cage/" + name + "-x", "object": map[string]any{"sha": "zz"}},
+				{"ref": "refs/heads/cage/" + name + "/2/x", "object": map[string]any{"sha": "zz"}},
+			})
+		case r.URL.Path == "/repos/o/r/pulls" && r.URL.Query().Get("head") == "o:cage/"+name+"/1" && r.URL.Query().Get("state") == "open":
+			json.NewEncoder(w).Encode([]map[string]any{{"number": 9, "head": map[string]any{"sha": "a1"}, "base": map[string]any{"ref": "main"}}})
+		case r.URL.Path == "/repos/o/r/pulls" && r.URL.Query().Get("head") == "o:cage/"+name+"/2":
+			json.NewEncoder(w).Encode([]map[string]any{{"number": 10, "draft": true, "head": map[string]any{"sha": "a2"}, "base": map[string]any{"ref": "cage/" + name + "/1"}}})
+		case r.URL.Path == "/repos/o/r/pulls/9":
+			json.NewEncoder(w).Encode(map[string]any{"state": "closed", "merged_at": "2026-12-04T00:00:00Z"})
+		case r.URL.Path == "/repos/o/r/pulls/10":
+			json.NewEncoder(w).Encode(map[string]any{"state": "closed", "merged_at": nil})
+		case r.URL.Path == "/repos/o/r/pulls/11":
+			json.NewEncoder(w).Encode(map[string]any{"state": "open"})
+		default:
+			http.Error(w, "unexpected "+r.URL.String(), http.StatusTeapot)
+		}
+	}))
+	defer srv.Close()
+	g := ciGitHub(t, srv)
+	ctx := context.Background()
+	branches, err := g.TaskBranches(ctx, repo, name)
+	if err != nil || !reflect.DeepEqual(branches, map[string]string{"cage/" + name + "/1": "a1", "cage/" + name + "/2": "a2"}) {
+		t.Fatalf("branches = %v, %v", branches, err)
+	}
+	if _, err := g.TaskBranches(ctx, repo, "../x"); err == nil {
+		t.Error("a name that is not a task's was read")
+	}
+	pulls, err := g.OpenTaskPulls(ctx, repo, []string{"cage/" + name + "/2", "cage/" + name + "/1", "cage/" + name + "/2"})
+	want := []TaskPull{
+		{OpenPull{9, "a1", false}, "cage/" + name + "/1", "main"},
+		{OpenPull{10, "a2", true}, "cage/" + name + "/2", "cage/" + name + "/1"},
+	}
+	if err != nil || !reflect.DeepEqual(pulls, want) {
+		t.Errorf("pulls = %+v, %v", pulls, err)
+	}
+	for n, want := range map[int]PullEnd{9: PullMerged, 10: PullClosed, 11: PullOpen} {
+		if got, err := g.PullEndOf(ctx, repo, n); got != want || err != nil {
+			t.Errorf("#%d: %v, %v; want %v", n, got, err, want)
+		}
+	}
+}
