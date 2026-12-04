@@ -1,8 +1,13 @@
 name: auto-merge
 
-# Turns on auto-merge (merge commit) for every pull request that is not a draft (ADR-009, ADR-029). Turning it on guards
-# nothing: GitHub merges only when the required checks pass, cage/gate among them. A pull request that never passes the gate
-# (the user's own that changes a key place) just waits; the user merges it with the bypass.
+# Turns on auto-merge (merge commit) for every pull request that is not a draft and goes into the default branch (ADR-009,
+# ADR-029). Turning it on guards nothing there: GitHub merges only when the required checks pass, cage/gate among them. A
+# pull request that never passes the gate (the user's own that changes a key place) just waits; the user merges it with the
+# bypass.
+#
+# A pull request on top of another in a stack goes into the branch below, where no check is required: auto-merge would
+# merge it at once, unreviewed. It gets auto-merge only once its base becomes the default branch (edited), when the one
+# below has merged (ADR-071).
 #
 # pull_request_target runs the definition on the default branch, which a pull request cannot change. Nothing of the pull
 # request is checked out or run: only its number goes to gh.
@@ -11,7 +16,7 @@ name: auto-merge
 # starts no other workflow, so tagpr would not run on it.
 on:
   pull_request_target:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, edited]
 
 permissions: {}
 
@@ -21,7 +26,11 @@ concurrency:
 
 jobs:
   auto-merge:
-    if: ${{ !github.event.pull_request.draft }}
+    # edited: only a change of base, not of the title or body.
+    if: >-
+      ${{ !github.event.pull_request.draft
+      && github.event.pull_request.base.ref == github.event.repository.default_branch
+      && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Only main may use this environment; the ghmint policy accepts only its subject.
