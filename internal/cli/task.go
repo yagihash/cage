@@ -276,7 +276,7 @@ func endAndRemove(ctx context.Context, c agent.Config, store *state.Store, name 
 }
 
 // taskCleaner is the dispatcher's clean: cage agent clean for one task whose
-// pull request has ended, with the code of cleanOne.
+// pull requests have ended (dispatch.TaskEnd), with the code of cleanOne.
 type taskCleaner struct {
 	agent agent.Config
 	store *state.Store
