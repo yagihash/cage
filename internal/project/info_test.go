@@ -38,7 +38,7 @@ func TestGather(t *testing.T) {
 		info.User != "alice" || info.CagesRepository != "o/cages" || len(info.Repositories) != 1 || info.Repositories[0] != want.Repositories[0] {
 		t.Errorf("info = %+v", info)
 	}
-	if len(info.Roles) != 4 {
+	if len(info.Roles) != 3 {
 		t.Fatalf("roles = %+v", info.Roles)
 	}
 	for i, r := range info.Roles {

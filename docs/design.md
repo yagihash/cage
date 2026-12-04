@@ -18,11 +18,11 @@ ADR は、書くときは仮の ID（`YYYYMMDDTHHMMSSZ-xxxx`）で `docs/adr/dra
 
 | 役割 | 担うこと | 実行主体 | GitHub App |
 |---|---|---|---|
-| planner | `goals.md` から次のタスクを積み、依存を付け、着手を待つタスクの順番を入れ替える | LLM エージェント | ghmint の既定の App（読み取りだけのポリシー。[ADR-061](./adr/draft/20261201T141137Z-d5d381f0.md)） |
+| planner | `goals.md` から次のタスクを積み、依存を付け、着手を待つタスクの順番を入れ替える | LLM エージェント | ghmint の既定の App（読み取りだけのポリシー。[ADR-061](./adr/061.md)） |
 | dev | タスクを実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
 | review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
 | auditor | main に入ったコードや、main 全体をレビューしてタスクを作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
-| gate | マージしてよいかを判定して、check run を出し、通した PR をマージする | cage 本体（LLM ではない） | `yagihash-cage-gate`（マージは ghmint の既定の App） |
+| gate | マージしてよいかを判定して、check run を出す | cage 本体（LLM ではない） | `yagihash-cage-gate` |
 | D（監視） | main の健全さとゴールからのズレを監視する。日報を作る。必要ならマージを止める | cage 本体 + LLM | — |
 
 - 役割と App の対応は `cage.yaml` で設定する。App と役割は 1 対 1 ではない。
@@ -79,7 +79,7 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 - 全部のブランチで、署名つきコミットが必須になっている。
 - dev、review、auditor の ghmint のポリシーが、`checks` と `statuses` の書き込みの権限を渡さない（読み取りはよい。reviewer は CI の結果を読む）。
 - cages リポジトリに、cage 用の ghmint のポリシーがない。
-- App がインストールされている。
+- auto-merge が有効で、App がインストールされている。
 
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
@@ -244,7 +244,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 - cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ（ADR-028）。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
 - ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
-- ユーザーの環境にならって渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。gitleaks の hook は cage が書くもので、ユーザーの hook と違い、gitleaks がないときも commit を止める（[ADR-070](./adr/draft/20261203T172002Z-286630f7.md)）。
+- ユーザーの環境にならって渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。gitleaks の hook は cage が書くもので、ユーザーの hook と違い、gitleaks がないときも commit を止める（[ADR-070](./adr/070.md)）。
 - ユーザーの skills は渡さない。エージェント向けに作り直した skills を、`cages/<project>/` か、全プロジェクト共通の `_shared/` に置く。
 - ユーザーの permissions の拒否（`npx` などのパッケージマネージャー）は持ち込まない。sandbox で制御する。
 
@@ -274,20 +274,21 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
 - reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer が同じ head でレビューを出さずに決まった回数終わったら、`cage review` はその head をあきらめたことを、状態 DB のレビューのキューの、その PR の行に記録する（[ADR-062](./adr/062.md)）。レビューはタスクではなく、PR ごとの作業場所もこの行に属する。ユーザーが `cage task retry`（タスクのない PR なら `cage review retry`）で記録を消すか、新しい push が来るまで、その head には起動しない。dispatcher は、それをユーザーの番とし、developer のタスクを `review_stuck` にする（[ADR-059](./adr/059.md)）。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
 - gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
+  - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない。[ADR-20261204T141522Z-f2a4f118](./adr/draft/20261204T141522Z-f2a4f118.md)）。
   - CI の `ci-ok` が通っていること。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
   - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く（[ADR-041](./adr/041.md)）。
-  - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる（[ADR-071](./adr/draft/20261204T033039Z-486406ff.md)）。gate は状態 DB のタスクを読むだけで、読めないときは通さない（[ADR-057](./adr/057.md)）。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである（ADR-066）。
+  - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる（[ADR-071](./adr/071.md)）。gate は状態 DB のタスクを読むだけで、読めないときは通さない（[ADR-057](./adr/057.md)）。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである（ADR-066）。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない（ADR-029）。
 - 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る（[ADR-043](./adr/043.md)）。
-- GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。 gate のマージは `internal/gate` に置くが、gate の App のトークンとは別のトークンの関数と別のクライアントで行い、互いのトークンを使わない。
-- ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-065](./adr/draft/20261201T154554Z-ffddefed.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
+- GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
+- ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-065](./adr/065.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
 - ユーザーは、`cage.yaml` の `gate.stops` に、止める信号を出すローカルのコマンドを書ける（[ADR-064](./adr/064.md)）。gate は、main が動いたとき、または決まった間隔で、main の checkout でそれを sandbox の外で回し、失敗している間（結果がまだないときも）、どの PR も通さない。結果は状態 DB の gate の表に置き、`cage task list` にも出す。
-- マージは、gate が、PR を通したその見回りの中で行う（[ADR-20261204T130554Z-5e016af8](./adr/draft/20261204T130554Z-5e016af8.md)、[ADR-20261204T133125Z-6d536242](./adr/draft/20261204T133125Z-6d536242.md)）。GitHub は stack の PR に auto-merge を付けさせないからである。マージのトークンは gate の App のものではなく、ghmint の既定の App のものである（gate の App の権限は増やさない）。stack に入っていない PR（base が default branch）は通したらそのままマージし、stack は、同じ見回りでまだマージされていない PR をすべて通したときに、一番上の PR を stack のマージでまとめてマージする。gate は base を条件にしない。stack の PR は、どれも main の ruleset で判定される。
-- マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。
+- マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。ただし、auto-merge を付けても安全なのは、必須の check がある default branch に入る PR だけである。stacked PR の上の PR は、下の PR のブランチに入り、そこには必須の check がない。auto-merge が付いているとすぐにマージされるので、ワークフローは base が default branch の PR にだけ auto-merge を付け、ほかの base の PR では外す。上の PR には、下の PR がマージされて base が default branch に付け替わったとき（`edited`）に付ける。
+- マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。ただし PR は base だけを積み、GitHub の stacked PR（`gh stack`）ではつながない（[ADR-20261204T141522Z-f2a4f118](./adr/draft/20261204T141522Z-f2a4f118.md)）。
 
 ## 自律ループ
 
@@ -298,10 +299,10 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
   - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため。[ADR-037](./adr/037.md)）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
-  - `cage dispatch` が、状態 DB を読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。着手したタスクは、見回りのたびに、タスクのブランチと、その開いている PR（積んだものも全部）を 1 回ずつ読み、PR ごとに誰の番か（developer、CI、reviewer、ユーザー、マージ、終わり）を決めてまとめる。どれかが developer の番なら developer の番、そうでなくどれかで `cage review` があきらめていれば `review_stuck` である。下の PR がマージされて base がそのブランチに残った PR も、developer の番にする（[ADR-071](./adr/draft/20261204T033039Z-486406ff.md)）。ほかの者の番として並べたもの以外は、すべて developer の番である。ほかの者の番は、developer が ready で終えた head（PR ごとにタスクに記録する）の上でだけ成り立つ。developer が ready で終えたと見るのは、開いている PR がすべて ready for review のときだけである。developer の番なら、1 つのゴール（PR を ready for review にするか、ユーザーへの問いで終わる）と、読んだ事実を渡して起こす。developer は、構造化出力で終わり方を返す。起こした回数は、タスクごとに数え、dispatcher が戻さない。戻るのは、設計の相談待ちに答えてタスクを組み直したときだけである。上限の回数まで起こしても developer の番のとき、また、developer が動いた起こしのあとタスクのブランチの head がどれも動かず、まだ developer の番のときは、起こすのをやめ、タスクを設計の相談待ちにする。ほかの者の番のあいだは、最後に起こした head だけを忘れる（[ADR-057](./adr/057.md)、ADR-049）。設計の相談待ちには、タスクを組み直して答える（`cage task revise` で書き直す、`cage task cancel` で取り消す、`cage task add --depends-on` で分ける）。書き直したタスクは、待ちの列の元の場所に戻り、着手すると、記録された session を、書き直されたことを伝えて resume する（ADR-048）。起こしたときは、タスク、誰の番かの理由、PR の番号、head、続ける session（なければ新しい session）をログ（Info）に書く。
-  - 見回りの最初に、着手したタスク（`running`、`pr_open`、`review_stuck`）の状態を GitHub に合わせる（ADR-042 の続き）。開いている PR がなくなったタスクは、終わりを 1 つの規則で決める（`cage agent clean` も同じ規則を使う。[ADR-071](./adr/draft/20261204T033039Z-486406ff.md)）。developer が最後に ready で終えた PR がすべてマージされていれば `merged`、1 つでもマージされずに閉じていれば `closed` にする。ready の記録がなければ、ブランチごとに最後の PR で同じように決める。終えたタスクの作業場所と生成物は、`cage agent clean` と同じコードで消す。これで、そのタスクに依存するタスクが同じ見回りで着手できる。開いている PR があって developer が動いていない `running` のタスクは、`pr_open` にする。developer が動いているタスクには触らない。GitHub の読み取りが失敗したタスクはそのままにして、ログに書き、ほかのタスクへ進む。`--dry-run` は、動かすはずのものをログに書くだけで、何も書かない。
+  - `cage dispatch` が、状態 DB を読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。着手したタスクは、見回りのたびに、タスクのブランチと、その開いている PR（積んだものも全部）を 1 回ずつ読み、PR ごとに誰の番か（developer、CI、reviewer、ユーザー、マージ、終わり）を決めてまとめる。どれかが developer の番なら developer の番、そうでなくどれかで `cage review` があきらめていれば `review_stuck` である。下の PR がマージされて base がそのブランチに残った PR も、developer の番にする（[ADR-071](./adr/071.md)）。ほかの者の番として並べたもの以外は、すべて developer の番である。ほかの者の番は、developer が ready で終えた head（PR ごとにタスクに記録する）の上でだけ成り立つ。developer が ready で終えたと見るのは、開いている PR がすべて ready for review のときだけである。developer の番なら、1 つのゴール（PR を ready for review にするか、ユーザーへの問いで終わる）と、読んだ事実を渡して起こす。developer は、構造化出力で終わり方を返す。起こした回数は、タスクごとに数え、dispatcher が戻さない。戻るのは、設計の相談待ちに答えてタスクを組み直したときだけである。上限の回数まで起こしても developer の番のとき、また、developer が動いた起こしのあとタスクのブランチの head がどれも動かず、まだ developer の番のときは、起こすのをやめ、タスクを設計の相談待ちにする。ほかの者の番のあいだは、最後に起こした head だけを忘れる（[ADR-057](./adr/057.md)、ADR-049）。設計の相談待ちには、タスクを組み直して答える（`cage task revise` で書き直す、`cage task cancel` で取り消す、`cage task add --depends-on` で分ける）。書き直したタスクは、待ちの列の元の場所に戻り、着手すると、記録された session を、書き直されたことを伝えて resume する（ADR-048）。起こしたときは、タスク、誰の番かの理由、PR の番号、head、続ける session（なければ新しい session）をログ（Info）に書く。
+  - 見回りの最初に、着手したタスク（`running`、`pr_open`、`review_stuck`）の状態を GitHub に合わせる（ADR-042 の続き）。開いている PR がなくなったタスクは、終わりを 1 つの規則で決める（`cage agent clean` も同じ規則を使う。[ADR-071](./adr/071.md)）。developer が最後に ready で終えた PR がすべてマージされていれば `merged`、1 つでもマージされずに閉じていれば `closed` にする。ready の記録がなければ、ブランチごとに最後の PR で同じように決める。終えたタスクの作業場所と生成物は、`cage agent clean` と同じコードで消す。これで、そのタスクに依存するタスクが同じ見回りで着手できる。開いている PR があって developer が動いていない `running` のタスクは、`pr_open` にする。developer が動いているタスクには触らない。GitHub の読み取りが失敗したタスクはそのままにして、ログに書き、ほかのタスクへ進む。`--dry-run` は、動かすはずのものをログに書くだけで、何も書かない。
   - `pr_open` は、PR が開いていて、developer が動いていない（レビューやユーザーを待っている）状態である。developer の数は、状態ではなくタスクのロックで数える（ADR-037）ので、`pr_open` のタスクは数に入らない。起こした developer が `cage agent run --task` で動くと `running` に戻り、次の見回りで、また動いていなければ `pr_open` になる。
-- **planner**（[ADR-061](./adr/draft/20261201T141137Z-d5d381f0.md)）: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態は状態 DB に置き、`cage task list` に出す。
+- **planner**（[ADR-061](./adr/061.md)）: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態は状態 DB に置き、`cage task list` に出す。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。
@@ -313,7 +314,8 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
 yagihash/.github（gh-infra）で管理するもの:
 
 - ruleset（上記）。main の `cage/gate` の必須の check と、全部のブランチの署名つきコミットの必須
-- `delete_branch_on_merge`、マージ方式の設定
+- `allow_auto_merge`、`delete_branch_on_merge`、マージ方式の設定
+- auto-merge を有効にするワークフローの配布（FileSet）
 - ghmint のポリシーの配布
 
 手動で行うもの:

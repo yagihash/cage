@@ -27,7 +27,7 @@ When the task is too large for one pull request, split it into a stack, bottom f
 
 - Branch `cage/<task name>/2` from `cage/<task name>/1`, `/3` from `/2`, and so on. No other branch names: cage finds the task's pull requests by them.
 - The bottom pull request's base is the default branch; each one above has the branch below as its base (`gh pr create --draft --base cage/<task name>/1`).
-- If `gh stack` is available, link them (`gh stack link <bottom> <next> ...`): GitHub then moves each base when the one below merges. Otherwise, when you are told that the one below merged and the base was left on its branch, run `gh pr edit <number> --base <default branch>`.
+- Do not link them as a GitHub stack (`gh stack`): a linked pull request cannot be auto-merged. When you are told that the one below merged and the base was left on its branch, run `gh pr edit <number> --base <default branch>`.
 - After changing a lower branch, merge it into the branches above (`git merge`, no rebase) and push them.
 - A task whose branch is `cage/<task name>` (no number, from before stacks) cannot stack: keep it to one pull request.
 

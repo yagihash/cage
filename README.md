@@ -131,7 +131,6 @@ gate:                                # optional: local commands that stop every 
   - **Results:** a command with no result yet stops too. One that fails gives the last line it printed as the reason. That reason appears in the public `cage/gate` check, so keep secrets and local paths out of it. `cage task list` shows the failing ones.
   - **The fix itself:** to merge the pull request that fixes the failure, add your +1 to its description: a +1 lifts the stops for that pull request only.
 - `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
-- The gate merges, with a token of ghmint's default App, each pull request into the default branch that it passes, in the same round. The target repository needs the ghmint policy `cage-merger`: copy `.github/ghmint/cage-merger.rego`, which names no App. The gate App itself never merges.
 - `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); examples of the policies and workflows are in this repository's [.github/ghmint/](.github/ghmint/) and [.github/workflows/](.github/workflows/).
 - `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, each App ID in `cage.yaml` being that App's, and no ghmint policy in the cages repository that takes cage's ID tokens (an agent must get no token for it).
 

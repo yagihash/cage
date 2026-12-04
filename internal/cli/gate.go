@@ -46,20 +46,16 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The merge token is its own, with its own client: the gate App's token
-	// never merges, and the merge token never reports a check
-	// (ADR-20261204T133125Z-6d536242).
-	var tok, mergeTok func(context.Context, string) (string, error)
+	var tok func(context.Context, string) (string, error)
 	if *dryRun {
-		// Only to read, and nothing is reported or merged: the user's own
-		// login, through gh, never the gate App's.
+		// Only to read, and nothing is reported: the user's own login,
+		// through gh, never the gate App's.
 		out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
 		if err != nil {
 			return fmt.Errorf("gh auth token: %w", err)
 		}
 		user := strings.TrimSpace(string(out))
 		tok = func(context.Context, string) (string, error) { return user, nil }
-		mergeTok = func(context.Context, string) (string, error) { return "", errors.New("a dry run merges nothing") }
 	} else {
 		cache, err := newTokenCache(ctx, env, &cfg.GitHub)
 		if err != nil {
@@ -68,13 +64,6 @@ func runGate(ctx context.Context, env Env, args []string) error {
 		tok = func(ctx context.Context, repo string) (string, error) {
 			return cache.Token(ctx, token.Request{Role: config.GateRole, Repository: repo, Policy: cfg.TokenPolicy})
 		}
-		mergeTok = func(ctx context.Context, repo string) (string, error) {
-			return cache.Token(ctx, token.Request{Role: config.MergeRole, Repository: repo, Policy: cfg.MergePolicy})
-		}
-	}
-	var merger *gate.GitHub
-	if cfg.MergePolicy != "" {
-		merger = &gate.GitHub{Base: "https://api.github.com", Token: mergeTok, HTTPClient: env.httpClient()}
 	}
 	r := &gate.Runner{
 		Gate: g,
@@ -82,7 +71,6 @@ func runGate(ctx context.Context, env Env, args []string) error {
 			Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
 			App: cfg.App, CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Reactions: true,
 		},
-		Merger:       merger,
 		Repositories: cfg.GitHub.Repositories,
 		Interval:     cfg.IntervalDuration(),
 		Log:          newLogger(env.Stderr).With("component", "gate"),
