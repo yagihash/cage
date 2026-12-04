@@ -2,9 +2,9 @@ package dispatch
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
-	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/review"
@@ -51,9 +51,11 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 		return Done, "the pull request has merged or closed"
 	case s.Pull.Number == 0:
 		return Developer, "no open pull request"
+	case s.BaseEnded:
+		return Developer, "the pull request below it has ended, and its base is still that branch"
 	case s.Pull.Draft:
 		return Developer, "the pull request is a draft"
-	case s.Pull.Head != t.ReadyHeadOf(s.Pull.Number, agent.TaskBranch(t.Name)):
+	case s.Pull.Head != t.ReadyHeadOf(s.Pull.Number, s.Branch):
 		return Developer, "the developer has not ended as ready on the head"
 	case s.Conflict:
 		return Developer, "the pull request conflicts with " + s.Base
@@ -86,66 +88,109 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 	return Reviewer, "the head has no verdict of the reviewer yet"
 }
 
+// TaskTurn decides whose move a started task waits for, from the turns of
+// its open pull requests (ADR-20261204T033039Z-486406ff):
+// the developer's if it is any one's; review_stuck if cage review gave up on
+// any; else the others' turn of the first. With none open, it is the
+// developer's, unless the task's pull requests have ended.
+func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why string) {
+	if len(s.Pulls) == 0 {
+		return Turn(t, Snapshot{Ended: s.Ended}, reviewer, user)
+	}
+	var dev []string
+	stuck := ""
+	for _, p := range s.Pulls {
+		pm, pwhy := Turn(t, p, reviewer, user)
+		pwhy = fmt.Sprintf("#%d: %s", p.Pull.Number, pwhy)
+		switch {
+		case pm == Developer:
+			dev = append(dev, pwhy)
+		case pm == Stuck && stuck == "":
+			stuck = pwhy
+		case m == "":
+			m, why = pm, pwhy
+		}
+	}
+	switch {
+	case len(dev) > 0:
+		return Developer, strings.Join(dev, "; ")
+	case stuck != "":
+		return Stuck, stuck
+	}
+	return m, why
+}
+
 // Goal is the one message that wakes a developer
 // (ADR-057): the goal, in every wake, so that it is
 // not lost to a long session's compaction, and the facts cage read, which
 // are not instructions. why is what made it the developer's turn.
-func Goal(t state.Task, s Snapshot, why, repo, reviewer, user string) string {
+func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, user string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are woken for task %s: %s.\n\n", t.Name, why)
 	b.WriteString("Check where the task stands, then end in one of two ways:\n" +
-		"- ready: the pull request is ready for review (CI passed on your last push, and you ran gh pr ready);\n" +
-		"- question: you cannot go on without the user; put the pull request back to draft, and ask.\n" +
+		"- ready: every open pull request of the task is ready for review (CI passed on your last push to each, and you ran gh pr ready);\n" +
+		"- question: you cannot go on without the user; put the pull requests back to draft, and ask.\n" +
 		"How to get there is yours to decide. The facts below are what cage read; they may be out of date or incomplete, so check them.\n")
 	var facts []string
-	if s.Pull.Number == 0 {
-		facts = append(facts, "The task's branch has no open pull request.")
-	} else {
-		facts = append(facts, fmt.Sprintf("Your pull request is #%d (https://github.com/%s/pull/%d), head %s.", s.Pull.Number, repo, s.Pull.Number, s.Pull.Head))
-		if s.Pull.Draft {
-			facts = append(facts, "It is a draft.")
-		}
-		if s.Conflict {
-			facts = append(facts, "It conflicts with "+s.Base+".")
-		}
-		for _, f := range s.CI.Failures {
-			line := "CI failed on the head"
-			if f.RunURL != "" {
-				line += ": " + f.RunURL
-			}
-			if f.RunID != 0 {
-				line += fmt.Sprintf(" (gh run view %d --log-failed)", f.RunID)
-			}
-			if len(f.FailedJobs) > 0 {
-				line += "; jobs: " + strings.Join(f.FailedJobs, ", ")
-			}
-			facts = append(facts, line+".")
-		}
-		pr := gate.PullRequest{Number: s.Pull.Number, HeadSHA: s.Pull.Head, Talk: s.Talk}
-		userPrev, userOK := review.PreviousOf(pr, user)
-		userAsks := userOK && userPrev.State == "CHANGES_REQUESTED"
-		handed := review.ProgressOf(pr, reviewer, user).WaitsForUser
-		// The reviewer's request waits for the user once it handed the pull
-		// request over, unless the user has asked on the head too.
-		if p, ok := review.PreviousOf(pr, reviewer); ok && p.State == "CHANGES_REQUESTED" && p.CommitID == s.Pull.Head &&
-			(!handed || userAsks && userPrev.CommitID == s.Pull.Head) {
-			facts = append(facts, "The reviewer requested changes on the head: "+reviewURL(repo, s.Pull.Number, p.ReviewID))
-		}
-		switch {
-		case userAsks && userPrev.CommitID == s.Pull.Head:
-			facts = append(facts, "The user requested changes on the head: "+reviewURL(repo, s.Pull.Number, userPrev.ReviewID))
-		case userAsks:
-			facts = append(facts, "The user's change request is on an older commit: it waits for the user to look again, not for you.")
-		}
-		if handed {
-			facts = append(facts, "The reviewer handed the pull request to the user, who has not answered.")
-		}
+	if len(s.Pulls) == 0 {
+		facts = append(facts, "The task's branches have no open pull request.")
+	}
+	for _, p := range s.Pulls {
+		facts = append(facts, pullFacts(p, repo, reviewer, user)...)
 	}
 	b.WriteString("\nFacts:\n")
 	for _, f := range facts {
 		b.WriteString("- " + f + "\n")
 	}
 	return b.String()
+}
+
+// pullFacts are the facts of one open pull request, for Goal.
+func pullFacts(s Snapshot, repo, reviewer, user string) []string {
+	facts := []string{fmt.Sprintf("Your pull request #%d (https://github.com/%s/pull/%d), head %s.", s.Pull.Number, repo, s.Pull.Number, s.Pull.Head)}
+	add := func(f string) { facts = append(facts, fmt.Sprintf("#%d: %s", s.Pull.Number, f)) }
+	if s.Pull.Draft {
+		add("It is a draft.")
+	}
+	if s.BaseEnded {
+		add("The pull request below it has ended, and its base is still that branch: change the base to the default branch (gh pr edit " + strconv.Itoa(s.Pull.Number) + " --base <default branch>).")
+	}
+	if s.Conflict {
+		add("It conflicts with " + s.Base + ".")
+	}
+	for _, f := range s.CI.Failures {
+		line := "CI failed on the head"
+		if f.RunURL != "" {
+			line += ": " + f.RunURL
+		}
+		if f.RunID != 0 {
+			line += fmt.Sprintf(" (gh run view %d --log-failed)", f.RunID)
+		}
+		if len(f.FailedJobs) > 0 {
+			line += "; jobs: " + strings.Join(f.FailedJobs, ", ")
+		}
+		add(line + ".")
+	}
+	pr := gate.PullRequest{Number: s.Pull.Number, HeadSHA: s.Pull.Head, Talk: s.Talk}
+	userPrev, userOK := review.PreviousOf(pr, user)
+	userAsks := userOK && userPrev.State == "CHANGES_REQUESTED"
+	handed := review.ProgressOf(pr, reviewer, user).WaitsForUser
+	// The reviewer's request waits for the user once it handed the pull
+	// request over, unless the user has asked on the head too.
+	if p, ok := review.PreviousOf(pr, reviewer); ok && p.State == "CHANGES_REQUESTED" && p.CommitID == s.Pull.Head &&
+		(!handed || userAsks && userPrev.CommitID == s.Pull.Head) {
+		add("The reviewer requested changes on the head: " + reviewURL(repo, s.Pull.Number, p.ReviewID))
+	}
+	switch {
+	case userAsks && userPrev.CommitID == s.Pull.Head:
+		add("The user requested changes on the head: " + reviewURL(repo, s.Pull.Number, userPrev.ReviewID))
+	case userAsks:
+		add("The user's change request is on an older commit: it waits for the user to look again, not for you.")
+	}
+	if handed {
+		add("The reviewer handed the pull request to the user, who has not answered.")
+	}
+	return facts
 }
 
 func reviewURL(repo string, n int, id int64) string {
@@ -157,7 +202,8 @@ type Wake struct {
 	Task state.Task
 	// Why is what made it the developer's turn, for the log.
 	Why string
-	// Pull is the task's open pull request (0 if none), and Head its head.
+	// Pull is the task's first open pull request (0 if none), and Head the
+	// heads of its branches (TaskSnapshot.Heads).
 	Pull int
 	Head string
 	// Message is the one wake message (Goal).

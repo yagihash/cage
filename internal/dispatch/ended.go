@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
-	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -32,10 +34,11 @@ type Outcome struct {
 // (ADR-057):
 //
 //   - a question, whatever the pull request is, sends the task to the user;
-//   - ready, with an open pull request that is ready for review, makes the
-//     pull request's head the task's ready head, which is what the gate may
-//     pass. Both must hold: a run that said nothing (killed, crashed) may
-//     have left a half-done push on a pull request that was ready;
+//   - ready, with every open pull request of the task ready for review,
+//     makes their heads the task's ready heads, which are what the gate may
+//     pass (ADR-20261204T033039Z-486406ff). Both must hold: a run that
+//     said nothing (killed, crashed) may have left a half-done push on a
+//     pull request that was ready;
 //   - anything else changes nothing: the next round finds it is still the
 //     developer's turn, and the count of wakes goes on.
 //
@@ -48,19 +51,19 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 	if t.State != state.Running && t.State != state.PROpen {
 		return nil // ended, cancelled or asked in the meantime
 	}
-	branch := agent.TaskBranch(name)
+	var branches map[string]string
 	if o.Status == StatusQuestion {
 		q := state.Question(o.Question)
 		if q == "" {
 			q = "(the developer asked a question with no text: see its session)"
 		}
 		note := ""
-		if p, err := d.GitHub.OpenPull(ctx, d.Repo, branch); err != nil {
-			d.Log.Warn("cannot read the task's pull request", "task", name, "err", err)
-		} else if p.Number != 0 && !p.Draft {
+		if open, err := d.openPulls(ctx, name, &branches); err != nil {
+			d.Log.Warn("cannot read the task's pull requests", "task", name, "err", err)
+		} else if ready := readyOnes(open); len(ready) > 0 {
 			// The dispatcher does not write to GitHub (ADR-037): the user
-			// is told, to put it back to draft if it must wait.
-			note = fmt.Sprintf(" Pull request #%d was left ready for review: put it back to draft (gh pr ready --undo) if it must not be reviewed or merged before the answer.", p.Number)
+			// is told, to put them back to draft if they must wait.
+			note = fmt.Sprintf(" Pull requests %s were left ready for review: put them back to draft (gh pr ready --undo) if they must not be reviewed or merged before the answer.", strings.Join(ready, ", "))
 		}
 		if err := d.Store.AskDesign(ctx, name, q); err != nil {
 			return err
@@ -68,21 +71,39 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		d.Notify.Notify(ctx, t, "the developer asked a design question:"+note+"\n\n"+q)
 		return nil
 	}
-	p, err := d.GitHub.OpenPull(ctx, d.Repo, branch)
+	open, err := d.openPulls(ctx, name, &branches)
 	if err != nil {
 		return err
 	}
-	if o.Status != StatusReady || p.Number == 0 || p.Draft {
-		d.Log.Info("the developer ended, and the task is not ready", "task", name, "status", o.Status, "pull", p.Number, "draft", p.Draft)
+	// Ready is every open pull request of the task ready for review: one
+	// left a draft is not done (ADR-20261204T033039Z-486406ff).
+	if o.Status != StatusReady || len(open) == 0 || len(readyOnes(open)) < len(open) {
+		d.Log.Info("the developer ended, and the task is not ready", "task", name, "status", o.Status, "pulls", len(open), "ready", len(readyOnes(open)))
 		return nil
 	}
-	if err := d.Store.SetReadyHeads(ctx, name, []state.Pull{{Number: p.Number, Branch: branch, Head: p.Head}}, t.Starts); err != nil {
+	pulls := make([]state.Pull, len(open))
+	for i, p := range open {
+		pulls[i] = state.Pull{Number: p.Number, Branch: p.Branch, Head: p.Head}
+	}
+	if err := d.Store.SetReadyHeads(ctx, name, pulls, t.Starts); err != nil {
 		if errors.Is(err, state.ErrStale) {
 			d.Log.Info("a developer started again; its end decides", "task", name)
 			return nil
 		}
 		return err
 	}
-	d.Log.Info("the developer ended as ready", "task", name, "status", o.Status, "pull", p.Number, "head", p.Head)
+	d.Log.Info("the developer ended as ready", "task", name, "status", o.Status, "pulls", pulls)
 	return nil
+}
+
+// readyOnes is the numbers of the pull requests of open that are not
+// drafts, as #7.
+func readyOnes(open []github.TaskPull) []string {
+	var out []string
+	for _, p := range open {
+		if !p.Draft {
+			out = append(out, "#"+strconv.Itoa(p.Number))
+		}
+	}
+	return out
 }
