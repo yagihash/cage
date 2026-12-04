@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.9.2](https://github.com/yagihash/cage/compare/v0.9.1...v0.9.2) - 2026-12-04
+
+### Bug Fixes
+- fix(auto-merge): turn it on only for pull requests into the default branch by @yagihash in https://github.com/yagihash/cage/pull/225
+
 ## [v0.9.1](https://github.com/yagihash/cage/compare/v0.9.0...v0.9.1) - 2026-12-04
 
 ### Bug Fixes
