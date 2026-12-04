@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
@@ -387,7 +386,7 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 			}
 			continue
 		}
-		st, err := d.Pulls.PullsOfBranch(ctx, d.Repo, agent.TaskBranch(t.Name))
+		end, err := TaskEnd(ctx, d.Pulls, d.Store, d.Repo, t.Name)
 		if err != nil {
 			var limit *gate.RateLimitError
 			if errors.As(err, &limit) {
@@ -396,14 +395,14 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 			d.Log.Warn("cannot read the pull requests of the task; it stays as it is", "task", t.Name, "err", err)
 			continue
 		}
-		switch {
-		case st.Open > 0:
+		switch end {
+		case EndOpen:
 			if t.State == state.Running {
 				d.move(ctx, t, state.PROpen)
 			}
-		case st.Merged > 0:
+		case EndMerged:
 			d.move(ctx, t, state.Merged)
-		case st.Closed > 0:
+		case EndClosed:
 			d.move(ctx, t, state.Closed)
 		}
 	}

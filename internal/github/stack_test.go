@@ -63,3 +63,23 @@ func TestTaskBranchesAndPulls(t *testing.T) {
 		}
 	}
 }
+
+// The newest pull request of a branch is what became of it: one opened
+// again remakes the one closed before.
+func TestPullsOfBranchLast(t *testing.T) {
+	testenv.NeedsPorts(t)
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
+	defer srv.Close()
+	g := ciGitHub(t, srv)
+	for b, want := range map[string]BranchPulls{
+		`[{"number":5,"state":"closed","merged_at":"x"},{"number":3,"state":"closed"}]`: {Merged: 1, Closed: 1, Last: PullMerged},
+		`[{"number":3,"state":"closed","merged_at":"x"},{"number":5,"state":"closed"}]`: {Merged: 1, Closed: 1, Last: PullClosed},
+		`[]`: {},
+	} {
+		body = b
+		if got, err := g.PullsOfBranch(context.Background(), repo, "cage/x"); got != want || err != nil {
+			t.Errorf("%s: %+v, %v", b, got, err)
+		}
+	}
+}

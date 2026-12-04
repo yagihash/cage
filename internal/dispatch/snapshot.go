@@ -124,7 +124,7 @@ func (d *Dispatcher) snapshot(ctx context.Context, t state.Task) (TaskSnapshot, 
 			if err != nil {
 				return s, err
 			}
-			ps.BaseEnded = st.Merged > 0 && st.Open == 0
+			ps.BaseEnded = st.Open == 0 && st.Merged > 0 && st.Last == github.PullMerged
 		}
 		s.Pulls = append(s.Pulls, ps)
 	}

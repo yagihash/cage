@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -300,15 +301,43 @@ func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	}
 }
 
-type pullsFake map[string]string // head → the answer
+type pullsFake map[string]string // head → the answer, of every state; none for another head, and a failure of everything when empty
 
+// RoundTrip answers the task branches' refs (each head the fake knows), and
+// their pull requests: of every state, or the open ones.
 func (f pullsFake) RoundTrip(r *http.Request) (*http.Response, error) {
-	body, ok := f[r.URL.Query().Get("head")]
-	code := 200
-	if !ok {
-		code, body = 500, "boom"
+	code, body := 200, ""
+	if len(f) == 0 {
+		code, body = 500, "boom" // GitHub fails
+	} else if prefix, ok := strings.CutPrefix(r.URL.Path, "/repos/o/r/git/matching-refs/heads/"); ok {
+		var refs []string
+		for head := range f {
+			if b := strings.TrimPrefix(head, "o:"); strings.HasPrefix(b, prefix) {
+				refs = append(refs, `{"ref":"refs/heads/`+b+`","object":{"sha":"h"}}`)
+			}
+		}
+		body = "[" + strings.Join(refs, ",") + "]"
+	} else if all, ok := f[r.URL.Query().Get("head")]; !ok {
+		body = "[]" // a branch with no pull request
+	} else if body = all; r.URL.Query().Get("state") == "open" {
+		var pulls []map[string]any
+		json.Unmarshal([]byte(all), &pulls)
+		var open []map[string]any
+		for i, p := range pulls {
+			if p["state"] == "open" {
+				p["number"] = i + 1
+				open = append(open, p)
+			}
+		}
+		b, _ := json.Marshal(open)
+		body = string(b)
+		if open == nil {
+			body = "[]"
+		}
+	} else if r.URL.Path != "/repos/o/r/pulls" {
+		code, body = 403, "no"
 	}
-	if r.Header.Get("Authorization") != "Bearer tok" || r.URL.Path != "/repos/o/r/pulls" {
+	if r.Header.Get("Authorization") != "Bearer tok" {
 		code, body = 403, "no"
 	}
 	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
@@ -368,7 +397,7 @@ func TestAgentClean(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("clean: %d %s", code, e)
 	}
-	for name, want := range map[string]string{merged: "removed: merged", closed: "removed: closed without merging", open: "kept: its pull request is open", none: "kept: no pull request", busy: "kept: an agent is running"} {
+	for name, want := range map[string]string{merged: "removed: merged", closed: "removed: closed without merging", open: "kept: a pull request is open", none: "kept: no pull request", busy: "kept: an agent is running"} {
 		if !strings.Contains(out, name+"\t"+want) {
 			t.Errorf("%s: want %q in %s", name, want, out)
 		}

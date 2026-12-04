@@ -180,10 +180,16 @@ func badConclusion(c string) bool {
 }
 
 // BranchPulls counts the pull requests of repo whose head is branch (of repo
-// itself), by what became of them.
-type BranchPulls struct{ Open, Merged, Closed int }
+// itself), by what became of them. Last is what became of the newest, when
+// there is one: a pull request opened again on a branch remakes the one
+// closed before it.
+type BranchPulls struct {
+	Open, Merged, Closed int
+	Last                 PullEnd
+}
 
-// PullsOfBranch reads every pull request, open or not, from branch.
+// PullsOfBranch reads every pull request, open or not, from branch. A
+// branch with a page of them or more is refused, not counted in part.
 func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (BranchPulls, error) {
 	var st BranchPulls
 	owner, _, ok := strings.Cut(repo, "/")
@@ -191,21 +197,32 @@ func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (Branch
 		return st, fmt.Errorf("repository %q is not owner/name", repo)
 	}
 	var pulls []struct {
+		Number   int    `json:"number"`
 		State    string `json:"state"`
 		MergedAt string `json:"merged_at"`
 	}
-	path := "/repos/" + repo + "/pulls?state=all&per_page=100&head=" + url.QueryEscape(owner+":"+branch)
+	path := "/repos/" + repo + "/pulls?state=all&per_page=" + strconv.Itoa(pageMax) + "&head=" + url.QueryEscape(owner+":"+branch)
 	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
 		return st, err
 	}
+	if len(pulls) >= pageMax {
+		return st, fmt.Errorf("branch %s has %d pull requests or more", branch, pageMax)
+	}
+	newest := 0
 	for _, p := range pulls {
+		end := PullClosed
 		switch {
 		case p.State == "open":
 			st.Open++
+			end = PullOpen
 		case p.MergedAt != "":
 			st.Merged++
+			end = PullMerged
 		default:
 			st.Closed++
+		}
+		if p.Number >= newest {
+			newest, st.Last = p.Number, end
 		}
 	}
 	return st, nil
