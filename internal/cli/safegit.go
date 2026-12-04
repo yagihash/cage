@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -61,11 +62,18 @@ func newSafeGitFor(ctx context.Context, dir string, check func(string) error, ke
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=false",
 		"-c", "core.attributesFile=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=",
 		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "safe.bareRepository=explicit",
-		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60")
+		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60",
+		// gc.auto=0 does not stop the maintenance git runs after a fetch
+		// (git 2.54 rewrites the commit-graph and repacks): in a base
+		// clone, that drops the commit-graph layers the tasks' clones
+		// chain onto through alternates (ADR-028).
+		"-c", "maintenance.auto=false")
 	return g, nil
 }
 
-// run runs git with args (and extraEnv besides) and returns its output.
+// run runs git with args (and extraEnv besides) and returns its standard
+// output; what git says on standard error (a warning) goes only into the
+// error.
 func (g *safeGit) run(extraEnv []string, args ...string) (string, error) {
 	return g.runWith(nil, extraEnv, args...)
 }
@@ -77,11 +85,12 @@ func (g *safeGit) runWith(options, extraEnv []string, args ...string) (string, e
 		cmd.Dir = os.TempDir() // nothing here is a repository to find
 	}
 	cmd.Env = append(append([]string{}, g.env...), extraEnv...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errOut.String()))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(out.String()), nil
 }
 
 // checkConfig refuses a clone whose config holds a key that a plain clone
