@@ -12,7 +12,7 @@ import (
 )
 
 // A task's branches are those of the one rule, and its open pull requests
-// those of its branches, all of them (ADR-20261204T033039Z-486406ff).
+// those of its branches, all of them (ADR-071).
 func TestTaskBranchesAndPulls(t *testing.T) {
 	testenv.NeedsPorts(t)
 	const name = "00042-brave-otter"

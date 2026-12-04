@@ -131,7 +131,7 @@ type Task struct {
 	// task's pull requests when the developer last ended as ready: what the
 	// gate may pass. Empty while the developer works, after it asked a
 	// question, and until it ends as ready (ADR-057). A task may have a
-	// stack of pull requests (ADR-20261204T033039Z-486406ff).
+	// stack of pull requests (ADR-071).
 	// Number 0 is the ready head of a task from before stacks, whose pull
 	// request's number was not kept: ReadyHeadOf reads it.
 	ReadyHeads map[int]string `json:"ready_heads,omitempty"`
@@ -770,7 +770,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 16 {
-			// Form 16 (ADR-20261204T033039Z-486406ff)
+			// Form 16 (ADR-071)
 			// keeps the task's pull requests: those seen open, and the
 			// ready head of each the developer ended as ready on. The ready
 			// head of before is kept as number 0: its pull request's number
@@ -1675,7 +1675,7 @@ func (s *Store) SetReadyHeads(ctx context.Context, name string, pulls []Pull, st
 
 // SawPulls keeps pulls as pull requests of the task that were seen open,
 // so that the task's end can read them after their branches are gone
-// (ADR-20261204T033039Z-486406ff). Each must be of one of the task's
+// (ADR-071). Each must be of one of the task's
 // branches. Their ready heads are not touched, and their heads are not
 // kept, but for one of the branch of before stacks: the ready head form 16
 // kept as number 0 becomes its own.

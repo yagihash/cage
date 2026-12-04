@@ -123,7 +123,7 @@ func TestAWakeForgetsTheReadyHead(t *testing.T) {
 
 // A stack is ready only when every open pull request is: a draft left
 // among them keeps nothing; all ready keeps each one's head
-// (ADR-20261204T033039Z-486406ff).
+// (ADR-071).
 func TestEndedReadyOnAStack(t *testing.T) {
 	for name, c := range map[string]struct {
 		draft bool

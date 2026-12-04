@@ -58,11 +58,11 @@ func validWorkName(s string) bool { return ValidReviewName(s) }
 
 // TaskBranch is the branch of the task name in the form before stacks
 // (ADR-035): a task that has it keeps it, and cannot stack
-// (ADR-20261204T033039Z-486406ff). A new task gets StackBranch(name, 1).
+// (ADR-071). A new task gets StackBranch(name, 1).
 func TaskBranch(name string) string { return BranchPrefix + name }
 
 // StackBranch is the branch of the task name's n-th pull request of a stack,
-// from 1 at the bottom (ADR-20261204T033039Z-486406ff).
+// from 1 at the bottom (ADR-071).
 func StackBranch(name string, n int) string { return BranchPrefix + name + "/" + strconv.Itoa(n) }
 
 // stackSuffix is the part of a stack's branch after the task's name: a
@@ -70,7 +70,7 @@ func StackBranch(name string, n int) string { return BranchPrefix + name + "/" +
 var stackSuffix = regexp.MustCompile(`^/[1-9][0-9]*$`)
 
 // TaskOfBranch is the one rule that tells a task's branch
-// (ADR-20261204T033039Z-486406ff): it returns the task's
+// (ADR-071): it returns the task's
 // name, and ok, for cage/<name>/<n> and the earlier cage/<name>. Any other
 // branch (cage/<name>-x, cage/<name>/2/x) is no task's.
 func TaskOfBranch(branch string) (name string, ok bool) {

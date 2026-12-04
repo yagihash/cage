@@ -298,7 +298,7 @@ func TestTaskLockedNeverRefusesAStartingAgent(t *testing.T) {
 	}
 }
 
-// One rule tells a task's branch, in either form (ADR-20261204T033039Z-486406ff).
+// One rule tells a task's branch, in either form (ADR-071).
 func TestTaskOfBranch(t *testing.T) {
 	const name = "00042-brave-otter"
 	for branch, want := range map[string]bool{
