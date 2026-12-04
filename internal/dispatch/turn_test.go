@@ -98,7 +98,7 @@ func TestGoalLeavesWhatWaitsForTheUser(t *testing.T) {
 
 // The turn of a stack is the developer's if it is any pull request's, then
 // review_stuck if any was given up on, else the first one's
-// (ADR-20261204T033039Z-486406ff).
+// (ADR-071).
 func TestTaskTurn(t *testing.T) {
 	tk := state.Task{ReadyHeads: map[int]string{7: "h7", 8: "h8"}}
 	passed := github.CIResult{State: github.CIPassed}

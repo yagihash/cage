@@ -17,7 +17,7 @@ import (
 // whose turn it is and what the developer is told both come from it, so
 // that they cannot disagree, and each pull request is read once
 // (ADR-057). A task may have a stack of pull requests
-// (ADR-20261204T033039Z-486406ff).
+// (ADR-071).
 type TaskSnapshot struct {
 	// Branches are the heads of the task's branches on GitHub, by branch.
 	Branches map[string]string
@@ -30,7 +30,7 @@ type TaskSnapshot struct {
 }
 
 // Heads is the heads of the task's branches as one string, which a push to
-// any of them changes: what the head of a wake is (ADR-20261204T033039Z-486406ff).
+// any of them changes: what the head of a wake is (ADR-071).
 // With one branch it is that branch's head, as before stacks; empty with
 // none.
 func (s TaskSnapshot) Heads() string {

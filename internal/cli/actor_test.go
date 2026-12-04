@@ -476,7 +476,7 @@ func TestAgentActorDoesNotTellARunThatDidNotRun(t *testing.T) {
 }
 
 // A new session is told every open pull request of the task's branches
-// (ADR-20261204T033039Z-486406ff).
+// (ADR-071).
 func TestFreshMessageListsTheStack(t *testing.T) {
 	testenv.NeedsPorts(t)
 	name := agent.TaskName(42)

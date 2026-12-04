@@ -34,7 +34,7 @@ const (
 )
 
 // TaskEnd reads whether the task name has ended, by the one rule of
-// ADR-20261204T033039Z-486406ff, which the dispatcher and
+// ADR-071, which the dispatcher and
 // cage agent clean both use:
 //
 //   - with an open pull request on one of its branches, it has not;

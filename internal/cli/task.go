@@ -41,7 +41,7 @@ var fetchBase = func(g *safeGit, repo, token string) error {
 // createTask makes the worktree of the task name, which cage has claimed:
 // a git clone --shared of the base clone (ADR-028), on the task's first
 // branch, cut from origin/main (ADR-035): a task's stack starts on
-// cage/<name>/1 (ADR-20261204T033039Z-486406ff); a review's worktree is on
+// cage/<name>/1 (ADR-071); a review's worktree is on
 // cage/<name>, which no stack builds on. It is git run outside the sandbox, with
 // the guards of ADR-028 and ADR-030. Nothing is left of a failed try.
 func createTask(ctx context.Context, c agent.Config, name, branch string, token func(context.Context) (string, error)) error {
@@ -232,7 +232,7 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *state.Store, 
 		return "", err
 	}
 	defer lock.Close()
-	// The rule of the dispatcher (ADR-20261204T033039Z-486406ff), read
+	// The rule of the dispatcher (ADR-071), read
 	// with the user's login.
 	gh := github.New(&gate.GitHub{
 		Base: "https://api.github.com", HTTPClient: env.httpClient(),

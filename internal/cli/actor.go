@@ -199,7 +199,7 @@ func (a *AgentActor) freshMessage(ctx context.Context, t state.Task, wake string
 	fmt.Fprintf(&b, "You are taking over the task %s; the earlier conversation could not be resumed.\n\n%s%s", t.Name, t.Title, bodyOf(t))
 	if a.GitHub != nil && a.Repo != "" {
 		// Every open pull request of the task's branches: a task may have a
-		// stack (ADR-20261204T033039Z-486406ff).
+		// stack (ADR-071).
 		branches, err := a.GitHub.TaskBranches(ctx, a.Repo, t.Name)
 		var open []github.TaskPull
 		if err == nil {

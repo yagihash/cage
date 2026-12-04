@@ -36,7 +36,7 @@ type Outcome struct {
 //   - a question, whatever the pull request is, sends the task to the user;
 //   - ready, with every open pull request of the task ready for review,
 //     makes their heads the task's ready heads, which are what the gate may
-//     pass (ADR-20261204T033039Z-486406ff). Both must hold: a run that
+//     pass (ADR-071). Both must hold: a run that
 //     said nothing (killed, crashed) may have left a half-done push on a
 //     pull request that was ready;
 //   - anything else changes nothing: the next round finds it is still the
@@ -76,7 +76,7 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		return err
 	}
 	// Ready is every open pull request of the task ready for review: one
-	// left a draft is not done (ADR-20261204T033039Z-486406ff).
+	// left a draft is not done (ADR-071).
 	if o.Status != StatusReady || len(open) == 0 || len(readyOnes(open)) < len(open) {
 		d.Log.Info("the developer ended, and the task is not ready", "task", name, "status", o.Status, "pulls", len(open), "ready", len(readyOnes(open)))
 		return nil

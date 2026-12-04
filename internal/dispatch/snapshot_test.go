@@ -128,7 +128,7 @@ func TestSnapshotOfAnEndedTask(t *testing.T) {
 
 // A pull request whose base is a branch of the task with no open pull
 // request was left on it when the one below ended
-// (ADR-20261204T033039Z-486406ff): it is the developer's turn, once that
+// (ADR-071): it is the developer's turn, once that
 // one merged.
 func TestSnapshotOfAStackWhoseBaseEnded(t *testing.T) {
 	testenv.NeedsPorts(t)

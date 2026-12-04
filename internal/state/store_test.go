@@ -785,7 +785,7 @@ func TestRetryADevTask(t *testing.T) {
 
 // A stack of pull requests has a ready head each, kept by number: an end
 // as ready replaces them all, a start forgets them all, and a retry forgets
-// the give-ups on every one (ADR-20261204T033039Z-486406ff).
+// the give-ups on every one (ADR-071).
 func TestReadyHeadsOfAStack(t *testing.T) {
 	s, _, _ := open(t)
 	d, _ := s.Add(ctx, "a", "")

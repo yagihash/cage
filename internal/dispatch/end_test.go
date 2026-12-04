@@ -8,7 +8,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-// The end of a task (ADR-20261204T033039Z-486406ff): not while a pull
+// The end of a task (ADR-071): not while a pull
 // request is open; then by those ended as ready on, or else by the newest
 // of each branch; a closed one among them closes it.
 func TestTaskEnd(t *testing.T) {

@@ -89,7 +89,7 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 }
 
 // TaskTurn decides whose move a started task waits for, from the turns of
-// its open pull requests (ADR-20261204T033039Z-486406ff):
+// its open pull requests (ADR-071):
 // the developer's if it is any one's; review_stuck if cage review gave up on
 // any; else the others' turn of the first. With none open, it is the
 // developer's, unless the task's pull requests have ended.
