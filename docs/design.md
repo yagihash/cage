@@ -274,7 +274,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
 - reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer が同じ head でレビューを出さずに決まった回数終わったら、`cage review` はその head をあきらめたことを、状態 DB のレビューのキューの、その PR の行に記録する（[ADR-062](./adr/062.md)）。レビューはタスクではなく、PR ごとの作業場所もこの行に属する。ユーザーが `cage task retry`（タスクのない PR なら `cage review retry`）で記録を消すか、新しい push が来るまで、その head には起動しない。dispatcher は、それをユーザーの番とし、developer のタスクを `review_stuck` にする（[ADR-059](./adr/059.md)）。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
 - gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
-  - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない。[ADR-20261204T141522Z-f2a4f118](./adr/draft/20261204T141522Z-f2a4f118.md)）。
+  - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない。[ADR-074](./adr/draft/20261204T141522Z-f2a4f118.md)）。
   - CI の `ci-ok` が通っていること。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
@@ -288,7 +288,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
 - ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-065](./adr/065.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
 - ユーザーは、`cage.yaml` の `gate.stops` に、止める信号を出すローカルのコマンドを書ける（[ADR-064](./adr/064.md)）。gate は、main が動いたとき、または決まった間隔で、main の checkout でそれを sandbox の外で回し、失敗している間（結果がまだないときも）、どの PR も通さない。結果は状態 DB の gate の表に置き、`cage task list` にも出す。
 - マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。ただし、auto-merge を付けても安全なのは、必須の check がある default branch に入る PR だけである。stacked PR の上の PR は、下の PR のブランチに入り、そこには必須の check がない。auto-merge が付いているとすぐにマージされるので、ワークフローは base が default branch の PR にだけ auto-merge を付け、ほかの base の PR では外す。上の PR には、下の PR がマージされて base が default branch に付け替わったとき（`edited`）に付ける。
-- マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。ただし PR は base だけを積み、GitHub の stacked PR（`gh stack`）ではつながない（[ADR-20261204T141522Z-f2a4f118](./adr/draft/20261204T141522Z-f2a4f118.md)）。
+- マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。ただし PR は base だけを積み、GitHub の stacked PR（`gh stack`）ではつながない（[ADR-074](./adr/draft/20261204T141522Z-f2a4f118.md)）。
 
 ## 自律ループ
 
