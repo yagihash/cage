@@ -236,6 +236,10 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		// between. A merge that fails is tried again in the next round, on
 		// that round's decision.
 		if err := r.Merger.Merge(ctx, repo, n, pr.HeadSHA); err != nil {
+			var limit *RateLimitError
+			if errors.As(err, &limit) {
+				return err
+			}
 			r.Log.Warn("cannot merge", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "err", err)
 		} else {
 			r.Log.Info("merged", "repo", repo, "pr", n, "head", short(pr.HeadSHA))
