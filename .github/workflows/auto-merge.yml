@@ -1,8 +1,13 @@
 name: auto-merge
 
-# Turns on auto-merge (merge commit) for every pull request that is not a draft (ADR-009, ADR-029). Turning it on guards
-# nothing: GitHub merges only when the required checks pass, cage/gate among them. A pull request that never passes the gate
-# (the user's own that changes a key place) just waits; the user merges it with the bypass.
+# Turns on auto-merge (merge commit) for every pull request that is not a draft and goes into the default branch (ADR-009,
+# ADR-029). Turning it on guards nothing there: GitHub merges only when the required checks pass, cage/gate among them. A
+# pull request that never passes the gate (the user's own that changes a key place) just waits; the user merges it with the
+# bypass.
+#
+# A pull request on top of another in a stack goes into the branch below, where no check is required: auto-merge would
+# merge it at once, unreviewed. Such a pull request has auto-merge turned off (also when its base moved there after it was
+# turned on), and gets it once its base becomes the default branch (edited), when the one below has merged (ADR-071).
 #
 # pull_request_target runs the definition on the default branch, which a pull request cannot change. Nothing of the pull
 # request is checked out or run: only its number goes to gh.
@@ -11,7 +16,7 @@ name: auto-merge
 # starts no other workflow, so tagpr would not run on it.
 on:
   pull_request_target:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, edited]
 
 permissions: {}
 
@@ -21,7 +26,10 @@ concurrency:
 
 jobs:
   auto-merge:
-    if: ${{ !github.event.pull_request.draft }}
+    # edited: only a change of base, not of the title or body.
+    if: >-
+      ${{ !github.event.pull_request.draft
+      && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Only main may use this environment; the ghmint policy accepts only its subject.
@@ -39,9 +47,18 @@ jobs:
           scope: ${{ github.repository }}
           policy: auto-merge
 
-      - name: Turn on auto-merge
+      # Into the default branch, auto-merge goes on; into any other, it goes off. The names are compared here, exactly:
+      # an expression compares strings without regard to case.
+      - name: Turn auto-merge on or off
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-        run: gh pr merge "$PR" --repo "$REPO" --auto --merge
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$BASE" = "$DEFAULT" ]; then
+            gh pr merge "$PR" --repo "$REPO" --auto --merge
+          elif [ "$(gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
+            gh pr merge "$PR" --repo "$REPO" --disable-auto
+          fi
