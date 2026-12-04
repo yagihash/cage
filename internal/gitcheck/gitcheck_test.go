@@ -14,6 +14,11 @@ func clone(t *testing.T) string {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// No maintenance left running after the commit: its worktree-prune
+	// would remove what a test puts in .git/worktrees.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "maintenance.auto")
+	t.Setenv("GIT_CONFIG_VALUE_0", "false")
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main", dir},
