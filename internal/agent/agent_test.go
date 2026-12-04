@@ -474,7 +474,10 @@ func TestGitConfigAboveTheRepositorys(t *testing.T) {
 	if err := json.Unmarshal(l.Settings, &st); err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range map[string]string{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "branch.autoSetupMerge", "GIT_CONFIG_VALUE_0": "false"} {
+	for k, v := range map[string]string{
+		"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "branch.autoSetupMerge", "GIT_CONFIG_VALUE_0": "false",
+		"GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false",
+	} {
 		if st.Env[k] != v {
 			t.Errorf("env %s = %q, want %q", k, st.Env[k], v)
 		}

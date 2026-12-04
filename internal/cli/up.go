@@ -322,8 +322,9 @@ func cloneBase(ctx context.Context, env Env, repo, base string) error {
 	if err != nil {
 		return err
 	}
-	// The tasks' clones borrow its objects: none may be removed (ADR-028).
-	for _, kv := range [][2]string{{"gc.auto", "0"}, {"gc.pruneExpire", "never"}} {
+	// The tasks' clones borrow its objects and chain their commit-graphs
+	// onto its own: none may be removed or rewritten (ADR-028).
+	for _, kv := range [][2]string{{"gc.auto", "0"}, {"gc.pruneExpire", "never"}, {"maintenance.auto", "false"}} {
 		if _, err := bg.run(nil, "config", kv[0], kv[1]); err != nil {
 			return err
 		}

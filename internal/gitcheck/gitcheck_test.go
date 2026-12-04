@@ -215,7 +215,7 @@ func TestALinkIntoGitInAnyCase(t *testing.T) {
 // worktree may not have them.
 func TestABaseCloneMayKeepItsObjects(t *testing.T) {
 	dir := clone(t)
-	for _, args := range [][]string{{"config", "gc.auto", "0"}, {"config", "gc.pruneExpire", "never"}} {
+	for _, args := range [][]string{{"config", "gc.auto", "0"}, {"config", "gc.pruneExpire", "never"}, {"config", "maintenance.auto", "false"}} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}

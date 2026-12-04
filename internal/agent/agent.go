@@ -336,9 +336,14 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// Above the repository's own config too: a new branch sets no
 		// upstream, which would go into .git/config, which the sandbox
 		// keeps from being written.
-		"GIT_CONFIG_COUNT":    "1",
-		"GIT_CONFIG_KEY_0":    "branch.autoSetupMerge",
-		"GIT_CONFIG_VALUE_0":  "false",
+		"GIT_CONFIG_COUNT":   "2",
+		"GIT_CONFIG_KEY_0":   "branch.autoSetupMerge",
+		"GIT_CONFIG_VALUE_0": "false",
+		// No maintenance after a fetch or commit: git 2.54 runs it detached,
+		// so it would still be repacking .git when cage checks the clone
+		// after the run (ADR-030).
+		"GIT_CONFIG_KEY_1":    "maintenance.auto",
+		"GIT_CONFIG_VALUE_1":  "false",
 		"GIT_TERMINAL_PROMPT": "0",
 		"GOPATH":              filepath.Join(cache, "go"),
 		"GOMODCACHE":          filepath.Join(cache, "go", "pkg", "mod"),

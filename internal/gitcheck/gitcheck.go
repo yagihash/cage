@@ -28,10 +28,11 @@ func CheckBase(base string) error { return check(base, BaseCloneKey) }
 
 // BaseCloneKey reports whether key may be in a base clone's config: a key
 // a plain clone has, or one of the settings ADR-028 asks of a base clone
-// (gc.auto=0, gc.pruneExpire=never), which run nothing.
+// (gc.auto=0, gc.pruneExpire=never, maintenance.auto=false), which run
+// nothing.
 func BaseCloneKey(key string) bool {
 	switch strings.ToLower(key) {
-	case "gc.auto", "gc.pruneexpire":
+	case "gc.auto", "gc.pruneexpire", "maintenance.auto":
 		return true
 	}
 	return PlainCloneKey(key)

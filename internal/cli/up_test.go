@@ -240,7 +240,7 @@ func TestCloneBaseMakesOne(t *testing.T) {
 	if err := gitcheck.CheckBase(base); err != nil {
 		t.Error(err)
 	}
-	for k, want := range map[string]string{"gc.auto": "0", "gc.pruneExpire": "never"} {
+	for k, want := range map[string]string{"gc.auto": "0", "gc.pruneExpire": "never", "maintenance.auto": "false"} {
 		out, err := exec.Command("git", "-C", base, "config", "--local", k).Output()
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Errorf("%s = %q, %v", k, out, err)
