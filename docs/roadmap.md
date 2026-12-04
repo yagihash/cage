@@ -127,7 +127,7 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
   - 答えが出たら、cage が、その答えを渡して dev の同じ会話を続けて起動する。
   - ADR-033 は、dev にタスクの口を渡さないと決めている。相談を書き残してタスクの状態を変える口を dev に渡すときは、その決定を改める。
   - auditor（Phase 7）と planner（Phase 8）ができるまでは、developer のプロンプトの「方針の相談」の draft の PR を、ユーザーのセッションが auditor の代わりに受け、要るときだけユーザーに上げる。
-- stacked PR に対応する（`Depends-On`、親 PR がマージされたあとの再起動、コンフリクトへの対応）。済み: 1 つのタスクが `cage/<名前>/<番号>` のブランチで PR を積み、ready の head を PR ごとに持ち、developer が ready で終えた PR がすべて終わってからタスクを終える（[ADR-071](./adr/draft/20261204T033039Z-486406ff.md)）。auto-merge は stack の PR に付けられないと分かったので、cage の merger がマージする（[ADR-20261204T130554Z-5e016af8](./adr/draft/20261204T130554Z-5e016af8.md)）。残り: merger と gate の変更、auto-merge のワークフローを外す、App のトークンで `gh stack link` と stack のマージができるかを本物のタスクで確かめてから、developer が stack をつなぐ。
+- stacked PR に対応する（`Depends-On`、親 PR がマージされたあとの再起動、コンフリクトへの対応）。済み: 1 つのタスクが `cage/<名前>/<番号>` のブランチで PR を積み、ready の head を PR ごとに持ち、developer が ready で終えた PR がすべて終わってからタスクを終える（[ADR-071](./adr/draft/20261204T033039Z-486406ff.md)）。auto-merge は stack の PR に付けられないと分かったので、gate が通したその見回りの中でマージする（[ADR-20261204T130554Z-5e016af8](./adr/draft/20261204T130554Z-5e016af8.md)、[ADR-20261204T133125Z-6d536242](./adr/draft/20261204T133125Z-6d536242.md)）。残り: gate のマージ、auto-merge のワークフローを外すのと同じ変更で gate の base の条件を外す（auto-merge が残ったまま外すと、上の PR が base の付け替えで古い success のままマージされる）、App のトークンで `gh stack link` と stack のマージができるかを本物のタスクで確かめてから、developer が stack をつなぐ。
 
 完了条件: 着手できる状態にしたタスクから、PR が自動でできる。
 
