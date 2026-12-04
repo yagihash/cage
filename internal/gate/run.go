@@ -26,6 +26,11 @@ type Runner struct {
 	// +1 is bound to a head (ADR-065). Nil Records
 	// honors no +1.
 	Records Records
+	// Merger merges, in the round, what the gate passed
+	// (ADR-20261204T133125Z-6d536242). Its token is the merge token, never the
+	// gate App's: GitHub reports the checks and Merger only merges. Nil
+	// merges nothing.
+	Merger *GitHub
 	// Interval is the time between rounds.
 	Interval time.Duration
 	Log      *slog.Logger
@@ -213,6 +218,9 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		if len(pr.PlusOnes[strings.ToLower(r.Gate.who.User)]) > 0 {
 			fmt.Fprint(r.Out, " (the user's +1 is not looked at in a dry run)")
 		}
+		if r.Merger != nil && mergeable(pr, d) {
+			fmt.Fprint(r.Out, " (would merge)")
+		}
 		fmt.Fprintln(r.Out)
 		return nil
 	}
@@ -223,7 +231,27 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 	if changed {
 		r.Log.Info("reported", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "pass", d.Pass, "missing", d.Missing)
 	}
+	if r.Merger != nil && mergeable(pr, d) {
+		// Right after the pass, in the same round: no other decision comes
+		// between. A merge that fails is tried again in the next round, on
+		// that round's decision.
+		if err := r.Merger.Merge(ctx, repo, n, pr.HeadSHA); err != nil {
+			var limit *RateLimitError
+			if errors.As(err, &limit) {
+				return err
+			}
+			r.Log.Warn("cannot merge", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "err", err)
+		} else {
+			r.Log.Info("merged", "repo", repo, "pr", n, "head", short(pr.HeadSHA))
+		}
+	}
 	return nil
+}
+
+// mergeable says whether the gate merges pr on d: it passed, into the
+// default branch.
+func mergeable(pr PullRequest, d Decision) bool {
+	return d.Pass && pr.Base != "" && pr.Base == pr.DefaultBranch
 }
 
 // cannotDecide sets the head commit's check back to waiting.

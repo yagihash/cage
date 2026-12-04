@@ -62,6 +62,10 @@ type RoleInfo struct {
 	// ReadOnly says the role's policy gives read only: the planner's. Its
 	// App is empty: ghmint's default one (ADR-061).
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Merges says the role's token is the one the gate merges with: it
+	// needs contents and pull requests write, and gets no checks or
+	// statuses write (ADR-20261204T133125Z-6d536242).
+	Merges bool `json:"merges,omitempty"`
 }
 
 // Machine is where cage runs, as its ID tokens tell it.
@@ -104,6 +108,9 @@ func Gather(ctx context.Context, gh *GitHub, w *config.Workspace, audience strin
 		app := w.Project.GitHub.Apps.Of(role.Name)
 		info.Roles = append(info.Roles, RoleInfo{Role: role.Name, CageRole: role.CageRole, Policy: role.Policy, App: app.Slug, AppID: app.ID, Agent: role.Agent})
 	}
+	// The gate merges with ghmint's default App
+	// (ADR-20261204T133125Z-6d536242).
+	info.Roles = append(info.Roles, RoleInfo{Role: "merger", CageRole: config.MergeRole, Policy: config.MergePolicy, Merges: true})
 	if w.Project.Planner != nil {
 		info.Roles = append(info.Roles, RoleInfo{Role: "planner", CageRole: config.PlannerRole, Policy: config.PlannerPolicy, Agent: true, ReadOnly: true})
 	}

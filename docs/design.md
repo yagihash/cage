@@ -22,7 +22,7 @@ ADR は、書くときは仮の ID（`YYYYMMDDTHHMMSSZ-xxxx`）で `docs/adr/dra
 | dev | タスクを実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
 | review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
 | auditor | main に入ったコードや、main 全体をレビューしてタスクを作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
-| gate | マージしてよいかを判定して、check run を出す | cage 本体（LLM ではない） | `yagihash-cage-gate` |
+| gate | マージしてよいかを判定して、check run を出し、通した PR をマージする | cage 本体（LLM ではない） | `yagihash-cage-gate`（マージは ghmint の既定の App） |
 | D（監視） | main の健全さとゴールからのズレを監視する。日報を作る。必要ならマージを止める | cage 本体 + LLM | — |
 
 - 役割と App の対応は `cage.yaml` で設定する。App と役割は 1 対 1 ではない。
