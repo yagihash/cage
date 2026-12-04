@@ -15,7 +15,41 @@ import (
 type fakePulls struct {
 	by    map[string]github.BranchPulls // by branch
 	errs  map[string]error
+	ends  map[int]github.PullEnd // by number
 	reads int
+}
+
+func (p *fakePulls) TaskBranches(_ context.Context, _, name string) (map[string]string, error) {
+	out := map[string]string{}
+	for b := range p.by {
+		if agent.IsTaskBranch(name, b) {
+			out[b] = "h"
+		}
+	}
+	for b, err := range p.errs {
+		if agent.IsTaskBranch(name, b) && err != nil {
+			out[b] = "h"
+		}
+	}
+	return out, nil
+}
+
+func (p *fakePulls) OpenTaskPulls(_ context.Context, _ string, branches []string) ([]github.TaskPull, error) {
+	var out []github.TaskPull
+	for _, b := range branches {
+		p.reads++
+		if err := p.errs[b]; err != nil {
+			return nil, err
+		}
+		for i := 0; i < p.by[b].Open; i++ {
+			out = append(out, github.TaskPull{OpenPull: github.OpenPull{Number: 100 + i}, Branch: b})
+		}
+	}
+	return out, nil
+}
+
+func (p *fakePulls) PullEndOf(_ context.Context, _ string, n int) (github.PullEnd, error) {
+	return p.ends[n], nil
 }
 
 func (p *fakePulls) PullsOfBranch(_ context.Context, _, branch string) (github.BranchPulls, error) {
@@ -57,7 +91,7 @@ func TestRoundEndsTaskAndStartsWhatDependsOnIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.by[agent.TaskBranch(a)] = github.BranchPulls{Merged: 1}
+	p.by[agent.TaskBranch(a)] = github.BranchPulls{Merged: 1, Last: github.PullMerged}
 	// The cleaner ends the task as the real one does.
 	r.d.Cleaner = endingCleaner{r.store, c}
 	if err := r.d.Round(ctx); err != nil {
@@ -87,8 +121,8 @@ func (e endingCleaner) Clean(ctx context.Context, t state.Task, to state.State) 
 func TestSyncClosedAndBusyAndOpen(t *testing.T) {
 	r, p, c := syncRig(t)
 	closed, busy, open := r.add(t, state.Running), r.add(t, state.Running), r.add(t, state.Running)
-	p.by[agent.TaskBranch(closed)] = github.BranchPulls{Closed: 1}
-	p.by[agent.TaskBranch(busy)] = github.BranchPulls{Merged: 1}
+	p.by[agent.TaskBranch(closed)] = github.BranchPulls{Closed: 1, Last: github.PullClosed}
+	p.by[agent.TaskBranch(busy)] = github.BranchPulls{Merged: 1, Last: github.PullMerged}
 	p.by[agent.TaskBranch(open)] = github.BranchPulls{Open: 1}
 	r.busy[busy] = true
 	if err := r.d.Round(ctx); err != nil {
@@ -131,7 +165,7 @@ func TestSyncGitHubErrorLeavesTaskAndGoesOn(t *testing.T) {
 	}
 	// A failed clean is logged too, and the round does not fail.
 	p.errs = map[string]error{}
-	p.by[agent.TaskBranch(bad)] = github.BranchPulls{Merged: 1}
+	p.by[agent.TaskBranch(bad)] = github.BranchPulls{Merged: 1, Last: github.PullMerged}
 	c.err = errors.New("disk full")
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -157,7 +191,7 @@ func TestSyncDryRunChangesNothing(t *testing.T) {
 	r, p, c := syncRig(t)
 	r.d.DryRun = true
 	ended, open := r.add(t, state.Running), r.add(t, state.Running)
-	p.by[agent.TaskBranch(ended)] = github.BranchPulls{Merged: 1}
+	p.by[agent.TaskBranch(ended)] = github.BranchPulls{Merged: 1, Last: github.PullMerged}
 	p.by[agent.TaskBranch(open)] = github.BranchPulls{Open: 1}
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)

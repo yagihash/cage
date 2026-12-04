@@ -3,19 +3,18 @@ package cli
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/gitcheck"
+	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/state"
 )
@@ -40,14 +39,16 @@ var fetchBase = func(g *safeGit, repo, token string) error {
 }
 
 // createTask makes the worktree of the task name, which cage has claimed:
-// a git clone --shared of the base clone (ADR-028), on the task's branch,
-// cut from origin/main (ADR-035). It is git run outside the sandbox, with
+// a git clone --shared of the base clone (ADR-028), on the task's first
+// branch, cut from origin/main (ADR-035): a task's stack starts on
+// cage/<name>/1 (ADR-20261204T033039Z-486406ff); a review's worktree is on
+// cage/<name>, which no stack builds on. It is git run outside the sandbox, with
 // the guards of ADR-028 and ADR-030. Nothing is left of a failed try.
-func createTask(ctx context.Context, c agent.Config, name string, token func(context.Context) (string, error)) error {
+func createTask(ctx context.Context, c agent.Config, name, branch string, token func(context.Context) (string, error)) error {
 	if !agent.ValidReviewName(name) { // a task's name, or a review's
 		return fmt.Errorf("%q is not a task name", name)
 	}
-	return cloneOfMain(ctx, c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name), agent.TaskBranch(name), token)
+	return cloneOfMain(ctx, c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name), branch, token)
 }
 
 // cloneOfMain makes dest a git clone --shared of the base clone of repo
@@ -150,52 +151,6 @@ func cloneOfMain(ctx context.Context, repo, base, dest, branch string, token fun
 	return gitcheck.Check(dest)
 }
 
-// prState is what GitHub says of a task's branch.
-type prState struct{ open, merged, closed int }
-
-// branchPulls counts the pull requests from branch of repo.
-func branchPulls(ctx context.Context, hc *http.Client, token, repo, branch string) (prState, error) {
-	var st prState
-	owner, _, _ := strings.Cut(repo, "/")
-	q := url.Values{"head": {owner + ":" + branch}, "state": {"all"}, "per_page": {"100"}}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/"+repo+"/pulls?"+q.Encode(), nil)
-	if err != nil {
-		return st, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return st, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return st, err
-	}
-	if resp.StatusCode != 200 {
-		return st, fmt.Errorf("GitHub answered %d for the pull requests of %s", resp.StatusCode, branch)
-	}
-	var pulls []struct {
-		State    string `json:"state"`
-		MergedAt string `json:"merged_at"`
-	}
-	if err := json.Unmarshal(body, &pulls); err != nil {
-		return st, err
-	}
-	for _, p := range pulls {
-		switch {
-		case p.State == "open":
-			st.open++
-		case p.MergedAt != "":
-			st.merged++
-		default:
-			st.closed++
-		}
-	}
-	return st, nil
-}
-
 // runAgentClean is cage agent clean: it removes the worktree and the
 // generated files of each task whose pull request is merged or closed and
 // in which no agent runs (ADR-035). A task that opened no pull request is
@@ -266,7 +221,7 @@ func runAgentClean(ctx context.Context, env Env, args []string) error {
 	return nil
 }
 
-// cleanOne removes the task name when its pull request has ended and no
+// cleanOne removes the task name when its pull requests have ended and no
 // agent runs in it, and says what it did.
 func cleanOne(ctx context.Context, env Env, c agent.Config, store *state.Store, name, token string, dryRun bool) (string, error) {
 	lock, err := c.LockTask(name)
@@ -277,21 +232,26 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *state.Store, 
 		return "", err
 	}
 	defer lock.Close()
-	st, err := branchPulls(ctx, env.httpClient(), token, c.Tasks.Repository, agent.TaskBranch(name))
+	// The rule of the dispatcher (ADR-20261204T033039Z-486406ff), read
+	// with the user's login.
+	gh := github.New(&gate.GitHub{
+		Base: "https://api.github.com", HTTPClient: env.httpClient(),
+		Token: func(context.Context, string) (string, error) { return token, nil },
+	})
+	end, err := dispatch.TaskEnd(ctx, gh, store, c.Tasks.Repository, name)
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case st.open > 0:
-		return "kept: its pull request is open", nil
-	case st.merged+st.closed == 0:
+	why, to := "", state.State("")
+	switch end {
+	case dispatch.EndOpen:
+		return "kept: a pull request is open", nil
+	case dispatch.EndNone:
 		return "kept: no pull request", nil
-	}
-	// Merged and closed alike end the task (ADR-035); the output says which.
-	// With both (a closed one and a merged one), merged is the one said.
-	why, to := "closed without merging", state.Closed
-	if st.merged > 0 {
+	case dispatch.EndMerged:
 		why, to = "merged", state.Merged
+	default:
+		why, to = "closed without merging", state.Closed
 	}
 	if dryRun {
 		return "would remove: " + why, nil
@@ -316,7 +276,7 @@ func endAndRemove(ctx context.Context, c agent.Config, store *state.Store, name 
 }
 
 // taskCleaner is the dispatcher's clean: cage agent clean for one task whose
-// pull request has ended, with the code of cleanOne.
+// pull requests have ended (dispatch.TaskEnd), with the code of cleanOne.
 type taskCleaner struct {
 	agent agent.Config
 	store *state.Store

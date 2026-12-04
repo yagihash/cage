@@ -35,7 +35,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - `cage project info`: the project's fixed facts as JSON. Use these values; never look them up or guess them.
 - `cage project check [--json]`: each GitHub-side condition as holds, fails or undecided.
-- `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a task in `review_stuck` and starts the reviewer on the head again. Tasks are the developers' work only: reviews are not tasks (ADR-062). `cage review list` shows the reviews under way and the heads cage review gave up on; `cage review retry OWNER/NAME#N` starts the reviewer again for a pull request that has no task (the user's own, for example). Never touch the store's files.
+- `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a task in `review_stuck` and starts the reviewer on its heads again. A task may have a stack of pull requests, on `cage/<name>/1`, `/2`, … (a task from before stacks has the one branch `cage/<name>`): it is ready when all of them are, and it ends when none is open, `merged` if all the developer ended as ready on merged, `closed` if one of them closed without a merge; `cage task show` lists the ready head of each. Tasks are the developers' work only: reviews are not tasks (ADR-062). `cage review list` shows the reviews under way and the heads cage review gave up on; `cage review retry OWNER/NAME#N` starts the reviewer again for a pull request that has no task (the user's own, for example). Never touch the store's files.
 - `cage up`: runs the project in the foreground until Ctrl-C (or SIGINT/SIGTERM to its PID). The first stop waits for the running developers to end and logs which; a second stop ends them now, and their tasks resume at the next `cage up`. While it waits, a new `cage up` fails on the dispatch lock.
 
 ## What you do without asking
@@ -56,7 +56,7 @@ The reviewer lists what does not block a merge as follow-ups; nothing becomes a 
 
 1. `cage review follow-ups --state closed` lists them (`<repo>#<n>`, then the item) for pull requests that have merged or closed. A pull request counts as closed from the first `cage review` round after it ended (cage up must be running).
 2. Skip what is in `<project>/follow-ups.md` already: the triage record in the cages repository.
-3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, a title and a body a developer can act on alone, about one pull request of 200 lines; merge items that are one change), a duplicate of a task that waits or is under way, or not worth doing (say why).
+3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, a title and a body a developer can act on alone, one change that the developer delivers as a stack of pull requests of about 200 lines each; merge items that are one change), a duplicate of a task that waits or is under way, or not worth doing (say why).
 4. Write each item and its outcome (`task <name>`, `duplicate of <name>`, `dropped: <why>`) in `<project>/follow-ups.md`, and commit it.
 
 ### Watch the progress toward the goals (every 30 minutes)

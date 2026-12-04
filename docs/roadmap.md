@@ -127,7 +127,7 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
   - 答えが出たら、cage が、その答えを渡して dev の同じ会話を続けて起動する。
   - ADR-033 は、dev にタスクの口を渡さないと決めている。相談を書き残してタスクの状態を変える口を dev に渡すときは、その決定を改める。
   - auditor（Phase 7）と planner（Phase 8）ができるまでは、developer のプロンプトの「方針の相談」の draft の PR を、ユーザーのセッションが auditor の代わりに受け、要るときだけユーザーに上げる。
-- stacked PR に対応する（`Depends-On`、親 PR がマージされたあとの再起動、コンフリクトへの対応）。
+- stacked PR に対応する（`Depends-On`、親 PR がマージされたあとの再起動、コンフリクトへの対応）。済み: 1 つのタスクが `cage/<名前>/<番号>` のブランチで PR を積み、ready の head を PR ごとに持ち、developer が ready で終えた PR がすべて終わってからタスクを終える（[ADR-20261204T033039Z-486406ff](./adr/draft/20261204T033039Z-486406ff.md)）。残り: auto-merge で積んだ PR がマージされるか、sandbox の中で `gh stack` が使えるかの確かめ。
 
 完了条件: 着手できる状態にしたタスクから、PR が自動でできる。
 

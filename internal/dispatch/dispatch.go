@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
@@ -41,8 +40,9 @@ type Dispatcher struct {
 	// user's: whose reviews Turn reads.
 	Reviewer, User string
 	// Look reads a started task's snapshot and decides whose turn it is;
-	// nil is the snapshot from GitHub and Turn. A variable for tests.
-	Look   func(ctx context.Context, t state.Task) (Snapshot, Mover, string, error)
+	// nil is the TaskSnapshot from GitHub and TaskTurn. A variable for
+	// tests.
+	Look   func(ctx context.Context, t state.Task) (TaskSnapshot, Mover, string, error)
 	Actor  Actor
 	Notify Notifier
 	// Busy reports whether a developer runs in the task now.
@@ -201,7 +201,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 }
 
 // look reads the task's snapshot, and whose turn it is.
-func (d *Dispatcher) look(ctx context.Context, t state.Task) (Snapshot, Mover, string, error) {
+func (d *Dispatcher) look(ctx context.Context, t state.Task) (TaskSnapshot, Mover, string, error) {
 	if d.Look != nil {
 		return d.Look(ctx, t)
 	}
@@ -209,7 +209,7 @@ func (d *Dispatcher) look(ctx context.Context, t state.Task) (Snapshot, Mover, s
 	if err != nil {
 		return s, "", "", err
 	}
-	m, why := Turn(t, s, d.Reviewer, d.User)
+	m, why := TaskTurn(t, s, d.Reviewer, d.User)
 	return s, m, why, nil
 }
 
@@ -224,7 +224,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		// changes on a guess.
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
-	if s.Unsettled && (m == CI || m == Reviewer || m == User || m == Merge || m == Done || m == Stuck) {
+	if s.Unsettled() && (m == CI || m == Reviewer || m == User || m == Merge || m == Done || m == Stuck) {
 		// GitHub has not worked out whether it conflicts: the turn may be
 		// the developer's. Nothing is changed until it says.
 		d.Log.Debug("GitHub has not worked out the merge yet", "task", t.Name)
@@ -276,7 +276,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		// A turn nobody listed is the developer's (Turn's rule).
 		why = fmt.Sprintf("%s (an unknown turn %q)", why, m)
 	}
-	head := s.Pull.Head
+	head := s.Heads()
 	w, err := d.Store.Wakes(ctx, t.Name)
 	if err != nil {
 		return false, err
@@ -288,7 +288,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	case w.N >= MaxWakes:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", MaxWakes, why))
 	case w.N > 0 && head != "" && w.Head == head:
-		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it ended without a push (the head commit is the same) after it was woken, and it is still its turn (%s)", why))
+		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it ended without a push (the heads of the task's branches are the same) after it was woken, and it is still its turn (%s)", why))
 	}
 	if !free {
 		d.Log.Debug("no free developer", "task", t.Name, "why", why)
@@ -296,12 +296,16 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	// The developer works again: nothing of the task is ready until it ends
 	// as ready again (ADR-057).
-	if !d.DryRun && t.ReadyHead != "" {
+	if !d.DryRun && len(t.ReadyHeads) > 0 {
 		if err := d.Store.ForgetReadyHead(ctx, t.Name); err != nil {
 			return false, err
 		}
 	}
-	wake := Wake{Task: t, Why: why, Pull: s.Pull.Number, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.User)}
+	pull := 0
+	if len(s.Pulls) > 0 {
+		pull = s.Pulls[0].Pull.Number
+	}
+	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.User)}
 	if err := d.Actor.Wake(ctx, wake); err != nil {
 		// A developer that ended before it took the task (claude not found)
 		// is counted: it would fail the same way every round, and the count
@@ -382,7 +386,7 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 			}
 			continue
 		}
-		st, err := d.Pulls.PullsOfBranch(ctx, d.Repo, agent.TaskBranch(t.Name))
+		end, err := TaskEnd(ctx, d.Pulls, d.Store, d.Repo, t.Name)
 		if err != nil {
 			var limit *gate.RateLimitError
 			if errors.As(err, &limit) {
@@ -391,14 +395,14 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 			d.Log.Warn("cannot read the pull requests of the task; it stays as it is", "task", t.Name, "err", err)
 			continue
 		}
-		switch {
-		case st.Open > 0:
+		switch end {
+		case EndOpen:
 			if t.State == state.Running {
 				d.move(ctx, t, state.PROpen)
 			}
-		case st.Merged > 0:
+		case EndMerged:
 			d.move(ctx, t, state.Merged)
-		case st.Closed > 0:
+		case EndClosed:
 			d.move(ctx, t, state.Closed)
 		}
 	}

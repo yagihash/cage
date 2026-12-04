@@ -2,11 +2,14 @@ package dispatch
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
@@ -19,6 +22,10 @@ func endedRig(t *testing.T, pulls string) *rig {
 	t.Helper()
 	testenv.NeedsPorts(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if branch, ok := strings.CutPrefix(r.URL.Path, "/repos/o/r/git/matching-refs/heads/"); ok {
+			fmt.Fprintf(w, `[{"ref":"refs/heads/%s","object":{"sha":"h1"}}]`, branch)
+			return
+		}
 		if r.URL.Path != "/repos/o/r/pulls" {
 			t.Errorf("unexpected %s", r.URL)
 			return
@@ -53,8 +60,8 @@ func TestEndedReadyKeepsTheHead(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, _ := r.store.Get(ctx, n)
-			if got.ReadyHead != c.want || got.State == state.DesignQuestion {
-				t.Errorf("task = %s, ready head %q; want %q", got.State, got.ReadyHead, c.want)
+			if got.ReadyHeads[7] != c.want || got.State == state.DesignQuestion {
+				t.Errorf("task = %s, ready head %q; want %q", got.State, got.ReadyHeads[7], c.want)
 			}
 		})
 	}
@@ -66,20 +73,20 @@ func TestEndedReadyKeepsTheHead(t *testing.T) {
 func TestEndedQuestionAsksTheUser(t *testing.T) {
 	r := endedRig(t, `[{"number":7,"draft":false,"head":{"sha":"h1"}}]`)
 	n := r.add(t, state.PROpen)
-	if err := r.store.SetReadyHead(ctx, n, "h0", 1); err != nil {
+	if err := r.store.SetReadyHeads(ctx, n, []state.Pull{{Number: 7, Branch: agent.TaskBranch(n), Head: "h0"}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.d.Ended(ctx, n, Outcome{Status: StatusQuestion, Question: "A or B?"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := r.store.Get(ctx, n)
-	if got.State != state.DesignQuestion || got.Question != "A or B?" || got.ReadyHead != "" {
+	if got.State != state.DesignQuestion || got.Question != "A or B?" || got.ReadyHeads[7] != "" {
 		t.Errorf("task = %+v", got)
 	}
 	if len(r.notify.told) != 1 {
 		t.Errorf("told %v", r.notify.told)
 	}
-	if !strings.Contains(r.notify.what[0], "#7 was left ready") || !strings.Contains(r.notify.what[0], "A or B?") {
+	if !strings.Contains(r.notify.what[0], "Pull requests #7 were left ready") || !strings.Contains(r.notify.what[0], "A or B?") {
 		t.Errorf("the user was told %q", r.notify.what[0])
 	}
 }
@@ -102,14 +109,52 @@ func TestAWakeForgetsTheReadyHead(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
 	n := r.add(t, state.PROpen)
-	if err := r.store.SetReadyHead(ctx, n, "aaa", 1); err != nil {
+	if err := r.store.SetReadyHeads(ctx, n, []state.Pull{{Number: 7, Branch: agent.TaskBranch(n), Head: "aaa"}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	ci.on[n] = true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r.store.Get(ctx, n); got.ReadyHead != "" || len(r.actor.wakes) != 1 {
-		t.Errorf("ready head %q after %d wakes", got.ReadyHead, len(r.actor.wakes))
+	if got, _ := r.store.Get(ctx, n); got.ReadyHeads[7] != "" || len(r.actor.wakes) != 1 {
+		t.Errorf("ready head %q after %d wakes", got.ReadyHeads[7], len(r.actor.wakes))
+	}
+}
+
+// A stack is ready only when every open pull request is: a draft left
+// among them keeps nothing; all ready keeps each one's head
+// (ADR-20261204T033039Z-486406ff).
+func TestEndedReadyOnAStack(t *testing.T) {
+	for name, c := range map[string]struct {
+		draft bool
+		want  map[int]string
+	}{
+		"all ready":    {false, map[int]string{7: "h1", 8: "h2"}},
+		"one is draft": {true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testenv.NeedsPorts(t)
+			r := newRig(t, 2)
+			n := r.add(t, state.PROpen)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Query().Get("head") {
+				case "":
+					fmt.Fprintf(w, `[{"ref":"refs/heads/%s","object":{"sha":"h1"}},{"ref":"refs/heads/%s","object":{"sha":"h2"}}]`, agent.StackBranch(n, 1), agent.StackBranch(n, 2))
+				case "o:" + agent.StackBranch(n, 1):
+					w.Write([]byte(`[{"number":7,"head":{"sha":"h1"},"base":{"ref":"main"}}]`))
+				default:
+					fmt.Fprintf(w, `[{"number":8,"draft":%v,"head":{"sha":"h2"},"base":{"ref":"%s"}}]`, c.draft, agent.StackBranch(n, 1))
+				}
+			}))
+			t.Cleanup(srv.Close)
+			r.d.Repo = "o/r"
+			r.d.GitHub = github.New(&gate.GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()})
+			if err := r.d.Ended(ctx, n, Outcome{Status: StatusReady}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := r.store.Get(ctx, n); !maps.Equal(got.ReadyHeads, c.want) {
+				t.Errorf("ready heads = %v; want %v", got.ReadyHeads, c.want)
+			}
+		})
 	}
 }

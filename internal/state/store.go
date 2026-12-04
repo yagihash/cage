@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -96,6 +98,11 @@ func canMove(from, to State) bool {
 // task (ADR-038). Forms 5 and 14 tell the old review tasks by it.
 const reviewTitlePrefix = "cage review: "
 
+// oldBranchPrefix starts the branch of a task from before stacks (ADR-035),
+// whose ready head form 16 keeps as number 0. It is not the agent package's,
+// which may change: what form 16 kept stays as it was.
+const oldBranchPrefix = "cage/"
+
 // Limits of what goes in. They are the store's, not the commands': the
 // MCP server of ADR-033 asks the same store.
 const (
@@ -120,11 +127,14 @@ type Task struct {
 	// Session is the id of the developer's conversation, kept so that the
 	// developer can be resumed (ADR-037). Empty until it is known.
 	Session string `json:"session,omitempty"`
-	// ReadyHead is the head commit of the pull request when the developer
-	// last ended as ready: what the gate may pass. Empty while the developer
-	// works, after it asked a question, and until it ends as ready
-	// (ADR-057).
-	ReadyHead string `json:"ready_head,omitempty"`
+	// ReadyHeads are, by pull request number, the head commits of the
+	// task's pull requests when the developer last ended as ready: what the
+	// gate may pass. Empty while the developer works, after it asked a
+	// question, and until it ends as ready (ADR-057). A task may have a
+	// stack of pull requests (ADR-20261204T033039Z-486406ff).
+	// Number 0 is the ready head of a task from before stacks, whose pull
+	// request's number was not kept: ReadyHeadOf reads it.
+	ReadyHeads map[int]string `json:"ready_heads,omitempty"`
 	// Question is what the task waits for while it waits for a design
 	// decision: the developer's question, or why cage stopped waking it.
 	Question string `json:"question,omitempty"`
@@ -132,6 +142,20 @@ type Task struct {
 	// run --task). A ready head is kept only for the run that ended: one
 	// that started since is still at work.
 	Starts int `json:"starts,omitempty"`
+}
+
+// ReadyHeadOf is the ready head of the task's pull request number, whose
+// head branch is branch: its own, or, for the branch of a task from before
+// stacks, the one the task had (number 0), which was that branch's pull
+// request's.
+func (t Task) ReadyHeadOf(number int, branch string) string {
+	if h, ok := t.ReadyHeads[number]; ok {
+		return h
+	}
+	if branch == oldBranchPrefix+t.Name {
+		return t.ReadyHeads[0]
+	}
+	return ""
 }
 
 // Dependency is a task another one depends on, as it is now.
@@ -371,7 +395,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 15
+const schemaVersion = 16
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-066): a cage too old
@@ -739,6 +763,28 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				"ALTER TABLE tasks DROP COLUMN kind",
 				"ALTER TABLE tasks DROP COLUMN gave_up_head",
 				"CREATE UNIQUE INDEX tasks_rank ON tasks (rank)",
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+		}
+		if v < 16 {
+			// Form 16 (ADR-20261204T033039Z-486406ff)
+			// keeps the task's pull requests: those seen open, and the
+			// ready head of each the developer ended as ready on. The ready
+			// head of before is kept as number 0: its pull request's number
+			// is not known, and the task had one (Task.ReadyHeadOf).
+			for _, q := range []string{
+				`CREATE TABLE task_pulls (
+					task       TEXT NOT NULL REFERENCES tasks(name),
+					number     INTEGER NOT NULL CHECK (number >= 0),
+					branch     TEXT NOT NULL,
+					ready_head TEXT NOT NULL DEFAULT '',
+					PRIMARY KEY (task, number)
+				)`,
+				"INSERT INTO task_pulls (task, number, branch, ready_head) SELECT name, 0, '" + oldBranchPrefix + "' || name, ready_head FROM tasks WHERE ready_head <> ''",
+				"ALTER TABLE tasks DROP COLUMN ready_head",
 			} {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
@@ -1116,19 +1162,21 @@ func (s *Store) Revise(ctx context.Context, name string, title, body *string, at
 		}
 		// The rank is the place it had; it is written only if asked for.
 		if at == (Place{}) {
-			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, ready_head = '', question = '', updated_at = ? WHERE name = ?", t, b, Waiting, now, name)
+			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, question = '', updated_at = ? WHERE name = ?", t, b, Waiting, now, name)
 		} else {
 			var rank string
 			if rank, err = placeRank(ctx, tx, name, at); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, rank = ?, ready_head = '', question = '', updated_at = ? WHERE name = ?", t, b, Waiting, rank, now, name)
+			_, err = tx.ExecContext(ctx, "UPDATE tasks SET title = ?, body = ?, state = ?, rank = ?, question = '', updated_at = ? WHERE name = ?", t, b, Waiting, rank, now, name)
 		}
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name)
-		return err
+		if _, err = tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name); err != nil {
+			return err
+		}
+		return forgetReady(ctx, tx, name)
 	})
 }
 
@@ -1239,15 +1287,18 @@ func reaches(edges map[string][]string, from, to string) bool {
 // listQuery reads the tasks in the order of their ranks. The position is
 // the count of the tasks that wait up to and including the row.
 const listQuery = "SELECT number, name, title, body, state, created_at, updated_at, " +
-	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank, session, ready_head, question, starts FROM tasks"
+	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank, session, question, starts, " +
+	// The ready heads, in the same statement as the state, so that the two
+	// are read as one.
+	"(SELECT COALESCE(group_concat(number || ' ' || ready_head, ','), '') FROM task_pulls WHERE task = tasks.name AND ready_head <> '') FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
-	var rank string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.ReadyHead, &t.Question, &t.Starts); err != nil {
+	var rank, ready string
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.Question, &t.Starts, &ready); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -1258,6 +1309,17 @@ func scan(r scanner) (Task, error) {
 		return Task{}, err
 	}
 	t.DependsOn = []Dependency{}
+	if ready != "" {
+		t.ReadyHeads = map[int]string{}
+		for _, p := range strings.Split(ready, ",") {
+			n, h, _ := strings.Cut(p, " ")
+			k, err := strconv.Atoi(n)
+			if err != nil {
+				return Task{}, fmt.Errorf("ready head %q: %w", p, err)
+			}
+			t.ReadyHeads[k] = h
+		}
+	}
 	return t, nil
 }
 
@@ -1431,8 +1493,10 @@ func (s *Store) SetSession(ctx context.Context, name, session string) error {
 // waits, or one whose agent is started again.
 func (s *Store) Start(ctx context.Context, name string) error {
 	return s.move(ctx, name, Running, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE tasks SET ready_head = '', starts = starts + 1 WHERE name = ?", name)
-		return err
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET starts = starts + 1 WHERE name = ?", name); err != nil {
+			return err
+		}
+		return forgetReady(ctx, tx, name)
 	})
 }
 
@@ -1459,40 +1523,71 @@ func (s *Store) StuckOnReview(ctx context.Context, name string) error {
 
 // Retry forgets the give-up of cage review that holds the task name
 // (ADR-059): the task, in review_stuck, is pr_open
-// again, and every open review that gave up on its ready head (the pull
-// request's head, while it is stuck) forgets it, in one transaction: the
-// store does not know which pull request is the task's, and a head given up
-// on twice is retried on both. forgot counts the give-ups forgotten; none
-// means the head had moved already. A pull request with no task is retried
-// with Reviews.Retry (ADR-062).
-func (s *Store) Retry(ctx context.Context, name string) (head string, forgot int, err error) {
+// again, and every open review that gave up on one of its ready heads (the
+// heads of its pull requests, while it is stuck) forgets it, in one
+// transaction: the store does not know which pull request is the task's,
+// and a head given up on twice is retried on both. heads are the ready
+// heads, in the order of their pull requests; forgot counts the give-ups
+// forgotten, and none means the heads had moved already. A pull request
+// with no task is retried with Reviews.Retry (ADR-062).
+func (s *Store) Retry(ctx context.Context, name string) (heads []string, forgot int, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		var st State
-		var ready string
-		err := tx.QueryRowContext(ctx, "SELECT state, ready_head FROM tasks WHERE name = ?", name).Scan(&st, &ready)
+		err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", name).Scan(&st)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%s: %w", name, ErrNotFound)
 		}
 		if err != nil {
 			return err
 		}
-		if st != ReviewStuck || ready == "" {
+		ready, err := readyHeads(ctx, tx, name)
+		if err != nil {
+			return err
+		}
+		if st != ReviewStuck || len(ready) == 0 {
 			return fmt.Errorf("%s: %w", name, ErrNotGivenUp)
 		}
-		head = ready
 		now := stamp(time.Now())
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, now, name); err != nil {
 			return err
 		}
-		r, err := tx.ExecContext(ctx, "UPDATE reviews SET gave_up_head = '', updated_at = ? WHERE gave_up_head = ? AND state = 'open'", now, ready)
-		if err != nil {
-			return err
+		for _, n := range slices.Sorted(maps.Keys(ready)) {
+			heads = append(heads, ready[n])
+			r, err := tx.ExecContext(ctx, "UPDATE reviews SET gave_up_head = '', updated_at = ? WHERE gave_up_head = ? AND state = 'open'", now, ready[n])
+			if err != nil {
+				return err
+			}
+			k, err := r.RowsAffected()
+			if err != nil {
+				return err
+			}
+			forgot += int(k)
 		}
-		n, err := r.RowsAffected()
-		forgot = int(n)
-		return err
+		return nil
 	})
-	return head, forgot, err
+	return heads, forgot, err
+}
+
+// readyHeads reads the task's ready heads, by pull request.
+func readyHeads(ctx context.Context, tx *sql.Tx, name string) (map[int]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT number, ready_head FROM task_pulls WHERE task = ? AND ready_head <> ''", name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out map[int]string
+	for rows.Next() {
+		var n int
+		var h string
+		if err := rows.Scan(&n, &h); err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[n] = h
+	}
+	return out, rows.Err()
 }
 
 // PROpened moves the task to pr_open: its pull request is open and no
@@ -1507,7 +1602,10 @@ func (s *Store) PROpened(ctx context.Context, name string) error { return s.move
 // developer ends as ready again.
 func (s *Store) AskDesign(ctx context.Context, name, question string) error {
 	return s.move(ctx, name, DesignQuestion, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET ready_head = '', question = ? WHERE name = ?", Question(question), name); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET question = ? WHERE name = ?", Question(question), name); err != nil {
+			return err
+		}
+		if err := forgetReady(ctx, tx, name); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name)
@@ -1529,11 +1627,20 @@ func Question(q string) string {
 // end was being recorded.
 var ErrStale = errors.New("a developer started on the task again")
 
-// SetReadyHead keeps head as the pull request's head the developer of a
-// started task ended as ready on, in the run that was the task's starts-th:
-// if another has started since, it is ErrStale, and nothing is kept. A task
-// that is not started is refused: its pull request is not to be passed.
-func (s *Store) SetReadyHead(ctx context.Context, name, head string, starts int) error {
+// Pull is one of a task's pull requests, as the store keeps it.
+type Pull struct {
+	Number int
+	Branch string
+	Head   string
+}
+
+// SetReadyHeads keeps the heads of pulls as those the developer of a
+// started task ended as ready on, in the run that was the task's
+// starts-th: if another has started since, it is ErrStale, and nothing is
+// kept. They replace every ready head of before: a pull request not in
+// pulls is not ready. A task that is not started is refused: its pull
+// requests are not to be passed.
+func (s *Store) SetReadyHeads(ctx context.Context, name string, pulls []Pull, starts int) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var st State
 		var n int
@@ -1550,18 +1657,102 @@ func (s *Store) SetReadyHead(ctx context.Context, name, head string, starts int)
 		if n != starts {
 			return fmt.Errorf("%s: %w", name, ErrStale)
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE tasks SET ready_head = ? WHERE name = ?", head, name)
-		return err
+		if err := forgetReady(ctx, tx, name); err != nil {
+			return err
+		}
+		for _, p := range pulls {
+			if p.Number <= 0 || p.Branch == "" || p.Head == "" {
+				return fmt.Errorf("%s: a ready head needs a pull request, its branch and a commit", name)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_pulls (task, number, branch, ready_head) VALUES (?, ?, ?, ?)
+				ON CONFLICT (task, number) DO UPDATE SET branch = excluded.branch, ready_head = excluded.ready_head`, name, p.Number, p.Branch, p.Head); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+// SawPulls keeps pulls as pull requests of the task that were seen open,
+// so that the task's end can read them after their branches are gone
+// (ADR-20261204T033039Z-486406ff). Each must be of one of the task's
+// branches. Their ready heads are not touched, and their heads are not
+// kept, but for one of the branch of before stacks: the ready head form 16
+// kept as number 0 becomes its own.
+func (s *Store) SawPulls(ctx context.Context, name string, pulls []Pull) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		for _, p := range pulls {
+			if p.Number <= 0 || !agent.IsTaskBranch(name, p.Branch) {
+				return fmt.Errorf("%s: pull request #%d of %q is not the task's", name, p.Number, p.Branch)
+			}
+			ready := ""
+			if p.Branch == oldBranchPrefix+name {
+				err := tx.QueryRowContext(ctx, "DELETE FROM task_pulls WHERE task = ? AND number = 0 RETURNING ready_head", name).Scan(&ready)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_pulls (task, number, branch, ready_head) VALUES (?, ?, ?, ?)
+				ON CONFLICT (task, number) DO UPDATE SET branch = excluded.branch,
+					ready_head = CASE WHEN excluded.ready_head <> '' THEN excluded.ready_head ELSE ready_head END`, name, p.Number, p.Branch, ready); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Pulls returns the task's pull requests that were seen open or ended as
+// ready, in the order of their numbers, or ErrNotFound. Head is the ready
+// head, empty if the pull request is not ready. The ready head form 16 kept
+// as number 0 is not one: its pull request is not known.
+func (s *Store) Pulls(ctx context.Context, name string) ([]Pull, error) {
+	var out []Pull
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		out = nil
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE name = ?", name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT number, branch, ready_head FROM task_pulls WHERE task = ? AND number > 0 ORDER BY number", name)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p Pull
+			if err := rows.Scan(&p.Number, &p.Branch, &p.Head); err != nil {
+				return err
+			}
+			out = append(out, p)
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // ErrNotGivenUp means cage review has not given up on the head: not at
 // all, or on another head since.
 var ErrNotGivenUp = errors.New("cage review has not given up on that head")
 
-// ForgetReadyHead forgets the task's ready head: its developer works again.
+// ForgetReadyHead forgets the task's ready heads: its developer works again.
 func (s *Store) ForgetReadyHead(ctx context.Context, name string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE tasks SET ready_head = '' WHERE name = ?", name)
+	return s.tx(ctx, func(tx *sql.Tx) error { return forgetReady(ctx, tx, name) })
+}
+
+// forgetReady forgets every ready head of the task, and keeps its branches.
+func forgetReady(ctx context.Context, tx *sql.Tx, name string) error {
+	_, err := tx.ExecContext(ctx, "UPDATE task_pulls SET ready_head = '' WHERE task = ? AND ready_head <> ''", name)
 	return err
 }
 

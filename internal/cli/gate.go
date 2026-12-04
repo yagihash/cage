@@ -129,14 +129,14 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	return r.Run(ctx)
 }
 
-// gateTasks reads, for the gate, the task of a branch from the state store
+// gateTasks reads, for the gate, the task of pull request number's branch from the state store
 // of ac's project, which it opens read-only for each read: the gate never
 // writes it, and a store not there yet is an error, so that a task's pull
 // request is not passed unread. Only a branch of the project's own
 // repository, not a fork's, is a task's.
-func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch string) (*gate.TaskState, error) {
-	return func(ctx context.Context, repo, headRepo, branch string) (*gate.TaskState, error) {
-		name, ok := strings.CutPrefix(branch, agent.BranchPrefix)
+func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch string, number int) (*gate.TaskState, error) {
+	return func(ctx context.Context, repo, headRepo, branch string, number int) (*gate.TaskState, error) {
+		name, ok := agent.TaskOfBranch(branch)
 		if !ok || !strings.EqualFold(repo, ac.Tasks.Repository) || !strings.EqualFold(headRepo, repo) {
 			return nil, nil
 		}
@@ -152,7 +152,7 @@ func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch
 		if err != nil {
 			return nil, err
 		}
-		return &gate.TaskState{Started: t.State == state.Running || t.State == state.PROpen || t.State == state.ReviewStuck, ReadyHead: t.ReadyHead}, nil
+		return &gate.TaskState{Started: t.State == state.Running || t.State == state.PROpen || t.State == state.ReviewStuck, ReadyHead: t.ReadyHeadOf(number, branch)}, nil
 	}
 }
 

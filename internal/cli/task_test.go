@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -102,7 +103,7 @@ func TestAgentRunNewTask(t *testing.T) {
 	if filepath.Base(wt) != name || filepath.Base(filepath.Dir(wt)) != "tasks" {
 		t.Errorf("worktree %s", wt)
 	}
-	if got := git(t, wt, "branch", "--show-current"); got != "cage/"+name {
+	if got := git(t, wt, "branch", "--show-current"); got != agent.StackBranch(name, 1) {
 		t.Errorf("branch %q", got)
 	}
 	if got := git(t, wt, "rev-parse", "HEAD"); got != newMain {
@@ -111,7 +112,7 @@ func TestAgentRunNewTask(t *testing.T) {
 	if got := git(t, wt, "rev-parse", "origin/main"); got != newMain {
 		t.Errorf("origin/main %s", got)
 	}
-	if got := git(t, wt, "for-each-ref", "--format=%(refname)"); got != "refs/heads/cage/"+name+"\nrefs/remotes/origin/main" {
+	if got := git(t, wt, "for-each-ref", "--format=%(refname)"); got != "refs/heads/"+agent.StackBranch(name, 1)+"\nrefs/remotes/origin/main" {
 		t.Errorf("refs %q", got)
 	}
 	if got := git(t, wt, "config", "remote.origin.url"); got != "https://github.com/o/r.git" {
@@ -127,7 +128,7 @@ func TestAgentRunNewTask(t *testing.T) {
 	// The agent ran in the worktree, on the branch, with main's files.
 	b, _ := os.ReadFile(marker)
 	real, _ := filepath.EvalSymlinks(wt)
-	if want := real + "\ncage/" + name + "\ntwo\n"; string(b) != want {
+	if want := real + "\n" + agent.StackBranch(name, 1) + "\ntwo\n"; string(b) != want {
 		t.Errorf("the agent saw %q, want %q", b, want)
 	}
 	// Its files are the task's own.
@@ -144,7 +145,7 @@ func TestCreateTaskSharesTheBase(t *testing.T) {
 	cloneArgs = []string{"--shared"}
 	c := loadTaskConfig(t, dir)
 	name := claimTask(t, c)
-	if err := createTask(context.Background(), c, name, func(context.Context) (string, error) { return "tok", nil }); err != nil {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), func(context.Context) (string, error) { return "tok", nil }); err != nil {
 		t.Fatal(err)
 	}
 	wt := c.TaskWorktree(name)
@@ -183,7 +184,7 @@ func TestAgentRunTaskAgain(t *testing.T) {
 	}
 	b, _ := os.ReadFile(log)
 	// The second run is in the same worktree: it finds what the first left.
-	if lines := strings.Split(strings.TrimSpace(string(b)), "\n"); len(lines) != 2 || lines[0] != "cage/"+name+" " || lines[1] != "cage/"+name+" seen" {
+	if lines := strings.Split(strings.TrimSpace(string(b)), "\n"); len(lines) != 2 || lines[0] != agent.StackBranch(name, 1)+" " || lines[1] != agent.StackBranch(name, 1)+" seen" {
 		t.Errorf("runs: %q", b)
 	}
 	if code, e := run("--task", "new"); code != 0 {
@@ -230,7 +231,7 @@ func TestAgentRunNewTasksAtOnce(t *testing.T) {
 		t.Fatalf("names %v", names)
 	}
 	for _, n := range names {
-		if got := git(t, c.TaskWorktree(n), "branch", "--show-current"); got != "cage/"+n {
+		if got := git(t, c.TaskWorktree(n), "branch", "--show-current"); got != agent.StackBranch(n, 1) {
 			t.Errorf("%s is on %s", n, got)
 		}
 	}
@@ -278,7 +279,7 @@ func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	name := claimTask(t, c)
 	git(t, base, "config", "core.fsmonitor", "touch /tmp/pwned")
 	tok := func(context.Context) (string, error) { return "tok", nil }
-	if err := createTask(context.Background(), c, name, tok); err == nil || !strings.Contains(err.Error(), "refused") && !strings.Contains(err.Error(), "not a plain clone") {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), tok); err == nil || !strings.Contains(err.Error(), "refused") && !strings.Contains(err.Error(), "not a plain clone") {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := os.Lstat(c.TaskWorktree(name)); err == nil {
@@ -287,7 +288,7 @@ func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	// And one that fails half-way leaves nothing.
 	git(t, base, "config", "--unset", "core.fsmonitor")
 	fetchBase = func(*safeGit, string, string) error { return io.ErrUnexpectedEOF }
-	if err := createTask(context.Background(), c, name, tok); err == nil {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), tok); err == nil {
 		t.Error("a failed fetch went on")
 	}
 	if _, err := os.Lstat(c.TaskWorktree(name)); err == nil {
@@ -295,20 +296,48 @@ func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	}
 	// An existing path is not taken over.
 	os.MkdirAll(c.TaskWorktree(name), 0o700)
-	if err := createTask(context.Background(), c, name, tok); err == nil || !strings.Contains(err.Error(), "exists") {
+	if err := createTask(context.Background(), c, name, agent.StackBranch(name, 1), tok); err == nil || !strings.Contains(err.Error(), "exists") {
 		t.Errorf("err = %v", err)
 	}
 }
 
-type pullsFake map[string]string // head → the answer
+type pullsFake map[string]string // head → the answer, of every state; none for another head, and a failure of everything when empty
 
+// RoundTrip answers the task branches' refs (each head the fake knows), and
+// their pull requests: of every state, or the open ones.
 func (f pullsFake) RoundTrip(r *http.Request) (*http.Response, error) {
-	body, ok := f[r.URL.Query().Get("head")]
-	code := 200
-	if !ok {
-		code, body = 500, "boom"
+	code, body := 200, ""
+	if len(f) == 0 {
+		code, body = 500, "boom" // GitHub fails
+	} else if prefix, ok := strings.CutPrefix(r.URL.Path, "/repos/o/r/git/matching-refs/heads/"); ok {
+		var refs []string
+		for head := range f {
+			if b := strings.TrimPrefix(head, "o:"); strings.HasPrefix(b, prefix) {
+				refs = append(refs, `{"ref":"refs/heads/`+b+`","object":{"sha":"h"}}`)
+			}
+		}
+		body = "[" + strings.Join(refs, ",") + "]"
+	} else if all, ok := f[r.URL.Query().Get("head")]; !ok {
+		body = "[]" // a branch with no pull request
+	} else if body = all; r.URL.Query().Get("state") == "open" {
+		var pulls []map[string]any
+		json.Unmarshal([]byte(all), &pulls)
+		var open []map[string]any
+		for i, p := range pulls {
+			if p["state"] == "open" {
+				p["number"] = i + 1
+				open = append(open, p)
+			}
+		}
+		b, _ := json.Marshal(open)
+		body = string(b)
+		if open == nil {
+			body = "[]"
+		}
+	} else if r.URL.Path != "/repos/o/r/pulls" {
+		code, body = 403, "no"
 	}
-	if r.Header.Get("Authorization") != "Bearer tok" || r.URL.Path != "/repos/o/r/pulls" {
+	if r.Header.Get("Authorization") != "Bearer tok" {
 		code, body = 403, "no"
 	}
 	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
@@ -368,7 +397,7 @@ func TestAgentClean(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("clean: %d %s", code, e)
 	}
-	for name, want := range map[string]string{merged: "removed: merged", closed: "removed: closed without merging", open: "kept: its pull request is open", none: "kept: no pull request", busy: "kept: an agent is running"} {
+	for name, want := range map[string]string{merged: "removed: merged", closed: "removed: closed without merging", open: "kept: a pull request is open", none: "kept: no pull request", busy: "kept: an agent is running"} {
 		if !strings.Contains(out, name+"\t"+want) {
 			t.Errorf("%s: want %q in %s", name, want, out)
 		}

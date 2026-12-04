@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
@@ -59,23 +60,26 @@ type reasonOf struct {
 }
 
 // lookOf is a Dispatcher.Look over the fake causes.
-func lookOf(rs []*reasonOf) func(context.Context, state.Task) (Snapshot, Mover, string, error) {
-	return func(_ context.Context, t state.Task) (Snapshot, Mover, string, error) {
+func lookOf(rs []*reasonOf) func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
+	return func(_ context.Context, t state.Task) (TaskSnapshot, Mover, string, error) {
 		var names []string
-		var s Snapshot
+		var s TaskSnapshot
 		for _, r := range rs {
 			if r.err != nil {
-				return Snapshot{}, "", "", r.err
+				return TaskSnapshot{}, "", "", r.err
 			}
 			if r.on[t.Name] {
 				names = append(names, r.name)
-				if s.Pull.Number == 0 {
-					s.Pull = github.OpenPull{Number: 7, Head: r.head, Draft: true}
+				if len(s.Pulls) == 0 {
+					s.Pulls = []Snapshot{{Pull: github.OpenPull{Number: 7, Head: r.head, Draft: true}}}
+					if r.head != "" {
+						s.Branches = map[string]string{agent.StackBranch(t.Name, 1): r.head}
+					}
 				}
 			}
 		}
 		if len(names) == 0 {
-			return Snapshot{}, CI, "nothing holds", nil
+			return TaskSnapshot{}, CI, "nothing holds", nil
 		}
 		return s, Developer, strings.Join(names, ", ") + " hold", nil
 	}
@@ -427,14 +431,14 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
 	r := newRig(t, 1)
-	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
+	r.d.Look = func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
 		if calls == 1 {
-			return Snapshot{}, "", "", &gate.RateLimitError{Reset: time.Now().Add(50 * time.Millisecond)}
+			return TaskSnapshot{}, "", "", &gate.RateLimitError{Reset: time.Now().Add(50 * time.Millisecond)}
 		}
-		return Snapshot{}, CI, "", nil
+		return TaskSnapshot{}, CI, "", nil
 	}
 	r.cfg.interval = time.Hour // only the limit's reset can start the next round
 	r.add(t, state.PROpen)
@@ -507,8 +511,8 @@ func TestEndToEnd(t *testing.T) {
 	d := &Dispatcher{
 		Store:  st,
 		Config: func() (Config, error) { return LoadConfig(path) },
-		Look: func(context.Context, state.Task) (Snapshot, Mover, string, error) {
-			return Snapshot{}, Reviewer, "", nil
+		Look: func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
+			return TaskSnapshot{}, Reviewer, "", nil
 		},
 		Actor:  LogActor{log},
 		Notify: LogNotifier{log},
@@ -781,8 +785,8 @@ func TestAnUnsettledMergeChangesNothing(t *testing.T) {
 	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
 		t.Fatal(err)
 	}
-	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
-		return Snapshot{Unsettled: true}, Reviewer, "", nil
+	r.d.Look = func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
+		return TaskSnapshot{Pulls: []Snapshot{{Unsettled: true}}}, Reviewer, "", nil
 	}
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
@@ -796,8 +800,8 @@ func TestAnUnsettledMergeChangesNothing(t *testing.T) {
 func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 	r := newRig(t, 2)
 	r.add(t, state.PROpen)
-	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
-		return Snapshot{}, "", "odd", nil
+	r.d.Look = func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
+		return TaskSnapshot{}, "", "odd", nil
 	}
 	if err := r.d.Round(ctx); err != nil || len(r.actor.wakes) != 1 {
 		t.Errorf("Round = %v, %d wakes", err, len(r.actor.wakes))
@@ -814,8 +818,8 @@ func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Stuck
-	r.d.Look = func(context.Context, state.Task) (Snapshot, Mover, string, error) {
-		return Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1"}}, m, "cage review gave up on the head", nil
+	r.d.Look = func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
+		return TaskSnapshot{Pulls: []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "h1"}}}, Branches: map[string]string{"b": "h1"}}, m, "cage review gave up on the head", nil
 	}
 	for i := 0; i < 2; i++ {
 		if err := r.d.Round(ctx); err != nil {

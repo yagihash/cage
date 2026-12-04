@@ -6,6 +6,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // ADR-057: the gate reads a cage branch's task from the
@@ -19,7 +20,7 @@ func TestGateTasks(t *testing.T) {
 	}
 	read := gateTasks(ac)
 	repo := ac.Tasks.Repository
-	if _, err := read(ctx0, repo, repo, agent.TaskBranch("00001-brave-dolphin")); err == nil {
+	if _, err := read(ctx0, repo, repo, agent.TaskBranch("00001-brave-dolphin"), 7); err == nil {
 		t.Error("a store that is not there was read")
 	}
 	s, err := openStore(ac)
@@ -34,7 +35,7 @@ func TestGateTasks(t *testing.T) {
 	if err := s.Start(ctx0, started.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetReadyHead(ctx0, started.Name, "h1", 1); err != nil {
+	if err := s.SetReadyHeads(ctx0, started.Name, []state.Pull{{Number: 7, Branch: agent.TaskBranch(started.Name), Head: "h1"}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	waits, err := s.Add(ctx0, "w", "")
@@ -43,16 +44,20 @@ func TestGateTasks(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		repo, headRepo, branch string
+		number                 int
 		want                   *gate.TaskState
 	}{
-		"started":            {repo, repo, agent.TaskBranch(started.Name), &gate.TaskState{Started: true, ReadyHead: "h1"}},
-		"waits":              {repo, repo, agent.TaskBranch(waits.Name), &gate.TaskState{}},
-		"no such task":       {repo, repo, agent.TaskBranch("00099-noble-otter"), nil},
-		"not a task's":       {repo, repo, "feat/x", nil},
-		"a fork":             {repo, "someone/fork", agent.TaskBranch(started.Name), nil},
-		"another repository": {"o/other", "o/other", agent.TaskBranch(started.Name), nil},
+		"started":            {repo, repo, agent.TaskBranch(started.Name), 7, &gate.TaskState{Started: true, ReadyHead: "h1"}},
+		"another pull":       {repo, repo, agent.TaskBranch(started.Name), 8, &gate.TaskState{Started: true}},
+		"a stack's":          {repo, repo, agent.StackBranch(started.Name, 2), 7, &gate.TaskState{Started: true, ReadyHead: "h1"}},
+		"not a stack's":      {repo, repo, agent.StackBranch(started.Name, 2) + "/x", 7, nil},
+		"waits":              {repo, repo, agent.TaskBranch(waits.Name), 7, &gate.TaskState{}},
+		"no such task":       {repo, repo, agent.TaskBranch("00099-noble-otter"), 7, nil},
+		"not a task's":       {repo, repo, "feat/x", 7, nil},
+		"a fork":             {repo, "someone/fork", agent.TaskBranch(started.Name), 7, nil},
+		"another repository": {"o/other", "o/other", agent.TaskBranch(started.Name), 7, nil},
 	} {
-		got, err := read(ctx0, c.repo, c.headRepo, c.branch)
+		got, err := read(ctx0, c.repo, c.headRepo, c.branch, c.number)
 		if err != nil || (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
 			t.Errorf("%s: %+v, %v; want %+v", name, got, err, c.want)
 		}

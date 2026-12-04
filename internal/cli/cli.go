@@ -446,6 +446,7 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	if err != nil {
 		return c, nil, err
 	}
+	branch := "" // the branch made now, if the worktree is
 	if fi, err := os.Lstat(c.TaskWorktree(name)); err != nil || !fi.IsDir() {
 		// A task that waits has no worktree yet. One that was started has
 		// had one, and was removed.
@@ -460,7 +461,8 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 			}
 			return strings.TrimSpace(string(out)), nil
 		}
-		if err := createTask(ctx, c, name, token); err != nil {
+		branch = agent.StackBranch(name, 1)
+		if err := createTask(ctx, c, name, branch, token); err != nil {
 			err = fmt.Errorf("task %s: %w", name, err)
 			// A placeholder made for this run is not left waiting for a
 			// developer to take: it has no worktree.
@@ -487,7 +489,12 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 		lock.Close()
 		return c, nil, err
 	}
-	fmt.Fprintf(env.Stderr, "cage: task %s (branch %s, worktree %s)\n", name, agent.TaskBranch(name), tc.Worktree)
+	if branch == "" {
+		branch = "its branches under " + agent.TaskBranch(name) // made before
+	} else {
+		branch = "branch " + branch
+	}
+	fmt.Fprintf(env.Stderr, "cage: task %s (%s, worktree %s)\n", name, branch, tc.Worktree)
 	return tc, lock, nil
 }
 

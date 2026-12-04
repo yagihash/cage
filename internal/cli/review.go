@@ -572,7 +572,7 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 		name, made = k.Name, true
 	}
 	if fi, err := os.Lstat(ac.TaskWorktree(name)); err != nil || !fi.IsDir() {
-		if err := createTask(ctx, ac, name, func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
+		if err := createTask(ctx, ac, name, agent.TaskBranch(name), func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
 			err = fmt.Errorf("worktree of %s: %w", t.String(), err)
 			if made {
 				if cerr := s.Reviews().Abandon(context.WithoutCancel(ctx), name); cerr != nil {

@@ -1,15 +1,18 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -195,10 +198,30 @@ func (a *AgentActor) freshMessage(ctx context.Context, t state.Task, wake string
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are taking over the task %s; the earlier conversation could not be resumed.\n\n%s%s", t.Name, t.Title, bodyOf(t))
 	if a.GitHub != nil && a.Repo != "" {
-		if n, _, err := a.GitHub.OpenPullOfBranch(ctx, a.Repo, agent.TaskBranch(t.Name)); err != nil {
-			a.Log.Warn("cannot read the task's pull request", "task", t.Name, "err", err)
-		} else if n > 0 {
-			fmt.Fprintf(&b, "\n\nYour pull request is #%d: https://github.com/%s/pull/%d (branch %s). Read it and its comments first.", n, a.Repo, n, agent.TaskBranch(t.Name))
+		// Every open pull request of the task's branches: a task may have a
+		// stack (ADR-20261204T033039Z-486406ff).
+		branches, err := a.GitHub.TaskBranches(ctx, a.Repo, t.Name)
+		var open []github.TaskPull
+		if err == nil {
+			open, err = a.GitHub.OpenTaskPulls(ctx, a.Repo, slices.Sorted(maps.Keys(branches)))
+		}
+		if err != nil {
+			a.Log.Warn("cannot read the task's pull requests", "task", t.Name, "err", err)
+		}
+		// Bottom first: the stack's branches are numbered from the bottom.
+		slices.SortStableFunc(open, func(x, y github.TaskPull) int {
+			return cmp.Or(cmp.Compare(len(x.Branch), len(y.Branch)), cmp.Compare(x.Branch, y.Branch), cmp.Compare(x.Number, y.Number))
+		})
+		for _, p := range open {
+			fmt.Fprintf(&b, "\n\nYour pull request #%d: https://github.com/%s/pull/%d (branch %s, base %s).", p.Number, a.Repo, p.Number, p.Branch, p.Base)
+		}
+		switch {
+		case len(open) == 1:
+			b.WriteString(" Read it and its comments first.")
+		case len(open) > 1:
+			b.WriteString(" Read them and their comments first.")
+		case err == nil && len(branches) > 0:
+			fmt.Fprintf(&b, "\n\nThe task has no open pull request; its branches on GitHub: %s.", strings.Join(slices.Sorted(maps.Keys(branches)), ", "))
 		}
 	}
 	fmt.Fprintf(&b, "\n\n%s", wake)
@@ -239,7 +262,7 @@ func (a *AgentActor) resumeArgs(session, message string) []string {
 // its run ends (ADR-057). claude holds the developer's
 // last answer to it, and puts it in the result's structured_output.
 const endSchema = `{"type":"object","properties":{` +
-	`"status":{"type":"string","enum":["ready","question"],"description":"ready: the pull request is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +
+	`"status":{"type":"string","enum":["ready","question"],"description":"ready: every open pull request of the task is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +
 	`"question":{"type":"string","description":"With status question: the question for the user, the options, and the one you recommend."},` +
 	`"report":{"type":"string","description":"What you did, and what you left out."}` +
 	`},"required":["status","report"]}`

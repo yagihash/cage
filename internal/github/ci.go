@@ -12,46 +12,11 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 )
 
-// OpenPull is the open pull request of a branch, as OpenPull reads it.
+// OpenPull is an open pull request, as OpenTaskPulls reads it.
 type OpenPull struct {
 	Number int
 	Head   string
 	Draft  bool
-}
-
-// OpenPullOfBranch reads the open pull request of repo whose head is branch
-// (of repo itself, not a fork). It returns 0 and no head when there is none.
-func (g *Client) OpenPullOfBranch(ctx context.Context, repo, branch string) (int, string, error) {
-	p, err := g.OpenPull(ctx, repo, branch)
-	return p.Number, p.Head, err
-}
-
-// OpenPull reads the open pull request of repo whose head is branch (of
-// repo itself, not a fork). Its Number is 0 when there is none.
-func (g *Client) OpenPull(ctx context.Context, repo, branch string) (OpenPull, error) {
-	owner, _, ok := strings.Cut(repo, "/")
-	if !ok {
-		return OpenPull{}, fmt.Errorf("repository %q is not owner/name", repo)
-	}
-	var pulls []pull
-	path := "/repos/" + repo + "/pulls?state=open&per_page=100&head=" + url.QueryEscape(owner+":"+branch)
-	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
-		return OpenPull{}, err
-	}
-	if len(pulls) == 0 {
-		return OpenPull{}, nil
-	}
-	if len(pulls) > 1 {
-		// One task has one branch and one pull request: this is a mistake
-		// somewhere. The first is taken.
-		nums := make([]int, len(pulls))
-		for i, p := range pulls {
-			nums[i] = p.Number
-		}
-		g.Logger().Warn("more than one open pull request on one head branch; taking the first",
-			"repo", repo, "branch", branch, "pulls", nums)
-	}
-	return OpenPull{Number: pulls[0].Number, Head: pulls[0].Head.SHA, Draft: pulls[0].Draft}, nil
 }
 
 // CIFailure is a CI check that concluded badly.
@@ -180,10 +145,16 @@ func badConclusion(c string) bool {
 }
 
 // BranchPulls counts the pull requests of repo whose head is branch (of repo
-// itself), by what became of them.
-type BranchPulls struct{ Open, Merged, Closed int }
+// itself), by what became of them. Last is what became of the newest, when
+// there is one: a pull request opened again on a branch remakes the one
+// closed before it.
+type BranchPulls struct {
+	Open, Merged, Closed int
+	Last                 PullEnd
+}
 
-// PullsOfBranch reads every pull request, open or not, from branch.
+// PullsOfBranch reads every pull request, open or not, from branch. A
+// branch with a page of them or more is refused, not counted in part.
 func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (BranchPulls, error) {
 	var st BranchPulls
 	owner, _, ok := strings.Cut(repo, "/")
@@ -191,21 +162,32 @@ func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (Branch
 		return st, fmt.Errorf("repository %q is not owner/name", repo)
 	}
 	var pulls []struct {
+		Number   int    `json:"number"`
 		State    string `json:"state"`
 		MergedAt string `json:"merged_at"`
 	}
-	path := "/repos/" + repo + "/pulls?state=all&per_page=100&head=" + url.QueryEscape(owner+":"+branch)
+	path := "/repos/" + repo + "/pulls?state=all&per_page=" + strconv.Itoa(pageMax) + "&head=" + url.QueryEscape(owner+":"+branch)
 	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
 		return st, err
 	}
+	if len(pulls) >= pageMax {
+		return st, fmt.Errorf("branch %s has %d pull requests or more", branch, pageMax)
+	}
+	newest := 0
 	for _, p := range pulls {
+		end := PullClosed
 		switch {
 		case p.State == "open":
 			st.Open++
+			end = PullOpen
 		case p.MergedAt != "":
 			st.Merged++
+			end = PullMerged
 		default:
 			st.Closed++
+		}
+		if p.Number >= newest {
+			newest, st.Last = p.Number, end
 		}
 	}
 	return st, nil

@@ -177,7 +177,7 @@ func TestAgentRunUsesTheStore(t *testing.T) {
 	if len(lines) != 7 || !strings.HasPrefix(lines[6], "-\t"+agent.TaskName(7)+"\trunning\t") || !strings.HasPrefix(lines[5], "-\t"+agent.TaskName(6)+"\trunning\t(made before") {
 		t.Fatalf("list %q", list)
 	}
-	if got := git(t, c.TaskWorktree(agent.TaskName(7)), "branch", "--show-current"); got != "cage/"+agent.TaskName(7) {
+	if got := git(t, c.TaskWorktree(agent.TaskName(7)), "branch", "--show-current"); got != agent.StackBranch(agent.TaskName(7), 1) {
 		t.Errorf("branch %q", got)
 	}
 
@@ -192,7 +192,7 @@ func TestAgentRunUsesTheStore(t *testing.T) {
 	if e, code := runAgentTask(t, dir, "--task", name); code != 0 {
 		t.Fatal(e)
 	}
-	if got := git(t, c.TaskWorktree(name), "branch", "--show-current"); got != "cage/"+name {
+	if got := git(t, c.TaskWorktree(name), "branch", "--show-current"); got != agent.StackBranch(name, 1) {
 		t.Errorf("branch %q", got)
 	}
 	if out, _, _ := cageTask(t, dir, "", "show", name); !strings.Contains(out, "state: running\n") {

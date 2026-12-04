@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +21,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started on the head cage review gave up on again)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -249,7 +251,10 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
 		showDeps(env.Stdout, t)
 		if t.State == state.ReviewStuck {
-			fmt.Fprintf(env.Stdout, "cage review gave up on: %s (cage task retry %s starts the reviewer on it again)\n", t.ReadyHead, t.Name)
+			for _, b := range slices.Sorted(maps.Keys(t.ReadyHeads)) {
+				fmt.Fprintf(env.Stdout, "ready head of #%d: %s\n", b, t.ReadyHeads[b])
+			}
+			fmt.Fprintf(env.Stdout, "cage review gave up on one of them (cage task retry %s starts the reviewer on it again)\n", t.Name)
 		}
 		if t.State == state.DesignQuestion && t.Question != "" {
 			fmt.Fprintf(env.Stdout, "question:\n%s\n", indent(printable(t.Question)))
@@ -303,7 +308,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	case "retry":
 		// cage review reads it at its next round, and the dispatcher at its
 		// (ADR-059).
-		head, forgot, err := s.Retry(ctx, pos[0])
+		heads, forgot, err := s.Retry(ctx, pos[0])
 		if errors.Is(err, state.ErrNotGivenUp) {
 			return fmt.Errorf("cage review has not given up on %s (a task in %s is retried; a pull request with no task, with cage review retry OWNER/NAME#N)", pos[0], state.ReviewStuck)
 		}
@@ -312,12 +317,21 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		}
 		if forgot == 0 {
 			// The head had moved: the reviewer starts on the new one anyway.
-			fmt.Fprintf(env.Stdout, "%s\tpr_open (cage review no longer holds %.12s as given up on)\n", pos[0], head)
+			fmt.Fprintf(env.Stdout, "%s\tpr_open (cage review no longer holds %s as given up on)\n", pos[0], shortHeads(heads))
 			break
 		}
-		fmt.Fprintf(env.Stdout, "%s\tthe reviewer is started on %.12s again\n", pos[0], head)
+		fmt.Fprintf(env.Stdout, "%s\tthe reviewer is started on %s again\n", pos[0], shortHeads(heads))
 	}
 	return nil
+}
+
+// shortHeads is heads, each cut to 12 characters.
+func shortHeads(heads []string) string {
+	out := make([]string, len(heads))
+	for i, h := range heads {
+		out[i] = fmt.Sprintf("%.12s", h)
+	}
+	return strings.Join(out, ", ")
 }
 
 // notATask is err, with a pointer to cage review when name is a review's:

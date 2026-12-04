@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -31,11 +30,6 @@ type Actor interface {
 // developer runs (done is false then).
 type Cleaner interface {
 	Clean(ctx context.Context, t state.Task, to state.State) (done bool, err error)
-}
-
-// PullReader reads what became of the pull requests of a branch.
-type PullReader interface {
-	PullsOfBranch(ctx context.Context, repo, branch string) (github.BranchPulls, error)
 }
 
 // Notifier tells the user that a task needs a decision. Until the auditor
