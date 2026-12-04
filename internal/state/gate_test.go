@@ -246,38 +246,64 @@ func TestGateStopResults(t *testing.T) {
 	}
 }
 
-// The gate's last decision is kept with the head and the base it was made
-// on. A pass needs the head the gate saw; a decision not to pass is kept
-// for any head.
+// The gate's decision is kept with the head and the base it was made on,
+// and counts only in the round it was made in: a pull request the gate has
+// not decided on in its latest round has none, and a new head forgets it.
 func TestTheGatesLastDecision(t *testing.T) {
 	s, _ := gateStore(t)
-	if _, ok, err := s.GateLastDecision(ctx, "o/r", 7); err != nil || ok {
-		t.Fatalf("before any decision: %v, %v", ok, err)
+	last := func() (GateDecision, bool) {
+		t.Helper()
+		d, ok, err := s.GateLastDecision(ctx, "o/R", 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d, ok
+	}
+	if _, ok := last(); ok {
+		t.Fatal("a decision before any")
 	}
 	r := round(t, s)
 	see(t, s, "a", nil, r)
-	if err := s.GateDecided(ctx, "o/r", 7, "b", "main", true); err == nil {
-		t.Error("passed a head the gate did not see")
+	if err := s.GateDecided(ctx, "o/r", 7, "b", "main", false, r); err == nil {
+		t.Error("decided on a head the gate did not see")
 	}
-	if err := s.GateDecided(ctx, "O/r", 7, "a", "main", true); err != nil {
-		t.Fatal(err)
+	if err := s.GateDecided(ctx, "o/r", 7, "a", "main", true, r+1); err == nil {
+		t.Error("decided in a round not started")
 	}
-	if d, ok, err := s.GateLastDecision(ctx, "o/R", 7); err != nil || !ok || d != (GateDecision{"a", "main", true}) {
-		t.Errorf("after a pass: %+v, %v, %v", d, ok, err)
-	}
-	if err := s.GateDecided(ctx, "o/r", 7, "b", "", false); err != nil {
-		t.Fatal(err)
-	}
-	if d, ok, err := s.GateLastDecision(ctx, "o/r", 7); err != nil || !ok || d != (GateDecision{"b", "", false}) {
-		t.Errorf("after a decision not to pass: %+v, %v, %v", d, ok, err)
-	}
-	if err := s.GateDecided(ctx, "o/r", 7, "a", "", true); err == nil {
+	if err := s.GateDecided(ctx, "o/r", 7, "a", "", true, r); err == nil {
 		t.Error("passed with no base")
+	}
+	if err := s.GateDecided(ctx, "O/r", 7, "a", "main", true, r); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := last(); !ok || d != (GateDecision{"a", "main", true}) {
+		t.Errorf("after a pass: %+v, %v", d, ok)
+	}
+	// A round under way has not decided on it yet.
+	r = round(t, s)
+	if d, ok := last(); ok {
+		t.Errorf("in a new round: %+v", d)
+	}
+	see(t, s, "a", nil, r)
+	if err := s.GateDecided(ctx, "o/r", 7, "a", "", false, r); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := last(); !ok || d != (GateDecision{"a", "", false}) {
+		t.Errorf("after a decision not to pass: %+v, %v", d, ok)
+	}
+	// A new head forgets the decision, also when the old head comes back.
+	if err := s.GateDecided(ctx, "o/r", 7, "a", "main", true, r); err != nil {
+		t.Fatal(err)
+	}
+	see(t, s, "b", nil, r)
+	see(t, s, "a", nil, r)
+	if d, ok := last(); ok {
+		t.Errorf("after a new head: %+v", d)
 	}
 	if err := s.GateForget(ctx, "o/r", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := s.GateLastDecision(ctx, "o/r", 7); err != nil || ok {
-		t.Errorf("after the pull request closed: %v, %v", ok, err)
+	if _, ok := last(); ok {
+		t.Error("a decision after the pull request closed")
 	}
 }

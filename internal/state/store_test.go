@@ -841,6 +841,7 @@ func TestUpgradeKeepsTheReadyHead(t *testing.T) {
 		"ALTER TABLE gate_pulls DROP COLUMN decided_head",
 		"ALTER TABLE gate_pulls DROP COLUMN decided_base",
 		"ALTER TABLE gate_pulls DROP COLUMN passed",
+		"ALTER TABLE gate_pulls DROP COLUMN decided_round",
 		"PRAGMA user_version = 15",
 	} {
 		if _, err := s.db.Exec(q); err != nil {

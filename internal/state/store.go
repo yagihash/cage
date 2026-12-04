@@ -794,12 +794,13 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 		if v < 17 {
 			// Form 17 (ADR-20261204T130554Z-5e016af8) keeps the gate's
 			// last decision on each pull request: the head and the base it
-			// decided on, and whether it passed. The merger merges only what
-			// it passed.
+			// decided on, whether it passed, and in which round. The merger
+			// merges only what it passed in its latest round.
 			for _, q := range []string{
 				"ALTER TABLE gate_pulls ADD COLUMN decided_head TEXT NOT NULL DEFAULT ''",
 				"ALTER TABLE gate_pulls ADD COLUMN decided_base TEXT NOT NULL DEFAULT ''",
 				"ALTER TABLE gate_pulls ADD COLUMN passed INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE gate_pulls ADD COLUMN decided_round INTEGER NOT NULL DEFAULT 0",
 			} {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err

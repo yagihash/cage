@@ -119,8 +119,11 @@ func (s *Store) GateSee(ctx context.Context, repo string, n int, head string, pl
 			if _, err := tx.ExecContext(ctx, "UPDATE gate_plus_ones SET head = '' WHERE repo = ? AND number = ?", repo, n); err != nil {
 				return err
 			}
+			// A new head forgets the decision on the one before: it is
+			// never a decision on this head, even if the head comes back.
 			if _, err := tx.ExecContext(ctx, `INSERT INTO gate_pulls (repo, number, head, head_round) VALUES (?, ?, ?, ?)
-				ON CONFLICT (repo, number) DO UPDATE SET head = excluded.head, head_round = excluded.head_round`, repo, n, head, round); err != nil {
+				ON CONFLICT (repo, number) DO UPDATE SET head = excluded.head, head_round = excluded.head_round,
+					decided_head = '', decided_base = '', passed = 0, decided_round = 0`, repo, n, head, round); err != nil {
 				return err
 			}
 		case err != nil:
@@ -148,43 +151,56 @@ func (s *Store) GateSee(ctx context.Context, repo string, n int, head string, pl
 	return stands, err
 }
 
-// GateDecided records the gate's decision on pull request n of repo: the
-// head and the base it decided on, and whether it passed. The merger merges
-// only a pull request whose last decision passed its head and base as they
-// are (ADR-20261204T130554Z-5e016af8): a check left passed while the base
-// moved or a stop came up is not enough. A pass needs the record GateSee
-// made for head; a decision not to pass is written whenever there is a
-// record to write it to.
-func (s *Store) GateDecided(ctx context.Context, repo string, n int, head, base string, pass bool) error {
+// GateDecided records the gate's decision on pull request n of repo in
+// round: the head and the base it decided on, and whether it passed. The
+// merger merges only a pull request whose decision in the gate's latest
+// round passed its head and base as they are
+// (ADR-20261204T130554Z-5e016af8): a check left passed while the base moved
+// or a stop came up is not enough, nor a decision of a round in which the
+// gate could not decide on it. A decision is made only on the head GateSee
+// recorded in the same round.
+func (s *Store) GateDecided(ctx context.Context, repo string, n int, head, base string, pass bool, round int64) error {
 	if head == "" || (pass && base == "") {
 		return errors.New("no head, or a pass with no base")
 	}
 	repo = strings.ToLower(repo)
 	return s.gateTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE gate_pulls SET decided_head = ?, decided_base = ?, passed = ?
-			WHERE repo = ? AND number = ? AND (head = ? OR ? = 0)`, head, base, pass, repo, n, head, pass)
+		var last int64
+		if err := tx.QueryRowContext(ctx, "SELECT n FROM gate_round WHERE id = 1").Scan(&last); err != nil {
+			return fmt.Errorf("no round started: %w", err)
+		}
+		if round <= 0 || round > last {
+			return fmt.Errorf("round %d was not started (the last is %d)", round, last)
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE gate_pulls SET decided_head = ?, decided_base = ?, passed = ?, decided_round = ?
+			WHERE repo = ? AND number = ? AND head = ?`, head, base, pass, round, repo, n, head)
 		if err != nil {
 			return err
 		}
 		if k, err := res.RowsAffected(); err != nil {
 			return err
-		} else if k == 0 && pass {
+		} else if k == 0 {
 			return fmt.Errorf("%s#%d: head %s was not seen", repo, n, head)
 		}
 		return nil
 	})
 }
 
-// GateDecision is the gate's last decision on a pull request.
+// GateDecision is the gate's decision on a pull request in its latest
+// round.
 type GateDecision struct {
 	Head, Base string
 	Passed     bool
 }
 
-// GateLastDecision returns the gate's last decision on pull request n of
-// repo; ok is false when there is none.
+// GateLastDecision returns the gate's decision on pull request n of repo
+// in its latest round; ok is false when it made none in that round. The
+// latest round is the one the gate started last, so a pull request the gate
+// has not yet come to in a round under way has none: the merger waits for
+// it.
 func (s *Store) GateLastDecision(ctx context.Context, repo string, n int) (d GateDecision, ok bool, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT decided_head, decided_base, passed FROM gate_pulls WHERE repo = ? AND number = ? AND decided_head <> ''",
+	err = s.db.QueryRowContext(ctx, `SELECT p.decided_head, p.decided_base, p.passed FROM gate_pulls p, gate_round r
+		WHERE p.repo = ? AND p.number = ? AND p.decided_head <> '' AND r.id = 1 AND p.decided_round = r.n`,
 		strings.ToLower(repo), n).Scan(&d.Head, &d.Base, &d.Passed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return GateDecision{}, false, nil

@@ -504,7 +504,7 @@ func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _ string, ids 
 	return f.stands, nil
 }
 
-func (f *fakeRecords) GateDecided(_ context.Context, _ string, _ int, head, base string, pass bool) error {
+func (f *fakeRecords) GateDecided(_ context.Context, _ string, _ int, head, base string, pass bool, _ int64) error {
 	f.decided = append(f.decided, fakeDecision{head, base, pass})
 	return f.decideFail
 }
@@ -596,7 +596,7 @@ func TestRoundRecordsTheDecision(t *testing.T) {
 	if f.runs[len(f.runs)-1]["conclusion"] == "success" {
 		t.Errorf("last run %v", f.runs[len(f.runs)-1])
 	}
-	if last := rec.decided[len(rec.decided)-1]; last.pass {
-		t.Errorf("decided %v", rec.decided)
+	if len(rec.decided) != 1 {
+		t.Errorf("decided %v", rec.decided) // the one that failed: nothing else
 	}
 }
