@@ -296,7 +296,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	// The developer works again: nothing of the task is ready until it ends
 	// as ready again (ADR-057).
-	if !d.DryRun && t.ReadyHead != "" {
+	if !d.DryRun && len(t.ReadyHeads) > 0 {
 		if err := d.Store.ForgetReadyHead(ctx, t.Name); err != nil {
 			return false, err
 		}

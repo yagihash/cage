@@ -15,7 +15,7 @@ import (
 // developer's.
 func TestTurn(t *testing.T) {
 	const rev, usr = "rev[bot]", "usr"
-	ready := state.Task{ReadyHead: "h1"}
+	ready := state.Task{ReadyHeads: map[int]string{7: "h1"}}
 	pull := github.OpenPull{Number: 7, Head: "h1"}
 	passed := github.CIResult{State: github.CIPassed}
 	say := func(login, state, commit, body string) gate.Talk {
@@ -29,7 +29,7 @@ func TestTurn(t *testing.T) {
 		"no pull request":     {ready, Snapshot{}, Developer},
 		"draft":               {ready, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1", Draft: true}, CI: passed}, Developer},
 		"not ended as ready":  {state.Task{}, Snapshot{Pull: pull, CI: passed}, Developer},
-		"a push after ready":  {state.Task{ReadyHead: "h0"}, Snapshot{Pull: pull, CI: passed}, Developer},
+		"a push after ready":  {state.Task{ReadyHeads: map[int]string{7: "h0"}}, Snapshot{Pull: pull, CI: passed}, Developer},
 		"conflict":            {ready, Snapshot{Pull: pull, CI: passed, Conflict: true, Base: "main"}, Developer},
 		"CI pending":          {ready, Snapshot{Pull: pull}, CI},
 		"CI failed":           {ready, Snapshot{Pull: pull, CI: github.CIResult{State: github.CIFailed}}, Developer},

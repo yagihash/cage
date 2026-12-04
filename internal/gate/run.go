@@ -18,10 +18,10 @@ type Runner struct {
 	Repositories []string
 	// Stops are the sources of stop signals, asked once a round.
 	Stops []StopSource
-	// Tasks reads the cage task of a pull request of repo, from its head
-	// repository and branch: nil when the branch is not a task's. Nil Tasks
-	// reads none.
-	Tasks func(ctx context.Context, repo, headRepo, branch string) (*TaskState, error)
+	// Tasks reads the cage task of pull request number of repo, from its
+	// head repository and branch, with the ready head of that pull request:
+	// nil when the branch is not a task's. Nil Tasks reads none.
+	Tasks func(ctx context.Context, repo, headRepo, branch string, number int) (*TaskState, error)
 	// Records are the gate's records in the state store, by which a user's
 	// +1 is bound to a head (ADR-065). Nil Records
 	// honors no +1.
@@ -186,7 +186,7 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 	}
 	if err == nil && r.Tasks != nil {
 		// A task that cannot be read is not decided on: it does not pass.
-		pr.Task, err = r.Tasks(ctx, repo, pr.HeadRepo, pr.HeadRef)
+		pr.Task, err = r.Tasks(ctx, repo, pr.HeadRepo, pr.HeadRef, pr.Number)
 	}
 	var d Decision
 	if err == nil {

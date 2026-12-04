@@ -177,7 +177,7 @@ func TestTaskRetry(t *testing.T) {
 	r, _ := s.Reviews().Add(ctx, "o/r", 7)
 	for _, err := range []error{
 		s.Start(ctx, d.Name),
-		s.SetReadyHead(ctx, d.Name, "0123456789abcdef", 1),
+		s.SetReadyHeads(ctx, d.Name, []state.Pull{{Number: 7, Branch: agent.TaskBranch(d.Name), Head: "0123456789abcdef"}}, 1),
 		s.StuckOnReview(ctx, d.Name),
 		s.Reviews().SetGaveUp(ctx, r.Name, "0123456789abcdef"),
 	} {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
@@ -53,8 +54,8 @@ func TestEndedReadyKeepsTheHead(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, _ := r.store.Get(ctx, n)
-			if got.ReadyHead != c.want || got.State == state.DesignQuestion {
-				t.Errorf("task = %s, ready head %q; want %q", got.State, got.ReadyHead, c.want)
+			if got.ReadyHeads[7] != c.want || got.State == state.DesignQuestion {
+				t.Errorf("task = %s, ready head %q; want %q", got.State, got.ReadyHeads[7], c.want)
 			}
 		})
 	}
@@ -66,14 +67,14 @@ func TestEndedReadyKeepsTheHead(t *testing.T) {
 func TestEndedQuestionAsksTheUser(t *testing.T) {
 	r := endedRig(t, `[{"number":7,"draft":false,"head":{"sha":"h1"}}]`)
 	n := r.add(t, state.PROpen)
-	if err := r.store.SetReadyHead(ctx, n, "h0", 1); err != nil {
+	if err := r.store.SetReadyHeads(ctx, n, []state.Pull{{Number: 7, Branch: agent.TaskBranch(n), Head: "h0"}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.d.Ended(ctx, n, Outcome{Status: StatusQuestion, Question: "A or B?"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := r.store.Get(ctx, n)
-	if got.State != state.DesignQuestion || got.Question != "A or B?" || got.ReadyHead != "" {
+	if got.State != state.DesignQuestion || got.Question != "A or B?" || got.ReadyHeads[7] != "" {
 		t.Errorf("task = %+v", got)
 	}
 	if len(r.notify.told) != 1 {
@@ -102,14 +103,14 @@ func TestAWakeForgetsTheReadyHead(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
 	n := r.add(t, state.PROpen)
-	if err := r.store.SetReadyHead(ctx, n, "aaa", 1); err != nil {
+	if err := r.store.SetReadyHeads(ctx, n, []state.Pull{{Number: 7, Branch: agent.TaskBranch(n), Head: "aaa"}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	ci.on[n] = true
 	if err := r.d.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r.store.Get(ctx, n); got.ReadyHead != "" || len(r.actor.wakes) != 1 {
-		t.Errorf("ready head %q after %d wakes", got.ReadyHead, len(r.actor.wakes))
+	if got, _ := r.store.Get(ctx, n); got.ReadyHeads[7] != "" || len(r.actor.wakes) != 1 {
+		t.Errorf("ready head %q after %d wakes", got.ReadyHeads[7], len(r.actor.wakes))
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/review"
@@ -52,7 +53,7 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 		return Developer, "no open pull request"
 	case s.Pull.Draft:
 		return Developer, "the pull request is a draft"
-	case s.Pull.Head != t.ReadyHead:
+	case s.Pull.Head != t.ReadyHeadOf(s.Pull.Number, agent.TaskBranch(t.Name)):
 		return Developer, "the developer has not ended as ready on the head"
 	case s.Conflict:
 		return Developer, "the pull request conflicts with " + s.Base

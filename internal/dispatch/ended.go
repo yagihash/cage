@@ -76,7 +76,7 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		d.Log.Info("the developer ended, and the task is not ready", "task", name, "status", o.Status, "pull", p.Number, "draft", p.Draft)
 		return nil
 	}
-	if err := d.Store.SetReadyHead(ctx, name, p.Head, t.Starts); err != nil {
+	if err := d.Store.SetReadyHeads(ctx, name, []state.Pull{{Number: p.Number, Branch: branch, Head: p.Head}}, t.Starts); err != nil {
 		if errors.Is(err, state.ErrStale) {
 			d.Log.Info("a developer started again; its end decides", "task", name)
 			return nil

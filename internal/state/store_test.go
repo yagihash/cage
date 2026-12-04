@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -570,6 +572,9 @@ func TestUpgradeFromForm6(t *testing.T) {
 	b, _ := s.Add(ctx, "b", "")
 	// Make the store the form 6 left: a count per cause, with its head.
 	for _, q := range []string{
+		// Back to form 15: the ready head was the task's.
+		"DROP TABLE task_pulls",
+		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
 		"DROP TABLE wakes",
 		`CREATE TABLE wakes (
 			task  TEXT NOT NULL REFERENCES tasks(name),
@@ -699,10 +704,10 @@ func TestRevise(t *testing.T) {
 func TestReadyHeadAndQuestion(t *testing.T) {
 	s, _, _ := open(t)
 	tk, _ := s.Add(ctx, "t", "")
-	if err := s.SetReadyHead(ctx, tk.Name, "h", 0); !errors.Is(err, ErrMove) {
+	if err := s.SetReadyHeads(ctx, tk.Name, []Pull{{Number: 7, Branch: agent.TaskBranch(tk.Name), Head: "h"}}, 0); !errors.Is(err, ErrMove) {
 		t.Errorf("a waiting task got a ready head: %v", err)
 	}
-	if err := s.SetReadyHead(ctx, "00099-brave-otter", "h", 0); !errors.Is(err, ErrNotFound) {
+	if err := s.SetReadyHeads(ctx, "00099-brave-otter", []Pull{{Number: 7, Branch: agent.TaskBranch("00099-brave-otter"), Head: "h"}}, 0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a ready head of no task: %v", err)
 	}
 	if err := s.Start(ctx, tk.Name); err != nil {
@@ -710,19 +715,19 @@ func TestReadyHeadAndQuestion(t *testing.T) {
 	}
 	// Only the run that ended may leave its head: one started since is at
 	// work.
-	if err := s.SetReadyHead(ctx, tk.Name, "h1", 0); !errors.Is(err, ErrStale) {
+	if err := s.SetReadyHeads(ctx, tk.Name, []Pull{{Number: 7, Branch: agent.TaskBranch(tk.Name), Head: "h1"}}, 0); !errors.Is(err, ErrStale) {
 		t.Errorf("a ready head of an earlier run: %v", err)
 	}
-	if err := s.SetReadyHead(ctx, tk.Name, "h1", 1); err != nil {
+	if err := s.SetReadyHeads(ctx, tk.Name, []Pull{{Number: 7, Branch: agent.TaskBranch(tk.Name), Head: "h1"}}, 1); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Get(ctx, tk.Name); got.ReadyHead != "h1" {
-		t.Errorf("ready head = %q", got.ReadyHead)
+	if got, _ := s.Get(ctx, tk.Name); got.ReadyHeads[7] != "h1" {
+		t.Errorf("ready head = %q", got.ReadyHeads[7])
 	}
 	if err := s.AskDesign(ctx, tk.Name, "  A or B?\n"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Get(ctx, tk.Name); got.ReadyHead != "" || got.Question != "A or B?" {
+	if got, _ := s.Get(ctx, tk.Name); got.ReadyHeads[7] != "" || got.Question != "A or B?" {
 		t.Errorf("after the question: %+v", got)
 	}
 	body := "A"
@@ -737,8 +742,8 @@ func TestReadyHeadAndQuestion(t *testing.T) {
 	if err := s.Start(ctx, tk.Name); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Get(ctx, tk.Name); got.ReadyHead != "" || got.Starts != 2 {
-		t.Errorf("a start kept the ready head %q (starts %d)", got.ReadyHead, got.Starts)
+	if got, _ := s.Get(ctx, tk.Name); got.ReadyHeads[7] != "" || got.Starts != 2 {
+		t.Errorf("a start kept the ready head %q (starts %d)", got.ReadyHeads[7], got.Starts)
 	}
 	if err := s.ForgetReadyHead(ctx, tk.Name); err != nil {
 		t.Fatal(err)
@@ -754,7 +759,7 @@ func TestRetryADevTask(t *testing.T) {
 	if err := s.Start(ctx, d.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetReadyHead(ctx, d.Name, "h1", 1); err != nil {
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{Number: 7, Branch: agent.TaskBranch(d.Name), Head: "h1"}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := s.Reviews().Add(ctx, "o/r", 7)
@@ -767,7 +772,7 @@ func TestRetryADevTask(t *testing.T) {
 	if err := s.StuckOnReview(ctx, d.Name); err != nil {
 		t.Fatal(err)
 	}
-	if head, forgot, err := s.Retry(ctx, d.Name); err != nil || head != "h1" || forgot != 1 {
+	if head, forgot, err := s.Retry(ctx, d.Name); err != nil || len(head) != 1 || head[0] != "h1" || forgot != 1 {
 		t.Fatalf("retry = %q, %v", head, err)
 	}
 	if got, _ := s.Get(ctx, d.Name); got.State != PROpen {
@@ -775,6 +780,98 @@ func TestRetryADevTask(t *testing.T) {
 	}
 	if got, _ := s.Reviews().Get(ctx, r.Name); got.GaveUpHead != "" {
 		t.Errorf("the review still gave up on %q", got.GaveUpHead)
+	}
+}
+
+// A stack of pull requests has a ready head each, kept by number: an end
+// as ready replaces them all, a start forgets them all, and a retry forgets
+// the give-ups on every one (ADR-20261204T033039Z-486406ff).
+func TestReadyHeadsOfAStack(t *testing.T) {
+	s, _, _ := open(t)
+	d, _ := s.Add(ctx, "a", "")
+	if err := s.Start(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	b1, b2 := agent.TaskBranch(d.Name)+"/1", agent.TaskBranch(d.Name)+"/2"
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{7, b1, "h7"}, {8, b2, "h8"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{8, b2, "h8b"}, {9, b1, "h9"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, d.Name); !maps.Equal(got.ReadyHeads, map[int]string{8: "h8b", 9: "h9"}) {
+		t.Errorf("ready heads = %v", got.ReadyHeads)
+	}
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{0, b1, "h"}}, 1); err == nil {
+		t.Error("a ready head with no pull request was kept")
+	}
+	for _, n := range []int{8, 9} {
+		r, _ := s.Reviews().Add(ctx, "o/r", n)
+		if err := s.Reviews().SetGaveUp(ctx, r.Name, map[int]string{8: "h8b", 9: "h9"}[n]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.StuckOnReview(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	if heads, forgot, err := s.Retry(ctx, d.Name); err != nil || !slices.Equal(heads, []string{"h8b", "h9"}) || forgot != 2 {
+		t.Errorf("retry = %q, %d, %v", heads, forgot, err)
+	}
+	if err := s.Start(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, d.Name); len(got.ReadyHeads) != 0 {
+		t.Errorf("a start kept %v", got.ReadyHeads)
+	}
+}
+
+// A ready head of form 15 is kept on the upgrade, for the task's one pull
+// request, whatever its number; a later end as ready replaces it, and a
+// revise forgets it.
+func TestUpgradeKeepsTheReadyHead(t *testing.T) {
+	s, st, claims := open(t)
+	d, _ := s.Add(ctx, "a", "")
+	if err := s.Start(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"DROP TABLE task_pulls",
+		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
+		"UPDATE tasks SET ready_head = 'h0'",
+		"PRAGMA user_version = 15",
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, _ := s.Get(ctx, d.Name)
+	if got.ReadyHeadOf(12, agent.TaskBranch(d.Name)) != "h0" || got.ReadyHeadOf(12, agent.TaskBranch(d.Name)+"/1") != "" {
+		t.Errorf("ready heads after the upgrade = %v", got.ReadyHeads)
+	}
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{12, agent.TaskBranch(d.Name), "h1"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, d.Name); !maps.Equal(got.ReadyHeads, map[int]string{12: "h1"}) || got.ReadyHeadOf(13, agent.TaskBranch(d.Name)) != "" {
+		t.Errorf("ready heads = %v", got.ReadyHeads)
+	}
+	if err := s.AskDesign(ctx, d.Name, "q"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE task_pulls SET ready_head = 'h2'"); err != nil {
+		t.Fatal(err)
+	}
+	title := "a2"
+	if err := s.Revise(ctx, d.Name, &title, nil, Place{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, d.Name); len(got.ReadyHeads) != 0 {
+		t.Errorf("a revise kept %v", got.ReadyHeads)
 	}
 }
 
@@ -1021,6 +1118,9 @@ func TestTheStoreKeepsTheCageVersion(t *testing.T) {
 	// Upgraded from form 10: the upgrader is kept.
 	for _, q := range append([]string{
 		// The tasks of forms 9 to 14: with kinds and give-ups.
+		// Back to form 15: the ready head was the task's.
+		"DROP TABLE task_pulls",
+		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
 		"DROP INDEX tasks_rank",
 		"ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'dev'",
 		"ALTER TABLE tasks ADD COLUMN gave_up_head TEXT NOT NULL DEFAULT ''",
