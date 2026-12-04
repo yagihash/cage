@@ -245,3 +245,39 @@ func TestGateStopResults(t *testing.T) {
 		t.Error("a result with no name was kept")
 	}
 }
+
+// The gate's last decision is kept with the head and the base it was made
+// on. A pass needs the head the gate saw; a decision not to pass is kept
+// for any head.
+func TestTheGatesLastDecision(t *testing.T) {
+	s, _ := gateStore(t)
+	if _, ok, err := s.GateLastDecision(ctx, "o/r", 7); err != nil || ok {
+		t.Fatalf("before any decision: %v, %v", ok, err)
+	}
+	r := round(t, s)
+	see(t, s, "a", nil, r)
+	if err := s.GateDecided(ctx, "o/r", 7, "b", "main", true); err == nil {
+		t.Error("passed a head the gate did not see")
+	}
+	if err := s.GateDecided(ctx, "O/r", 7, "a", "main", true); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok, err := s.GateLastDecision(ctx, "o/R", 7); err != nil || !ok || d != (GateDecision{"a", "main", true}) {
+		t.Errorf("after a pass: %+v, %v, %v", d, ok, err)
+	}
+	if err := s.GateDecided(ctx, "o/r", 7, "b", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok, err := s.GateLastDecision(ctx, "o/r", 7); err != nil || !ok || d != (GateDecision{"b", "", false}) {
+		t.Errorf("after a decision not to pass: %+v, %v, %v", d, ok, err)
+	}
+	if err := s.GateDecided(ctx, "o/r", 7, "a", "", true); err == nil {
+		t.Error("passed with no base")
+	}
+	if err := s.GateForget(ctx, "o/r", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GateLastDecision(ctx, "o/r", 7); err != nil || ok {
+		t.Errorf("after the pull request closed: %v, %v", ok, err)
+	}
+}

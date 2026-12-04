@@ -395,7 +395,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 16
+const schemaVersion = 17
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-066): a cage too old
@@ -785,6 +785,21 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				)`,
 				"INSERT INTO task_pulls (task, number, branch, ready_head) SELECT name, 0, '" + oldBranchPrefix + "' || name, ready_head FROM tasks WHERE ready_head <> ''",
 				"ALTER TABLE tasks DROP COLUMN ready_head",
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+		}
+		if v < 17 {
+			// Form 17 (ADR-20261204T130554Z-5e016af8) keeps the gate's
+			// last decision on each pull request: the head and the base it
+			// decided on, and whether it passed. The merger merges only what
+			// it passed.
+			for _, q := range []string{
+				"ALTER TABLE gate_pulls ADD COLUMN decided_head TEXT NOT NULL DEFAULT ''",
+				"ALTER TABLE gate_pulls ADD COLUMN decided_base TEXT NOT NULL DEFAULT ''",
+				"ALTER TABLE gate_pulls ADD COLUMN passed INTEGER NOT NULL DEFAULT 0",
 			} {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err

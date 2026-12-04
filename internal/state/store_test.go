@@ -838,6 +838,9 @@ func TestUpgradeKeepsTheReadyHead(t *testing.T) {
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
 		"UPDATE tasks SET ready_head = 'h0'",
+		"ALTER TABLE gate_pulls DROP COLUMN decided_head",
+		"ALTER TABLE gate_pulls DROP COLUMN decided_base",
+		"ALTER TABLE gate_pulls DROP COLUMN passed",
 		"PRAGMA user_version = 15",
 	} {
 		if _, err := s.db.Exec(q); err != nil {

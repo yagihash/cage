@@ -110,6 +110,10 @@ type Records interface {
 	// GateSee records a pull request's head and the user's +1s in round,
 	// and reports whether one of them stands for the head.
 	GateSee(ctx context.Context, repo string, n int, head string, plusOnes []int64, round int64) (bool, error)
+	// GateDecided records the decision on a pull request: the head and
+	// the base it was made on, and whether it passed. A pass needs the
+	// head that GateSee recorded.
+	GateDecided(ctx context.Context, repo string, n int, head, base string, pass bool) error
 	// GateForget drops the records of repo's pull requests not in open.
 	GateForget(ctx context.Context, repo string, open []int) error
 	// GateForgetRepos drops the records of the repositories not in keep.
@@ -216,6 +220,16 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		fmt.Fprintln(r.Out)
 		return nil
 	}
+	if r.Records != nil && round > 0 {
+		// The merger merges only what the record says passed, on the head
+		// and the base as they are now (ADR-20261204T130554Z-5e016af8).
+		// It is written before the check: a pass that cannot be recorded
+		// is not reported.
+		if err := r.Records.GateDecided(ctx, repo, n, pr.HeadSHA, pr.Base, d.Pass); err != nil {
+			err = fmt.Errorf("the gate's records: %w", err)
+			return errors.Join(err, r.cannotDecide(ctx, repo, n, err))
+		}
+	}
 	changed, err := r.GitHub.Report(ctx, repo, pr.HeadSHA, d)
 	if err != nil {
 		return err
@@ -235,6 +249,13 @@ func (r *Runner) cannotDecide(ctx context.Context, repo string, n int, why error
 	head, err := r.GitHub.Head(ctx, repo, n)
 	if err != nil || head == "" {
 		return err
+	}
+	if r.Records != nil {
+		// Best effort: the merger also wants the check passed, which this
+		// takes back.
+		if err := r.Records.GateDecided(ctx, repo, n, head, "", false); err != nil {
+			r.Log.Warn("cannot record that the gate could not decide", "repo", repo, "pr", n, "err", err)
+		}
 	}
 	_, err = r.GitHub.Report(ctx, repo, head, Decision{Missing: []string{"cage gate could not decide: " + oneLine(why.Error())}})
 	return err

@@ -126,6 +126,10 @@ func TestReviewTasksMoveToTheQueue(t *testing.T) {
 	// The tasks of form 13: with kinds and give-ups, and the review tasks
 	// of cage review, started, apart from the order.
 	stmts := []string{
+		// Back to form 16: the gate kept no decisions.
+		"ALTER TABLE gate_pulls DROP COLUMN decided_head",
+		"ALTER TABLE gate_pulls DROP COLUMN decided_base",
+		"ALTER TABLE gate_pulls DROP COLUMN passed",
 		// Back to form 15: the ready head was the task's.
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",

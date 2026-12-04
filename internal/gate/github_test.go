@@ -489,6 +489,9 @@ type fakeRecords struct {
 	seen   [][]int64
 	forgot []int
 	fail   error
+
+	decided    []fakeDecision
+	decideFail error
 }
 
 func (f *fakeRecords) GateRound(context.Context) (int64, error) {
@@ -499,6 +502,17 @@ func (f *fakeRecords) GateRound(context.Context) (int64, error) {
 func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _ string, ids []int64, _ int64) (bool, error) {
 	f.seen = append(f.seen, ids)
 	return f.stands, nil
+}
+
+func (f *fakeRecords) GateDecided(_ context.Context, _ string, _ int, head, base string, pass bool) error {
+	f.decided = append(f.decided, fakeDecision{head, base, pass})
+	return f.decideFail
+}
+
+// fakeDecision is one decision fakeRecords was given.
+type fakeDecision struct {
+	head, base string
+	pass       bool
 }
 
 func (f *fakeRecords) GateForget(_ context.Context, _ string, open []int) error {
@@ -555,5 +569,34 @@ func TestAnUnboundPlusOneIsTold(t *testing.T) {
 	out, _ := f.runs[0]["output"].(map[string]any)
 	if s, _ := out["summary"].(string); !strings.Contains(s, "remove it and add it again") {
 		t.Errorf("summary %q", s)
+	}
+}
+
+// The gate records each decision, with the head and the base, before the
+// check: a pass it cannot record is not reported.
+func TestRoundRecordsTheDecision(t *testing.T) {
+	ctx := context.Background()
+	f, g := newFake(t, head)
+	g.Reactions = true
+	rec := &fakeRecords{stands: true} // the fake's pull request waits for the user's +1
+	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Records: rec}
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.decided) != 1 || rec.decided[0] != (fakeDecision{head, "main", true}) {
+		t.Fatalf("decided %v", rec.decided)
+	}
+	if len(f.runs) != 1 || f.runs[0]["conclusion"] != "success" {
+		t.Fatalf("runs %v", f.runs)
+	}
+	rec.decideFail, rec.decided = errors.New("locked"), nil
+	if err := r.Round(ctx); err == nil {
+		t.Error("a round that could not record its decision succeeded")
+	}
+	if f.runs[len(f.runs)-1]["conclusion"] == "success" {
+		t.Errorf("last run %v", f.runs[len(f.runs)-1])
+	}
+	if last := rec.decided[len(rec.decided)-1]; last.pass {
+		t.Errorf("decided %v", rec.decided)
 	}
 }

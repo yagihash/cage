@@ -148,6 +148,50 @@ func (s *Store) GateSee(ctx context.Context, repo string, n int, head string, pl
 	return stands, err
 }
 
+// GateDecided records the gate's decision on pull request n of repo: the
+// head and the base it decided on, and whether it passed. The merger merges
+// only a pull request whose last decision passed its head and base as they
+// are (ADR-20261204T130554Z-5e016af8): a check left passed while the base
+// moved or a stop came up is not enough. A pass needs the record GateSee
+// made for head; a decision not to pass is written whenever there is a
+// record to write it to.
+func (s *Store) GateDecided(ctx context.Context, repo string, n int, head, base string, pass bool) error {
+	if head == "" || (pass && base == "") {
+		return errors.New("no head, or a pass with no base")
+	}
+	repo = strings.ToLower(repo)
+	return s.gateTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE gate_pulls SET decided_head = ?, decided_base = ?, passed = ?
+			WHERE repo = ? AND number = ? AND (head = ? OR ? = 0)`, head, base, pass, repo, n, head, pass)
+		if err != nil {
+			return err
+		}
+		if k, err := res.RowsAffected(); err != nil {
+			return err
+		} else if k == 0 && pass {
+			return fmt.Errorf("%s#%d: head %s was not seen", repo, n, head)
+		}
+		return nil
+	})
+}
+
+// GateDecision is the gate's last decision on a pull request.
+type GateDecision struct {
+	Head, Base string
+	Passed     bool
+}
+
+// GateLastDecision returns the gate's last decision on pull request n of
+// repo; ok is false when there is none.
+func (s *Store) GateLastDecision(ctx context.Context, repo string, n int) (d GateDecision, ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT decided_head, decided_base, passed FROM gate_pulls WHERE repo = ? AND number = ? AND decided_head <> ''",
+		strings.ToLower(repo), n).Scan(&d.Head, &d.Base, &d.Passed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return GateDecision{}, false, nil
+	}
+	return d, err == nil, err
+}
+
 // GateForget removes the gate's records of the pull requests of repo that
 // are not in open: closed or merged ones no longer need them.
 func (s *Store) GateForget(ctx context.Context, repo string, open []int) error {
