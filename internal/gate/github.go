@@ -626,6 +626,13 @@ func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool
 	}
 }
 
+// Merge merges pull request n of repo with a merge commit, on head sha
+// only: GitHub refuses it when the head moved since the gate decided.
+func (g *GitHub) Merge(ctx context.Context, repo string, n int, sha string) error {
+	body := map[string]string{"merge_method": "merge", "sha": sha}
+	return g.do(ctx, repo, http.MethodPut, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/merge", body, nil)
+}
+
 // describe is the check's title and summary for d.
 func describe(d Decision) (string, string) {
 	var b strings.Builder

@@ -41,6 +41,9 @@ const (
 	// PlannerRole has no App of cage's: its ghmint policy names none, and
 	// ghmint gives its default App, read only (ADR-061).
 	PlannerRole = "plan"
+	// MergeRole is the token the gate merges with: ghmint's default App,
+	// not the gate's (ADR-20261204T133125Z-6d536242).
+	MergeRole = "merge"
 )
 
 // The ghmint policies of the roles' tokens in the target repositories
@@ -52,6 +55,9 @@ const (
 	// PlannerPolicy is the planner's: it names no App, and gives read
 	// only (ADR-061).
 	PlannerPolicy = "cage-planner"
+	// MergePolicy is the gate's merge token's: it names no App, and gives
+	// what a merge needs.
+	MergePolicy = "cage-merger"
 )
 
 // Role is one of cage's roles that has a GitHub App.
@@ -215,7 +221,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		{ps.Reviewer, agentFor(ReviewerRole, p.Reviewer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Gate, gate.Config{
 			GitHub: gh, User: who.User, Reviewer: who.Apps.Reviewer.Slug, App: who.Apps.Gate.Slug, TokenPolicy: gatePolicy, Policy: policyPath,
-			Tasks: ps.Developer, Stops: p.Gate.Stops,
+			MergePolicy: MergePolicy, Tasks: ps.Developer, Stops: p.Gate.Stops,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
 		{ps.Dispatch, dispatchCfg, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},

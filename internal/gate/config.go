@@ -32,6 +32,10 @@ type Config struct {
 	// TokenPolicy is the ghmint policy that gives the gate's token
 	// (cage-gate).
 	TokenPolicy string `yaml:"token_policy"`
+	// MergePolicy is the ghmint policy that gives the token the gate
+	// merges with (cage-merger): ghmint's default App, not the gate's
+	// (ADR-20261204T133125Z-6d536242). Empty: the gate merges nothing.
+	MergePolicy string `yaml:"merge_policy,omitempty"`
 	// CI is the check run that must pass, and the App that reports it.
 	CI struct {
 		Check string `yaml:"check"`

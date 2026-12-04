@@ -104,6 +104,9 @@ func Gather(ctx context.Context, gh *GitHub, w *config.Workspace, audience strin
 		app := w.Project.GitHub.Apps.Of(role.Name)
 		info.Roles = append(info.Roles, RoleInfo{Role: role.Name, CageRole: role.CageRole, Policy: role.Policy, App: app.Slug, AppID: app.ID, Agent: role.Agent})
 	}
+	// The gate merges with ghmint's default App
+	// (ADR-20261204T133125Z-6d536242).
+	info.Roles = append(info.Roles, RoleInfo{Role: "merger", CageRole: config.MergeRole, Policy: config.MergePolicy})
 	if w.Project.Planner != nil {
 		info.Roles = append(info.Roles, RoleInfo{Role: "planner", CageRole: config.PlannerRole, Policy: config.PlannerPolicy, Agent: true, ReadOnly: true})
 	}
