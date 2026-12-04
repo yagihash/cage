@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.9.0](https://github.com/yagihash/cage/compare/v0.8.0...v0.9.0) - 2026-12-04
+
+### Features
+- feat(state): keep a task's ready heads per pull request by @yagihash in https://github.com/yagihash/cage/pull/215
+- feat(agent): tell a task's branch by one rule, stacked or not by @yagihash in https://github.com/yagihash/cage/pull/217
+- feat(github): read a task's branches and open pull requests by @yagihash in https://github.com/yagihash/cage/pull/218
+- feat(dispatch): decide a task's turn over its stack of pull requests by @yagihash in https://github.com/yagihash/cage/pull/219
+- feat(dispatch): end a task by its stack's pull requests by @yagihash in https://github.com/yagihash/cage/pull/220
+- feat: make new tasks on cage/<name>/1 and tell developers how to stack by @yagihash in https://github.com/yagihash/cage/pull/221
+
 ## [v0.8.0](https://github.com/yagihash/cage/compare/v0.7.0...v0.8.0) - 2026-12-03
 
 ### Features
