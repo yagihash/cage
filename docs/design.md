@@ -342,7 +342,7 @@ yagihash/.github（gh-infra）で管理するもの:
 - 確かめ終わったこと（2026-11-28）:
   - ruleset の必須 check で、出してよい App を指定できる。gate の App が出した `cage/gate` だけが認められ、同じ名前の status をリポジトリの管理者が出してもマージは拒否された（「was not set by the expected GitHub app」）。既存の `Required checks` の ruleset も、同じ仕組み（`integration_id`）で gh-infra から管理している。
   - GitHub App は issue の assignee にできない（ADR-014）。
-- TUI（[ADR-076](./adr/076.md)）。画面は 1 つで、ファイル（状態 DB、`up.log`、developer の stream-json）だけから作り、`cage up` が端末で出し、`cage watch` が横から出す。最初の版は見るだけで、上に `cage up` が動いているか、左に終わっていないタスクの一覧（人の判断が要るものを先に）、右に選んだタスクの developer の最新の動き、左のタスクの下には、始まっているタスクの open な PR（draft も）を、リンクにして出す。dispatch が round ごとに書く `pulls.json` から読む（[ADR-20261205T173906Z-3c1e9a74](./adr/draft/20261205T173906Z-3c1e9a74.md)）。下に `cage up` の部品ごとの最新の記録と最新の警告、キーの案内を出す。これから足したい機能:
+- TUI（[ADR-076](./adr/076.md)）。画面は 1 つで、ファイル（状態 DB、`up.log`、developer の stream-json）だけから作り、`cage up` が端末で出し、`cage watch` が横から出す。最初の版は見るだけで、上に `cage up` が動いているか、左に終わっていないタスクの一覧（人の判断が要るものを先に）、右に選んだタスクの developer の最新の動き、左のタスクの下には、始まっているタスクの open な PR（draft も）を、リンクにして出す。dispatch が round ごとに書く `pulls.json` から読む（[ADR-079](./adr/079.md)）。下に `cage up` の部品ごとの最新の記録と最新の警告、キーの案内を出す。これから足したい機能:
   - cage の設定を編集するための Claude Code のセッションを、cage の外（sandbox の外、ユーザーの権限）で、cages リポジトリのプロジェクトのディレクトリに立ち上げる。
   - 設定を読み直す。動いているエージェントの設定は起動したときのままで、次に起動するエージェントから効く。proxy のポートや役割が変わるときは、proxy を立て直す。
 - 動いているエージェントのセッションに、人が加わる方法（auditor との相談など）。案:
