@@ -127,6 +127,56 @@ func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 	}
 }
 
+// cagesGitDir is where the config of the cages repository at root lives: its
+// .git directory, or for a linked worktree (what herdr makes) the common
+// directory its .git file points to. "" means root is not a git repository.
+// It only reads files: the cages repository is the user's own, not a place
+// an agent writes (ADR-030 is about an agent's worktree).
+func cagesGitDir(root string) (string, error) {
+	dotGit := filepath.Join(root, ".git")
+	fi, err := os.Lstat(dotGit)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if fi.IsDir() {
+		return dotGit, nil
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is neither a directory nor a gitdir file", dotGit)
+	}
+	b, err := os.ReadFile(dotGit)
+	if err != nil {
+		return "", err
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if !ok || target == "" {
+		return "", fmt.Errorf("%s is not a gitdir file", dotGit)
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	if fi, err := os.Stat(target); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("%s names %s, which is not a directory (the main repository moved?)", dotGit, target)
+	}
+	// A linked worktree's own dir holds commondir, which names the dir with
+	// the config shared by all the worktrees.
+	b, err = os.ReadFile(filepath.Join(target, "commondir"))
+	if errors.Is(err, os.ErrNotExist) {
+		return target, nil // a submodule or a separate git dir: its own config
+	}
+	if err != nil {
+		return "", err
+	}
+	common := strings.TrimSpace(string(b))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(target, common)
+	}
+	return common, nil
+}
+
 // githubRemote is a GitHub URL of a repository, over HTTPS or SSH.
 var githubRemote = regexp.MustCompile(`(?i)^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?)(?:\.git)?/?$`)
 
@@ -136,16 +186,12 @@ var githubRemote = regexp.MustCompile(`(?i)^(?:https://(?:[^@/]+@)?github\.com/|
 // An origin cage cannot place (another host, an SSH alias, a shorthand) is
 // an error: it may be GitHub.
 func cagesRepository(ctx context.Context, root string) (string, error) {
-	gitDir := filepath.Join(root, ".git")
-	fi, err := os.Lstat(gitDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil // not a git repository: nothing on GitHub
-	}
+	gitDir, err := cagesGitDir(root)
 	if err != nil {
 		return "", err
 	}
-	if !fi.IsDir() {
-		return "", fmt.Errorf("%s is not a directory (a worktree?)", gitDir)
+	if gitDir == "" {
+		return "", nil // not a git repository: nothing on GitHub
 	}
 	out, err := exec.CommandContext(ctx, "git", "config", "--file", filepath.Join(gitDir, "config"), "--get", "remote.origin.url").Output()
 	var exit *exec.ExitError
