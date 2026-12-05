@@ -17,6 +17,9 @@ type OpenPull struct {
 	Number int
 	Head   string
 	Draft  bool
+	// Title and URL are what the screen shows of it: its title, and the
+	// address of its page.
+	Title, URL string
 }
 
 // CIFailure is a CI check that concluded badly.

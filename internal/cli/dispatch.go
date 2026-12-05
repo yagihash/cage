@@ -105,6 +105,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Notify:   dispatch.LogNotifier{Log: log},
 		Busy:     dispatchBusy,
 		Pulls:    gh,
+		PullsDir: ac.StateDir(),
 		Cleaner:  taskCleaner{agent: ac, store: store},
 		GitHub:   gh,
 		Repo:     cfg.Repository,

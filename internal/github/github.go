@@ -20,8 +20,10 @@ func New(g *gate.GitHub) *Client { return &Client{GitHub: g} }
 
 // pull is the part of a pull request that these reads use.
 type pull struct {
-	Number int  `json:"number"`
-	Draft  bool `json:"draft"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"html_url"`
+	Draft  bool   `json:"draft"`
 	Head   struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
