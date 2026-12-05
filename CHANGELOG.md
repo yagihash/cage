@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.13.0](https://github.com/yagihash/cage/compare/v0.12.0...v0.13.0) - 2026-12-05
+
+### Features
+- feat(tui): list the open pull requests of the tasks, as links by @yagihash in https://github.com/yagihash/cage/pull/255
+
 ## [v0.12.0](https://github.com/yagihash/cage/compare/v0.11.0...v0.12.0) - 2026-12-05
 
 ### Features
