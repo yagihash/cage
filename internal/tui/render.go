@@ -122,7 +122,8 @@ func taskLines(s Snapshot, sel string, w, h int) []string {
 
 // pullLines are up to h lines under the tasks: the open pull requests of
 // the started tasks (a draft says so), each a link to its page where the
-// terminal follows links. Those of the selected task are marked. None, or
+// terminal follows links. They keep the order they were written in; those of
+// the selected task are marked. None, or
 // no room for a line and its header, is none.
 func pullLines(s Snapshot, sel string, w, h int) []string {
 	if s.PullsErr != nil && h >= 2 {
@@ -136,17 +137,7 @@ func pullLines(s Snapshot, sel string, w, h int) []string {
 		head += " as of " + clock(s.PullsAt)
 	}
 	lines := []string{faint.Render(fit("─ "+head+" ", w))}
-	// The selected task's first, then in the order they were written.
-	ps := slices.Clone(s.Pulls)
-	slices.SortStableFunc(ps, func(a, b state.OpenPull) int {
-		switch ma, mb := a.Task == sel, b.Task == sel; {
-		case ma && !mb:
-			return -1
-		case mb && !ma:
-			return 1
-		}
-		return 0
-	})
+	ps := s.Pulls
 	for _, p := range ps {
 		if len(lines) == h {
 			lines[h-1] = faint.Render(fit(fmt.Sprintf("… and %d more", len(ps)-(h-2)), w))

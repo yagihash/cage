@@ -352,9 +352,9 @@ func TestRenderPullsAreLinksAndDraftsSayIt(t *testing.T) {
 			t.Errorf("a title's escape sequence reached the screen: %q", l)
 		}
 	}
-	// The selected task's come first.
-	if strings.Index(plain, "#9") > strings.Index(plain, "#8") {
-		t.Errorf("the selected task's pull request is not first:\n%s", plain)
+	// The order is the one written, whatever is selected.
+	if strings.Index(plain, "#8") > strings.Index(plain, "#9") {
+		t.Errorf("the pull requests were reordered:\n%s", plain)
 	}
 	for i, l := range strings.Split(out, "\n") {
 		if w := lipgloss.Width(l); w > 120 {
