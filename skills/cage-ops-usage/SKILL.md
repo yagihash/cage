@@ -41,6 +41,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 ## What you do without asking
 
 - Start, stop and restart `cage up` in the project directory (run it in the background; its log is `logs/up.log`).
+- Tell the user that they can watch a running `cage up` from their own terminal with `cage watch` in the project directory: the tasks, what the developers do, and the parts. It only shows, and `q` quits it without touching `cage up`. It needs a terminal, so do not run it yourself.
 - Write and update the project's `goals.md`, with what you and the user settled (ADR-063). It is what the planner plans for. cage's agents cannot write it.
 - Commit, push and open pull requests in the cages repository (the project's configuration, prompts and goals). Report what you did; do not ask first.
 
