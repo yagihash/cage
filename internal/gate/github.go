@@ -600,7 +600,10 @@ func (g *GitHub) mine(ctx context.Context, repo, sha string) (*checkRun, error) 
 
 // Report sets the gate's check on sha to d, changing it only when it
 // differs. A check that passed and no longer does is replaced by a new one:
-// GitHub takes the latest check run of a name.
+// GitHub takes the latest check run of a name. A pass is a new run too, never
+// the waiting run completed: GitHub did not merge pull requests whose
+// auto-merge was on when the waiting run was completed (yagihash/rivus-bench#160 and
+// #175), and merged those that got a new run.
 func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool, error) {
 	mine, err := g.mine(ctx, repo, sha)
 	if err != nil {
@@ -618,7 +621,7 @@ func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool
 	case mine != nil && mine.Output.Title == title && mine.Output.Summary == summary &&
 		(mine.Status == "completed") == d.Pass && (!d.Pass || mine.Conclusion == "success"):
 		return false, nil // as it is
-	case mine != nil && mine.Status != "completed":
+	case mine != nil && mine.Status != "completed" && !d.Pass:
 		return true, g.do(ctx, repo, http.MethodPatch, "/repos/"+repo+"/check-runs/"+strconv.FormatInt(mine.ID, 10), body, nil)
 	default:
 		body["name"], body["head_sha"] = CheckName, sha

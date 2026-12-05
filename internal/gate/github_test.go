@@ -190,14 +190,21 @@ func TestReport(t *testing.T) {
 	if changed, _ := g.Report(ctx, repo, head, wait); changed {
 		t.Error("the same decision was reported again")
 	}
-	if changed, err := g.Report(ctx, repo, head, pass); err != nil || !changed || len(f.patched) != 1 || f.runs[0]["conclusion"] != "success" {
-		t.Fatalf("passing: %v %v, patched %v", changed, err, f.patched)
+	// Another wait on the same head updates the waiting run.
+	again := Decision{Missing: []string{"the reviewer has not approved the head commit"}}
+	if changed, err := g.Report(ctx, repo, head, again); err != nil || !changed || len(f.patched) != 1 || len(f.runs) != 1 {
+		t.Fatalf("waiting for something else: %v %v, patched %v, runs %d", changed, err, f.patched, len(f.runs))
+	}
+	// A pass is a new completed run, not the waiting one completed: GitHub's
+	// auto-merge did not act on a completed waiting run.
+	if changed, err := g.Report(ctx, repo, head, pass); err != nil || !changed || len(f.patched) != 1 || len(f.runs) != 2 || f.runs[1]["conclusion"] != "success" || f.runs[1]["status"] != "completed" {
+		t.Fatalf("passing: %v %v, patched %v, runs %v", changed, err, f.patched, f.runs)
 	}
 	if changed, _ := g.Report(ctx, repo, head, pass); changed {
 		t.Error("the pass was reported again")
 	}
 	// A completed run cannot go back to waiting: a new run is made.
-	if changed, err := g.Report(ctx, repo, head, wait); err != nil || !changed || len(f.runs) != 2 || f.runs[1]["status"] != "in_progress" {
+	if changed, err := g.Report(ctx, repo, head, wait); err != nil || !changed || len(f.runs) != 3 || f.runs[2]["status"] != "in_progress" {
 		t.Errorf("waiting again: %v %v, runs %v", changed, err, f.runs)
 	}
 }
