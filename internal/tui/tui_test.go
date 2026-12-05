@@ -276,3 +276,14 @@ func TestModelOfCageUp(t *testing.T) {
 		t.Errorf("%d stops", stops)
 	}
 }
+
+func TestModelHelpAfterTwoStops(t *testing.T) {
+	m := NewModel(func(string) Snapshot { return Snapshot{} }, time.Hour, func() {})
+	m.stops = 2
+	if !strings.Contains(m.help(), "stopping the developers now") {
+		t.Errorf("help = %q", m.help())
+	}
+	if _, cmd := m.Update(tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl}); cmd == nil || cmd() != tea.Suspend() {
+		t.Error("ctrl+z does not suspend")
+	}
+}

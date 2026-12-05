@@ -90,11 +90,25 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// from up.log and the state: what it logs goes to up.log only
 	// (ADR-20261205T051926Z-05a1ad1b). Otherwise it logs on the terminal
 	// too.
-	if logErr == nil && terminal(env.Stdin) && terminal(env.Stdout) {
-		tty := env.Stdout
-		env.Stdout, env.Stderr = bestEffort{upLog}, bestEffort{upLog}
-		stopScreen := showScreen(env.Stdin, tty, env.Stderr, l.State(), upLog.path)
-		defer stopScreen()
+	// From the background (cage up &) it does not take the terminal.
+	if logErr == nil && foregroundTerminal(env.Stdin) && terminal(env.Stdout) {
+		tty, ttyErr := env.Stdout, env.Stderr
+		out, errOut := &swapWriter{w: bestEffort{upLog}}, &swapWriter{w: bestEffort{upLog}}
+		env.Stdout, env.Stderr = out, errOut
+		stopScreen := showScreen(env.Stdin, tty, l.State(), upLog.path, func(err error) {
+			// The screen is gone: cage up logs on the terminal again, as
+			// without it.
+			out.set(io.MultiWriter(bestEffort{upLog}, tty))
+			errOut.set(io.MultiWriter(bestEffort{upLog}, ttyErr))
+			newLogger(errOut).Warn("the screen ended; logging on the terminal", "component", "up", "err", err)
+		})
+		defer func() {
+			stopScreen()
+			// Why it ended, in detail, was logged only there.
+			if err != nil {
+				err = fmt.Errorf("%w (see %s)", err, upLog.path)
+			}
+		}()
 	} else {
 		// The log comes first: a terminal that fails (gone, a full disk)
 		// stops MultiWriter at it, and the log is then the only record

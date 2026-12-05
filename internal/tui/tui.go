@@ -203,6 +203,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.stop == nil {
 				return m, tea.Quit
 			}
+		case k == "ctrl+z":
+			return m, tea.Suspend
 		case k == "up" || k == "k":
 			return m.move(-1)
 		case k == "down" || k == "j":
@@ -234,8 +236,10 @@ func (m Model) help() string {
 		return "↑/↓ select   q quit"
 	case m.stops == 0:
 		return "↑/↓ select   ctrl+c stop cage up"
+	case m.stops == 1:
+		return "stopping: waiting for the developers that run   ctrl+c again stops them now"
 	}
-	return "stopping: waiting for the developers that run   ctrl+c again stops them now"
+	return "stopping the developers now"
 }
 
 func (m Model) isSelected(t state.Task) bool { return t.Name == m.selected }
