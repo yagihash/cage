@@ -39,7 +39,7 @@ func snapshot() Snapshot {
 }
 
 func TestRender(t *testing.T) {
-	out := Render(snapshot(), "00002-wise-owl", 100, 20)
+	out := Render(snapshot(), "00002-wise-owl", "↑/↓ select   q quit", 100, 20)
 	lines := strings.Split(out, "\n")
 	if len(lines) != 20 {
 		t.Errorf("%d lines, want 20", len(lines))
@@ -83,7 +83,7 @@ func TestRenderStates(t *testing.T) {
 		if name == "tiny screen" {
 			w, h = 10, 3
 		}
-		if out := ansi.Strip(Render(s, "00002-wise-owl", w, h)); !strings.Contains(out, c.want) {
+		if out := ansi.Strip(Render(s, "00002-wise-owl", "", w, h)); !strings.Contains(out, c.want) {
 			t.Errorf("%s: no %q in:\n%s", name, c.want, out)
 		}
 	}
@@ -115,7 +115,7 @@ func TestModel(t *testing.T) {
 		s := snapshot()
 		s.Selected = sel
 		return s
-	}, time.Hour)
+	}, time.Hour, nil)
 	run := func(c tea.Cmd) []tea.Msg {
 		if c == nil {
 			return nil
@@ -195,7 +195,7 @@ func TestLoader(t *testing.T) {
 // When the selected task ends, the one now at its place is selected; a
 // load for a task no longer selected is dropped.
 func TestModelSelectionFollows(t *testing.T) {
-	m := NewModel(func(string) Snapshot { return Snapshot{} }, time.Hour)
+	m := NewModel(func(string) Snapshot { return Snapshot{} }, time.Hour, nil)
 	m.selected = "00002-wise-owl"
 	s := snapshot()
 	var model tea.Model
@@ -222,7 +222,7 @@ func TestRenderScrolls(t *testing.T) {
 	for i := range 30 {
 		s.Tasks = append(s.Tasks, state.Task{Name: "task-" + strconv.Itoa(i), State: state.Waiting})
 	}
-	out := ansi.Strip(Render(s, "task-29", 100, 12))
+	out := ansi.Strip(Render(s, "task-29", "", 100, 12))
 	if !strings.Contains(out, "task-29") || strings.Contains(out, "task-0 ") {
 		t.Errorf("not scrolled:\n%s", out)
 	}
@@ -254,5 +254,25 @@ func TestLoaderKeepsUnchangedEvents(t *testing.T) {
 	}
 	if now, _ := ld.readEvents("t"); now[0].Text != "error_max_turns" {
 		t.Errorf("a changed stream was not read: %v", now)
+	}
+}
+
+// cage up's screen: Ctrl-C stops cage up and says so; q does not quit it.
+func TestModelOfCageUp(t *testing.T) {
+	stops := 0
+	var model tea.Model = NewModel(func(string) Snapshot { return Snapshot{} }, time.Hour, func() { stops++ })
+	if _, cmd := model.Update(tea.KeyPressMsg{Code: 'q', Text: "q"}); cmd != nil {
+		t.Error("q does something on cage up's screen")
+	}
+	model, cmd := model.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if stops != 1 || cmd != nil {
+		t.Errorf("ctrl+c: %d stops, cmd %v", stops, cmd)
+	}
+	if !strings.Contains(ansi.Strip(model.View().Content), "ctrl+c again stops them now") {
+		t.Error("the screen does not say it stops")
+	}
+	model.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if stops != 2 {
+		t.Errorf("%d stops", stops)
 	}
 }

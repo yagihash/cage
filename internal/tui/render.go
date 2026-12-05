@@ -26,9 +26,10 @@ var (
 // by name.
 var partOrder = []string{"up", "proxy", "gate", "review", "dispatch", "developer", "planner"}
 
-// Render draws s, with the task named sel selected, in w columns and h rows.
-// It only draws: everything comes from s.
-func Render(s Snapshot, sel string, w, h int) string {
+// Render draws s, with the task named sel selected and the keys of help at
+// the bottom, in w columns and h rows. It only draws: everything comes
+// from s.
+func Render(s Snapshot, sel, help string, w, h int) string {
 	if w <= 0 || h <= 0 {
 		w, h = 80, 24
 	}
@@ -41,7 +42,7 @@ func Render(s Snapshot, sel string, w, h int) string {
 	if len(parts) > h/3 { // the tasks keep most of the screen
 		parts = parts[:h/3]
 	}
-	help := fit(faint.Render("↑/↓ select   q quit"), w)
+	help = fit(faint.Render(help), w)
 	body := max(h-2-len(parts), 1)
 	left := w * 2 / 5
 	right := w - left - 1

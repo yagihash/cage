@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -41,13 +43,42 @@ func runWatch(ctx context.Context, env Env, args []string) error {
 	}
 	ld := tui.NewLoader(l.State(), filepath.Join(l.Logs(), upLogName), upLogKeep)
 	defer ld.Close()
-	m := tui.NewModel(func(sel string) tui.Snapshot { return ld.Load(ctx, sel) }, time.Second)
+	m := tui.NewModel(func(sel string) tui.Snapshot { return ld.Load(ctx, sel) }, time.Second, nil)
 	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(env.Stdin), tea.WithOutput(env.Stdout)).Run()
 	if errors.Is(err, tea.ErrInterrupted) || ctx.Err() != nil && errors.Is(err, tea.ErrProgramKilled) {
 		return nil // stopped by a signal, as asked
 	}
 	return err
 }
+
+// showScreen shows the screen on the terminal (in, tty) while cage up
+// runs, and returns what takes it away; its own failure is logged to log. It lives on while cage up stops, and
+// shows that. Ctrl-C, which the screen reads as a key, stops cage up as
+// the signal does (ADR-067): the first waits for the developers that run,
+// the second stops them now.
+func showScreen(in io.Reader, tty, log io.Writer, stateDir, upLog string) func() {
+	ld := tui.NewLoader(stateDir, upLog, upLogKeep)
+	ctx := context.Background() // not cage up's: the screen shows its stop
+	m := tui.NewModel(func(sel string) tui.Snapshot { return ld.Load(ctx, sel) }, time.Second, interruptSelf)
+	// The signals are cage up's (main's); Bubble Tea's own would take the
+	// screen away at the first.
+	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(tty), tea.WithoutSignalHandler())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := p.Run(); err != nil {
+			newLogger(log).Warn("the screen ended", "component", "up", "err", err)
+		}
+	}()
+	return func() {
+		p.Quit()
+		<-done
+		ld.Close()
+	}
+}
+
+// interruptSelf sends this process SIGINT: Ctrl-C, read as a key.
+func interruptSelf() { syscall.Kill(os.Getpid(), syscall.SIGINT) }
 
 // terminal reports whether f is a terminal.
 func terminal(f any) bool {

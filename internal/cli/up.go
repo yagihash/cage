@@ -74,9 +74,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// Everything cage up prints also goes to logs/up.log, rotated by cage.
 	// The log is best effort: one that cannot be opened or written never
 	// stops the parts nor what the terminal shows; it is tried again.
-	upLog, err := openUpLog(l.Logs())
-	if err != nil {
-		newLogger(env.Stderr).Warn("cannot open the log; going on, and trying it again", "component", "up", "err", err)
+	upLog, logErr := openUpLog(l.Logs())
+	if logErr != nil {
+		newLogger(env.Stderr).Warn("cannot open the log; going on, and trying it again", "component", "up", "err", logErr)
 	}
 	defer upLog.Close()
 	// Main prints the error cage up ends with on the terminal; the log
@@ -86,10 +86,22 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 			newLogger(upLog).Error("cage up ended", "component", "up", "err", err)
 		}
 	}()
-	// The log comes first: a terminal that fails (gone, a full disk) stops
-	// MultiWriter at it, and the log is then the only record left.
-	env.Stdout = io.MultiWriter(bestEffort{upLog}, env.Stdout)
-	env.Stderr = io.MultiWriter(bestEffort{upLog}, env.Stderr)
+	// On a terminal, with the log open, cage up shows the screen, drawn
+	// from up.log and the state: what it logs goes to up.log only
+	// (ADR-20261205T051926Z-05a1ad1b). Otherwise it logs on the terminal
+	// too.
+	if logErr == nil && terminal(env.Stdin) && terminal(env.Stdout) {
+		tty := env.Stdout
+		env.Stdout, env.Stderr = bestEffort{upLog}, bestEffort{upLog}
+		stopScreen := showScreen(env.Stdin, tty, env.Stderr, l.State(), upLog.path)
+		defer stopScreen()
+	} else {
+		// The log comes first: a terminal that fails (gone, a full disk)
+		// stops MultiWriter at it, and the log is then the only record
+		// left.
+		env.Stdout = io.MultiWriter(bestEffort{upLog}, env.Stdout)
+		env.Stderr = io.MultiWriter(bestEffort{upLog}, env.Stderr)
+	}
 	// The parts write at once: their lines must not mix, and a writer that
 	// is not safe for that (a test's buffer) must not see two at a time.
 	env.Stdout, env.Stderr = &lockedWriter{w: env.Stdout}, &lockedWriter{w: env.Stderr}

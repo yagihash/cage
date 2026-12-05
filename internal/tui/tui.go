@@ -134,14 +134,21 @@ func open(ts []state.Task) []state.Task {
 type Model struct {
 	load     func(selected string) Snapshot
 	interval time.Duration
+	// stop, when set, is what Ctrl-C does instead of quitting: the screen
+	// is cage up's, and stops it; stops counts the presses.
+	stop     func()
+	stops    int
 	snap     Snapshot
 	selected string
 	w, h     int
 }
 
 // NewModel is a screen that loads a snapshot with load every interval.
-func NewModel(load func(selected string) Snapshot, interval time.Duration) Model {
-	return Model{load: load, interval: interval}
+// With stop, it is cage up's: Ctrl-C calls stop, and the screen goes when
+// it is quit from outside (Program.Quit). Without, it is cage watch's: q
+// and Ctrl-C quit it.
+func NewModel(load func(selected string) Snapshot, interval time.Duration, stop func()) Model {
+	return Model{load: load, interval: interval, stop: stop}
 }
 
 // snapMsg is a snapshot loaded; one that a tick asked for asks for the
@@ -187,12 +194,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "q", "ctrl+c":
-			return m, tea.Quit
-		case "up", "k":
+		switch k := msg.String(); {
+		case k == "ctrl+c" && m.stop != nil:
+			m.stop()
+			m.stops++
+			return m, nil
+		case k == "q" || k == "ctrl+c":
+			if m.stop == nil {
+				return m, tea.Quit
+			}
+		case k == "up" || k == "k":
 			return m.move(-1)
-		case "down", "j":
+		case k == "down" || k == "j":
 			return m.move(1)
 		}
 	}
@@ -214,10 +227,21 @@ func (m Model) move(d int) (tea.Model, tea.Cmd) {
 	return m, m.loadCmd(false)
 }
 
+// help is the line of keys at the bottom.
+func (m Model) help() string {
+	switch {
+	case m.stop == nil:
+		return "↑/↓ select   q quit"
+	case m.stops == 0:
+		return "↑/↓ select   ctrl+c stop cage up"
+	}
+	return "stopping: waiting for the developers that run   ctrl+c again stops them now"
+}
+
 func (m Model) isSelected(t state.Task) bool { return t.Name == m.selected }
 
 func (m Model) View() tea.View {
-	v := tea.NewView(Render(m.snap, m.selected, m.w, m.h))
+	v := tea.NewView(Render(m.snap, m.selected, m.help(), m.w, m.h))
 	v.AltScreen = true
 	return v
 }

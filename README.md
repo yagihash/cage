@@ -64,7 +64,7 @@ In the project directory (the operator adds tasks and starts `cage up` for you, 
 
 ```sh
 cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
-cage up                                            # runs in the foreground; Ctrl-C stops it
+cage up                                            # runs in the foreground, showing the screen on a terminal; Ctrl-C stops it
 cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
 ```
 
