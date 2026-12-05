@@ -26,7 +26,11 @@ const (
 	// for: without it, the planner is not started
 	// (ADR-061). Only the user writes it.
 	PlannerPrompt = "prompts/planner.md"
-	Goals         = "goals.md"
+
+	// SkillsDir holds the project's skills for each agent: <role>/<name>/SKILL.md
+	// under it, the role being developer, reviewer or planner.
+	SkillsDir = "skills"
+	Goals     = "goals.md"
 	// GatePolicy is optional: without it, the gate has no project policy.
 	GatePolicy = "policy/gate.rego"
 )
@@ -113,6 +117,8 @@ func PartsDir(l layout.Layout) string { return filepath.Join(l.State(), "config"
 var (
 	DefaultAllowRead = []string{"~/.local/share/mise/installs/jactionlint"}
 	DefaultPath      = []string{"~/.local/share/mise/installs/jactionlint/latest"}
+	// DeveloperSkills are the skills cage ships that the developer is given.
+	DeveloperSkills = []string{"pr"}
 )
 
 // header starts every file WriteParts writes.
@@ -166,7 +172,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	who := p.GitHub
 	base := filepath.Join(l.Repos(), filepath.FromSlash(repo))
 	agentFor := func(role string, a Agents) agent.Config {
-		return agent.Config{
+		c := agent.Config{
 			Proxy:     ps.Proxy,
 			Worktree:  filepath.Join(l.Worktrees(), role),
 			Claude:    claude,
@@ -175,7 +181,12 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Tasks:     agent.Tasks{Repository: repo, Base: base},
 			AllowRead: append(append([]string{filepath.Join(base, ".git", "objects")}, DefaultAllowRead...), p.AllowRead...),
 			Path:      DefaultPath,
+			Skills:    filepath.Join(w.ProjectDir, SkillsDir, skillRole[role]),
 		}
+		if role == DeveloperRole {
+			c.DefaultSkills = DeveloperSkills
+		}
+		return c
 	}
 	reviewCfg := review.Config{
 		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
@@ -309,3 +320,6 @@ func (w *Workspace) claude() (string, error) {
 	}
 	return c, nil
 }
+
+// skillRole is the directory under SkillsDir of each role's skills.
+var skillRole = map[string]string{DeveloperRole: "developer", ReviewerRole: "reviewer", PlannerRole: "planner"}

@@ -46,6 +46,14 @@ type Config struct {
 	// AllowRead adds places the agent may read: directories, with all
 	// under them, or files.
 	AllowRead []string `yaml:"allow_read"`
+	// Skills is a directory of the project's skills for this role: one
+	// directory for each, holding its SKILL.md. They go to the agent as a
+	// plugin (--plugin-dir), with the ones DefaultSkills names. Empty or
+	// missing means none of the project's.
+	Skills string `yaml:"skills"`
+	// DefaultSkills names the skills cage ships that the role is given. A
+	// skill of the project with the same name takes the place of one.
+	DefaultSkills []string `yaml:"default_skills"`
 	// Path are directories put on the agent's PATH after its own bin and
 	// before the system's. Each must be inside allow_read
 	// (ADR-060).
@@ -89,7 +97,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	c.dir = realPath(filepath.Dir(abs))
 	c.path = filepath.Join(c.dir, filepath.Base(abs))
-	paths := []*string{&c.Proxy, &c.Worktree, &c.DataDir, &c.Tasks.Base, &c.Tasks.Worktrees}
+	paths := []*string{&c.Proxy, &c.Worktree, &c.DataDir, &c.Skills, &c.Tasks.Base, &c.Tasks.Worktrees}
 	if c.Claude != "" && strings.ContainsRune(c.Claude, '/') {
 		paths = append(paths, &c.Claude)
 	}
@@ -126,6 +134,9 @@ func LoadConfig(path string) (Config, error) {
 		if strings.ContainsRune(p, ':') || !slices.ContainsFunc(c.AllowRead, func(a string) bool { return within(p, a) }) {
 			errs = append(errs, fmt.Errorf("path %q must be inside allow_read, without a colon", p))
 		}
+	}
+	if _, err := pluginFiles(c.DefaultSkills, c.Skills); err != nil {
+		errs = append(errs, err)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
@@ -236,6 +247,9 @@ type Launch struct {
 	// Hook is the reference-transaction hook git-remote-cage needs
 	// (ADR-013), written to Dir/hooks.
 	Hook []byte
+	// Plugin is the files of the role's skills' plugin, by their paths
+	// under Dir/plugin. Empty means no plugin.
+	Plugin map[string][]byte
 	// Cage is cage's own executable, as started (a Homebrew link survives
 	// upgrades). Dir/bin/git-remote-cage links to it, and Dir/bin comes
 	// first in the agent's PATH: no directory of the user's is opened.
@@ -317,7 +331,16 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// per worktree, that is per task (ADR-028): a task's agent must not
 	// change what another task builds through a shared module cache.
 	cache := filepath.Join(dir, cacheDir, cacheKey(c.Worktree))
+	plugin, err := pluginFiles(c.DefaultSkills, c.Skills)
+	if err != nil {
+		return Launch{}, err
+	}
 	allowRead := append(append([]string{}, systemRead...), c.Worktree, gitConfig, gh, hooks, bin, exe, realPath(exe), caCert, tmpDir, cache)
+	if len(plugin) > 0 {
+		// What a skill refers to is read through Read and Bash; Claude Code
+		// loads SKILL.md itself. Read only: the plugin is not in allowWrite.
+		allowRead = append(allowRead, filepath.Join(dir, pluginDir))
+	}
 	// Files among them, for the Read rules (the rest are directories); some
 	// are written only after Plan, so the disk cannot tell.
 	readFiles := map[string]bool{gitConfig: true, exe: true, realPath(exe): true, caCert: true}
@@ -468,6 +491,10 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		claude = "claude"
 	}
 	args := []string{"--settings", filepath.Join(dir, settingsFile), "--setting-sources", "", "--strict-mcp-config"}
+	if len(plugin) > 0 {
+		// A plugin of its own, for skills: no setting source brings any in.
+		args = append(args, "--plugin-dir", filepath.Join(dir, pluginDir))
+	}
 	if c.Model != "" {
 		args = append(args, "--model", c.Model)
 	}
@@ -497,7 +524,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	return Launch{
 		Role: role, Dir: dir, TmpDir: tmpDir, Settings: append(sj, '\n'), GitConfig: []byte(gc),
-		Hook: []byte(remotehelper.HookScript), Cage: exe, DataDir: dataDir, Owner: c.path, Cache: cache,
+		Hook: []byte(remotehelper.HookScript), Plugin: plugin, Cage: exe, DataDir: dataDir, Owner: c.path, Cache: cache,
 		Claude: claude, Args: args, Env: sortedEnv(env), Worktree: c.Worktree,
 	}, nil
 }

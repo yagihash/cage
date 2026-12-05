@@ -42,6 +42,7 @@ yagihash/cages/                   (git 管理)
     cage.yaml                     # 対象リポジトリ（複数可）、役割と App の対応、proxy、エージェント、指標
     policy/*.rego                 # gate / dispatch / 監視 のポリシー
     prompts/                      # 各役割のプロンプト
+    skills/<役割>/<名前>/SKILL.md  # 各役割に渡す skill（任意。developer には cage の pr skill が既定で付く）
     goals.md                      # ゴールと方針（planner が読む。ユーザーか operator が書き、cage のエージェントは書けない）
 
 ~/.local/share/cage/projects/rivus/   (git 管理外)
@@ -236,7 +237,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 - 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json を生成し、決めた環境変数だけで Claude Code を起動する（`cage agent run`。[ADR-026](./adr/026.md)）。
 - エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012.md)）。
   - 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する（ADR-026）。ほかに読ませたい場所（ディレクトリかファイル）は、`cage.yaml` の `allow_read` に書く。ユーザーが mise で入れた jactionlint は、いつも読ませ、PATH にも置く（[ADR-060](./adr/060.md)）。
-  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。
+  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。skill は、cage が起動のたびに作る読み取り専用の plugin（`--plugin-dir`）で渡す。developer には cage の `pr` skill（ラベルの付け方）が既定で付き、プロジェクトの `skills/<役割>/<名前>/` で足したり、同じ名前で置き換えたりできる（[ADR-20261205T171243Z-f17f205e](./adr/draft/20261205T171243Z-f17f205e.md)）。
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
 - 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
