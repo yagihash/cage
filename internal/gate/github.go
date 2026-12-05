@@ -603,7 +603,7 @@ func (g *GitHub) mine(ctx context.Context, repo, sha string) (*checkRun, error) 
 // GitHub takes the latest check run of a name. A pass is a new run too, never
 // the waiting run completed as a success: GitHub's auto-merge did not merge
 // pull requests whose waiting run was (yagihash/rivus-bench#160, #175), and
-// merged those that got a new run (ADR-20261205T050852Z-cfa7d3fc). The
+// merged those that got a new run (ADR-075). The
 // waiting run is closed as cancelled first, a second before the pass, so
 // that no run of the gate is left unfinished and the pass is the latest.
 func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool, error) {
