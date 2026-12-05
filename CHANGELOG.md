@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.10.1](https://github.com/yagihash/cage/compare/v0.10.0...v0.10.1) - 2026-12-05
+
+### Bug Fixes
+- fix(tui): line up the task list's names and states in columns by @yagihash in https://github.com/yagihash/cage/pull/247
+
 ## [v0.10.0](https://github.com/yagihash/cage/compare/v0.9.2...v0.10.0) - 2026-12-05
 
 ### Features
