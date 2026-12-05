@@ -128,6 +128,13 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			}
 			return nil
 		},
+		// The reviewer approved the head, and the user's change request still
+		// stands on an older commit: ask the user to look again. Once the
+		// reviewer's App has asked, the gate wants the user's approval of the
+		// head, not only the end of the change request (ADR-029).
+		AskUser: func(ctx context.Context, t review.Target) error {
+			return gh.RequestReview(ctx, t.Repo, t.N, cfg.User)
+		},
 		Interval: cfg.IntervalDuration(),
 		// review.yaml is read again for it at every round; a file that
 		// does not load keeps the number in use.
