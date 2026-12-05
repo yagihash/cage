@@ -197,3 +197,12 @@ func TestUpOutsideAProject(t *testing.T) {
 		t.Errorf("stderr = %q", errb.String())
 	}
 }
+
+// cage watch needs a terminal: keys are read from stdin.
+func TestWatchNeedsATerminal(t *testing.T) {
+	env, _, _ := testEnv(t.TempDir())
+	err := runWatch(context.Background(), env, nil)
+	if err == nil || !strings.Contains(err.Error(), "needs a terminal") {
+		t.Errorf("err = %v", err)
+	}
+}

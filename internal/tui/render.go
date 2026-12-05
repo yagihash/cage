@@ -1,0 +1,213 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/yagihash/cage/internal/state"
+	"github.com/yagihash/cage/internal/tui/source"
+)
+
+var (
+	bold     = lipgloss.NewStyle().Bold(true)
+	faint    = lipgloss.NewStyle().Faint(true)
+	selected = lipgloss.NewStyle().Reverse(true)
+	warn     = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	bad      = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	good     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+)
+
+// partOrder is the order of the parts below the tasks; others come after,
+// by name.
+var partOrder = []string{"up", "proxy", "gate", "review", "dispatch", "developer", "planner"}
+
+// Render draws s, with the task named sel selected, in w columns and h rows.
+// It only draws: everything comes from s.
+func Render(s Snapshot, sel string, w, h int) string {
+	if w <= 0 || h <= 0 {
+		w, h = 80, 24
+	}
+	head := fit(bold.Render("cage")+"  "+runLine(s), w)
+	parts := partLines(s.Run, w)
+	if len(parts) > h/3 { // the tasks keep most of the screen
+		parts = parts[:h/3]
+	}
+	help := fit(faint.Render("↑/↓ select   q quit"), w)
+	body := max(h-2-len(parts), 1)
+	left := w * 2 / 5
+	right := w - left - 1
+	lc, rc := taskLines(s, sel, left, body), detailLines(s, sel, right, body)
+	lines := []string{head}
+	for i := range body {
+		lines = append(lines, pad(lc[i], left)+faint.Render("│")+rc[i])
+	}
+	lines = append(lines, parts...)
+	lines = append(lines, help)
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// runLine says whether the latest cage up runs.
+func runLine(s Snapshot) string {
+	up := s.Run.Up
+	switch {
+	case up.PID == 0:
+		return faint.Render("no cage up has run yet")
+	case !up.Stopped.IsZero():
+		return warn.Render(fmt.Sprintf("cage up stopped at %s", clock(up.Stopped)))
+	case !s.Alive:
+		return bad.Render(fmt.Sprintf("cage up is not running (pid %d is gone)", up.PID))
+	}
+	return good.Render(fmt.Sprintf("cage up %s running since %s (pid %d)", up.Version, clock(up.Started), up.PID))
+}
+
+// taskLines are h lines of the open tasks, w wide.
+func taskLines(s Snapshot, sel string, w, h int) []string {
+	lines := make([]string, 0, h)
+	if s.TasksErr != nil {
+		lines = append(lines, bad.Render(fit(s.TasksErr.Error(), w)))
+	} else if len(s.Tasks) == 0 {
+		lines = append(lines, faint.Render("no open task"))
+	}
+	for _, t := range s.Tasks {
+		mark := "  "
+		if source.NeedsUser(t) {
+			mark = warn.Render("! ")
+		}
+		line := mark + fit(fmt.Sprintf("%s %s  %s", t.Name, t.State, source.Clean(t.Title)), w-2)
+		if t.Name == sel {
+			line = selected.Render(pad(line, w))
+		}
+		lines = append(lines, line)
+	}
+	return rows(lines, h)
+}
+
+// detailLines are h lines of the selected task: what it is, what it waits
+// for, and its developer's latest events, the newest at the bottom.
+func detailLines(s Snapshot, sel string, w, h int) []string {
+	i := slices.IndexFunc(s.Tasks, func(t state.Task) bool { return t.Name == sel })
+	if i < 0 {
+		return rows(nil, h)
+	}
+	t := s.Tasks[i]
+	lines := []string{
+		bold.Render(fit(source.Clean(t.Title), w)),
+		faint.Render(fit(fmt.Sprintf("%s · %s · updated %s", t.Name, t.State, clock(t.UpdatedAt)), w)),
+	}
+	if t.Question != "" {
+		lines = append(lines, warn.Render(fit("waits for you: "+source.Clean(t.Question), w)))
+	}
+	lines = append(lines, "")
+	head := len(lines)
+	var evs []string
+	switch {
+	case s.Selected != sel:
+		evs = []string{faint.Render("reading…")}
+	case s.EventsErr != nil:
+		evs = []string{bad.Render(fit(s.EventsErr.Error(), w))}
+	case len(s.Events) == 0:
+		evs = []string{faint.Render("no developer run yet")}
+	}
+	if s.Selected == sel {
+		for _, e := range s.Events {
+			evs = append(evs, eventLine(e, w))
+		}
+	}
+	if room := h - head; len(evs) > room {
+		evs = evs[len(evs)-max(room, 0):]
+	}
+	return rows(append(lines, evs...), h)
+}
+
+// eventLine is one event of a developer, w wide.
+func eventLine(e source.Event, w int) string {
+	switch e.Kind {
+	case "tool":
+		return faint.Render("$ ") + fit(e.Text, w-2)
+	case "result":
+		return bold.Render("= " + fit(e.Text, w-2))
+	}
+	return "» " + fit(e.Text, w-2)
+}
+
+// partLines are a line a part of the latest cage up: its last record, and
+// its last warning or error when there is one.
+func partLines(run source.Parts, w int) []string {
+	names := make([]string, 0, len(run.Parts))
+	for n := range run.Parts {
+		names = append(names, n)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		ia, ib := rank(a), rank(b)
+		if ia != ib {
+			return ia - ib
+		}
+		return strings.Compare(a, b)
+	})
+	var lines []string
+	for _, n := range names {
+		p := run.Parts[n]
+		line := fmt.Sprintf("%-9s %s %s", n, clock(p.Last.Time), p.Last.Msg)
+		if !p.LastProblem.Time.IsZero() {
+			st := warn
+			if p.LastProblem.Level == "ERROR" {
+				st = bad
+			}
+			line += "   " + st.Render(fmt.Sprintf("%s %s %s", p.LastProblem.Level, clock(p.LastProblem.Time), p.LastProblem.Msg))
+		}
+		lines = append(lines, fit(line, w))
+	}
+	return lines
+}
+
+func rank(name string) int {
+	if i := slices.Index(partOrder, name); i >= 0 {
+		return i
+	}
+	return len(partOrder)
+}
+
+// rows is lines made exactly h long: cut at the end, or filled with empty
+// lines.
+func rows(lines []string, h int) []string {
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return lines
+}
+
+// fit is s cut to w columns.
+func fit(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	return ansi.Truncate(s, w, "…")
+}
+
+// pad is s filled with spaces to w columns, or cut to them.
+func pad(s string, w int) string {
+	s = fit(s, w)
+	if n := w - lipgloss.Width(s); n > 0 {
+		s += strings.Repeat(" ", n)
+	}
+	return s
+}
+
+// clock is t as the local time of day, or a dash.
+func clock(t time.Time) string {
+	if t.IsZero() {
+		return "--:--:--"
+	}
+	return t.Local().Format("15:04:05")
+}
