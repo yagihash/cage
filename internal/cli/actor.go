@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -287,9 +288,17 @@ type result struct {
 // event a line): the last result event. A stream with none, or that cannot
 // be read, has no result.
 func readResult(path string) (result, bool) {
+	r, ok, _ := readResultErr(path)
+	return r, ok
+}
+
+// readResultErr is readResult, with the error of a stream that cannot be
+// read. Only lines that name the result type are decoded: the stream is
+// mostly the developer's messages and tool output.
+func readResultErr(path string) (result, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return result{}, false
+		return result{}, false, err
 	}
 	defer f.Close()
 	var last result
@@ -298,11 +307,14 @@ func readResult(path string) (result, bool) {
 	for {
 		line, err := br.ReadBytes('\n')
 		var r result
-		if json.Unmarshal(line, &r) == nil && r.Type == "result" {
+		if bytes.Contains(line, []byte(`"result"`)) && json.Unmarshal(line, &r) == nil && r.Type == "result" {
 			last, found = r, true
 		}
+		if err == io.EOF {
+			return last, found, nil
+		}
 		if err != nil {
-			return last, found
+			return last, found, err
 		}
 	}
 }
@@ -530,7 +542,11 @@ func (b bestEffort) Write(p []byte) (int, error) {
 // logged and the task is left as it is.
 func (a *AgentActor) keepSession(name, resultPath string, runErr error) {
 	log := a.Log.With("task", name, "result", resultPath)
-	r, ok := readResult(resultPath)
+	r, ok, err := readResultErr(resultPath)
+	if err != nil {
+		log.Error("cannot read the developer's stream", "err", err)
+		return
+	}
 	if !ok || r.SessionID == "" {
 		log.Warn("the developer ended with no session id; the task is left as it is", "run_err", runErr, "has_result", ok)
 		return
