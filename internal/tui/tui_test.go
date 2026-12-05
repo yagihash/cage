@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -50,10 +52,13 @@ func TestRender(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(out)
-	for _, want := range []string{"cage up 0.9.3 running since", "(pid 42)", "! 00002-wise-owl design_question", "waits for you: SQLite or files?", "» Reading the code.", "$ Bash go test ./...", "= success", "proxy", "ERROR", "cannot read", "q quit"} {
+	for _, want := range []string{"cage up 0.9.3 running since", "(pid 42)", "waits for you: SQLite or files?", "» Reading the code.", "$ Bash go test ./...", "= success", "proxy", "ERROR", "cannot read", "q quit"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in:\n%s", want, plain)
 		}
+	}
+	if !regexp.MustCompile(`! 00002-wise-owl +design_question`).MatchString(plain) {
+		t.Errorf("the list has no state:\n%s", plain)
 	}
 	// proxy comes before gate, as cage up starts them.
 	if strings.Index(plain, "proxy ") > strings.Index(plain, "gate  ") {
@@ -285,5 +290,33 @@ func TestModelHelpAfterTwoStops(t *testing.T) {
 	}
 	if _, cmd := m.Update(tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl}); cmd == nil || cmd() != tea.Suspend() {
 		t.Error("ctrl+z does not suspend")
+	}
+}
+
+// The tasks' states and titles start in the same column whatever the
+// names' and states' lengths.
+func TestRenderTaskColumns(t *testing.T) {
+	s := snapshot()
+	s.Tasks = []state.Task{
+		{Name: "00184-mighty-donkey", Title: "First", State: state.DesignQuestion},
+		{Name: "00185-tawny-rabbit", Title: "Second", State: state.Running},
+		{Name: "00181-topaz-hamster", Title: "Third", State: state.Waiting},
+	}
+	out := ansi.Strip(Render(s, "00185-tawny-rabbit", "", 160, 20))
+	var states, titles []int
+	for _, l := range strings.Split(out, "\n") {
+		for _, tk := range s.Tasks {
+			if strings.Contains(l, tk.Name+" ") && strings.Contains(l, tk.Title) {
+				states = append(states, strings.Index(l, string(tk.State)))
+				titles = append(titles, strings.Index(l, tk.Title))
+			}
+		}
+	}
+	if len(states) != 3 || slices.Max(states) != slices.Min(states) || slices.Max(titles) != slices.Min(titles) {
+		t.Errorf("columns: states at %v, titles at %v in:\n%s", states, titles, out)
+	}
+	// Too narrow for the columns: each title still shows.
+	if narrow := ansi.Strip(Render(s, "00185-tawny-rabbit", "", 100, 20)); !strings.Contains(narrow, "running  Sec") {
+		t.Errorf("narrow:\n%s", narrow)
 	}
 }
