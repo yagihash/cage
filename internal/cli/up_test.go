@@ -409,6 +409,27 @@ func TestRotatingLog(t *testing.T) {
 	}
 }
 
+// With a header, each file a rotation makes starts with it.
+func TestRotatingLogHeader(t *testing.T) {
+	dir := t.TempDir()
+	r, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.max, r.keep = 12, 3
+	r.setHeader(func() []byte { return []byte("head\n") })
+	for _, line := range []string{"aaaa\n", "bbbb\n", "cccc\n"} {
+		r.Write([]byte(line))
+	}
+	path := filepath.Join(dir, "up.log")
+	for p, want := range map[string]string{path + ".1": "aaaa\nbbbb\n", path: "head\ncccc\n"} {
+		if b, _ := os.ReadFile(p); string(b) != want {
+			t.Errorf("%s = %q, want %q", filepath.Base(p), b, want)
+		}
+	}
+}
+
 func TestGitHubRemote(t *testing.T) {
 	for url, want := range map[string]string{
 		"https://github.com/yagihash/cages.git":  "yagihash/cages",
