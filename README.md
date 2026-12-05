@@ -64,7 +64,8 @@ In the project directory (the operator adds tasks and starts `cage up` for you, 
 
 ```sh
 cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
-cage up                                            # runs in the foreground; Ctrl-C stops it
+cage up                                            # runs in the foreground, showing the screen on a terminal; Ctrl-C stops it
+cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
 ```
 
 Ctrl-C (or SIGINT, SIGTERM) stops `cage up` once the developers that run have ended; it logs which it waits for. A second Ctrl-C (or a SIGHUP, when the terminal goes away) stops them now: their tasks stay running, and their sessions are resumed at the next `cage up`. The proxy stops last, so that the developers it waits for keep their network.

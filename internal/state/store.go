@@ -532,8 +532,22 @@ func OpenReadOnly(stateDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openReadOnly(path, "a dry run does not make it")
+}
+
+// OpenCurrentReadOnly is OpenReadOnly of the store under its current name
+// (DBFile) only: a store not yet moved from its old name is missing. It is
+// what a reader that runs beside cage up opens, for each read: cage up
+// moves the old store only while no other connection has it open (ADR-066).
+func OpenCurrentReadOnly(stateDir string) (*Store, error) {
+	return openReadOnly(filepath.Join(stateDir, DBFile), "cage makes it, and cage up moves an older one to it")
+}
+
+// openReadOnly opens the store at path to read it; hint says, of a store
+// that is not there, what makes it.
+func openReadOnly(path, hint string) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("state store %s: %w (a dry run does not make it)", path, err)
+		return nil, fmt.Errorf("state store %s: %w (%s)", path, err, hint)
 	}
 	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?mode=ro&_pragma=busy_timeout(15000)")
 	if err != nil {

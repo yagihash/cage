@@ -325,3 +325,27 @@ func TestTaskOfBranch(t *testing.T) {
 		}
 	}
 }
+
+// A task's developer streams go with it; another task's stay.
+func TestRemoveTaskRemovesItsStreams(t *testing.T) {
+	c := taskConfig(t)
+	name, other := claimN(t, c, 1), claimN(t, c, 2)
+	dir := filepath.Join(c.StateDir(), "sessions")
+	os.MkdirAll(dir, 0o700)
+	mine := []string{name + "-20261205T054544.650549000Z.jsonl", name + "-20261205T054544.650549000Z.stderr", name + "-20261201T000000.000000000Z.json"}
+	theirs := other + "-20261205T054544.650549000Z.jsonl"
+	for _, f := range append(mine, theirs) {
+		os.WriteFile(filepath.Join(dir, f), []byte("{}"), 0o600)
+	}
+	if err := c.RemoveTask(name); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range mine {
+		if _, err := os.Lstat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("%s is still there", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, theirs)); err != nil {
+		t.Errorf("another task's stream went: %v", err)
+	}
+}

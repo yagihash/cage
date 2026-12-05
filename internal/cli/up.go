@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -73,9 +74,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// Everything cage up prints also goes to logs/up.log, rotated by cage.
 	// The log is best effort: one that cannot be opened or written never
 	// stops the parts nor what the terminal shows; it is tried again.
-	upLog, err := openUpLog(l.Logs())
-	if err != nil {
-		newLogger(env.Stderr).Warn("cannot open the log; going on, and trying it again", "component", "up", "err", err)
+	upLog, logErr := openUpLog(l.Logs())
+	if logErr != nil {
+		newLogger(env.Stderr).Warn("cannot open the log; going on, and trying it again", "component", "up", "err", logErr)
 	}
 	defer upLog.Close()
 	// Main prints the error cage up ends with on the terminal; the log
@@ -85,17 +86,53 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 			newLogger(upLog).Error("cage up ended", "component", "up", "err", err)
 		}
 	}()
-	// The log comes first: a terminal that fails (gone, a full disk) stops
-	// MultiWriter at it, and the log is then the only record left.
-	env.Stdout = io.MultiWriter(bestEffort{upLog}, env.Stdout)
-	env.Stderr = io.MultiWriter(bestEffort{upLog}, env.Stderr)
+	// On a terminal, with the log open, cage up shows the screen, drawn
+	// from up.log and the state: what it logs goes to up.log only
+	// (ADR-20261205T051926Z-05a1ad1b). Otherwise it logs on the terminal
+	// too.
+	// From the background (cage up &) it does not take the terminal.
+	if logErr == nil && foregroundTerminal(env.Stdin) && terminal(env.Stdout) {
+		tty, ttyErr := env.Stdout, env.Stderr
+		out, errOut := &swapWriter{w: bestEffort{upLog}}, &swapWriter{w: bestEffort{upLog}}
+		env.Stdout, env.Stderr = out, errOut
+		stopScreen := showScreen(env.Stdin, tty, l.State(), upLog.path, func(err error) {
+			// The screen is gone: cage up logs on the terminal again, as
+			// without it.
+			out.set(io.MultiWriter(bestEffort{upLog}, tty))
+			errOut.set(io.MultiWriter(bestEffort{upLog}, ttyErr))
+			newLogger(errOut).Warn("the screen ended; logging on the terminal", "component", "up", "err", err)
+		})
+		defer func() {
+			stopScreen()
+			// Why it ended, in detail, was logged only there.
+			if err != nil {
+				err = fmt.Errorf("%w (see %s)", err, upLog.path)
+			}
+		}()
+	} else {
+		// The log comes first: a terminal that fails (gone, a full disk)
+		// stops MultiWriter at it, and the log is then the only record
+		// left.
+		env.Stdout = io.MultiWriter(bestEffort{upLog}, env.Stdout)
+		env.Stderr = io.MultiWriter(bestEffort{upLog}, env.Stderr)
+	}
 	// The parts write at once: their lines must not mix, and a writer that
 	// is not safe for that (a test's buffer) must not see two at a time.
 	env.Stdout, env.Stderr = &lockedWriter{w: env.Stdout}, &lockedWriter{w: env.Stderr}
 	// cage up logs as the parts do (logfmt on stderr), so that the terminal
 	// and up.log read alike. Each run starts with this line.
 	ulog := newLogger(env.Stderr).With("component", "up")
-	ulog.Info("cage up started", "version", Version, "project", w.Project.Name)
+	// The pid tells a reader of the log (the TUI) whether this run is still
+	// alive: one killed writes no "stopped" line.
+	ulog.Info("cage up started", "version", Version, "project", w.Project.Name, "pid", os.Getpid())
+	// A rotation drops the oldest file, and with it, at last, the line
+	// above: each new file starts with what it said.
+	started := time.Now()
+	upLog.setHeader(func() []byte {
+		var b bytes.Buffer
+		newLogger(&b).Info("cage up running", "component", "up", "version", Version, "project", w.Project.Name, "pid", os.Getpid(), "started", started.Format(time.RFC3339Nano))
+		return b.Bytes()
+	})
 	ps, err := w.WriteParts(l)
 	if err != nil {
 		return err

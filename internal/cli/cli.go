@@ -184,6 +184,7 @@ func init() {
 		"key":        {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":      {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
 		"jwks":       {"export the JWKS and the OIDC discovery document", runJWKS},
+		"watch":      {"show the project's screen beside a running cage up: tasks, what its developers do, its parts", runWatch},
 		"version":    {"print the version", runVersion},
 		"completion": {"print the shell completion script (bash, zsh or fish)", runCompletion},
 	}

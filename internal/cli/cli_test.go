@@ -197,3 +197,26 @@ func TestUpOutsideAProject(t *testing.T) {
 		t.Errorf("stderr = %q", errb.String())
 	}
 }
+
+// cage watch needs a terminal: keys are read from stdin.
+func TestWatchNeedsATerminal(t *testing.T) {
+	env, _, _ := testEnv(t.TempDir())
+	err := runWatch(context.Background(), env, nil)
+	if err == nil || !strings.Contains(err.Error(), "needs a terminal") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSwapWriter(t *testing.T) {
+	var a, b bytes.Buffer
+	w := &swapWriter{w: &a}
+	w.Write([]byte("1"))
+	w.set(&b)
+	w.Write([]byte("2"))
+	if a.String() != "1" || b.String() != "2" {
+		t.Errorf("a=%q b=%q", a.String(), b.String())
+	}
+	if foregroundTerminal(&a) {
+		t.Error("a buffer is a terminal")
+	}
+}

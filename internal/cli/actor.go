@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -267,9 +269,10 @@ const endSchema = `{"type":"object","properties":{` +
 	`"report":{"type":"string","description":"What you did, and what you left out."}` +
 	`},"required":["status","report"]}`
 
-// result is the part of claude's JSON result that is read: its structure,
-// not the developer's text in result.
+// result is the part of claude's result event that is read: its
+// structure, not the developer's text in result.
 type result struct {
+	Type      string          `json:"type"`
 	SessionID string          `json:"session_id"`
 	IsError   bool            `json:"is_error"`
 	Error     json.RawMessage `json:"error"`
@@ -281,19 +284,45 @@ type result struct {
 	} `json:"structured_output"`
 }
 
+// readResult reads the result of a run from its stream (stream-json, one
+// event a line): the last result event. A stream with none, or that cannot
+// be read, has no result.
 func readResult(path string) (result, bool) {
-	var r result
-	b, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(b, &r) != nil {
-		return result{}, false
+	r, ok, _ := readResultErr(path)
+	return r, ok
+}
+
+// readResultErr is readResult, with the error of a stream that cannot be
+// read. Only lines that name the result type are decoded: the stream is
+// mostly the developer's messages and tool output.
+func readResultErr(path string) (result, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return result{}, false, err
 	}
-	return r, true
+	defer f.Close()
+	var last result
+	found := false
+	br := bufio.NewReader(f)
+	for {
+		line, err := br.ReadBytes('\n')
+		var r result
+		if bytes.Contains(line, []byte(`"result"`)) && json.Unmarshal(line, &r) == nil && r.Type == "result" {
+			last, found = r, true
+		}
+		if err == io.EOF {
+			return last, found, nil
+		}
+		if err != nil {
+			return last, found, err
+		}
+	}
 }
 
 // stderrOf is where exec keeps the stderr of the run whose result is at
 // path.
 func stderrOf(path string) string {
-	return strings.TrimSuffix(path, ".json") + ".stderr"
+	return strings.TrimSuffix(path, ".jsonl") + ".stderr"
 }
 
 // sessionGone reports whether claude said, of a resumed run, that it has no
@@ -426,9 +455,11 @@ func endedErr(path string, err error, blind bool) error {
 	return fmt.Errorf("%w: %v%s", dispatch.ErrNotStarted, err, where)
 }
 
-// exec runs the developer for the task to its end, and keeps its result in
-// a private file, as cage/task.sh does: one per run. claudeArgs go after the
-// developer's own (prompt, JSON output).
+// exec runs the developer for the task to its end, and keeps its stream
+// (stream-json, whose last event is the result) in a private file: one per
+// run. It is what a screen shows of the developer as it works
+// (ADR-20261205T051926Z-05a1ad1b). claudeArgs go after the developer's own
+// (prompt, output).
 func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	prompt, err := os.ReadFile(a.Prompt)
 	if err != nil {
@@ -442,7 +473,7 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	if err := layout.EnsurePrivateDir(dir); err != nil {
 		return "", err
 	}
-	resultPath := filepath.Join(dir, fmt.Sprintf("%s-%s.json", name, time.Now().UTC().Format("20060102T150405.000000000Z")))
+	resultPath := filepath.Join(dir, fmt.Sprintf("%s-%s.jsonl", name, time.Now().UTC().Format("20060102T150405.000000000Z")))
 	// claude says on stderr when a session is gone (sessionGone); it is
 	// kept next to the result, and still goes to the dispatcher's log. It
 	// is made first, so that a failure leaves no result without a run.
@@ -467,7 +498,7 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		stderr = io.MultiWriter(bestEffort{errFile}, bestEffort{lines})
 	}
 	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
-		"--", "--append-system-prompt", string(prompt), "--output-format", "json", "--json-schema", endSchema}, claudeArgs...)
+		"--", "--append-system-prompt", string(prompt), "--output-format", "stream-json", "--verbose", "--json-schema", endSchema}, claudeArgs...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
 	// A group of its own: the terminal's Ctrl-C does not reach it; cage
@@ -511,16 +542,13 @@ func (b bestEffort) Write(p []byte) (int, error) {
 // logged and the task is left as it is.
 func (a *AgentActor) keepSession(name, resultPath string, runErr error) {
 	log := a.Log.With("task", name, "result", resultPath)
-	b, err := os.ReadFile(resultPath)
+	r, ok, err := readResultErr(resultPath)
 	if err != nil {
-		log.Error("cannot read the developer's result", "err", err)
+		log.Error("cannot read the developer's stream", "err", err)
 		return
 	}
-	var r struct {
-		SessionID string `json:"session_id"`
-	}
-	if err := json.Unmarshal(b, &r); err != nil || r.SessionID == "" {
-		log.Warn("the developer ended with no session id; the task is left as it is", "run_err", runErr, "parse_err", err)
+	if !ok || r.SessionID == "" {
+		log.Warn("the developer ended with no session id; the task is left as it is", "run_err", runErr, "has_result", ok)
 		return
 	}
 	if err := a.Store.SetSession(context.Background(), name, r.SessionID); err != nil {

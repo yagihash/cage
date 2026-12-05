@@ -345,16 +345,25 @@ func (c Config) taskFileDirs(name string) []string {
 	return dirs
 }
 
-// RemoveTask removes the task's worktree and its generated files. It never
-// runs git: the worktree was the agent's, and is not trusted (ADR-030). The
-// caller holds the task's lock. The claim stays.
+// sessionFiles are the files the dispatcher kept of the task's developer
+// runs: their streams and stderr (state/sessions/<task>-<time>.*). A stream
+// holds what the developer read and ran, so it goes with the task.
+func (c Config) sessionFiles(name string) []string {
+	files, _ := filepath.Glob(filepath.Join(c.StateDir(), "sessions", name+"-[0-9]*T*Z.*"))
+	return files
+}
+
+// RemoveTask removes the task's worktree, its generated files and the
+// streams of its developer runs. It never runs git: the worktree was the
+// agent's, and is not trusted (ADR-030). The caller holds the task's lock.
+// The claim stays.
 func (c Config) RemoveTask(name string) error {
 	if !validWorkName(name) {
 		return fmt.Errorf("%q is not a task name", name)
 	}
 	var errs []error
 	// RemoveAll on a symbolic link removes the link, not what it names.
-	for _, d := range append([]string{c.TaskWorktree(name)}, c.taskFileDirs(name)...) {
+	for _, d := range append(append([]string{c.TaskWorktree(name)}, c.taskFileDirs(name)...), c.sessionFiles(name)...) {
 		if err := RemoveAll(d); err != nil {
 			errs = append(errs, err)
 		}

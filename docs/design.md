@@ -93,7 +93,7 @@ $ cage token github ...               # ID Token を作り、ghmint から insta
 $ cage agent run --config agent.yaml --role dev   # 役割の sandbox で Claude Code を起動する（ADR-026）
 $ cage agent run --config agent.yaml --role dev --task new      # タスクを作り（名前は cage が付ける）、その作業場所で起動する（ADR-035）
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
-$ cage agent clean --config agent.yaml                         # PR がすべて終わったタスクの作業場所と生成物を消し、タスクの状態に書く
+$ cage agent clean --config agent.yaml                         # PR がすべて終わったタスクの作業場所と生成物（developer の stream-json も）を消し、タスクの状態に書く
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける。ADR-036）
 $ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ。ADR-062）
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す

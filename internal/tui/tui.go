@@ -1,0 +1,251 @@
+// Package tui is cage's screen (ADR-20261205T051926Z-05a1ad1b): the tasks
+// and what needs the user on the left, what the selected task's developer
+// does on the right, and the parts of cage up below. It is drawn from files
+// only (package source), so that cage watch and cage up show the same.
+package tui
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yagihash/cage/internal/state"
+	"github.com/yagihash/cage/internal/tui/source"
+)
+
+// Snapshot is what the screen shows at one time.
+type Snapshot struct {
+	At time.Time
+	// Run is what up.log says of the latest cage up, and Alive whether its
+	// process runs. RunErr is why up.log could not be read.
+	Run    source.Parts
+	RunErr error
+	Alive  bool
+	// Tasks are the tasks still open, the ones that need the user first.
+	Tasks    []state.Task
+	TasksErr error
+	// Events are the latest of the selected task's developer.
+	Selected  string
+	Events    []source.Event
+	EventsErr error
+}
+
+// Loader reads a Snapshot from a project's files.
+type Loader struct {
+	StateDir string
+	mu       sync.Mutex // the screen may load twice at once (a tick, a key)
+	log      *source.Log
+	// The events last read, and of which stream as it was then: a stream
+	// that has not changed is not read again.
+	stream streamKey
+	events []source.Event
+}
+
+type streamKey struct {
+	path string
+	size int64
+	mod  time.Time
+}
+
+// NewLoader reads the project whose state is in stateDir and whose log is
+// upLog, rotated into upLog.1 to upLog.<keep>.
+func NewLoader(stateDir, upLog string, keep int) *Loader {
+	return &Loader{StateDir: stateDir, log: &source.Log{Path: upLog, Keep: keep}}
+}
+
+// eventsShown is how many of a developer's latest events a Snapshot has.
+const eventsShown = 200
+
+// Load reads the files now; selected is the task whose events it reads.
+func (l *Loader) Load(ctx context.Context, selected string) Snapshot {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := Snapshot{At: time.Now(), Selected: selected}
+	// A log not read says nothing new: what was read before is kept.
+	s.Run, s.RunErr = l.log.Read()
+	s.Alive = s.Run.Up.Stopped.IsZero() && source.Alive(s.Run.Up.PID)
+	ts, err := source.Tasks(ctx, l.StateDir)
+	s.Tasks, s.TasksErr = open(ts), err
+	if selected != "" {
+		s.Events, s.EventsErr = l.readEvents(selected)
+	}
+	return s
+}
+
+// readEvents reads the latest events of the task's developer, or keeps
+// those of the last read when its stream has not changed since.
+func (l *Loader) readEvents(task string) ([]source.Event, error) {
+	path, err := source.LatestStream(filepath.Join(l.StateDir, "sessions"), task)
+	if err != nil || path == "" {
+		return nil, err
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	key := streamKey{path, fi.Size(), fi.ModTime()}
+	if key == l.stream {
+		return l.events, nil
+	}
+	evs, err := source.ReadEvents(path, eventsShown)
+	if err != nil {
+		return nil, err
+	}
+	l.stream, l.events = key, evs
+	return evs, nil
+}
+
+// Close lets the log go.
+func (l *Loader) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.log.Close()
+}
+
+// open are the tasks that have not ended, those that need the user first,
+// then in the order of the store.
+func open(ts []state.Task) []state.Task {
+	var out []state.Task
+	for _, t := range ts {
+		switch t.State {
+		case state.Merged, state.Closed, state.Cancelled:
+		default:
+			out = append(out, t)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b state.Task) int {
+		switch na, nb := source.NeedsUser(a), source.NeedsUser(b); {
+		case na && !nb:
+			return -1
+		case nb && !na:
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// Model is the screen as a Bubble Tea model.
+type Model struct {
+	load     func(selected string) Snapshot
+	interval time.Duration
+	// stop, when set, is what Ctrl-C does instead of quitting: the screen
+	// is cage up's, and stops it; stops counts the presses.
+	stop     func()
+	stops    int
+	snap     Snapshot
+	selected string
+	w, h     int
+}
+
+// NewModel is a screen that loads a snapshot with load every interval.
+// With stop, it is cage up's: Ctrl-C calls stop, and the screen goes when
+// it is quit from outside (Program.Quit). Without, it is cage watch's: q
+// and Ctrl-C quit it.
+func NewModel(load func(selected string) Snapshot, interval time.Duration, stop func()) Model {
+	return Model{load: load, interval: interval, stop: stop}
+}
+
+// snapMsg is a snapshot loaded; one that a tick asked for asks for the
+// next tick, so that there is one chain of ticks whatever the keys do.
+type snapMsg struct {
+	snap Snapshot
+	tick bool
+}
+
+type tickMsg struct{}
+
+func (m Model) loadCmd(tick bool) tea.Cmd {
+	sel, load := m.selected, m.load
+	return func() tea.Msg { return snapMsg{load(sel), tick} }
+}
+
+func (m Model) Init() tea.Cmd { return m.loadCmd(true) }
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case snapMsg:
+		var cmds []tea.Cmd
+		if msg.tick {
+			cmds = append(cmds, tea.Tick(m.interval, func(time.Time) tea.Msg { return tickMsg{} }))
+		}
+		// A load for a task no longer selected (a key moved on while it
+		// read) is older than the one the key asked for.
+		if msg.snap.Selected != m.selected {
+			return m, tea.Batch(cmds...)
+		}
+		old := m.snap.Tasks
+		m.snap = msg.snap
+		// None selected yet, or the selected one ended: the one now at its
+		// place.
+		if ts := m.snap.Tasks; len(ts) > 0 && !slices.ContainsFunc(ts, m.isSelected) {
+			i := max(slices.IndexFunc(old, m.isSelected), 0)
+			m.selected = ts[min(i, len(ts)-1)].Name
+			cmds = append(cmds, m.loadCmd(false))
+		}
+		return m, tea.Batch(cmds...)
+	case tickMsg:
+		return m, m.loadCmd(true)
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case tea.KeyPressMsg:
+		switch k := msg.String(); {
+		case k == "ctrl+c" && m.stop != nil:
+			m.stop()
+			m.stops++
+			return m, nil
+		case k == "q" || k == "ctrl+c":
+			if m.stop == nil {
+				return m, tea.Quit
+			}
+		case k == "ctrl+z":
+			return m, tea.Suspend
+		case k == "up" || k == "k":
+			return m.move(-1)
+		case k == "down" || k == "j":
+			return m.move(1)
+		}
+	}
+	return m, nil
+}
+
+// move selects the task d places away, and reads its events at once.
+func (m Model) move(d int) (tea.Model, tea.Cmd) {
+	ts := m.snap.Tasks
+	if len(ts) == 0 {
+		return m, nil
+	}
+	i := slices.IndexFunc(ts, m.isSelected)
+	i = min(max(i+d, 0), len(ts)-1)
+	if ts[i].Name == m.selected {
+		return m, nil
+	}
+	m.selected = ts[i].Name
+	return m, m.loadCmd(false)
+}
+
+// help is the line of keys at the bottom.
+func (m Model) help() string {
+	switch {
+	case m.stop == nil:
+		return "↑/↓ select   q quit"
+	case m.stops == 0:
+		return "↑/↓ select   ctrl+c stop cage up"
+	case m.stops == 1:
+		return "stopping: waiting for the developers that run   ctrl+c again stops them now"
+	}
+	return "stopping the developers now"
+}
+
+func (m Model) isSelected(t state.Task) bool { return t.Name == m.selected }
+
+func (m Model) View() tea.View {
+	v := tea.NewView(Render(m.snap, m.selected, m.help(), m.w, m.h))
+	v.AltScreen = true
+	return v
+}

@@ -118,7 +118,7 @@ func TestUpRunsTheParts(t *testing.T) {
 			t.Errorf("up.log = %q, want it to contain %q", log, want)
 		}
 	}
-	if first, _, _ := strings.Cut(string(log), "\n"); !strings.HasPrefix(first, "time=") || !strings.Contains(first, `msg="cage up started" component=up version=`) || !strings.HasSuffix(first, "project=rivus") {
+	if first, _, _ := strings.Cut(string(log), "\n"); !strings.HasPrefix(first, "time=") || !strings.Contains(first, `msg="cage up started" component=up version=`) || !strings.HasSuffix(first, fmt.Sprintf("project=rivus pid=%d", os.Getpid())) {
 		t.Errorf("up.log does not start with the run's line: %q", first)
 	}
 }
@@ -406,6 +406,27 @@ func TestRotatingLog(t *testing.T) {
 	}
 	if _, err := r.Write([]byte("x")); err == nil {
 		t.Error("a write after Close")
+	}
+}
+
+// With a header, each file a rotation makes starts with it.
+func TestRotatingLogHeader(t *testing.T) {
+	dir := t.TempDir()
+	r, err := openUpLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.max, r.keep = 12, 3
+	r.setHeader(func() []byte { return []byte("head\n") })
+	for _, line := range []string{"aaaa\n", "bbbb\n", "cccc\n"} {
+		r.Write([]byte(line))
+	}
+	path := filepath.Join(dir, "up.log")
+	for p, want := range map[string]string{path + ".1": "aaaa\nbbbb\n", path: "head\ncccc\n"} {
+		if b, _ := os.ReadFile(p); string(b) != want {
+			t.Errorf("%s = %q, want %q", filepath.Base(p), b, want)
+		}
 	}
 }
 
