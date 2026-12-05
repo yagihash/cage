@@ -22,6 +22,10 @@ var (
 	good     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 )
 
+// minDetail is how many rows the selected task's detail keeps when the
+// pull requests take the top of its column.
+const minDetail = 8
+
 // partOrder is the order of the parts below the tasks; others come after,
 // by name.
 var partOrder = []string{"up", "proxy", "gate", "review", "dispatch", "developer", "planner"}
@@ -46,11 +50,19 @@ func Render(s Snapshot, sel, help string, w, h int) string {
 	body := max(h-2-len(parts), 1)
 	left := w * 2 / 5
 	right := w - left - 1
-	// The pull requests go under the tasks, in up to a third of the rows.
-	// The tasks keep at least 8 rows, so that those that need the user stay
-	// in view.
-	pl := pullLines(s, sel, left, min(body/3, body-8))
-	lc, rc := append(taskLines(s, sel, left, body-len(pl)), pl...), detailLines(s, sel, right, body)
+	// The pull requests are a pane at the top of the right column, as tall
+	// as they need and up to half the rows; the selected task's detail
+	// keeps minDetail rows below it, and an empty line.
+	want := len(s.Pulls) + 1
+	if s.PullsErr != nil {
+		want = 2
+	}
+	pl := pullLines(s, sel, right, min(want, body/2, body-minDetail-1))
+	if len(pl) > 0 {
+		pl = append(pl, "") // a line between it and the detail
+	}
+	lc := taskLines(s, sel, left, body)
+	rc := append(pl, detailLines(s, sel, right, body-len(pl))...)
 	lines := []string{head}
 	for i := range body {
 		lines = append(lines, pad(lc[i], left)+faint.Render("│")+rc[i])
@@ -120,11 +132,13 @@ func taskLines(s Snapshot, sel string, w, h int) []string {
 	return rows(lines, h)
 }
 
-// pullLines are up to h lines under the tasks: the open pull requests of
-// the started tasks (a draft says so), each a link to its page where the
-// terminal follows links. They keep the order they were written in; those of
-// the selected task are marked. None, or
-// no room for a line and its header, is none.
+// pullLines are up to h lines at the top of the right column: a header, and
+// the open pull requests of the started tasks (a draft says so), each a
+// link to its page where the terminal follows links. They keep the order
+// they were written in, and those of the selected task are marked. When
+// they do not all fit, the window moves down just far enough to show the
+// selected task's first, and a last line says how many are out of view.
+// No room for the header and a line is no lines.
 func pullLines(s Snapshot, sel string, w, h int) []string {
 	if s.PullsErr != nil && h >= 2 {
 		return []string{faint.Render(strings.Repeat("─", max(w, 0))), bad.Render(fit("pull requests: "+s.PullsErr.Error(), w))}[:min(h, 2)]
@@ -137,12 +151,18 @@ func pullLines(s Snapshot, sel string, w, h int) []string {
 		head += " as of " + clock(s.PullsAt)
 	}
 	lines := []string{faint.Render(fit("─ "+head+" ", w))}
-	ps := s.Pulls
-	for _, p := range ps {
-		if len(lines) == h {
-			lines[h-1] = faint.Render(fit(fmt.Sprintf("… and %d more", len(ps)-(h-2)), w))
-			break
+	ps, room := s.Pulls, h-1
+	rest := 0
+	if len(ps) > room {
+		// The last line is the count, so one line less is shown.
+		room--
+		start := 0
+		if i := slices.IndexFunc(ps, func(p state.OpenPull) bool { return p.Task == sel }); i >= room {
+			start = i - room + 1
 		}
+		ps, rest = ps[start:min(start+room, len(ps))], len(s.Pulls)-min(room, len(s.Pulls)-start)
+	}
+	for _, p := range ps {
 		kind := ""
 		if p.Draft {
 			kind = "draft "
@@ -155,6 +175,9 @@ func pullLines(s Snapshot, sel string, w, h int) []string {
 		// otherwise leave the link open.
 		text := fit(fmt.Sprintf("#%d %s%s", p.Number, kind, source.Clean(p.Title)), w-2)
 		lines = append(lines, mark+link(p.URL, text))
+	}
+	if rest > 0 {
+		lines = append(lines, faint.Render(fit(fmt.Sprintf("… and %d more", rest), w)))
 	}
 	return lines
 }
