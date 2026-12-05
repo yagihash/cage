@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.11.0](https://github.com/yagihash/cage/compare/v0.10.1...v0.11.0) - 2026-12-05
+
+### Features
+- feat(review): ask the user for a review again after the reviewer approves by @yagihash in https://github.com/yagihash/cage/pull/251
+### Bug Fixes
+- fix(up): read the cages repository's origin from a linked worktree by @yagihash in https://github.com/yagihash/cage/pull/249
+- fix(skills): the reviewer asks the user for a review only after it approves by @yagihash in https://github.com/yagihash/cage/pull/252
+
 ## [v0.10.1](https://github.com/yagihash/cage/compare/v0.10.0...v0.10.1) - 2026-12-05
 
 ### Bug Fixes
