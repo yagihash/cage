@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.14.0](https://github.com/yagihash/cage/compare/v0.13.1...v0.14.0) - 2026-12-05
+
+### Features
+- feat(tui): show the pull requests in a pane at the top of the right column by @yagihash in https://github.com/yagihash/cage/pull/259
+
 ## [v0.13.1](https://github.com/yagihash/cage/compare/v0.13.0...v0.13.1) - 2026-12-05
 
 ### Bug Fixes
