@@ -600,7 +600,12 @@ func (g *GitHub) mine(ctx context.Context, repo, sha string) (*checkRun, error) 
 
 // Report sets the gate's check on sha to d, changing it only when it
 // differs. A check that passed and no longer does is replaced by a new one:
-// GitHub takes the latest check run of a name.
+// GitHub takes the latest check run of a name. A pass is a new run too, never
+// the waiting run completed as a success: GitHub's auto-merge did not merge
+// pull requests whose waiting run was (yagihash/rivus-bench#160, #175), and
+// merged those that got a new run (ADR-20261205T050852Z-cfa7d3fc). The
+// waiting run is closed as cancelled first, a second before the pass, so
+// that no run of the gate is left unfinished and the pass is the latest.
 func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool, error) {
 	mine, err := g.mine(ctx, repo, sha)
 	if err != nil {
@@ -608,9 +613,10 @@ func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool
 	}
 	title, summary := describe(d)
 	body := map[string]any{"output": map[string]string{"title": title, "summary": summary}}
+	now := time.Now().UTC().Truncate(time.Second)
 	if d.Pass {
 		body["status"], body["conclusion"] = "completed", "success"
-		body["completed_at"] = time.Now().UTC().Format(time.RFC3339)
+		body["completed_at"] = now.Format(time.RFC3339)
 	} else {
 		body["status"] = "in_progress"
 	}
@@ -618,9 +624,18 @@ func (g *GitHub) Report(ctx context.Context, repo, sha string, d Decision) (bool
 	case mine != nil && mine.Output.Title == title && mine.Output.Summary == summary &&
 		(mine.Status == "completed") == d.Pass && (!d.Pass || mine.Conclusion == "success"):
 		return false, nil // as it is
-	case mine != nil && mine.Status != "completed":
+	case mine != nil && mine.Status != "completed" && !d.Pass:
 		return true, g.do(ctx, repo, http.MethodPatch, "/repos/"+repo+"/check-runs/"+strconv.FormatInt(mine.ID, 10), body, nil)
 	default:
+		if mine != nil && mine.Status != "completed" {
+			// A failed close leaves the waiting run, which fails the
+			// check: the pass is tried again next round.
+			closed := map[string]any{"status": "completed", "conclusion": "cancelled", "completed_at": now.Add(-time.Second).Format(time.RFC3339),
+				"output": map[string]string{"title": "Replaced by a new run", "summary": "The gate passed this commit in a new check run."}}
+			if err := g.do(ctx, repo, http.MethodPatch, "/repos/"+repo+"/check-runs/"+strconv.FormatInt(mine.ID, 10), closed, nil); err != nil {
+				return false, err
+			}
+		}
 		body["name"], body["head_sha"] = CheckName, sha
 		return true, g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/check-runs", body, nil)
 	}
