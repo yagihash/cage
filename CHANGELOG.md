@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.13.1](https://github.com/yagihash/cage/compare/v0.13.0...v0.13.1) - 2026-12-05
+
+### Bug Fixes
+- fix(tui): keep the pull requests in the order they were written by @yagihash in https://github.com/yagihash/cage/pull/257
+
 ## [v0.13.0](https://github.com/yagihash/cage/compare/v0.12.0...v0.13.0) - 2026-12-05
 
 ### Features
