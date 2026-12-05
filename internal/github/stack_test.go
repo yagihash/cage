@@ -26,9 +26,9 @@ func TestTaskBranchesAndPulls(t *testing.T) {
 				{"ref": "refs/heads/cage/" + name + "/2/x", "object": map[string]any{"sha": "zz"}},
 			})
 		case r.URL.Path == "/repos/o/r/pulls" && r.URL.Query().Get("head") == "o:cage/"+name+"/1" && r.URL.Query().Get("state") == "open":
-			json.NewEncoder(w).Encode([]map[string]any{{"number": 9, "head": map[string]any{"sha": "a1"}, "base": map[string]any{"ref": "main"}}})
+			json.NewEncoder(w).Encode([]map[string]any{{"number": 9, "title": "first", "html_url": "https://github.com/o/r/pull/9", "head": map[string]any{"sha": "a1"}, "base": map[string]any{"ref": "main"}}})
 		case r.URL.Path == "/repos/o/r/pulls" && r.URL.Query().Get("head") == "o:cage/"+name+"/2":
-			json.NewEncoder(w).Encode([]map[string]any{{"number": 10, "draft": true, "head": map[string]any{"sha": "a2"}, "base": map[string]any{"ref": "cage/" + name + "/1"}}})
+			json.NewEncoder(w).Encode([]map[string]any{{"number": 10, "title": "second", "html_url": "https://github.com/o/r/pull/10", "draft": true, "head": map[string]any{"sha": "a2"}, "base": map[string]any{"ref": "cage/" + name + "/1"}}})
 		case r.URL.Path == "/repos/o/r/pulls/9":
 			json.NewEncoder(w).Encode(map[string]any{"state": "closed", "merged_at": "2026-12-04T00:00:00Z"})
 		case r.URL.Path == "/repos/o/r/pulls/10":
@@ -51,8 +51,8 @@ func TestTaskBranchesAndPulls(t *testing.T) {
 	}
 	pulls, err := g.OpenTaskPulls(ctx, repo, []string{"cage/" + name + "/2", "cage/" + name + "/1", "cage/" + name + "/2"})
 	want := []TaskPull{
-		{OpenPull{9, "a1", false}, "cage/" + name + "/1", "main"},
-		{OpenPull{10, "a2", true}, "cage/" + name + "/2", "cage/" + name + "/1"},
+		{OpenPull{Number: 9, Head: "a1", Title: "first", URL: "https://github.com/o/r/pull/9"}, "cage/" + name + "/1", "main"},
+		{OpenPull{Number: 10, Head: "a2", Draft: true, Title: "second", URL: "https://github.com/o/r/pull/10"}, "cage/" + name + "/2", "cage/" + name + "/1"},
 	}
 	if err != nil || !reflect.DeepEqual(pulls, want) {
 		t.Errorf("pulls = %+v, %v", pulls, err)

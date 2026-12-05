@@ -14,6 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"os"
+	"slices"
 	"time"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -51,6 +54,10 @@ type Dispatcher struct {
 	// the start of each round. With no Pulls, the round does not.
 	Pulls   PullReader
 	Cleaner Cleaner
+	// PullsDir is the state directory: each round keeps the started tasks'
+	// open pull requests there, for the screen (state.PullsFile). Empty
+	// keeps none.
+	PullsDir string
 	// GitHub reads the started tasks' pull requests (the snapshot, and how
 	// a developer's run ended).
 	GitHub *github.Client
@@ -132,6 +139,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// What is shown on the screen is read after the round's work, and a
+	// failure of it (the rate limit too) never stops the round.
+	defer d.recordPulls(ctx, tasks)
 	// Developers that run now: the lock of the task says so. A task that
 	// waits for a review or for the user has none, and counts for nothing.
 	running := 0
@@ -430,4 +440,55 @@ func (d *Dispatcher) move(ctx context.Context, t state.Task, to state.State) {
 		return
 	}
 	d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", to)
+}
+
+// recordPulls keeps the open pull requests of the started tasks in the
+// state directory, drafts too and whether or not a developer runs: the
+// screen shows them. A task whose pull requests cannot be read keeps what
+// was last written of it, and the time written stays the old one then:
+// the screen says how old what it shows is. Nothing here fails the round.
+func (d *Dispatcher) recordPulls(ctx context.Context, tasks []state.Task) {
+	if d.Pulls == nil || d.PullsDir == "" || d.DryRun {
+		return
+	}
+	old, err := state.ReadOpenPulls(d.PullsDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		d.Log.Warn("cannot read the pull requests kept for the screen; they are made afresh", "err", err)
+	}
+	var out []state.OpenPull
+	stale := false
+	for _, t := range tasks {
+		if !started(t.State) {
+			continue
+		}
+		branches, err := d.Pulls.TaskBranches(ctx, d.Repo, t.Name)
+		var open []github.TaskPull
+		if err == nil {
+			open, err = d.Pulls.OpenTaskPulls(ctx, d.Repo, slices.Sorted(maps.Keys(branches)))
+		}
+		if err != nil {
+			d.Log.Warn("cannot read the pull requests of the task for the screen", "task", t.Name, "err", err)
+			var limit *gate.RateLimitError
+			if errors.As(err, &limit) {
+				return // the rest would fail as well; the file stays as it was
+			}
+			stale = true
+			for _, p := range old.Pulls {
+				if p.Task == t.Name {
+					out = append(out, p)
+				}
+			}
+			continue
+		}
+		for _, p := range open {
+			out = append(out, state.OpenPull{Task: t.Name, Number: p.Number, Title: p.Title, Draft: p.Draft, URL: p.URL})
+		}
+	}
+	at := time.Now()
+	if stale && !old.At.IsZero() {
+		at = old.At
+	}
+	if err := state.WriteOpenPulls(d.PullsDir, state.OpenPulls{At: at, Pulls: out}); err != nil {
+		d.Log.Warn("cannot keep the pull requests for the screen", "err", err)
+	}
 }

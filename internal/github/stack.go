@@ -81,7 +81,7 @@ func (g *Client) OpenTaskPulls(ctx context.Context, repo string, branches []stri
 			return nil, fmt.Errorf("branch %s has %d open pull requests or more", b, pageMax)
 		}
 		for _, p := range pulls {
-			out = append(out, TaskPull{OpenPull{p.Number, p.Head.SHA, p.Draft}, b, p.Base.Ref})
+			out = append(out, TaskPull{OpenPull{Number: p.Number, Head: p.Head.SHA, Draft: p.Draft, Title: p.Title, URL: p.URL}, b, p.Base.Ref})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })

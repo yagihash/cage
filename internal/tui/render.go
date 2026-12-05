@@ -46,7 +46,11 @@ func Render(s Snapshot, sel, help string, w, h int) string {
 	body := max(h-2-len(parts), 1)
 	left := w * 2 / 5
 	right := w - left - 1
-	lc, rc := taskLines(s, sel, left, body), detailLines(s, sel, right, body)
+	// The pull requests go under the tasks, in up to a third of the rows.
+	// The tasks keep at least 8 rows, so that those that need the user stay
+	// in view.
+	pl := pullLines(s, sel, left, min(body/3, body-8))
+	lc, rc := append(taskLines(s, sel, left, body-len(pl)), pl...), detailLines(s, sel, right, body)
 	lines := []string{head}
 	for i := range body {
 		lines = append(lines, pad(lc[i], left)+faint.Render("│")+rc[i])
@@ -114,6 +118,65 @@ func taskLines(s Snapshot, sel string, w, h int) []string {
 		lines = append(lines, line)
 	}
 	return rows(lines, h)
+}
+
+// pullLines are up to h lines under the tasks: the open pull requests of
+// the started tasks (a draft says so), each a link to its page where the
+// terminal follows links. Those of the selected task are marked. None, or
+// no room for a line and its header, is none.
+func pullLines(s Snapshot, sel string, w, h int) []string {
+	if s.PullsErr != nil && h >= 2 {
+		return []string{faint.Render(strings.Repeat("─", max(w, 0))), bad.Render(fit("pull requests: "+s.PullsErr.Error(), w))}[:min(h, 2)]
+	}
+	if len(s.Pulls) == 0 || h < 2 {
+		return nil
+	}
+	head := "pull requests"
+	if !s.PullsAt.IsZero() {
+		head += " as of " + clock(s.PullsAt)
+	}
+	lines := []string{faint.Render(fit("─ "+head+" ", w))}
+	// The selected task's first, then in the order they were written.
+	ps := slices.Clone(s.Pulls)
+	slices.SortStableFunc(ps, func(a, b state.OpenPull) int {
+		switch ma, mb := a.Task == sel, b.Task == sel; {
+		case ma && !mb:
+			return -1
+		case mb && !ma:
+			return 1
+		}
+		return 0
+	})
+	for _, p := range ps {
+		if len(lines) == h {
+			lines[h-1] = faint.Render(fit(fmt.Sprintf("… and %d more", len(ps)-(h-2)), w))
+			break
+		}
+		kind := ""
+		if p.Draft {
+			kind = "draft "
+		}
+		mark := "  "
+		if p.Task == sel {
+			mark = "› "
+		}
+		// The text is cut first, and the link put round it: a cut would
+		// otherwise leave the link open.
+		text := fit(fmt.Sprintf("#%d %s%s", p.Number, kind, source.Clean(p.Title)), w-2)
+		lines = append(lines, mark+link(p.URL, text))
+	}
+	return lines
+}
+
+// link is text as a link to url, for terminals that follow them. A url that
+// is not a GitHub page, or has a space, a control character or a character
+// that is not ASCII (a C1 control among them), makes no link: it comes
+// from a file, and what a terminal does with a link is its own.
+func link(url, text string) string {
+	if !strings.HasPrefix(url, "https://github.com/") || strings.ContainsFunc(url, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
+		return text
+	}
+	return ansi.SetHyperlink(url) + text + ansi.ResetHyperlink()
 }
 
 // detailLines are h lines of the selected task: what it is, what it waits

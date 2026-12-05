@@ -320,3 +320,95 @@ func TestRenderTaskColumns(t *testing.T) {
 		t.Errorf("narrow:\n%s", narrow)
 	}
 }
+
+func pullsSnapshot() Snapshot {
+	s := snapshot()
+	s.PullsAt = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	s.Pulls = []state.OpenPull{
+		{Task: "00001-fond-firefly", Number: 8, Title: "Write the README", Draft: true, URL: "https://github.com/o/r/pull/8"},
+		{Task: "00002-wise-owl", Number: 9, Title: "Pick a store\x1b[31m", URL: "https://github.com/o/r/pull/9"},
+		{Task: "00002-wise-owl", Number: 10, Title: "bad link", URL: "javascript:alert(1)"},
+		{Task: "00002-wise-owl", Number: 11, Title: "c1", URL: "https://github.com/o/r/pull/11\u009c"},
+	}
+	return s
+}
+
+func TestRenderPullsAreLinksAndDraftsSayIt(t *testing.T) {
+	out := Render(pullsSnapshot(), "00002-wise-owl", "", 120, 24)
+	plain := ansi.Strip(out)
+	for _, want := range []string{"pull requests as of ", "#8 draft Write the README", "#9 Pick a store", "› #9"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("no %q in:\n%s", want, plain)
+		}
+	}
+	if !strings.Contains(out, ansi.SetHyperlink("https://github.com/o/r/pull/8")) || !strings.Contains(out, ansi.SetHyperlink("https://github.com/o/r/pull/9")) {
+		t.Errorf("no link in:\n%q", out)
+	}
+	if strings.Contains(out, "javascript:") || strings.Contains(out, "pull/11") {
+		t.Error("a link that is not GitHub's, or has a control character, was made")
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(ansi.Strip(l), "#9 Pick") && strings.Contains(l, "\x1b[31m") {
+			t.Errorf("a title's escape sequence reached the screen: %q", l)
+		}
+	}
+	// The selected task's come first.
+	if strings.Index(plain, "#9") > strings.Index(plain, "#8") {
+		t.Errorf("the selected task's pull request is not first:\n%s", plain)
+	}
+	for i, l := range strings.Split(out, "\n") {
+		if w := lipgloss.Width(l); w > 120 {
+			t.Errorf("line %d is %d wide", i, w)
+		}
+	}
+}
+
+func TestRenderPullsFitAndSayWhenThereAreMore(t *testing.T) {
+	s := pullsSnapshot()
+	for i := 20; i < 40; i++ {
+		s.Pulls = append(s.Pulls, state.OpenPull{Task: "00001-fond-firefly", Number: i, Title: "t", URL: "https://github.com/o/r/pull/" + strconv.Itoa(i)})
+	}
+	out := Render(s, "00002-wise-owl", "", 100, 18)
+	if lines := strings.Split(out, "\n"); len(lines) != 18 {
+		t.Errorf("%d lines, want 18", len(lines))
+	}
+	if !strings.Contains(ansi.Strip(out), "more") {
+		t.Errorf("no count of the rest in:\n%s", ansi.Strip(out))
+	}
+}
+
+func TestLoaderReadsThePullsOfOpenTasksOnly(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st := filepath.Join(dir, "state")
+	s, err := state.Open(st, filepath.Join(st, "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := s.Add(ctx, "t", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	ld := NewLoader(st, filepath.Join(dir, "up.log"), 5)
+	defer ld.Close()
+	// None written yet is no error.
+	if got := ld.Load(ctx, ""); got.PullsErr != nil || len(got.Pulls) != 0 {
+		t.Fatalf("no file: %+v", got)
+	}
+	err = state.WriteOpenPulls(st, state.OpenPulls{At: time.Now(), Pulls: []state.OpenPull{
+		{Task: tk.Name, Number: 1, Title: "x", URL: "https://github.com/o/r/pull/1"},
+		{Task: "gone", Number: 2, Title: "y"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ld.Load(ctx, "")
+	if got.PullsErr != nil || len(got.Pulls) != 1 || got.Pulls[0].Number != 1 || got.PullsAt.IsZero() {
+		t.Errorf("pulls = %+v, err %v", got.Pulls, got.PullsErr)
+	}
+	os.WriteFile(filepath.Join(st, state.PullsFile), []byte("{"), 0o600)
+	if got := ld.Load(ctx, ""); got.PullsErr == nil {
+		t.Error("a broken file is no error")
+	}
+}

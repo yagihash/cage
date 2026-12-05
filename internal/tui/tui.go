@@ -6,6 +6,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,12 @@ type Snapshot struct {
 	// Tasks are the tasks still open, the ones that need the user first.
 	Tasks    []state.Task
 	TasksErr error
+	// Pulls are the open pull requests of the started tasks, drafts too, as
+	// the dispatcher last wrote them (PullsAt), and PullsErr why they could
+	// not be read. None written yet is no error.
+	Pulls    []state.OpenPull
+	PullsAt  time.Time
+	PullsErr error
 	// Events are the latest of the selected task's developer.
 	Selected  string
 	Events    []source.Event
@@ -71,10 +78,30 @@ func (l *Loader) Load(ctx context.Context, selected string) Snapshot {
 	s.Alive = s.Run.Up.Stopped.IsZero() && source.Alive(s.Run.Up.PID)
 	ts, err := source.Tasks(ctx, l.StateDir)
 	s.Tasks, s.TasksErr = open(ts), err
+	s.Pulls, s.PullsAt, s.PullsErr = l.pulls(s.Tasks)
 	if selected != "" {
 		s.Events, s.EventsErr = l.readEvents(selected)
 	}
 	return s
+}
+
+// pulls reads the open pull requests the dispatcher kept, of the tasks that
+// are open. A task that ended since leaves its pull requests out.
+func (l *Loader) pulls(open []state.Task) ([]state.OpenPull, time.Time, error) {
+	p, err := state.ReadOpenPulls(l.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, time.Time{}, nil
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var out []state.OpenPull
+	for _, q := range p.Pulls {
+		if slices.ContainsFunc(open, func(t state.Task) bool { return t.Name == q.Task }) {
+			out = append(out, q)
+		}
+	}
+	return out, p.At, nil
 }
 
 // readEvents reads the latest events of the task's developer, or keeps
