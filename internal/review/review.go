@@ -69,6 +69,10 @@ type Watcher struct {
 	// HandOver posts, on t's head, a review starting with AskUserMarker
 	// and asks the user for a review.
 	HandOver func(ctx context.Context, t Target) error
+	// AskUser asks the user for a review again, on a head the reviewer
+	// approved while the user's change request stands on an older commit.
+	// Nil asks nothing.
+	AskUser  func(ctx context.Context, t Target) error
 	Interval time.Duration
 	// Parallel says how many reviewers may run at once. It is asked at the
 	// start of every round, so a change takes effect without a restart. Nil,
@@ -96,6 +100,10 @@ type Watcher struct {
 	// repeated, and a failing one is tried Attempts times, as Launch is. A
 	// new head is handed over anew.
 	handed map[Target]int
+	// asked counts the asks of the user on each head, as handed does: one
+	// that succeeded is not repeated, and a failing one is tried Attempts
+	// times.
+	asked map[Target]int
 }
 
 // Run does a round every Interval until ctx ends, and then waits for the
@@ -153,6 +161,9 @@ func (w *Watcher) round(ctx context.Context) error {
 	if w.handed == nil {
 		w.handed = map[Target]int{}
 	}
+	if w.asked == nil {
+		w.asked = map[Target]int{}
+	}
 	w.mu.Unlock()
 	max := w.Attempts
 	if max == 0 {
@@ -193,6 +204,7 @@ func (w *Watcher) round(ctx context.Context) error {
 			current[key] = true
 			t := key
 			if !Waits(pr, w.Reviewer) {
+				w.askUser(ctx, pr, t)
 				continue
 			}
 			progress := ProgressOf(pr, w.Reviewer, w.User)
@@ -327,8 +339,64 @@ func (w *Watcher) round(ctx context.Context) error {
 				delete(w.handed, t)
 			}
 		}
+		for t := range w.asked {
+			if !current[t] && !unread[fmt.Sprintf("%s#%d", t.Repo, t.N)] {
+				delete(w.asked, t)
+			}
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// askUser asks the user for a review again when the reviewer approved the
+// head and the user's change request stands on an older commit: on GitHub
+// the pull request would otherwise stay at the user's request changes with
+// nothing to tell the user. A reviewer that requested changes is the
+// developer's move, so the user is not asked then. The ask is made once per
+// head; a failed one is tried again next round.
+func (w *Watcher) askUser(ctx context.Context, pr gate.PullRequest, t Target) {
+	if w.AskUser == nil || w.DryRun || pr.State != gate.StateOpen || pr.Draft || !pr.CIOK || pr.HeadSHA == "" {
+		return
+	}
+	if !gate.ApprovedOn(pr.Reviews, w.Reviewer, pr.HeadSHA) {
+		return
+	}
+	// The user's change request must still stand, as the gate reads it
+	// (a dismissed one is no hold), and be on an older commit.
+	if !gate.UserHolds(pr.Reviews, pr.Dismissals, w.User) {
+		return
+	}
+	commit := ""
+	for _, r := range pr.Reviews {
+		if strings.EqualFold(r.Login, w.User) && r.State != "COMMENTED" {
+			commit = r.CommitID
+		}
+	}
+	if commit == pr.HeadSHA {
+		return
+	}
+	max := w.Attempts
+	if max == 0 {
+		max = 2
+	}
+	w.mu.Lock()
+	done := w.asked[t] >= max
+	if !done {
+		w.asked[t]++
+	}
+	attempt := w.asked[t]
+	w.mu.Unlock()
+	if done {
+		return // asked, or failed as often as it may: wait for a new push
+	}
+	if err := w.AskUser(ctx, t); err != nil {
+		w.Log.Warn("cannot ask the user for a review again", "pr", t.String(), "attempt", attempt, "err", err)
+		return
+	}
+	w.mu.Lock()
+	w.asked[t] = max
+	w.mu.Unlock()
+	w.Log.Info("asked the user for a review again", "pr", t.String())
 }
 
 // Waits reports whether pr waits for the reviewer: open (a merged or

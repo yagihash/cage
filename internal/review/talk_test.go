@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -144,5 +145,87 @@ func TestTheSafetyCatchHandsOverOncePerHead(t *testing.T) {
 	w.Round(context.Background())
 	if handed != 2 || len(w.handed) != 1 {
 		t.Errorf("handed %d times, remembers %v", handed, w.handed)
+	}
+}
+
+func TestTheUserIsAskedAgainOncePerApprovedHead(t *testing.T) {
+	const user = "yagihash"
+	approved := gate.Talk{Login: reviewer, State: "APPROVED", CommitID: "b"}
+	userCR := gate.Talk{Login: user, State: "CHANGES_REQUESTED", CommitID: "a"}
+	for name, c := range map[string]struct {
+		talk []gate.Talk
+		want int
+	}{
+		"approved head, user's request on an older one": {[]gate.Talk{userCR, approved}, 1},
+		"the user's request is on the head":             {[]gate.Talk{{Login: user, State: "CHANGES_REQUESTED", CommitID: "b"}, approved}, 0},
+		"the reviewer requested changes":                {[]gate.Talk{userCR, {Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "b"}}, 0},
+		"the reviewer approved an older head":           {[]gate.Talk{userCR, {Login: reviewer, State: "APPROVED", CommitID: "a"}}, 0},
+		"the user did not ask for changes":              {[]gate.Talk{{Login: user, State: "APPROVED", CommitID: "a"}, approved}, 0},
+		"the user approved after":                       {[]gate.Talk{userCR, approved, {Login: user, State: "APPROVED", CommitID: "b"}}, 0},
+		"nothing from the user":                         {[]gate.Talk{approved}, 0},
+	} {
+		pr := gate.PullRequest{State: gate.StateOpen, HeadSHA: "b", CIOK: true, Talk: c.talk}
+		for _, tk := range c.talk { // what GitHub reports as reviews and as talk
+			pr.Reviews = append(pr.Reviews, gate.Review{Login: tk.Login, State: tk.State, CommitID: tk.CommitID})
+		}
+		f := &fakeReader{pulls: map[int]gate.PullRequest{1: pr}}
+		asked := 0
+		w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: user, Log: quiet(),
+			AskUser: func(context.Context, Target) error { asked++; return nil },
+			Launch:  func(context.Context, Target) (bool, error) { return true, nil }}
+		for i := 0; i < 3; i++ {
+			w.Round(context.Background())
+		}
+		if asked != c.want {
+			t.Errorf("%s: asked %d times, want %d", name, asked, c.want)
+		}
+	}
+}
+
+func TestTheUserIsNotAskedAgainWhenTheRequestNoLongerStandsOrCIFails(t *testing.T) {
+	const user = "yagihash"
+	base := func() gate.PullRequest {
+		return gate.PullRequest{State: gate.StateOpen, HeadSHA: "b", CIOK: true,
+			Reviews: []gate.Review{
+				{Login: user, State: "CHANGES_REQUESTED", CommitID: "a", ID: 7},
+				{Login: reviewer, State: "APPROVED", CommitID: "b"},
+			}}
+	}
+	dismissed := base()
+	dismissed.Reviews[0].State = "DISMISSED"
+	dismissed.Dismissals = []gate.Dismissal{{Actor: user, ReviewID: 7}}
+	red := base()
+	red.CIOK = false
+	draft := base()
+	draft.Draft = true
+	for name, pr := range map[string]gate.PullRequest{"dismissed": dismissed, "CI not passing": red, "draft": draft} {
+		asked := 0
+		w := &Watcher{GitHub: &fakeReader{pulls: map[int]gate.PullRequest{1: pr}}, Repositories: []string{"o/r"}, Reviewer: reviewer, User: user, Log: quiet(),
+			AskUser: func(context.Context, Target) error { asked++; return nil },
+			Launch:  func(context.Context, Target) (bool, error) { return true, nil }}
+		w.Round(context.Background())
+		if asked != 0 {
+			t.Errorf("%s: asked %d times", name, asked)
+		}
+	}
+	// Control: the same pull request, standing, is asked.
+	asked := 0
+	pr := base()
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: pr}}
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: user, Log: quiet(),
+		AskUser: func(context.Context, Target) error { asked++; return errors.New("422") },
+		Launch:  func(context.Context, Target) (bool, error) { return true, nil }}
+	for i := 0; i < 5; i++ {
+		w.Round(context.Background())
+	}
+	if asked != 2 {
+		t.Errorf("a failing ask was tried %d times, want 2", asked)
+	}
+	// A new head forgets the old one.
+	pr.HeadSHA = "c"
+	f.pulls[1] = pr
+	w.Round(context.Background())
+	if len(w.asked) != 0 {
+		t.Errorf("remembers %v", w.asked)
 	}
 }
