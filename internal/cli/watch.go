@@ -21,7 +21,7 @@ import (
 
 // runWatch shows the project's screen beside a cage up, which may run
 // elsewhere (the operator's): from the project's files only, writing
-// nothing (ADR-20261205T051926Z-05a1ad1b). Closing it does nothing to cage
+// nothing (ADR-076). Closing it does nothing to cage
 // up.
 func runWatch(ctx context.Context, env Env, args []string) error {
 	if err := parseAll(newFlagSet(env, "watch", "cage watch", "usage: cage watch"), args); err != nil {

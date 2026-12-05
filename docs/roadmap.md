@@ -102,12 +102,12 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 
 ## Phase 5: 開発ループ（A）
 
-- `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。画面は 1 つで、状態 DB、`up.log`、developer の stream-json のファイルだけから作る。`cage up` が端末で出し、`cage watch` が横から出す。済み: developer の stream-json のファイル、画面、`cage watch`、`cage up` の画面。最初の版は見るだけ（[ADR-20261205T051926Z-05a1ad1b](./adr/draft/20261205T051926Z-05a1ad1b.md)）。
+- `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。画面は 1 つで、状態 DB、`up.log`、developer の stream-json のファイルだけから作る。`cage up` が端末で出し、`cage watch` が横から出す。済み: developer の stream-json のファイル、画面、`cage watch`、`cage up` の画面。最初の版は見るだけ（[ADR-076](./adr/076.md)）。
 - 状態 DB と、ユーザーとエージェントがタスクを読み書きする口を作る（ADR-014）。上限の制御を作る。
   - 5-1（[ADR-036](./adr/036.md)）: 済み。SQLite のデータベース（`internal/state`（当時は `internal/task`））、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
   - 残り: エージェントの口（MCP サーバー）。
   - 5-3（[ADR-037](./adr/037.md)）: dispatcher の骨組み。`cage dispatch --config dispatch.yaml [--once] [--dry-run]`、ループ（`internal/dispatch`）、起こす理由のインタフェース（実装は何もしない 1 つだけ）、ロック、並行数の設定（既定 2）、設計の相談待ちの状態、起こした回数の数え。動作は、ログに書くだけ。
-  - 5-3 の着手（`AgentActor`、`internal/cli/actor.go`）: 待っているタスクのうち `Startable` が返すものを、空きの数だけ、キューの順に、`cage agent run --task NAME`（developer のプロンプトと、タスクのタイトルと本文）で背景で起動する。developer がタスクのロックを取ったら `Start` は戻る。developer が終わると、JSON の結果を `state/sessions/` に残し、`session_id` をタスクに記録する（データベースの形 4）。いまは、結果の代わりに stream-json の流れを残し、最後の `result` のイベントから読む（[ADR-20261205T051926Z-05a1ad1b](./adr/draft/20261205T051926Z-05a1ad1b.md)）。`--dry-run` はデータベースを作らず、上げず、読むだけ。`Ready` のフックはなくした。
+  - 5-3 の着手（`AgentActor`、`internal/cli/actor.go`）: 待っているタスクのうち `Startable` が返すものを、空きの数だけ、キューの順に、`cage agent run --task NAME`（developer のプロンプトと、タスクのタイトルと本文）で背景で起動する。developer がタスクのロックを取ったら `Start` は戻る。developer が終わると、JSON の結果を `state/sessions/` に残し、`session_id` をタスクに記録する（データベースの形 4）。いまは、結果の代わりに stream-json の流れを残し、最後の `result` のイベントから読む（[ADR-076](./adr/076.md)）。`--dry-run` はデータベースを作らず、上げず、読むだけ。`Ready` のフックはなくした。
   - 5-3 の起こす（`AgentActor.Wake`）: 記録した session を、起こすメッセージ（見つかった理由すべて）つきで `--resume` する。session がない、`--resume` が session なしで終わる、または session が見つからないと言うときは、タスクのタイトルと本文、PR（番号と URL）、起こすメッセージで新しい session を始め、記録する（ログに書く）。session が長すぎるときの作り直しは、まだ。`cage dispatch --once` は、起こした developer も終わるまで待つ。
   - 5-3 の見回りごとの状態合わせ: 着手したタスクの PR を読み、マージ済み・閉じたものを `merged`・`closed` にして作業場所を消し（`cage agent clean` と同じコード。先にデータベースに書き、あとでファイルを消す。#90 のレビュー）、開いている PR のあるタスクを `pr_open` にする。`--dry-run` は何も書かない。
   - 5-3 の残り（1 つずつ小さな PR で差す）: 起こす理由（main とのコンフリクト、`ci-ok` の失敗、reviewer の止める指摘、設計の問いへの答え、親 PR のマージ）、長くなった会話の作り直し（session が消えたかを判定するところに足す）。
