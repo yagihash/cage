@@ -39,7 +39,6 @@ Accepted | Rejected | Deprecated | Superseded by ADR-<ID または NNN>
 - Status の参照の向き: 番号を持つ ADR が draft を `Partly replaced by ADR-<ID>` や `Superseded by ADR-<ID>` で指すのはよい。draft から番号を持つ ADR を、Status で「置き換えられた」と指すことはできない（draft は、番号を持つすべての ADR のあとの番号を受け取るため）。本文での言及とリンクは、どちら向きでもよい。
 - タイトルは日本語でよく、話題ではなく決定を表す（「ADR-008: マージは gate が決める」。「ADR-008: マージ」ではない）。
 - 題名の一覧は commit しない（別の ADR を足す PR どうしが、毎回ぶつかるため）。一覧は `grep -h '^# ' docs/adr/*.md docs/adr/draft/*.md` で出す。
-- 新しい ADR を足すだけの PR は、ユーザーの承認なしにマージされうる（ADR-043）。ユーザーは、マージのあとで読む。そのため、PR の本文の `## Decisions` に、ADR の決定を 1 行に 1 つ、出どころ（`(task)` か `(mine)`）を付けて並べる。今ある ADR を変える PR は、ユーザーの承認が要る。
 - 必須の H2 は Status、Context、Decision、Consequences で、この順に置く。見出しは英語のまま書く（検査が名前で照合する）。ほかの見出しも置いてよい（`## Alternatives`、`## Not decided here`、`## History`）。
 - Status は次のどれか。
   - `Accepted`: 有効。
