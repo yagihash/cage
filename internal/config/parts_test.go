@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -288,5 +289,16 @@ func TestWritePartsWithStops(t *testing.T) {
 	bad := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngate: {stops: [{name: a, command: [x], on_main: true, every: 1m}]}\n"+agents)
 	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "gate.stops") {
 		t.Errorf("both on_main and every: %v", err)
+	}
+}
+
+func TestEveryRoleHasASkillsDirectoryAndOnlyTheDeveloperHasDefaults(t *testing.T) {
+	for _, role := range []string{DeveloperRole, ReviewerRole, PlannerRole} {
+		if skillRole[role] == "" {
+			t.Errorf("role %s has no skills directory", role)
+		}
+	}
+	if !slices.Equal(DeveloperSkills, []string{"pr"}) {
+		t.Errorf("DeveloperSkills = %v", DeveloperSkills)
 	}
 }

@@ -85,6 +85,7 @@ cages/
     prompts/developer.md   # instructions for the developer
     prompts/reviewer.md    # instructions for the reviewer
     prompts/planner.md     # with a planner: instructions for the planner
+    skills/<role>/<name>/SKILL.md  # optional: skills for the developer, reviewer or planner
     goals.md               # with a planner: what the project is for; you or the operator write it
     policy/gate.rego       # optional: the project's gate policy
     follow-ups.md          # the operator's record of the reviewers' follow-ups it sorted

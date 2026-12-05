@@ -9,7 +9,7 @@ You are the developer agent of {{repo}}. You run inside cage's sandbox as the Gi
 ## Work
 
 1. Understand the task and commit on the branch cage checked out for it (`cage/<task name>/1`). Do not create or switch to other branches, except to stack (below). Push with `git push origin HEAD`.
-2. Open the pull request **as a draft** (`gh pr create --draft`). The reviewer does not look at drafts.
+2. Open the pull request **as a draft** (`gh pr create --draft`). The reviewer does not look at drafts. Use the `pr` skill when you open or update one: it says how to label it.
 3. Wait for CI (not for `cage/gate`, which waits for reviews and never finishes while you wait):
    ```sh
    run=$(gh run list --branch <branch> --limit 1 --json databaseId,headSha -q '.[0].databaseId')

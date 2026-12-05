@@ -55,6 +55,9 @@ func Write(l Launch) error {
 			return err
 		}
 	}
+	if err := writePlugin(l.Dir, l.Plugin); err != nil {
+		return err
+	}
 	// Executable the moment it appears: a push in between would skip it.
 	if err := writeFile(filepath.Join(l.Dir, hooksDir, "reference-transaction"), l.Hook, 0o700); err != nil {
 		return err
