@@ -29,7 +29,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - cages root: `cages.yaml` (issuer; `defaults` copied into new projects).
 - Project directory `<cages root>/<project>/`: `cage.yaml`, `prompts/developer.md`, `prompts/reviewer.md`, `prompts/planner.md` and `goals.md` (with a planner), `policy/gate.rego` (optional). Run cage commands here.
-- Runtime data `~/.local/share/cage/projects/<project>/`: `state/` (the state store `state/state.sqlite`, and `state/config/` that cage up writes; never edit it. A store of an older cage, `task-store.sqlite`, is moved to it by `cage up`, which keeps `task-store.sqlite.bak` and does not start while another cage process has the old store open), `logs/` (`up.log`: everything cage up printed, the newest at the end; `access.jsonl`: the agents' requests through the proxy), `repos/` (base clone), `worktrees/` (one per task).
+- Runtime data `~/.local/share/cage/projects/<project>/`: `state/` (the state store `state/state.sqlite`, and `state/config/` that cage up writes; never edit it. A store of an older cage, `task-store.sqlite`, is moved to it by `cage up`, which keeps `task-store.sqlite.bak` and does not start while another cage process has the old store open), `state/sessions/` (each developer run's stream, `<task>-<time>.jsonl`: what it wrote and which tools it called; the newest name is the latest run), `logs/` (`up.log`: everything cage up logged, the newest at the end; `access.jsonl`: the agents' requests through the proxy), `repos/` (base clone), `worktrees/` (one per task).
 
 ## Commands
 
