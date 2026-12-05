@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.10.0](https://github.com/yagihash/cage/compare/v0.9.2...v0.10.0) - 2026-12-05
+
+### Features
+- feat(dispatch): run developers with stream-json and keep the stream by @yagihash in https://github.com/yagihash/cage/pull/237
+- feat(tui): read up.log for the screen: parts, the latest run and its pid by @yagihash in https://github.com/yagihash/cage/pull/238
+- feat(tui): read the tasks and a developer's latest events for the screen by @yagihash in https://github.com/yagihash/cage/pull/239
+- feat(tui): the screen, and cage watch to show it beside a running cage up by @yagihash in https://github.com/yagihash/cage/pull/241
+- feat(tui): cage up shows the screen on a terminal; Ctrl-C stops it as before by @yagihash in https://github.com/yagihash/cage/pull/242
+### Bug Fixes
+- fix(gate): pass with a new check run, not by completing the waiting one by @yagihash in https://github.com/yagihash/cage/pull/232
+- fix(adrnumber): rewrite links to drafts from any directory by @yagihash in https://github.com/yagihash/cage/pull/235
+
 ## [v0.9.2](https://github.com/yagihash/cage/compare/v0.9.1...v0.9.2) - 2026-12-04
 
 ### Bug Fixes

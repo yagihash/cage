@@ -272,7 +272,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - bypass は、admin の PR からのマージ（ユーザーの名義で大事な場所を変える PR を、+1 を使わずに通すため）と、gh-infra の App に限る。
 - gate は、ユーザーの Mac の上で `cage gate` として動かし続け、開いている PR を決まった間隔で見る。
 - reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。reviewer が同じ head でレビューを出さずに決まった回数終わったら、`cage review` はその head をあきらめたことを、状態 DB のレビューのキューの、その PR の行に記録する（[ADR-062](./adr/062.md)）。レビューはタスクではなく、PR ごとの作業場所もこの行に属する。ユーザーが `cage task retry`（タスクのない PR なら `cage review retry`）で記録を消すか、新しい push が来るまで、その head には起動しない。dispatcher は、それをユーザーの番とし、developer のタスクを `review_stuck` にする（[ADR-059](./adr/059.md)）。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。
-- gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。通すときは、待たせていた run を `cancelled` で閉じて、`success` の run を新しく出す。待たせていた run を `success` に書き換えるだけでは、オートマージが動かなかった（[ADR-20261205T050852Z-cfa7d3fc](./adr/draft/20261205T050852Z-cfa7d3fc.md)）。D が停止したら、開いている PR の check を failure に戻す。
+- gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。通すときは、待たせていた run を `cancelled` で閉じて、`success` の run を新しく出す。待たせていた run を `success` に書き換えるだけでは、オートマージが動かなかった（[ADR-075](./adr/075.md)）。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない。[ADR-074](./adr/074.md)）。
   - CI の `ci-ok` が通っていること。
@@ -341,7 +341,7 @@ yagihash/.github（gh-infra）で管理するもの:
 - 確かめ終わったこと（2026-11-28）:
   - ruleset の必須 check で、出してよい App を指定できる。gate の App が出した `cage/gate` だけが認められ、同じ名前の status をリポジトリの管理者が出してもマージは拒否された（「was not set by the expected GitHub app」）。既存の `Required checks` の ruleset も、同じ仕組み（`integration_id`）で gh-infra から管理している。
   - GitHub App は issue の assignee にできない（ADR-014）。
-- TUI（[ADR-20261205T051926Z-05a1ad1b](./adr/draft/20261205T051926Z-05a1ad1b.md)）。画面は 1 つで、ファイル（状態 DB、`up.log`、developer の stream-json）だけから作り、`cage up` が端末で出し、`cage watch` が横から出す。最初の版は見るだけで、上に `cage up` が動いているか、左に終わっていないタスクの一覧（人の判断が要るものを先に）、右に選んだタスクの developer の最新の動き、下に `cage up` の部品ごとの最新の記録と最新の警告、キーの案内を出す。これから足したい機能:
+- TUI（[ADR-076](./adr/076.md)）。画面は 1 つで、ファイル（状態 DB、`up.log`、developer の stream-json）だけから作り、`cage up` が端末で出し、`cage watch` が横から出す。最初の版は見るだけで、上に `cage up` が動いているか、左に終わっていないタスクの一覧（人の判断が要るものを先に）、右に選んだタスクの developer の最新の動き、下に `cage up` の部品ごとの最新の記録と最新の警告、キーの案内を出す。これから足したい機能:
   - cage の設定を編集するための Claude Code のセッションを、cage の外（sandbox の外、ユーザーの権限）で、cages リポジトリのプロジェクトのディレクトリに立ち上げる。
   - 設定を読み直す。動いているエージェントの設定は起動したときのままで、次に起動するエージェントから効く。proxy のポートや役割が変わるときは、proxy を立て直す。
 - 動いているエージェントのセッションに、人が加わる方法（auditor との相談など）。案:

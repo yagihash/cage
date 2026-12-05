@@ -1,4 +1,4 @@
-// Package tui is cage's screen (ADR-20261205T051926Z-05a1ad1b): the tasks
+// Package tui is cage's screen (ADR-076): the tasks
 // and what needs the user on the left, what the selected task's developer
 // does on the right, and the parts of cage up below. It is drawn from files
 // only (package source), so that cage watch and cage up show the same.

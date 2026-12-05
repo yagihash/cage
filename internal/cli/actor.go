@@ -458,7 +458,7 @@ func endedErr(path string, err error, blind bool) error {
 // exec runs the developer for the task to its end, and keeps its stream
 // (stream-json, whose last event is the result) in a private file: one per
 // run. It is what a screen shows of the developer as it works
-// (ADR-20261205T051926Z-05a1ad1b). claudeArgs go after the developer's own
+// (ADR-076). claudeArgs go after the developer's own
 // (prompt, output).
 func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	prompt, err := os.ReadFile(a.Prompt)

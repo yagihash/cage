@@ -88,7 +88,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	}()
 	// On a terminal, with the log open, cage up shows the screen, drawn
 	// from up.log and the state: what it logs goes to up.log only
-	// (ADR-20261205T051926Z-05a1ad1b). Otherwise it logs on the terminal
+	// (ADR-076). Otherwise it logs on the terminal
 	// too.
 	// From the background (cage up &) it does not take the terminal.
 	if logErr == nil && foregroundTerminal(env.Stdin) && terminal(env.Stdout) {
