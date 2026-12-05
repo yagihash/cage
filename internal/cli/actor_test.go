@@ -73,7 +73,7 @@ func newActorRig(t *testing.T, script string, busy bool) *actorRig {
 // ADR-037: Start runs cage agent run for the task, with the prompt and the
 // task's title and body, and keeps the result and the session.
 func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
-	r := newActorRig(t, `echo '{"session_id":"sess-42","result":"done"}'`, true)
+	r := newActorRig(t, `echo '{"type":"result","session_id":"sess-42","result":"done"}'`, true)
 	tk, _ := r.store.Add(ctx0, "the title", "the body")
 	if err := r.a.Start(ctx0, tk); err != nil {
 		t.Fatal(err)
@@ -92,11 +92,11 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 		t.Fatalf("no session id chosen: %q", lines)
 	}
 	want := []string{"agent", "run", "--config", filepath.Join(r.dir, "agent.yaml"), "--role", "dev", "--task", tk.Name, "--",
-		"--append-system-prompt", "You are the developer.", "", "--output-format", "json", "--json-schema", endSchema, "--session-id", lines[i+1], "-p", "the title", "", "the body"}
+		"--append-system-prompt", "You are the developer.", "", "--output-format", "stream-json", "--verbose", "--json-schema", endSchema, "--session-id", lines[i+1], "-p", "the title", "", "the body"}
 	if string(args) != strings.Join(want, "\n")+"\n" {
 		t.Errorf("args:\n%s\nwant\n%s", args, strings.Join(want, "\n"))
 	}
-	files, _ := filepath.Glob(filepath.Join(r.a.Agent.StateDir(), "sessions", tk.Name+"-*.json"))
+	files, _ := filepath.Glob(filepath.Join(r.a.Agent.StateDir(), "sessions", tk.Name+"-*.jsonl"))
 	if len(files) != 1 {
 		t.Fatalf("results kept: %v", files)
 	}
@@ -111,7 +111,7 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 // A developer that ends with no session id is logged, and the task keeps
 // the session cage chose before it started.
 func TestAgentActorWithoutASessionLeavesTheTask(t *testing.T) {
-	r := newActorRig(t, `echo '{"result":"no id"}'`, true)
+	r := newActorRig(t, `echo '{"type":"result","result":"no id"}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	if err := r.a.Start(ctx0, tk); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestAgentActorEndedBeforeTheLock(t *testing.T) {
 
 // Start does not wait for the developer to end.
 func TestAgentActorDoesNotWaitForTheEnd(t *testing.T) {
-	r := newActorRig(t, `sleep 3; echo '{"session_id":"late"}'`, true)
+	r := newActorRig(t, `sleep 3; echo '{"type":"result","session_id":"late"}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	t0 := time.Now()
 	if err := r.a.Start(ctx0, tk); err != nil {
@@ -198,7 +198,7 @@ func wakeOf(tk state.Task, msg string) dispatch.Wake {
 // ADR-037: Wake resumes the recorded session with the wake message, and
 // records the session the result says.
 func TestAgentActorWakeResumes(t *testing.T) {
-	r := newActorRig(t, `echo '{"session_id":"sess-1"}'`, true)
+	r := newActorRig(t, `echo '{"type":"result","session_id":"sess-1"}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	r.store.SetSession(ctx0, tk.Name, "sess-1")
 	tk, _ = r.store.Get(ctx0, tk.Name)
@@ -223,7 +223,7 @@ func TestAgentActorWakeStartsANewSession(t *testing.T) {
 	// stderr, exit 1.
 	script := `case "$*" in *--resume*) echo 'No conversation found with session ID: old' >&2; exit 1;; esac
 for a in "$@"; do printf '%s\n' "$a"; done > "$(dirname "$0")/args2.txt"
-echo '{"session_id":"new-1"}'`
+echo '{"type":"result","session_id":"new-1"}'`
 	r := newActorRig(t, script, true)
 	tk, _ := r.store.Add(ctx0, "the title", "the body")
 	r.store.SetSession(ctx0, tk.Name, "old")
@@ -244,7 +244,7 @@ echo '{"session_id":"new-1"}'`
 
 // A task with no session gets a new one.
 func TestAgentActorWakeWithoutASession(t *testing.T) {
-	r := newActorRig(t, `echo '{"session_id":"fresh"}'`, true)
+	r := newActorRig(t, `echo '{"type":"result","session_id":"fresh"}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ func TestAgentActorWakeWithoutASession(t *testing.T) {
 // ADR-048: a task that started before (it has a worktree) is not started
 // from nothing: the recorded session is resumed with the revised task.
 func TestAgentActorStartResumesARevisedTask(t *testing.T) {
-	r := newActorRig(t, `echo '{"session_id":"sess-1"}'`, true)
+	r := newActorRig(t, `echo '{"type":"result","session_id":"sess-1"}'`, true)
 	tk, _ := r.store.Add(ctx0, "the new title", "the new body")
 	r.store.SetSession(ctx0, tk.Name, "sess-1")
 	tk, _ = r.store.Get(ctx0, tk.Name)
@@ -283,7 +283,7 @@ func TestAgentActorStartResumesARevisedTask(t *testing.T) {
 
 // With no session, a new one starts in the same worktree, with the task.
 func TestAgentActorStartRevisedTaskWithoutASession(t *testing.T) {
-	r := newActorRig(t, `echo '{"session_id":"fresh"}'`, true)
+	r := newActorRig(t, `echo '{"type":"result","session_id":"fresh"}'`, true)
 	tk, _ := r.store.Add(ctx0, "the new title", "the new body")
 	os.MkdirAll(r.a.Agent.TaskWorktree(tk.Name), 0o700)
 	if err := r.a.Start(ctx0, tk); err != nil {
@@ -302,7 +302,7 @@ func TestAgentActorStartRevisedTaskWithoutASession(t *testing.T) {
 // The developer's own reply may quote claude's error text: only the error
 // fields decide, and the session is kept.
 func TestAgentActorWakeKeepsTheSessionOnAReplyThatQuotesTheError(t *testing.T) {
-	r := newActorRig(t, `echo '{"is_error":false,"session_id":"sess-2","result":"No conversation found"}'`, true)
+	r := newActorRig(t, `echo '{"type":"result","is_error":false,"session_id":"sess-2","result":"No conversation found"}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	r.store.SetSession(ctx0, tk.Name, "sess-1")
 	tk, _ = r.store.Get(ctx0, tk.Name)
@@ -342,7 +342,7 @@ func TestAgentActorWakeCrashedResumeKeepsTheSession(t *testing.T) {
 // The task is busy for the dispatcher while the actor has a run for it,
 // even with no lock held.
 func TestAgentActorRunningWhileInFlight(t *testing.T) {
-	r := newActorRig(t, `sleep 1; echo '{"session_id":"s"}'`, true)
+	r := newActorRig(t, `sleep 1; echo '{"type":"result","session_id":"s"}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	if err := r.a.Start(ctx0, tk); err != nil {
 		t.Fatal(err)
@@ -359,7 +359,7 @@ func TestAgentActorRunningWhileInFlight(t *testing.T) {
 // A JSON result whose error field says the session is gone is taken too.
 func TestAgentActorWakeStartsANewSessionOnAJSONError(t *testing.T) {
 	script := `case "$*" in *--resume*) echo '{"type":"result","is_error":true,"session_id":"x","errors":["No conversation found with session ID: old"]}'; exit 1;; esac
-echo '{"session_id":"new-1"}'`
+echo '{"type":"result","session_id":"new-1"}'`
 	r := newActorRig(t, script, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	r.store.SetSession(ctx0, tk.Name, "old")
@@ -391,7 +391,7 @@ func TestAgentActorWakeKeepsTheSessionOnOtherStderr(t *testing.T) {
 
 // A resume that went on but exited non-zero records its new session.
 func TestAgentActorWakeKeepsANewSessionAfterANonZeroExit(t *testing.T) {
-	r := newActorRig(t, `echo '{"is_error":false,"session_id":"sess-2"}'; exit 1`, true)
+	r := newActorRig(t, `echo '{"type":"result","is_error":false,"session_id":"sess-2"}'; exit 1`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	r.store.SetSession(ctx0, tk.Name, "sess-1")
 	tk, _ = r.store.Get(ctx0, tk.Name)
@@ -433,9 +433,9 @@ func TestAgentActorTellsHowTheRunEnded(t *testing.T) {
 		out  string
 		want dispatch.Outcome
 	}{
-		"question": {`{"session_id":"s","structured_output":{"status":"question","question":"A or B?","report":"r"}}`, dispatch.Outcome{Status: "question", Question: "A or B?"}},
-		"ready":    {`{"session_id":"s","structured_output":{"status":"ready","report":"r"}}`, dispatch.Outcome{Status: "ready"}},
-		"nothing":  {`{"session_id":"s","result":"done"}`, dispatch.Outcome{}},
+		"question": {`{"type":"result","session_id":"s","structured_output":{"status":"question","question":"A or B?","report":"r"}}`, dispatch.Outcome{Status: "question", Question: "A or B?"}},
+		"ready":    {`{"type":"result","session_id":"s","structured_output":{"status":"ready","report":"r"}}`, dispatch.Outcome{Status: "ready"}},
+		"nothing":  {`{"type":"result","session_id":"s","result":"done"}`, dispatch.Outcome{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newActorRig(t, "echo '"+c.out+"'", true)
@@ -499,5 +499,35 @@ func TestFreshMessageListsTheStack(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in %q", want, got)
 		}
+	}
+}
+
+// The stream's events before the result are not the result, and a stream
+// with no result event has none.
+func TestReadResultTakesTheLastResultEvent(t *testing.T) {
+	dir := t.TempDir()
+	for name, c := range map[string]struct {
+		stream  string
+		ok      bool
+		session string
+	}{
+		"events then the result": {`{"type":"system","subtype":"init","session_id":"s1"}` + "\n" +
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"working"}]},"session_id":"s1"}` + "\n" +
+			`{"type":"result","session_id":"s1","structured_output":{"status":"ready","report":"r"}}` + "\n", true, "s1"},
+		"no newline at the end": {`{"type":"system","session_id":"s1"}` + "\n" + `{"type":"result","session_id":"s2"}`, true, "s2"},
+		"cut before the result": {`{"type":"system","subtype":"init","session_id":"s1"}` + "\n" + `{"type":"assist`, false, ""},
+		"empty":                 {"", false, ""},
+	} {
+		p := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".jsonl")
+		if err := os.WriteFile(p, []byte(c.stream), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, ok := readResult(p)
+		if ok != c.ok || r.SessionID != c.session {
+			t.Errorf("%s: %v %q, want %v %q", name, ok, r.SessionID, c.ok, c.session)
+		}
+	}
+	if _, ok := readResult(filepath.Join(dir, "missing.jsonl")); ok {
+		t.Error("a missing stream has a result")
 	}
 }
