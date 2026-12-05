@@ -110,9 +110,12 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
 		f.patched = append(f.patched, body)
-		last := f.runs[len(f.runs)-1]
-		for k, v := range body {
-			last[k] = v
+		for _, run := range f.runs {
+			if path == "/repos/o/r/check-runs/"+strconv.FormatFloat(run["id"].(float64), 'f', -1, 64) {
+				for k, v := range body {
+					run[k] = v
+				}
+			}
 		}
 		w.Write([]byte("{}"))
 	default:
@@ -195,10 +198,14 @@ func TestReport(t *testing.T) {
 	if changed, err := g.Report(ctx, repo, head, again); err != nil || !changed || len(f.patched) != 1 || len(f.runs) != 1 {
 		t.Fatalf("waiting for something else: %v %v, patched %v, runs %d", changed, err, f.patched, len(f.runs))
 	}
-	// A pass is a new completed run, not the waiting one completed: GitHub's
-	// auto-merge did not act on a completed waiting run.
-	if changed, err := g.Report(ctx, repo, head, pass); err != nil || !changed || len(f.patched) != 1 || len(f.runs) != 2 || f.runs[1]["conclusion"] != "success" || f.runs[1]["status"] != "completed" {
+	// A pass is a new completed run, not the waiting one completed as a
+	// success: GitHub's auto-merge did not act on that. The waiting run is
+	// closed first, as cancelled and earlier than the pass.
+	if changed, err := g.Report(ctx, repo, head, pass); err != nil || !changed || len(f.patched) != 2 || len(f.runs) != 2 || f.runs[1]["conclusion"] != "success" || f.runs[1]["status"] != "completed" {
 		t.Fatalf("passing: %v %v, patched %v, runs %v", changed, err, f.patched, f.runs)
+	}
+	if r := f.runs[0]; r["status"] != "completed" || r["conclusion"] != "cancelled" || r["completed_at"].(string) >= f.runs[1]["completed_at"].(string) {
+		t.Errorf("the waiting run was not closed before the pass: %v, pass %v", r, f.runs[1])
 	}
 	if changed, _ := g.Report(ctx, repo, head, pass); changed {
 		t.Error("the pass was reported again")
