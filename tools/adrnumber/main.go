@@ -72,7 +72,10 @@ func run(root string, args []string, out io.Writer) error {
 		ids[i] = d.id
 		byID[d.id] = d.num
 	}
-	re := regexp.MustCompile(`(docs/adr/draft/|\./draft/|\./)(` + strings.Join(ids, "|") + `)\.md|ADR-(` + strings.Join(ids, "|") + `)\b`)
+	// A link to a draft is any path through adr/draft/ (docs/adr/draft/ from
+	// the root, ./adr/draft/ from docs/), ./draft/ from docs/adr, or ./ between
+	// drafts.
+	re := regexp.MustCompile(`((?:\.{1,2}/|[\w.-]+/)*adr/draft/|\./draft/|\./)(` + strings.Join(ids, "|") + `)\.md|ADR-(` + strings.Join(ids, "|") + `)\b`)
 	rewrite := func(s string) string {
 		return re.ReplaceAllStringFunc(s, func(m string) string {
 			sub := re.FindStringSubmatch(m)
