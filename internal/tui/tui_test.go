@@ -69,6 +69,9 @@ func TestRenderStates(t *testing.T) {
 		"no run":      {func(s *Snapshot) { s.Run = source.Parts{} }, "no cage up has run yet"},
 		"stopped":     {func(s *Snapshot) { s.Run.Up.Stopped = s.At }, "cage up stopped at"},
 		"gone":        {func(s *Snapshot) { s.Alive = false }, "pid 42 is gone"},
+		"no pid":      {func(s *Snapshot) { s.Run.Up.PID = 0 }, "whether it runs is not known"},
+		"another day": {func(s *Snapshot) { s.Run.Up.Started = time.Now().AddDate(0, 0, -2) }, time.Now().AddDate(0, 0, -2).Format("01-02 ")},
+		"log error":   {func(s *Snapshot) { s.RunErr = os.ErrPermission }, "permission denied"},
 		"no tasks":    {func(s *Snapshot) { s.Tasks = nil }, "no open task"},
 		"no run yet":  {func(s *Snapshot) { s.Events = nil }, "no developer run yet"},
 		"other task":  {func(s *Snapshot) { s.Selected = "00001-fond-firefly" }, "reading…"},
@@ -186,5 +189,70 @@ func TestLoader(t *testing.T) {
 	got := ld.Load(ctx, tk.Name)
 	if got.TasksErr != nil || len(got.Tasks) != 1 || !got.Alive || got.Run.Up.PID != os.Getpid() || got.Selected != tk.Name || got.EventsErr != nil {
 		t.Errorf("snapshot = %+v", got)
+	}
+}
+
+// When the selected task ends, the one now at its place is selected; a
+// load for a task no longer selected is dropped.
+func TestModelSelectionFollows(t *testing.T) {
+	m := NewModel(func(string) Snapshot { return Snapshot{} }, time.Hour)
+	m.selected = "00002-wise-owl"
+	s := snapshot()
+	var model tea.Model
+	model, _ = m.Update(snapMsg{snap: s})
+	s.Tasks = s.Tasks[1:] // 00002 merged
+	s.Selected = "00002-wise-owl"
+	model, cmd := model.Update(snapMsg{snap: s})
+	if model.(Model).selected != "00001-fond-firefly" || cmd == nil {
+		t.Errorf("selected %q after it ended", model.(Model).selected)
+	}
+	stale := snapshot()
+	stale.Selected = "00002-wise-owl"
+	stale.Events = nil
+	model, _ = model.Update(snapMsg{snap: stale})
+	if len(model.(Model).snap.Tasks) != 1 {
+		t.Error("a stale load replaced the newer one")
+	}
+}
+
+// The task list scrolls to the selected task.
+func TestRenderScrolls(t *testing.T) {
+	s := snapshot()
+	s.Tasks = nil
+	for i := range 30 {
+		s.Tasks = append(s.Tasks, state.Task{Name: "task-" + strconv.Itoa(i), State: state.Waiting})
+	}
+	out := ansi.Strip(Render(s, "task-29", 100, 12))
+	if !strings.Contains(out, "task-29") || strings.Contains(out, "task-0 ") {
+		t.Errorf("not scrolled:\n%s", out)
+	}
+}
+
+// A stream that has not changed is not read again.
+func TestLoaderKeepsUnchangedEvents(t *testing.T) {
+	dir := t.TempDir()
+	st := filepath.Join(dir, "state")
+	if err := os.MkdirAll(filepath.Join(st, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(st, "sessions", "t-20261205T010000.000000000Z.jsonl")
+	if err := os.WriteFile(p, []byte(`{"type":"result","subtype":"success"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ld := NewLoader(st, filepath.Join(dir, "up.log"), 5)
+	defer ld.Close()
+	first, err := ld.readEvents("t")
+	if err != nil || len(first) != 1 {
+		t.Fatalf("events %v %v", first, err)
+	}
+	ld.events = []source.Event{{Kind: "text", Text: "kept"}}
+	if again, _ := ld.readEvents("t"); again[0].Text != "kept" {
+		t.Error("an unchanged stream was read again")
+	}
+	if err := os.WriteFile(p, []byte(`{"type":"result","subtype":"error_max_turns"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := ld.readEvents("t"); now[0].Text != "error_max_turns" {
+		t.Errorf("a changed stream was not read: %v", now)
 	}
 }

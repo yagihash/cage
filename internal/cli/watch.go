@@ -43,7 +43,7 @@ func runWatch(ctx context.Context, env Env, args []string) error {
 	defer ld.Close()
 	m := tui.NewModel(func(sel string) tui.Snapshot { return ld.Load(ctx, sel) }, time.Second)
 	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(env.Stdin), tea.WithOutput(env.Stdout)).Run()
-	if ctx.Err() != nil && errors.Is(err, tea.ErrProgramKilled) {
+	if errors.Is(err, tea.ErrInterrupted) || ctx.Err() != nil && errors.Is(err, tea.ErrProgramKilled) {
 		return nil // stopped by a signal, as asked
 	}
 	return err

@@ -6,6 +6,7 @@ package tui
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -21,9 +22,10 @@ import (
 type Snapshot struct {
 	At time.Time
 	// Run is what up.log says of the latest cage up, and Alive whether its
-	// process runs.
-	Run   source.Parts
-	Alive bool
+	// process runs. RunErr is why up.log could not be read.
+	Run    source.Parts
+	RunErr error
+	Alive  bool
 	// Tasks are the tasks still open, the ones that need the user first.
 	Tasks    []state.Task
 	TasksErr error
@@ -38,6 +40,16 @@ type Loader struct {
 	StateDir string
 	mu       sync.Mutex // the screen may load twice at once (a tick, a key)
 	log      *source.Log
+	// The events last read, and of which stream as it was then: a stream
+	// that has not changed is not read again.
+	stream streamKey
+	events []source.Event
+}
+
+type streamKey struct {
+	path string
+	size int64
+	mod  time.Time
 }
 
 // NewLoader reads the project whose state is in stateDir and whose log is
@@ -54,14 +66,38 @@ func (l *Loader) Load(ctx context.Context, selected string) Snapshot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := Snapshot{At: time.Now(), Selected: selected}
-	s.Run, _ = l.log.Read() // a log not read says nothing new: the last is kept
+	// A log not read says nothing new: what was read before is kept.
+	s.Run, s.RunErr = l.log.Read()
 	s.Alive = s.Run.Up.Stopped.IsZero() && source.Alive(s.Run.Up.PID)
 	ts, err := source.Tasks(ctx, l.StateDir)
 	s.Tasks, s.TasksErr = open(ts), err
 	if selected != "" {
-		s.Events, s.EventsErr = source.LatestEvents(filepath.Join(l.StateDir, "sessions"), selected, eventsShown)
+		s.Events, s.EventsErr = l.readEvents(selected)
 	}
 	return s
+}
+
+// readEvents reads the latest events of the task's developer, or keeps
+// those of the last read when its stream has not changed since.
+func (l *Loader) readEvents(task string) ([]source.Event, error) {
+	path, err := source.LatestStream(filepath.Join(l.StateDir, "sessions"), task)
+	if err != nil || path == "" {
+		return nil, err
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	key := streamKey{path, fi.Size(), fi.ModTime()}
+	if key == l.stream {
+		return l.events, nil
+	}
+	evs, err := source.ReadEvents(path, eventsShown)
+	if err != nil {
+		return nil, err
+	}
+	l.stream, l.events = key, evs
+	return evs, nil
 }
 
 // Close lets the log go.
@@ -127,13 +163,22 @@ func (m Model) Init() tea.Cmd { return m.loadCmd(true) }
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case snapMsg:
-		m.snap = msg.snap
 		var cmds []tea.Cmd
 		if msg.tick {
 			cmds = append(cmds, tea.Tick(m.interval, func(time.Time) tea.Msg { return tickMsg{} }))
 		}
-		if m.selected == "" && len(m.snap.Tasks) > 0 {
-			m.selected = m.snap.Tasks[0].Name
+		// A load for a task no longer selected (a key moved on while it
+		// read) is older than the one the key asked for.
+		if msg.snap.Selected != m.selected {
+			return m, tea.Batch(cmds...)
+		}
+		old := m.snap.Tasks
+		m.snap = msg.snap
+		// None selected yet, or the selected one ended: the one now at its
+		// place.
+		if ts := m.snap.Tasks; len(ts) > 0 && !slices.ContainsFunc(ts, m.isSelected) {
+			i := max(slices.IndexFunc(old, m.isSelected), 0)
+			m.selected = ts[min(i, len(ts)-1)].Name
 			cmds = append(cmds, m.loadCmd(false))
 		}
 		return m, tea.Batch(cmds...)
@@ -160,7 +205,7 @@ func (m Model) move(d int) (tea.Model, tea.Cmd) {
 	if len(ts) == 0 {
 		return m, nil
 	}
-	i := slices.IndexFunc(ts, func(t state.Task) bool { return t.Name == m.selected })
+	i := slices.IndexFunc(ts, m.isSelected)
 	i = min(max(i+d, 0), len(ts)-1)
 	if ts[i].Name == m.selected {
 		return m, nil
@@ -168,6 +213,8 @@ func (m Model) move(d int) (tea.Model, tea.Cmd) {
 	m.selected = ts[i].Name
 	return m, m.loadCmd(false)
 }
+
+func (m Model) isSelected(t state.Task) bool { return t.Name == m.selected }
 
 func (m Model) View() tea.View {
 	v := tea.NewView(Render(m.snap, m.selected, m.w, m.h))

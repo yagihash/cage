@@ -53,15 +53,32 @@ const maxStreamRead = 16 << 20
 // (<task>-<time>.jsonl, the latest by name) and says its last n events, the
 // newest last. A task with no run, or n of 0 or less, has none.
 func LatestEvents(sessionsDir, task string, n int) ([]Event, error) {
+	path, err := LatestStream(sessionsDir, task)
+	if err != nil || path == "" {
+		return nil, err
+	}
+	return ReadEvents(path, n)
+}
+
+// LatestStream is the path of the task's latest developer run in
+// sessionsDir (<task>-<time>.jsonl, the latest by name), or "" when it has
+// none.
+func LatestStream(sessionsDir, task string) (string, error) {
+	files, err := filepath.Glob(filepath.Join(sessionsDir, task+"-[0-9]*T*Z.jsonl"))
+	if err != nil || len(files) == 0 {
+		return "", err
+	}
+	sort.Strings(files) // the time in the name sorts as it reads
+	return files[len(files)-1], nil
+}
+
+// ReadEvents reads the last n events of the stream at path, the newest
+// last.
+func ReadEvents(path string, n int) ([]Event, error) {
 	if n <= 0 {
 		return nil, nil
 	}
-	files, err := filepath.Glob(filepath.Join(sessionsDir, task+"-[0-9]*T*Z.jsonl"))
-	if err != nil || len(files) == 0 {
-		return nil, err
-	}
-	sort.Strings(files) // the time in the name sorts as it reads
-	f, err := os.Open(files[len(files)-1])
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}

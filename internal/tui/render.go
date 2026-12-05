@@ -32,7 +32,11 @@ func Render(s Snapshot, sel string, w, h int) string {
 	if w <= 0 || h <= 0 {
 		w, h = 80, 24
 	}
-	head := fit(bold.Render("cage")+"  "+runLine(s), w)
+	run := runLine(s)
+	if s.RunErr != nil {
+		run += "  " + bad.Render(s.RunErr.Error())
+	}
+	head := fit(bold.Render("cage")+"  "+run, w)
 	parts := partLines(s.Run, w)
 	if len(parts) > h/3 { // the tasks keep most of the screen
 		parts = parts[:h/3]
@@ -58,10 +62,12 @@ func Render(s Snapshot, sel string, w, h int) string {
 func runLine(s Snapshot) string {
 	up := s.Run.Up
 	switch {
-	case up.PID == 0:
+	case up.Started.IsZero():
 		return faint.Render("no cage up has run yet")
 	case !up.Stopped.IsZero():
 		return warn.Render(fmt.Sprintf("cage up stopped at %s", clock(up.Stopped)))
+	case up.PID == 0: // an older cage up wrote no pid
+		return fmt.Sprintf("cage up %s started at %s (whether it runs is not known)", up.Version, clock(up.Started))
 	case !s.Alive:
 		return bad.Render(fmt.Sprintf("cage up is not running (pid %d is gone)", up.PID))
 	}
@@ -76,14 +82,22 @@ func taskLines(s Snapshot, sel string, w, h int) []string {
 	} else if len(s.Tasks) == 0 {
 		lines = append(lines, faint.Render("no open task"))
 	}
-	for _, t := range s.Tasks {
+	// The list scrolls so that the selected task is drawn.
+	ts := s.Tasks
+	if i := slices.IndexFunc(ts, func(t state.Task) bool { return t.Name == sel }); i >= h-len(lines) {
+		ts = ts[i-(h-len(lines))+1:]
+	}
+	for _, t := range ts {
 		mark := "  "
 		if source.NeedsUser(t) {
-			mark = warn.Render("! ")
+			mark = "! "
 		}
 		line := mark + fit(fmt.Sprintf("%s %s  %s", t.Name, t.State, source.Clean(t.Title)), w-2)
-		if t.Name == sel {
+		switch {
+		case t.Name == sel: // one style over the whole line: an inner reset would end it
 			line = selected.Render(pad(line, w))
+		case mark != "  ":
+			line = warn.Render(mark) + line[len(mark):]
 		}
 		lines = append(lines, line)
 	}
@@ -204,10 +218,15 @@ func pad(s string, w int) string {
 	return s
 }
 
-// clock is t as the local time of day, or a dash.
+// clock is t as the local time of day, with the date when it is not
+// today, or dashes.
 func clock(t time.Time) string {
 	if t.IsZero() {
 		return "--:--:--"
 	}
-	return t.Local().Format("15:04:05")
+	t = t.Local()
+	if y, m, d := time.Now().Date(); t.Year() != y || t.Month() != m || t.Day() != d {
+		return t.Format("01-02 15:04:05")
+	}
+	return t.Format("15:04:05")
 }
