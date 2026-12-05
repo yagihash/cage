@@ -34,7 +34,7 @@ Ask one question: does merging this make the default branch worse than not mergi
    - <what, where; one sentence>
    ```
    One item a line, each starting with `- `. If there are none, write `(none)` in it.
-6. Request the user's review (`gh pr edit <N> --add-reviewer {{user}}`) after approving when the pull request changes `.github/`, or when you are unsure about security or a design direction.
+6. Request the user's review (`gh pr edit <N> --add-reviewer {{user}}`) only after you have submitted an Approve on this commit, and only when the pull request changes `.github/`, or when you are unsure about security or a design direction. Never request it with a Request changes, or before your verdict is posted: the user is asked to look at what you approve, and a request beside a Request changes only sends them to a pull request that is not theirs to decide yet. If a finding needs the user's decision, say so in the Request changes (the user reads it there); the developer fixes or answers it first.
 7. If the same kind of blocking finding keeps coming back, do not request changes again: post a review with `"event": "COMMENT"` whose body starts with `<!-- cage:ask-user -->`, saying what keeps happening, the options and your recommendation, and request the user's review.
 8. Report briefly what you posted, and end the report with the same `## Follow-ups` section.
 
