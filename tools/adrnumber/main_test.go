@@ -53,10 +53,10 @@ func newRepo(t *testing.T, files map[string]string) string {
 func TestNumbersDrafts(t *testing.T) {
 	root := newRepo(t, map[string]string{
 		"docs/adr/001.md":               "# ADR-001: one\n",
-		"docs/adr/002.md":               "# ADR-002: two\n\nSee [ADR-" + idA + "](./draft/" + idA + ".md).\n",
-		"docs/adr/draft/" + idB + ".md": "# ADR-" + idB + ": b\n\nAfter [ADR-" + idA + "](./" + idA + ".md), [ADR-002](../002.md), [rule](../../../.claude/rules/adr.md).\n",
+		"docs/adr/002.md":               "# ADR-002: two\n\nSee [ADR-" + idA + "](./draft/" + idA + ".md), [a](draft/" + idA + ".md).\n",
+		"docs/adr/draft/" + idB + ".md": "# ADR-" + idB + ": b\n\nAfter [ADR-" + idA + "](./" + idA + ".md) ([a](" + idA + ".md)), [ADR-002](../002.md), [rule](../../../.claude/rules/adr.md).\n",
 		"docs/adr/draft/" + idA + ".md": "# ADR-" + idA + ": a\n",
-		"docs/design.md":                "See ADR-" + idB + " ([x](docs/adr/draft/" + idB + ".md)).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffff stays.\n",
+		"docs/design.md":                "See ADR-" + idB + " ([x](docs/adr/draft/" + idB + ".md), [y](./adr/draft/" + idA + ".md), [z](../../docs/adr/draft/" + idA + ".md), [w](mydraft/adr/draft/" + idA + ".md), other/notadr/draft/" + idA + ".md).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffff stays.\n",
 		"internal/x.go":                 "// ADR-" + idA + " explains this.\n",
 		"bin.dat":                       "ADR-" + idA + "\x00",
 	})
@@ -70,14 +70,14 @@ func TestNumbersDrafts(t *testing.T) {
 	if got := read(t, root, "docs/adr/003.md"); got != "# ADR-003: a\n\n## History\n\nDraft ID: "+idA+"\n" {
 		t.Errorf("003 = %q", got)
 	}
-	wantB := "# ADR-004: b\n\nAfter [ADR-003](./003.md), [ADR-002](./002.md), [rule](../../.claude/rules/adr.md).\n\n## History\n\nDraft ID: " + idB + "\n"
+	wantB := "# ADR-004: b\n\nAfter [ADR-003](./003.md) ([a](003.md)), [ADR-002](./002.md), [rule](../../.claude/rules/adr.md).\n\n## History\n\nDraft ID: " + idB + "\n"
 	if got := read(t, root, "docs/adr/004.md"); got != wantB {
 		t.Errorf("004 = %q, want %q", got, wantB)
 	}
-	if got := read(t, root, "docs/adr/002.md"); got != "# ADR-002: two\n\nSee [ADR-003](./003.md).\n" {
+	if got := read(t, root, "docs/adr/002.md"); got != "# ADR-002: two\n\nSee [ADR-003](./003.md), [a](003.md).\n" {
 		t.Errorf("002 = %q", got)
 	}
-	wantD := "See ADR-004 ([x](docs/adr/004.md)).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffff stays.\n"
+	wantD := "See ADR-004 ([x](docs/adr/004.md), [y](./adr/003.md), [z](../../docs/adr/003.md), [w](mydraft/adr/003.md), other/notadr/draft/" + idA + ".md).\nKeep xADR-" + idB + "z and " + idB + " alone? ADR-20261129T162530Z-ffff stays.\n"
 	if got := read(t, root, "docs/design.md"); got != wantD {
 		t.Errorf("design = %q, want %q", got, wantD)
 	}

@@ -32,7 +32,7 @@ Accepted | Rejected | Deprecated | Superseded by ADR-<ID または NNN>
 - ADR は、仮の ID の draft として書く（ADR-045、ADR-046）。番号は、書くときには振らない。番号の取り合いで、PR がコンフリクトとレビューをやり直さないためである。
   - 仮の ID は `YYYYMMDDTHHMMSSZ-xxxxxxxx`（書いた時刻の UTC と、小文字の 16 進 8 桁）。次で作る: `printf "%s-%s\n" "$(date -u +%Y%m%dT%H%M%SZ)" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"`。1 つのタスクで、いくつ書いてもよい。
   - ファイルは `docs/adr/draft/<ID>.md`、H1 は `# ADR-<ID>: {タイトル}`。
-  - ほかのファイルからは `ADR-<ID>` で指し、`docs/adr/draft/<ID>.md`（docs/adr の中からは `./draft/<ID>.md`、draft どうしは `./<ID>.md`）にリンクする。
+  - ほかのファイルからは `ADR-<ID>` で指し、そのファイルから `docs/adr/draft/<ID>.md` への相対パスでリンクする（docs からは `./adr/draft/<ID>.md`、docs/adr の中からは `./draft/<ID>.md`、draft どうしは `./<ID>.md`）。
 - 番号は、リリースのときに、まとめて振る（[tools/adrnumber](../../tools/adrnumber/)）。draft は ID の順に、番号を持つ ADR の次の番号を受け取り、`docs/adr/NNN.md` に移る。リポジトリの中の参照（`ADR-<ID>` とリンク）は、全部書き換わる。元の ID は、その ADR の `## History` に `Draft ID: <ID>` として残る。リポジトリの外（PR の本文やコメント）に残った ID は、これで番号を引く。
 - `.github/workflows/` のファイルからは、draft を指さない（`ADR-<ID>` もリンクも）。番号を振るジョブのトークンは、ワークフローを書き換えられないので、指していると、リリースで番号を振れずに止まる。指したいときは、このルールか、話題で書く。
 - 番号を持つ ADR（`docs/adr/NNN.md`、H1 は `ADR-NNN:`）は、新しく作らない。番号は欠番も再利用もない。

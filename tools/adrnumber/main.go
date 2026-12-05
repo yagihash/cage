@@ -72,15 +72,22 @@ func run(root string, args []string, out io.Writer) error {
 		ids[i] = d.id
 		byID[d.id] = d.num
 	}
-	re := regexp.MustCompile(`(docs/adr/draft/|\./draft/|\./)(` + strings.Join(ids, "|") + `)\.md|ADR-(` + strings.Join(ids, "|") + `)\b`)
+	// A link to a draft is a path that ends in adr/draft/<ID>.md, from any
+	// directory (docs/adr/draft/ from the root, ./adr/draft/ from docs/,
+	// ../../docs/adr/draft/ from deeper), draft/<ID>.md or ./draft/<ID>.md
+	// from docs/adr, or <ID>.md or ./<ID>.md between drafts. It starts where
+	// a path can (not inside a word or a longer path), so that adr/ and
+	// draft/ are whole directories; the start is kept.
+	ref := strings.Join(ids, "|")
+	re := regexp.MustCompile(`(^|[^\w./-])((?:\.{1,2}/|[\w.-]+/)*adr/draft/|(?:\./)?draft/|\./|)(` + ref + `)\.md|ADR-(` + ref + `)\b`)
 	rewrite := func(s string) string {
 		return re.ReplaceAllStringFunc(s, func(m string) string {
 			sub := re.FindStringSubmatch(m)
-			if sub[3] != "" {
-				return fmt.Sprintf("ADR-%03d", byID[sub[3]])
+			if sub[4] != "" {
+				return fmt.Sprintf("ADR-%03d", byID[sub[4]])
 			}
-			prefix := strings.Replace(sub[1], "draft/", "", 1)
-			return fmt.Sprintf("%s%03d.md", prefix, byID[sub[2]])
+			// The draft moves up out of draft/: only the last draft/ goes.
+			return fmt.Sprintf("%s%s%03d.md", sub[1], strings.TrimSuffix(sub[2], "draft/"), byID[sub[3]])
 		})
 	}
 
