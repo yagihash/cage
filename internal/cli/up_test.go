@@ -484,10 +484,35 @@ func TestCagesRepository(t *testing.T) {
 	if got, err := cagesRepository(context.Background(), t.TempDir()); got != "" || err != nil {
 		t.Errorf("not a repository: %q, %v", got, err)
 	}
-	wt := t.TempDir()
-	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /elsewhere\n"), 0o644)
-	if _, err := cagesRepository(context.Background(), wt); err == nil {
-		t.Error("a worktree's origin was taken as known")
+	// A linked worktree (herdr makes them) reads the origin from the common dir.
+	main := repo(t, "https://github.com/o/cages.git")
+	if out, err := exec.Command("git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "x", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	if out, err := exec.Command("git", "-C", main, "worktree", "add", "--quiet", "-b", "wt", wt).CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v %s", err, out)
+	}
+	if got, err := cagesRepository(context.Background(), wt); got != "o/cages" || err != nil {
+		t.Errorf("a linked worktree: %q, %v; want o/cages", got, err)
+	}
+	// The same with a relative gitdir, and one with no commondir (a submodule).
+	rel := t.TempDir()
+	os.MkdirAll(filepath.Join(rel, "g"), 0o755)
+	os.WriteFile(filepath.Join(rel, "g", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/o/cages\n"), 0o644)
+	os.WriteFile(filepath.Join(rel, ".git"), []byte("gitdir: g\n"), 0o644)
+	if got, err := cagesRepository(context.Background(), rel); got != "o/cages" || err != nil {
+		t.Errorf("a relative gitdir: %q, %v; want o/cages", got, err)
+	}
+	stale := t.TempDir()
+	os.WriteFile(filepath.Join(stale, ".git"), []byte("gitdir: /nonexistent/x\n"), 0o644)
+	if _, err := cagesRepository(context.Background(), stale); err == nil {
+		t.Error("a gitdir that does not exist was taken as known")
+	}
+	bad := t.TempDir()
+	os.WriteFile(filepath.Join(bad, ".git"), []byte("not a gitdir file\n"), 0o644)
+	if _, err := cagesRepository(context.Background(), bad); err == nil {
+		t.Error("a .git file that names no gitdir was taken as known")
 	}
 }
 
