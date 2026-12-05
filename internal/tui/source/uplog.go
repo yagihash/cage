@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // Record is one line of up.log: slog's text form (logfmt).
@@ -42,31 +43,25 @@ func (r Record) Attr(key string) string {
 }
 
 // ParseRecord parses one line of up.log. A line that is not logfmt with a
-// time is not a record.
+// time is not a record. Control characters in the values (an agent's
+// stderr is logged as it came) are replaced: they would reach the terminal.
 func ParseRecord(line string) (Record, bool) {
 	var r Record
 	s := strings.TrimRight(line, "\r\n")
-	for s != "" {
+	for {
 		s = strings.TrimLeft(s, " ")
-		eq := strings.IndexByte(s, '=')
-		if eq <= 0 || strings.ContainsAny(s[:eq], " \"") {
+		if s == "" {
+			break
+		}
+		key, rest, ok := token(s, '=')
+		if !ok || key == "" || !strings.HasPrefix(rest, "=") {
 			return Record{}, false
 		}
-		key, rest := s[:eq], s[eq+1:]
-		var val string
-		if strings.HasPrefix(rest, `"`) {
-			q, err := strconv.QuotedPrefix(rest)
-			if err != nil {
-				return Record{}, false
-			}
-			val, _ = strconv.Unquote(q)
-			rest = rest[len(q):]
-		} else if sp := strings.IndexByte(rest, ' '); sp >= 0 {
-			val, rest = rest[:sp], rest[sp:]
-		} else {
-			val, rest = rest, ""
+		val, rest, ok := token(rest[1:], ' ')
+		if !ok {
+			return Record{}, false
 		}
-		s = rest
+		s, val = rest, Clean(val)
 		switch key {
 		case "time":
 			t, err := time.Parse(time.RFC3339Nano, val)
@@ -85,6 +80,44 @@ func ParseRecord(line string) (Record, bool) {
 		}
 	}
 	return r, !r.Time.IsZero()
+}
+
+// token reads a quoted string or what comes before stop (or the end) from
+// the start of s, and returns it and the rest.
+func token(s string, stop byte) (string, string, bool) {
+	if strings.HasPrefix(s, `"`) {
+		q, err := strconv.QuotedPrefix(s)
+		if err != nil {
+			return "", "", false
+		}
+		v, err := strconv.Unquote(q)
+		return v, s[len(q):], err == nil
+	}
+	if i := strings.IndexByte(s, stop); i >= 0 {
+		if stop == '=' && strings.ContainsAny(s[:i], " \"") {
+			return "", "", false
+		}
+		return s[:i], s[i:], true
+	}
+	if stop == '=' {
+		return "", "", false
+	}
+	return s, "", true
+}
+
+// Clean is s with its control characters (escapes, carriage returns, the
+// C1 range) replaced by U+FFFD, so that text an agent wrote cannot drive the
+// terminal it is shown on. Tabs and newlines become spaces.
+func Clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n':
+			return ' '
+		case unicode.IsControl(r):
+			return '\uFFFD'
+		}
+		return r
+	}, s)
 }
 
 // Up is what up.log says of the latest cage up: when it started, its pid
@@ -117,8 +150,10 @@ const TailSize = 200
 // startMsg and stopMsg are cage up's own lines (component up) that begin
 // and end a run.
 const (
-	startMsg = "cage up started"
-	stopMsg  = "stopped"
+	startMsg   = "cage up started"
+	runningMsg = "cage up running" // at the top of each file after a rotation
+	stopMsg    = "stopped"
+	endMsg     = "cage up ended" // with an error
 )
 
 // add takes r into p: a start begins the run again.
@@ -127,7 +162,14 @@ func (p *Parts) add(r Record) {
 		pid, _ := strconv.Atoi(r.Attr("pid"))
 		*p = Parts{Up: Up{Started: r.Time, PID: pid, Version: r.Attr("version")}}
 	}
-	if r.Component == "up" && r.Msg == stopMsg {
+	// A reader that starts after the start line was rotated away learns the
+	// run from the line at the top of a newer file.
+	if r.Component == "up" && r.Msg == runningMsg && p.Up.PID == 0 {
+		pid, _ := strconv.Atoi(r.Attr("pid"))
+		started, _ := time.Parse(time.RFC3339Nano, r.Attr("started"))
+		p.Up = Up{Started: started, PID: pid, Version: r.Attr("version")}
+	}
+	if r.Component == "up" && (r.Msg == stopMsg || r.Msg == endMsg) {
 		p.Up.Stopped = r.Time
 	}
 	if p.Parts == nil {
@@ -141,15 +183,21 @@ func (p *Parts) add(r Record) {
 		}
 		p.Parts[r.Component] = part
 	}
+	// Trimmed when twice as long, so that a long first read does not copy
+	// the tail at each record.
 	p.Tail = append(p.Tail, r)
-	if len(p.Tail) > TailSize {
+	if len(p.Tail) >= 2*TailSize {
 		p.Tail = append(p.Tail[:0:0], p.Tail[len(p.Tail)-TailSize:]...)
 	}
 }
 
 // copy is p, with nothing shared with p.
 func (p Parts) copy() Parts {
-	c := Parts{Up: p.Up, Parts: make(map[string]Part, len(p.Parts)), Tail: append([]Record(nil), p.Tail...)}
+	tail := p.Tail
+	if len(tail) > TailSize {
+		tail = tail[len(tail)-TailSize:]
+	}
+	c := Parts{Up: p.Up, Parts: make(map[string]Part, len(p.Parts)), Tail: append([]Record(nil), tail...)}
 	for k, v := range p.Parts {
 		c.Parts[k] = v
 	}
@@ -209,8 +257,16 @@ func (l *Log) read() error {
 		if err != nil {
 			return err
 		}
+		// What cage up wrote to the old file after the read above, before
+		// it rotated; a rotation never splits a write, so a line not ended
+		// there is whole.
+		if err := l.drain(); err != nil {
+			f.Close()
+			return err
+		}
+		l.take(nil, true)
 		l.f.Close()
-		l.f, l.off, l.partial = f, 0, nil
+		l.f, l.off = f, 0
 		return l.drain()
 	case now.Size() < l.off: // cut short in place
 		l.off, l.partial = 0, nil
@@ -242,15 +298,22 @@ func (l *Log) first() error {
 		f.Close()
 		return err
 	}
-	start := []byte(`msg="` + startMsg + `"`)
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
 	var older [][]byte
-	for i := 1; i <= l.Keep && !bytes.Contains(b, start); i++ {
-		ob, err := os.ReadFile(fmt.Sprintf("%s.%d", l.Path, i))
+	for i := 1; i <= l.Keep && !hasStart(b); i++ {
+		ob, same, err := readOther(fmt.Sprintf("%s.%d", l.Path, i), fi)
 		if err != nil {
 			break // not there: the log starts here
 		}
+		if same { // rotated while read: up.log was this one, read above
+			continue
+		}
 		older = append(older, ob)
-		if bytes.Contains(ob, start) {
+		if hasStart(ob) {
 			break
 		}
 	}
@@ -260,6 +323,30 @@ func (l *Log) first() error {
 	l.f, l.off = f, int64(len(b))
 	l.take(b, false)
 	return nil
+}
+
+// hasStart reports whether b has a line that begins a run, or says which
+// run is on (at the top of a file after a rotation).
+func hasStart(b []byte) bool {
+	return bytes.Contains(b, []byte(`msg="`+startMsg+`" component=up`)) || bytes.Contains(b, []byte(`msg="`+runningMsg+`" component=up`))
+}
+
+// readOther reads the file at path, and says whether it is the file of fi.
+func readOther(path string, fi os.FileInfo) ([]byte, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	ofi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if os.SameFile(ofi, fi) {
+		return nil, true, nil
+	}
+	b, err := io.ReadAll(f)
+	return b, false, err
 }
 
 // drain reads the open file from where the last read ended.
@@ -274,16 +361,14 @@ func (l *Log) drain() error {
 }
 
 // take adds the whole lines of b, after what was left of the last; a line
-// not ended is kept for the next, unless b is a whole file of its own.
+// not ended is kept for the next, unless b ends a file (whole).
 func (l *Log) take(b []byte, whole bool) {
-	if whole {
-		l.partial = nil
-		if len(b) > 0 && b[len(b)-1] != '\n' {
-			b = append(b, '\n')
-		}
-	} else if len(l.partial) > 0 {
+	if len(l.partial) > 0 {
 		b = append(l.partial, b...)
 		l.partial = nil
+	}
+	if whole && len(b) > 0 && b[len(b)-1] != '\n' {
+		b = append(b, '\n')
 	}
 	for {
 		nl := bytes.IndexByte(b, '\n')
@@ -300,12 +385,10 @@ func (l *Log) take(b []byte, whole bool) {
 	}
 }
 
-// Alive reports whether a process with pid runs. It is how a cage up that
-// was killed, and wrote no stopped line, is told from one that runs.
+// Alive reports whether a process of this user with pid runs. It is how a
+// cage up that was killed, and wrote no stopped line, is told from one that
+// runs. Another user's process (EPERM) is not this user's cage up. A pid
+// taken again by another process of this user is not told apart.
 func Alive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return pid > 0 && syscall.Kill(pid, 0) == nil
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -98,6 +99,14 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// The pid tells a reader of the log (the TUI) whether this run is still
 	// alive: one killed writes no "stopped" line.
 	ulog.Info("cage up started", "version", Version, "project", w.Project.Name, "pid", os.Getpid())
+	// A rotation drops the oldest file, and with it, at last, the line
+	// above: each new file starts with what it said.
+	started := time.Now()
+	upLog.setHeader(func() []byte {
+		var b bytes.Buffer
+		newLogger(&b).Info("cage up running", "component", "up", "version", Version, "project", w.Project.Name, "pid", os.Getpid(), "started", started.Format(time.RFC3339Nano))
+		return b.Bytes()
+	})
 	ps, err := w.WriteParts(l)
 	if err != nil {
 		return err

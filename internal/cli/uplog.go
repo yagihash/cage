@@ -38,6 +38,16 @@ type rotatingLog struct {
 	// retryAt is the size at which a rotation that failed is tried again,
 	// so that a rename that keeps failing is not tried on every write.
 	retryAt int64
+	// header, when set, is written at the start of each file a rotation
+	// makes: a reader of the newest files still finds the run there.
+	header func() []byte
+}
+
+// setHeader sets what each new file after a rotation starts with.
+func (r *rotatingLog) setHeader(h func() []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.header = h
 }
 
 // openUpLog opens dir's up.log to append to it. The log it returns is
@@ -119,7 +129,14 @@ func (r *rotatingLog) rotate() error {
 		return err
 	}
 	r.retryAt = 0
-	return r.open()
+	if err := r.open(); err != nil {
+		return err
+	}
+	if r.header != nil {
+		n, _ := r.f.Write(r.header())
+		r.size += int64(n)
+	}
+	return nil
 }
 
 func (r *rotatingLog) Close() error {

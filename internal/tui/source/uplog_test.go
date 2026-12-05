@@ -21,6 +21,12 @@ func TestParseRecord(t *testing.T) {
 	if r.Time.Format("15:04:05") != "14:59:44" {
 		t.Errorf("time = %v", r.Time)
 	}
+	// A quoted key, a space at the end, and a control character an agent
+	// wrote.
+	r, ok = ParseRecord(`time=2026-12-05T14:59:44Z level=ERROR msg="a\x1b[2Jb\tc" "my key"=v component=developer ` + "\n")
+	if !ok || r.Msg != "a\uFFFD[2Jb c" || r.Attr("my key") != "v" || r.Component != "developer" {
+		t.Errorf("record = %+v, %v", r, ok)
+	}
 	for _, bad := range []string{"", "free text from somewhere", `level=INFO msg=x`, `time=yesterday msg=x`, `time=2026-12-05T14:59:44Z msg="unended`} {
 		if _, ok := ParseRecord(bad); ok {
 			t.Errorf("%q parsed", bad)
@@ -142,5 +148,46 @@ func TestAlive(t *testing.T) {
 	}
 	if Alive(0) || Alive(-1) {
 		t.Error("no pid is alive")
+	}
+}
+
+// A reader that starts after the start line was rotated away learns the
+// run from the line at the top of the newer file; an error end stops it.
+func TestLogRunningLineAndEnd(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "up.log")
+	os.WriteFile(p, []byte(line(5, "INFO", "up", "cage up running", "version", "0.9.3", "pid", "55", "started", "2026-12-01T00:00:00Z")+line(6, "INFO", "gate", "reported")), 0o600)
+	l := &Log{Path: p, Keep: 5}
+	defer l.Close()
+	got, err := l.Read()
+	if err != nil || got.Up.PID != 55 || got.Up.Version != "0.9.3" || got.Up.Started.Day() != 1 {
+		t.Fatalf("up = %+v, %v", got.Up, err)
+	}
+	appendTo(t, p, line(7, "ERROR", "up", "cage up ended", "err", "x"))
+	if got, _ = l.Read(); got.Up.Stopped.IsZero() {
+		t.Errorf("an error end is not a stop: %+v", got.Up)
+	}
+}
+
+// What cage up wrote to the old file after a read and before it rotated,
+// a line not ended included, is read too.
+func TestLogReadsTheOldFileToItsEnd(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "up.log")
+	appendTo(t, p, line(1, "INFO", "up", "cage up started", "pid", "1"))
+	l := &Log{Path: p, Keep: 5}
+	defer l.Close()
+	l.Read()
+	appendTo(t, p, line(2, "ERROR", "gate", "late"))
+	last := line(3, "WARN", "proxy", "unended")
+	appendTo(t, p, last[:len(last)-1])
+	os.Rename(p, p+".1")
+	appendTo(t, p, line(4, "INFO", "dispatch", "new"))
+	got, err := l.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Parts["gate"].LastProblem.Msg != "late" || got.Parts["proxy"].Last.Msg != "unended" || got.Parts["dispatch"].Last.Msg != "new" {
+		t.Errorf("parts = %+v", got.Parts)
 	}
 }
