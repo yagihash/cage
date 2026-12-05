@@ -88,12 +88,23 @@ func taskLines(s Snapshot, sel string, w, h int) []string {
 	if i := slices.IndexFunc(ts, func(t state.Task) bool { return t.Name == sel }); i >= h-len(lines) {
 		ts = ts[i-(h-len(lines))+1:]
 	}
+	// The names and states line up in columns, as wide as the widest of
+	// all the open tasks, so that the columns do not move as the list
+	// scrolls; unless that leaves the titles fewer than 20 columns, when
+	// each is as wide as it is.
+	nw, sw := 0, 0
+	for _, t := range s.Tasks {
+		nw, sw = max(nw, lipgloss.Width(source.Clean(t.Name))), max(sw, lipgloss.Width(source.Clean(string(t.State))))
+	}
+	if nw+1+sw+2 > w-2-20 {
+		nw, sw = 0, 0
+	}
 	for _, t := range ts {
 		mark := "  "
 		if source.NeedsUser(t) {
 			mark = "! "
 		}
-		line := mark + fit(fmt.Sprintf("%s %s  %s", t.Name, t.State, source.Clean(t.Title)), w-2)
+		line := mark + fit(padTo(source.Clean(t.Name), nw)+" "+padTo(source.Clean(string(t.State)), sw)+"  "+source.Clean(t.Title), w-2)
 		switch {
 		case t.Name == sel: // one style over the whole line: an inner reset would end it
 			line = selected.Render(pad(line, w))
@@ -217,6 +228,11 @@ func pad(s string, w int) string {
 		s += strings.Repeat(" ", n)
 	}
 	return s
+}
+
+// padTo is s with spaces after it up to w wide; never cut.
+func padTo(s string, w int) string {
+	return s + strings.Repeat(" ", max(0, w-lipgloss.Width(s)))
 }
 
 // clock is t as the local time of day, with the date when it is not
