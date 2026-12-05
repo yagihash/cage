@@ -102,7 +102,7 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 
 ## Phase 5: 開発ループ（A）
 
-- `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。
+- `cage up` の TUI を作る（proxy、監視対象、エージェントの状態、ログ）。画面は 1 つで、状態 DB、`up.log`、developer の stream-json のファイルだけから作る。`cage up` が端末で出し、`cage watch` が横から出す。最初の版は見るだけ（[ADR-20261205T051926Z-05a1ad1b](./adr/draft/20261205T051926Z-05a1ad1b.md)）。
 - 状態 DB と、ユーザーとエージェントがタスクを読み書きする口を作る（ADR-014）。上限の制御を作る。
   - 5-1（[ADR-036](./adr/036.md)）: 済み。SQLite のデータベース（`internal/state`（当時は `internal/task`））、ユーザーの口 `cage task add|list|show|cancel`、タスクの番号と名前の付与、状態（着手待ち、実行中、PR あり、マージ済み、閉じた、取り消し）。`cage agent run --task` と `cage agent clean` が状態を動かす。
   - 残り: エージェントの口（MCP サーバー）。
