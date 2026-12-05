@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -410,5 +411,74 @@ func TestLoaderReadsThePullsOfOpenTasksOnly(t *testing.T) {
 	os.WriteFile(filepath.Join(st, state.PullsFile), []byte("{"), 0o600)
 	if got := ld.Load(ctx, ""); got.PullsErr == nil {
 		t.Error("a broken file is no error")
+	}
+}
+
+// The pull requests are a pane at the top of the right column, tall enough
+// for all of them when the screen is, and the detail of the task keeps its
+// rows below.
+func TestRenderPullsPaneIsAtTheTopOfTheRightColumn(t *testing.T) {
+	s := snapshot()
+	for i := 1; i <= 12; i++ {
+		s.Pulls = append(s.Pulls, state.OpenPull{Task: "00001-fond-firefly", Number: 100 + i, Title: "title", URL: "https://github.com/o/r/pull/" + strconv.Itoa(100+i)})
+	}
+	pr := regexp.MustCompile(`#1(0[1-9]|1[0-2]) title`)
+	out := ansi.Strip(Render(s, "00002-wise-owl", "", 120, 50)) // rows enough for all of them
+	shown, first, detail := 0, -1, -1
+	for i, l := range strings.Split(out, "\n") {
+		left, right, ok := strings.Cut(l, "│")
+		if !ok {
+			continue
+		}
+		if pr.MatchString(left) {
+			t.Errorf("a pull request in the left column: %q", l)
+		}
+		if pr.MatchString(right) {
+			shown++
+			if first < 0 {
+				first = i
+			}
+		}
+		if strings.Contains(right, "Pick a store") && detail < 0 {
+			detail = i
+		}
+	}
+	if shown != 12 {
+		t.Errorf("%d of 12 pull requests shown:\n%s", shown, out)
+	}
+	if first < 0 || detail < first {
+		t.Errorf("the pull requests (line %d) are not above the detail (line %d)", first, detail)
+	}
+}
+
+// With more pull requests than rows the window moves just far enough to show
+// the selected task's, and the last line counts those out of view; the detail
+// keeps its rows. A short screen has no pane, and a broken file is said.
+func TestRenderPullsPaneWindowAndLimits(t *testing.T) {
+	s := snapshot()
+	for i := 1; i <= 30; i++ {
+		task := "00001-fond-firefly"
+		if i == 25 {
+			task = "00002-wise-owl" // the selected one's, far down
+		}
+		s.Pulls = append(s.Pulls, state.OpenPull{Task: task, Number: 100 + i, Title: "title", URL: "https://github.com/o/r/pull/" + strconv.Itoa(100+i)})
+	}
+	out := ansi.Strip(Render(s, "00002-wise-owl", "", 120, 30))
+	if !strings.Contains(out, "› #125 title") || !strings.Contains(out, "more") {
+		t.Errorf("the selected task's pull request is not in view:\n%s", out)
+	}
+	if !strings.Contains(out, "Pick a store") || !strings.Contains(out, "» Reading the code.") {
+		t.Errorf("the detail lost its rows:\n%s", out)
+	}
+	if lines := strings.Split(out, "\n"); len(lines) != 30 {
+		t.Errorf("%d lines, want 30", len(lines))
+	}
+	// A screen too short for a pane and the detail: no pane.
+	if short := ansi.Strip(Render(s, "00002-wise-owl", "", 120, 14)); strings.Contains(short, "pull requests") {
+		t.Errorf("a pane on a short screen:\n%s", short)
+	}
+	s.PullsErr = errors.New("pulls.json: broken")
+	if out := ansi.Strip(Render(s, "00002-wise-owl", "", 120, 30)); !strings.Contains(out, "pull requests: pulls.json: broken") {
+		t.Errorf("the error is not said:\n%s", out)
 	}
 }
