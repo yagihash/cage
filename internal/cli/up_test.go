@@ -118,7 +118,7 @@ func TestUpRunsTheParts(t *testing.T) {
 			t.Errorf("up.log = %q, want it to contain %q", log, want)
 		}
 	}
-	if first, _, _ := strings.Cut(string(log), "\n"); !strings.HasPrefix(first, "time=") || !strings.Contains(first, `msg="cage up started" component=up version=`) || !strings.HasSuffix(first, "project=rivus") {
+	if first, _, _ := strings.Cut(string(log), "\n"); !strings.HasPrefix(first, "time=") || !strings.Contains(first, `msg="cage up started" component=up version=`) || !strings.HasSuffix(first, fmt.Sprintf("project=rivus pid=%d", os.Getpid())) {
 		t.Errorf("up.log does not start with the run's line: %q", first)
 	}
 }

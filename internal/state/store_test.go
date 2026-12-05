@@ -1218,3 +1218,27 @@ func TestANonReleaseVersionIsNotNamed(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// OpenCurrentReadOnly reads the store under its current name only: a store
+// still under its old name is left for cage up to move.
+func TestOpenCurrentReadOnly(t *testing.T) {
+	st, _ := oldStore(t)
+	if _, err := OpenCurrentReadOnly(st); err == nil {
+		t.Error("the old store was opened")
+	}
+	if _, err := os.Stat(filepath.Join(st, DBFile)); err == nil {
+		t.Error("a store was made")
+	}
+	moved, err := MoveOld(st)
+	if err != nil || !moved {
+		t.Fatalf("move: %v %v", moved, err)
+	}
+	ro, err := OpenCurrentReadOnly(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if ts, err := ro.List(ctx); err != nil || len(ts) != 1 || ts[0].Title != "kept" {
+		t.Errorf("list: %+v, %v", ts, err)
+	}
+}

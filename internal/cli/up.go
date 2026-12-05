@@ -95,7 +95,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// cage up logs as the parts do (logfmt on stderr), so that the terminal
 	// and up.log read alike. Each run starts with this line.
 	ulog := newLogger(env.Stderr).With("component", "up")
-	ulog.Info("cage up started", "version", Version, "project", w.Project.Name)
+	// The pid tells a reader of the log (the TUI) whether this run is still
+	// alive: one killed writes no "stopped" line.
+	ulog.Info("cage up started", "version", Version, "project", w.Project.Name, "pid", os.Getpid())
 	ps, err := w.WriteParts(l)
 	if err != nil {
 		return err
