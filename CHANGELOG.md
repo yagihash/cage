@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.12.0](https://github.com/yagihash/cage/compare/v0.11.0...v0.12.0) - 2026-12-05
+
+### Features
+- feat(agent): give agents skills as a plugin, with cage's pr skill for the developer by @yagihash in https://github.com/yagihash/cage/pull/253
+
 ## [v0.11.0](https://github.com/yagihash/cage/compare/v0.10.1...v0.11.0) - 2026-12-05
 
 ### Features
