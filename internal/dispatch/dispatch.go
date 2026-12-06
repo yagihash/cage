@@ -300,7 +300,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// not start have been counted after the stop.
 	switch {
 	case w.Stopped && w.N <= MaxWakes:
-		why += "; cage stopped your last run before it ended, so go on from where it stopped"
+		why += "; cage stopped your last run before it ended, so check where that run left the work and go on"
 	case w.Stopped:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", w.N, why))
 	case w.N >= MaxWakes:
@@ -334,7 +334,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		// (ADR-057).
 		if errors.Is(err, ErrNotStarted) && !d.DryRun {
 			d.Log.Warn("the developer did not start; the wake is counted", "task", t.Name, "err", err)
-			if rerr := d.Store.RecordWakeNotStarted(ctx, t.Name); rerr != nil {
+			if rerr := d.Store.RecordWakeNotStarted(context.WithoutCancel(ctx), t.Name); rerr != nil {
 				return false, errors.Join(fmt.Errorf("wake: %w", err), rerr)
 			}
 		}
@@ -343,7 +343,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	if d.DryRun {
 		return true, nil
 	}
-	return true, d.Store.RecordWake(ctx, t.Name, head)
+	// Recorded also when cage is stopping: the developer runs, and a stop of
+	// it is recorded after this.
+	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, head)
 }
 
 // started reports whether a task in st has started and not ended: a

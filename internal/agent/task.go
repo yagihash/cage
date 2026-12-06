@@ -173,6 +173,11 @@ func (c Config) dataRoot() string {
 // store's database (ADR-036) and the claims of the tasks' names.
 func (c Config) StateDir() string { return filepath.Join(c.dataRoot(), "state") }
 
+// PauseFile is where cage up puts the mark that asks the developers to stop
+// at the end of their current tool (ADR-20261206T025531Z-ffc89eca): their
+// hook (PauseCommand) looks for it.
+func (c Config) PauseFile() string { return filepath.Join(c.StateDir(), "pause") }
+
 // TaskClaims is the directory with one directory per task, named as the
 // task. A task's lock is in it (LockTask), and it stays after the task is
 // removed. Before the state store (ADR-036) it was also where the numbers

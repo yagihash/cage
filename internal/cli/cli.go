@@ -312,6 +312,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	dryRun := fs.Bool("dry-run", false, "write the settings and show how the agent would start, without starting it")
 	task := fs.String("task", "", "\"new\" makes a task and runs the agent in it; a task's name runs it there again (ADR-035)")
 	rev := fs.String("review", "", "the name of an open review of the review queue, whose worktree cage review made: runs the agent there (ADR-062)")
+	pausable := fs.Bool("pausable", false, "with --task: the agent stops at the end of its tool when cage up pauses the developers (cage dispatch sets it; ADR-20261206T025531Z-ffc89eca)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -345,6 +346,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 		// Held until the agent has ended: no second agent in the task, and
 		// agent clean does not remove it from under this one.
 		defer lock.Close()
+		c.Pausable = *pausable
 	}
 	if *rev != "" {
 		var lock *os.File
@@ -1075,14 +1077,33 @@ func DefaultEnv() Env {
 // (ADR-030)? With --hook, it is the agent's PostToolUse hook: exit code 2
 // shows the agent what is wrong.
 func runAgentCheck(env Env, args []string) error {
-	fs := newFlagSet(env, "agent", "cage agent check", "usage: cage agent check [--hook] --worktree DIR")
-	worktree := fs.String("worktree", "", "the agent's worktree (required)")
+	usage := "usage: cage agent check [--hook] --worktree DIR | cage agent check --hook --pause-file FILE"
+	fs := newFlagSet(env, "agent", "cage agent check", usage)
+	worktree := fs.String("worktree", "", "the agent's worktree")
 	hook := fs.Bool("hook", false, "run as Claude Code's hook: exit code 2 on a finding")
+	pause := fs.String("pause-file", "", "with --hook: stop the agent at the end of its tool when this file is there (ADR-20261206T025531Z-ffc89eca)")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}
-	if *worktree == "" {
-		return errors.New("usage: cage agent check [--hook] --worktree DIR")
+	if (*worktree == "") == (*pause == "") || (*pause != "" && !*hook) {
+		return errors.New(usage)
+	}
+	if *pause != "" {
+		// Not after the tool that gives the structured output: the run ends
+		// with it, and a stop there could drop the developer's ready or
+		// question.
+		var in struct {
+			Tool string `json:"tool_name"`
+		}
+		if env.Stdin != nil {
+			json.NewDecoder(io.LimitReader(env.Stdin, 1<<20)).Decode(&in)
+		}
+		if _, err := os.Lstat(*pause); err == nil && in.Tool != "StructuredOutput" {
+			// Claude Code ends the run after this tool's result; the
+			// session is kept, and cage resumes it.
+			fmt.Fprintln(env.Stdout, `{"continue":false,"stopReason":"cage is stopping: your work is paused, and goes on when cage starts again"}`)
+		}
+		return nil
 	}
 	err := gitcheck.Check(*worktree)
 	if err != nil && *hook {

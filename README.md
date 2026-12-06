@@ -68,7 +68,7 @@ cage up                                            # runs in the foreground, sho
 cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
 ```
 
-Ctrl-C (or SIGINT, SIGTERM) stops `cage up` once the developers that run have ended; it logs which it waits for. A second Ctrl-C (or a SIGHUP, when the terminal goes away) stops them now: their tasks stay running, and their sessions are resumed at the next `cage up`. The proxy stops last, so that the developers it waits for keep their network.
+Ctrl-C (or SIGINT, SIGTERM) pauses the developers that run at the end of their current tool, and stops `cage up` once they have paused; it logs which it waits for. A second Ctrl-C (or a SIGHUP, when the terminal goes away) stops them now. Either way their tasks stay running, and their sessions are resumed at the next `cage up`; a run cage stopped is not counted against the task. The proxy stops last, so that the developers it waits for keep their network.
 
 `cage up` starts only when every line of `cage project check` reads `holds`. What it logs goes to `~/.local/share/cage/projects/<project>/logs/up.log` (rotated at 10 MB, five old files kept). On a terminal it shows the screen instead of the log lines, and an error that ends it names that log; elsewhere (in the background, or with the output redirected) it prints the lines as well. It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task, and, with a planner and `goals.md`, the planner when few tasks are left. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 

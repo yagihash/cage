@@ -91,7 +91,7 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 	if i < 0 || i+1 >= len(lines) || !uuidPattern.MatchString(lines[i+1]) {
 		t.Fatalf("no session id chosen: %q", lines)
 	}
-	want := []string{"agent", "run", "--config", filepath.Join(r.dir, "agent.yaml"), "--role", "dev", "--task", tk.Name, "--",
+	want := []string{"agent", "run", "--config", filepath.Join(r.dir, "agent.yaml"), "--role", "dev", "--task", tk.Name, "--pausable", "--",
 		"--append-system-prompt", "You are the developer.", "", "--output-format", "stream-json", "--verbose", "--json-schema", endSchema, "--session-id", lines[i+1], "-p", "the title", "", "the body"}
 	if string(args) != strings.Join(want, "\n")+"\n" {
 		t.Errorf("args:\n%s\nwant\n%s", args, strings.Join(want, "\n"))
@@ -145,7 +145,7 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 		close(done)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(r.logged(), "waiting for 1 developer(s) to end ("+tk.Name+")") {
+	for !strings.Contains(r.logged(), "waiting for 1 developer(s) to pause at the end of their current tool ("+tk.Name+")") {
 		if time.Now().After(deadline) {
 			t.Fatalf("no word of the wait:\n%s", r.logged())
 		}
@@ -595,5 +595,75 @@ func TestReadResultTakesTheLastResultEvent(t *testing.T) {
 	}
 	if _, ok := readResult(filepath.Join(dir, "missing.jsonl")); ok {
 		t.Error("a missing stream has a result")
+	}
+}
+
+// cage agent check --pause-file stops the agent at the end of its tool when
+// the file is there, and says nothing when it is not
+// (ADR-20261206T025531Z-ffc89eca).
+func TestAgentCheckPause(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "pause")
+	for _, there := range []bool{false, true} {
+		if there {
+			os.WriteFile(file, nil, 0o600)
+		}
+		env, out, errb := testEnv(dir)
+		if code := Main(ctx0, []string{"cage", "agent", "check", "--hook", "--pause-file", file}, env); code != 0 {
+			t.Fatalf("code %d: %s", code, errb)
+		}
+		if got := strings.Contains(out.String(), `"continue":false`); got != there {
+			t.Errorf("there %v: stdout %q", there, out)
+		}
+	}
+	// Not after the structured output: the run ends with it.
+	env, out, errb := testEnv(dir)
+	env.Stdin = strings.NewReader(`{"tool_name":"StructuredOutput"}`)
+	if code := Main(ctx0, []string{"cage", "agent", "check", "--hook", "--pause-file", file}, env); code != 0 || out.Len() != 0 {
+		t.Errorf("after the structured output: code %d, stdout %q, stderr %q", code, out, errb)
+	}
+	for _, args := range [][]string{{"--pause-file", file}, {"--hook"}, {"--hook", "--pause-file", file, "--worktree", dir}} {
+		env, _, _ := testEnv(dir)
+		if code := Main(ctx0, append([]string{"cage", "agent", "check"}, args...), env); code == 0 {
+			t.Errorf("%q passed", args)
+		}
+	}
+}
+
+// At cage's stop, the developers are paused: the pause file is put, a run
+// that ends with no structured output is kept as stopped, and the file is
+// gone once they have ended (ADR-20261206T025531Z-ffc89eca).
+func TestAgentActorPauses(t *testing.T) {
+	r := newActorRig(t, "", true)
+	pause := r.a.Agent.PauseFile()
+	script := "while [ ! -e '" + pause + "' ]; do sleep 0.05; done\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'\necho '{\"type\":\"result\",\"session_id\":\"s1\",\"result\":\"\"}'"
+	body, _ := os.ReadFile(r.a.Cage)
+	os.WriteFile(r.a.Cage, append(body, []byte(script+"\n")...), 0o700)
+	judged := 0
+	r.a.Ended = func(context.Context, string, dispatch.Outcome) error { judged++; return nil }
+	tk, _ := r.store.Add(ctx0, "t", "")
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	stopped, stop := context.WithCancel(ctx0)
+	stop()
+	done := make(chan struct{})
+	go func() {
+		r.a.WaitOrStop(stopped, make(chan struct{}))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the developer was not paused:\n%s", r.logged())
+	}
+	if w, _ := r.store.Wakes(ctx0, tk.Name); !w.Stopped || judged != 0 {
+		t.Errorf("stopped = %v, judged %d times\n%s", w.Stopped, judged, r.logged())
+	}
+	if !strings.Contains(r.logged(), "pause at the end of their current tool") {
+		t.Errorf("no word of the pause:\n%s", r.logged())
+	}
+	if _, err := os.Stat(pause); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the pause file is left: %v", err)
 	}
 }

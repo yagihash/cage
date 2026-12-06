@@ -68,6 +68,7 @@ type AgentActor struct {
 	inflight map[string]int
 	procs    map[*exec.Cmd]string // the developers running, by task
 	stopping bool                 // StopNow was called: a developer that starts is stopped
+	pausing  bool                 // the pause file was put: every developer is asked to stop
 	// asked are the tasks whose developers cage asked to stop, until their
 	// runs' ends are looked at (stoppedRun).
 	asked map[string]bool
@@ -504,7 +505,7 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		defer lines.Close()
 		stderr = io.MultiWriter(bestEffort{errFile}, bestEffort{lines})
 	}
-	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name,
+	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name, "--pausable",
 		"--", "--append-system-prompt", string(prompt), "--output-format", "stream-json", "--verbose", "--json-schema", endSchema}, claudeArgs...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
@@ -581,7 +582,7 @@ func (a *AgentActor) ask(name string) {
 // wrote nothing to did not run (it was stopped while it prepared).
 func (a *AgentActor) stoppedRun(name, path string) bool {
 	a.mu.Lock()
-	asked := a.asked[name]
+	asked := a.asked[name] || a.pausing
 	delete(a.asked, name)
 	a.mu.Unlock()
 	if !asked {
@@ -602,7 +603,7 @@ func (a *AgentActor) stoppedRun(name, path string) bool {
 func (a *AgentActor) keepStopped(name, path string) {
 	log := a.Log.With("task", name, "result", path)
 	if err := a.Store.RecordStopped(context.Background(), name); err != nil {
-		log.Error("cannot record that cage stopped the developer", "err", err)
+		log.Error("cannot record that cage stopped the developer: the next start may take it for one that ended without a push, and ask the user", "err", err)
 		return
 	}
 	log.Info("cage stopped the developer; its session goes on at the next start")
@@ -643,9 +644,11 @@ func (a *AgentActor) Wait() {
 // do: claude runs in a group of its own.
 var stopGrace = agent.KillAfter + agent.GroupGrace + 10*time.Second
 
-// WaitOrStop is Wait at cage's stop (ADR-067): it
-// says which developers it waits for, and stops them when now is closed
-// (the second stop signal). ctx is the dispatcher's: done when cage stops.
+// WaitOrStop is Wait at cage's stop (ADR-067): it pauses the developers at
+// the end of their current tool (ADR-20261206T025531Z-ffc89eca), says which
+// it waits for, and stops them when now is closed (the second stop signal).
+// ctx is the dispatcher's: done when cage stops. It is called once the
+// dispatcher's rounds are over, so that a stop is recorded after the wake.
 func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
 	done := make(chan struct{})
 	go func() {
@@ -657,13 +660,24 @@ func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
 		return
 	default:
 	}
-	if names := a.runningNames(); len(names) > 0 && ctx.Err() != nil {
-		how := "stop again (Ctrl-C, SIGINT or SIGTERM) to stop them now"
-		if !errors.Is(context.Cause(ctx), context.Canceled) {
-			// Stopped by a part that failed, not by a signal.
-			how = "stop cage twice (Ctrl-C, SIGINT or SIGTERM) to stop them now"
+	if ctx.Err() != nil {
+		defer func() {
+			if err := a.unpause(); err != nil {
+				a.Log.Warn(err.Error())
+			}
+		}()
+		if names, paused := a.pause(); len(names) > 0 {
+			how := "stop again (Ctrl-C, SIGINT or SIGTERM) to stop them now"
+			if !errors.Is(context.Cause(ctx), context.Canceled) {
+				// Stopped by a part that failed, not by a signal.
+				how = "stop cage twice (Ctrl-C, SIGINT or SIGTERM) to stop them now"
+			}
+			what := "to end"
+			if paused {
+				what = "to pause at the end of their current tool"
+			}
+			a.Log.Info(fmt.Sprintf("stopping: waiting for %d developer(s) %s (%s); %s", len(names), what, strings.Join(names, ", "), how))
 		}
-		a.Log.Info(fmt.Sprintf("stopping: waiting for %d developer(s) to end (%s); %s", len(names), strings.Join(names, ", "), how))
 	}
 	select {
 	case <-done:
@@ -674,10 +688,33 @@ func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
 	<-done
 }
 
-// runningNames are the tasks whose developers run now, sorted.
-func (a *AgentActor) runningNames() []string {
+// pause puts the pause file, which the developers' hook looks for, and
+// keeps that cage asked the developers to stop: those running, and those
+// that start later, at their first tool. It returns the tasks running, and
+// whether they are paused: a pause file that cannot be written is logged,
+// and the developers run to their end.
+func (a *AgentActor) pause() ([]string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := os.WriteFile(a.Agent.PauseFile(), nil, 0o600); err != nil {
+		a.Log.Error("cannot pause the developers: they run to their end", "err", err)
+		return a.runningLocked(), false
+	}
+	a.pausing = true
+	return a.runningLocked(), true
+}
+
+// unpause removes the pause file: a developer started later is not paused.
+func (a *AgentActor) unpause() error {
+	if err := os.Remove(a.Agent.PauseFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot remove the pause file, which pauses every developer: %w", err)
+	}
+	return nil
+}
+
+// runningLocked are the tasks whose developers run now, sorted. a.mu is
+// held.
+func (a *AgentActor) runningLocked() []string {
 	seen := map[string]bool{}
 	var names []string
 	for _, n := range a.procs {
