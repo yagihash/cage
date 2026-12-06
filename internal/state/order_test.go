@@ -412,7 +412,7 @@ func testUpgrade(t *testing.T, form int) {
 			t.Errorf("wakes after the upgrade: %v, %v", w, err)
 		}
 	}
-	if err := s.RecordWake(ctx, agent.TaskName(7), "abc"); err != nil {
+	if err := s.RecordWake(ctx, agent.TaskName(7), "abc", true); err != nil {
 		t.Errorf("wakes after the upgrade: %v", err)
 	}
 	var v int

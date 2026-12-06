@@ -3,6 +3,7 @@ package dispatch
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
@@ -64,7 +65,7 @@ func TestGoal(t *testing.T) {
 		Talk: []gate.Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9}},
 	}
 	got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{Pulls: []Snapshot{s}}, "the pull request is a draft", "o/r", "rev[bot]", "usr")
-	for _, want := range []string{"task 00001-a: the pull request is a draft", "- ready:", "- question:", "#7", "It is a draft.",
+	for _, want := range []string{"task 00001-a: the pull request is a draft", "- ci:", "- ready:", "- question:", "#7", "It is a draft.",
 		"conflicts with main", "gh run view 5 --log-failed", "jobs: go", "pullrequestreview-9"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
@@ -120,5 +121,70 @@ func TestTaskTurn(t *testing.T) {
 		if m != c.want || !strings.Contains(why, c.why) {
 			t.Errorf("%s: %s (%s); want %s", name, m, why, c.want)
 		}
+	}
+}
+
+// On a head the developer waits for CI on, CI's result decides, before
+// whether it is a draft; CI with no result past CIWait is the developer's
+// (ADR-20261206T135420Z-9b146ea0).
+func TestTurnOnAHeadWaitedForCIOn(t *testing.T) {
+	since := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	waits := state.Task{CIHeads: map[int]string{7: "h1"}, CISince: since}
+	draft := github.OpenPull{Number: 7, Head: "h1", Draft: true}
+	in := since.Add(CIWait - time.Second)
+	for name, c := range map[string]struct {
+		t    state.Task
+		s    Snapshot
+		want Mover
+	}{
+		"CI pending":          {waits, Snapshot{Pull: draft, At: in}, CI},
+		"CI pending too long": {waits, Snapshot{Pull: draft, At: since.Add(CIWait)}, Developer},
+		"CI failed":           {waits, Snapshot{Pull: draft, At: in, CI: github.CIResult{State: github.CIFailed}}, Developer},
+		"CI passed":           {waits, Snapshot{Pull: draft, At: in, CI: github.CIResult{State: github.CIPassed}}, CIPassed},
+		"CI passed, conflict": {waits, Snapshot{Pull: draft, At: in, CI: github.CIResult{State: github.CIPassed}, Conflict: true}, Developer},
+		"a push since":        {waits, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h2", Draft: true}, At: in}, Developer},
+		"another pull":        {waits, Snapshot{Pull: github.OpenPull{Number: 8, Head: "h1", Draft: true}, At: in}, Developer},
+	} {
+		if got, why := Turn(c.t, c.s, "rev[bot]", "usr"); got != c.want {
+			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)
+		}
+	}
+}
+
+// In a stack, CI that passed waits for the others' CI, so that the
+// developer is woken once; anything that is the developer's wakes it now.
+func TestTaskTurnWaitsForTheStacksCI(t *testing.T) {
+	since := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	tk := state.Task{CIHeads: map[int]string{7: "h7", 8: "h8"}, CISince: since}
+	passed := github.CIResult{State: github.CIPassed}
+	p7 := Snapshot{Pull: github.OpenPull{Number: 7, Head: "h7", Draft: true}, CI: passed}
+	p8 := Snapshot{Pull: github.OpenPull{Number: 8, Head: "h8", Draft: true}}
+	p8passed, p8failed := p8, p8
+	p8passed.CI, p8failed.CI = passed, github.CIResult{State: github.CIFailed}
+	at := since.Add(time.Minute)
+	for name, c := range map[string]struct {
+		pulls []Snapshot
+		want  Mover
+	}{
+		"one waits":   {[]Snapshot{p7, p8}, CI},
+		"both passed": {[]Snapshot{p7, p8passed}, CIPassed},
+		"one failed":  {[]Snapshot{p7, p8failed}, Developer},
+	} {
+		if m, why := TaskTurn(tk, TaskSnapshot{Pulls: c.pulls, At: at}, "rev[bot]", "usr"); m != c.want {
+			t.Errorf("%s: %s (%s); want %s", name, m, why, c.want)
+		}
+	}
+}
+
+// A conflict on a head waited for CI on is the developer's at once: CI does
+// not run on it. A pull request with no head waited on is not waited on,
+// whatever its head.
+func TestTurnOnAHeadWaitedForCIOnConflicts(t *testing.T) {
+	waits := state.Task{CIHeads: map[int]string{7: "h1"}, CISince: time.Now()}
+	if m, why := Turn(waits, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1", Draft: true}, Conflict: true, Base: "main", At: time.Now()}, "r", "u"); m != Developer || !strings.Contains(why, "conflicts") {
+		t.Errorf("conflict: %s (%s)", m, why)
+	}
+	if m, _ := Turn(waits, Snapshot{Pull: github.OpenPull{Number: 8, Draft: true}}, "r", "u"); m != Developer {
+		t.Errorf("no head: %s", m)
 	}
 }

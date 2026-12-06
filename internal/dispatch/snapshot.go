@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
@@ -27,6 +28,8 @@ type TaskSnapshot struct {
 	// Ended says, with no open pull request, that the task has one that
 	// merged or closed.
 	Ended bool
+	// At is when it was read.
+	At time.Time
 }
 
 // Heads is the heads of the task's branches as one string, which a push to
@@ -84,12 +87,14 @@ type Snapshot struct {
 	// Talk is the reviews and comments of the pull request, in order,
 	// without the dismissed reviews (a dismissed review counts as none).
 	Talk []gate.Talk
+	// At is when the task's snapshot was read.
+	At time.Time
 }
 
 // snapshot reads the task's TaskSnapshot. An error leaves the task alone
 // this round: nothing is decided on half of it.
 func (d *Dispatcher) snapshot(ctx context.Context, t state.Task) (TaskSnapshot, error) {
-	var s TaskSnapshot
+	s := TaskSnapshot{At: time.Now()}
 	open, err := d.openPulls(ctx, t.Name, &s.Branches)
 	if err != nil {
 		return s, err

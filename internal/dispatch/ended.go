@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/state"
 )
 
-// The two ways a developer's run ends, as it says in its structured output
-// (ADR-057).
+// The ways a developer's run ends, as it says in its structured output
+// (ADR-057, ADR-20261206T135420Z-9b146ea0).
 const (
 	// StatusReady: the pull request is ready for review. cage does not take
 	// its word for it: it reads the pull request.
@@ -20,6 +21,9 @@ const (
 	// StatusQuestion: the developer cannot go on without the user, and says
 	// why in the question.
 	StatusQuestion = "question"
+	// StatusCI: the developer pushed, and ended while CI runs; cage wakes it
+	// on CI's result (ADR-20261206T135420Z-9b146ea0).
+	StatusCI = "ci"
 )
 
 // Outcome is how a developer's run ended, as its structured output says.
@@ -39,6 +43,9 @@ type Outcome struct {
 //     pass (ADR-071). Both must hold: a run that
 //     said nothing (killed, crashed) may have left a half-done push on a
 //     pull request that was ready;
+//   - ci, with a pull request open, makes the heads of the open pull
+//     requests those it waits for CI on, from now
+//     (ADR-20261206T135420Z-9b146ea0);
 //   - anything else changes nothing: the next round finds it is still the
 //     developer's turn, and the count of wakes goes on.
 //
@@ -74,6 +81,21 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 	open, err := d.openPulls(ctx, name, &branches)
 	if err != nil {
 		return err
+	}
+	if o.Status == StatusCI && len(open) > 0 {
+		pulls := make([]state.Pull, len(open))
+		for i, p := range open {
+			pulls[i] = state.Pull{Number: p.Number, Branch: p.Branch, Head: p.Head}
+		}
+		if err := d.Store.SetCIHeads(ctx, name, pulls, t.Starts, time.Now()); err != nil {
+			if errors.Is(err, state.ErrStale) {
+				d.Log.Info("a developer started again; its end decides", "task", name)
+				return nil
+			}
+			return err
+		}
+		d.Log.Info("the developer ended to wait for CI", "task", name, "pulls", pulls)
+		return nil
 	}
 	// Ready is every open pull request of the task ready for review: one
 	// left a draft is not done (ADR-071).

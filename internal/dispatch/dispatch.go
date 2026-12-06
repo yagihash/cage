@@ -31,6 +31,12 @@ import (
 // a setting (ADR-037).
 const MaxWakes = 10
 
+// CIWait is how long a developer that ended while CI runs waits for CI's
+// result before it is woken without one: CI that does not run (GitHub is
+// down, a workflow does not start) does not leave it asleep
+// (ADR-20261206T135420Z-9b146ea0). A constant, not a setting, as MaxWakes.
+const CIWait = 10 * time.Minute
+
 // ErrNotStarted is a wake whose developer ended before it took the task.
 var ErrNotStarted = errors.New("the developer ended before it held the lock")
 
@@ -144,9 +150,12 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	defer d.recordPulls(ctx, tasks)
 	// Developers that run now: the lock of the task says so. A task that
 	// waits for a review or for the user has none, and counts for nothing.
-	running := 0
-	idle := map[string]bool{}
-	for _, t := range tasks {
+	// A task whose developer waits for CI counts as one that runs, and
+	// keeps that place for its wake: a short task is not kept waiting for
+	// a free developer each time CI ends (ADR-20261206T135420Z-9b146ea0).
+	running, procs := 0, 0
+	idle, held := map[string]bool{}, map[string]bool{}
+	for i, t := range tasks {
 		if !started(t.State) {
 			continue
 		}
@@ -154,12 +163,27 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		if err != nil {
 			d.Log.Warn("cannot tell whether a developer runs", "task", t.Name, "err", err)
 			running++ // as if it runs: no more are started on a guess
+			procs++
 			continue
 		}
 		if busy {
 			running++
-		} else {
-			idle[t.Name] = true
+			procs++
+			continue
+		}
+		// Read again now that no developer runs: one that ended since the
+		// list was read has written how it ended (to wait for CI, or ready),
+		// and that decides its turn.
+		if again, err := d.Store.Get(ctx, t.Name); err == nil {
+			t, tasks[i] = again, again
+			if !started(t.State) {
+				continue
+			}
+		}
+		idle[t.Name] = true
+		if len(t.CIHeads) > 0 {
+			held[t.Name] = true
+			running++
 		}
 	}
 	slots := cfg.MaxDevelopers() - running
@@ -171,7 +195,10 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		if !idle[t.Name] {
 			continue
 		}
-		woke, err := d.one(ctx, t, slots > 0)
+		// A task that waits for CI is woken in the place it holds, but
+		// never past the developers that may run: developers: 0 pauses
+		// it too.
+		woke, err := d.one(ctx, t, slots > 0 || held[t.Name] && procs < cfg.MaxDevelopers())
 		if err != nil {
 			var limit *gate.RateLimitError
 			if errors.As(err, &limit) {
@@ -180,7 +207,10 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("%s: %w", t.Name, err))
 		}
 		if woke {
-			slots--
+			procs++
+			if !held[t.Name] {
+				slots--
+			}
 		}
 	}
 	// The tasks that wait and may start (ADR-039), in the order of the queue.
@@ -281,7 +311,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 			return false, nil
 		}
 		return false, d.Store.ForgetWakeHead(ctx, t.Name)
-	case Developer:
+	case Developer, CIPassed:
 	default:
 		// A turn nobody listed is the developer's (Turn's rule).
 		why = fmt.Sprintf("%s (an unknown turn %q)", why, m)
@@ -298,14 +328,28 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// of itself (ADR-080).
 	// It is held to the limit only once wakes in which the developer did
 	// not start have been counted after the stop.
+	// A wake for CI's result on the heads the developer waited for CI on
+	// is a new event, not a developer that ended without a push: the same
+	// head does not stop it. One for CI that passed moves the task on, and
+	// is neither counted nor held to the limit; one for CI that failed or
+	// gave no result is (ADR-20261206T135420Z-9b146ea0).
+	// A wake for CI that passed is counted after all when the heads have
+	// not moved since the last wake in which the developer ran: it ended
+	// to wait for CI again without a push, and would do so forever. Not
+	// counted, it is held to the limit, as a stopped run is, only once
+	// wakes in which the developer did not start have gone past it.
+	waited := len(t.CIHeads) > 0
+	counted := m != CIPassed || w.Head != "" && w.Head == head
 	switch {
-	case w.Stopped && w.N <= MaxWakes:
-		why += "; cage stopped your last run before it ended, so check where that run left the work and go on"
-	case w.Stopped:
+	case (w.Stopped || !counted) && w.N <= MaxWakes:
+		if w.Stopped {
+			why += "; cage stopped your last run before it ended, so check where that run left the work and go on"
+		}
+	case w.Stopped || !counted:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", w.N, why))
 	case w.N >= MaxWakes:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", MaxWakes, why))
-	case w.N > 0 && head != "" && w.Head == head:
+	case !waited && w.N > 0 && head != "" && w.Head == head:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it ended without a push (the heads of the task's branches are the same) after it was woken, and it is still its turn (%s)", why))
 	}
 	if !free {
@@ -345,7 +389,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	// Recorded also when cage is stopping: the developer runs, and a stop of
 	// it is recorded after this.
-	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, head)
+	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, head, counted)
 }
 
 // started reports whether a task in st has started and not ended: a
