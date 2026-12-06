@@ -17,6 +17,10 @@ type Mover string
 const (
 	// Developer: the developer is woken, with the one goal.
 	Developer Mover = "developer"
+	// CIPassed: the developer is woken, as for Developer, because CI passed
+	// on the heads it waits for CI on: a wake that moves the task on, and
+	// is not counted (ADR-20261206T135420Z-9b146ea0).
+	CIPassed Mover = "ci-passed"
 	// CI: the CI check on the head has no result yet.
 	CI Mover = "ci"
 	// Reviewer: the head waits for the reviewer's verdict.
@@ -53,6 +57,22 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 		return Developer, "no open pull request"
 	case s.BaseEnded:
 		return Developer, "the pull request below it has ended, and its base is still that branch"
+	case waitsForCI(t, s.Pull):
+		// The developer ended while CI runs on this head: CI's result
+		// decides, before whether it is a draft
+		// (ADR-20261206T135420Z-9b146ea0). A conflict comes first: GitHub
+		// does not run a pull request's CI while it conflicts.
+		switch {
+		case s.Conflict:
+			return Developer, "the pull request conflicts with " + s.Base
+		case s.CI.State == github.CIFailed:
+			return Developer, "CI failed on the head you waited for CI on"
+		case s.CI.State == github.CIPending && !t.CISince.IsZero() && s.At.Sub(t.CISince) >= CIWait:
+			return Developer, fmt.Sprintf("CI has had no result on the head for %s since you ended to wait for it: it may not run", CIWait)
+		case s.CI.State == github.CIPending:
+			return CI, "the developer waits for CI on the head"
+		}
+		return CIPassed, "CI passed on the head you waited for CI on"
 	case s.Pull.Draft:
 		return Developer, "the pull request is a draft"
 	case s.Pull.Head != t.ReadyHeadOf(s.Pull.Number, s.Branch):
@@ -88,6 +108,12 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 	return Reviewer, "the head has no verdict of the reviewer yet"
 }
 
+// waitsForCI reports whether p's head is one the developer waits for CI on.
+func waitsForCI(t state.Task, p github.OpenPull) bool {
+	h, ok := t.CIHeads[p.Number]
+	return ok && h != "" && h == p.Head
+}
+
 // TaskTurn decides whose move a started task waits for, from the turns of
 // its open pull requests (ADR-071):
 // the developer's if it is any one's; review_stuck if cage review gave up on
@@ -97,25 +123,39 @@ func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why
 	if len(s.Pulls) == 0 {
 		return Turn(t, Snapshot{Ended: s.Ended}, reviewer, user)
 	}
-	var dev []string
-	stuck := ""
+	var dev, passed []string
+	stuck, ci := "", ""
 	for _, p := range s.Pulls {
+		p.At = s.At
 		pm, pwhy := Turn(t, p, reviewer, user)
 		pwhy = fmt.Sprintf("#%d: %s", p.Pull.Number, pwhy)
 		switch {
 		case pm == Developer:
 			dev = append(dev, pwhy)
+		case pm == CIPassed:
+			passed = append(passed, pwhy)
 		case pm == Stuck && stuck == "":
 			stuck = pwhy
+		case pm == CI && ci == "":
+			ci = pwhy
+			if m == "" {
+				m, why = pm, pwhy
+			}
 		case m == "":
 			m, why = pm, pwhy
 		}
 	}
 	switch {
 	case len(dev) > 0:
-		return Developer, strings.Join(dev, "; ")
+		return Developer, strings.Join(append(dev, passed...), "; ")
 	case stuck != "":
 		return Stuck, stuck
+	case ci != "":
+		// CI that passed on one pull request waits for the others' CI:
+		// the developer is woken once for a stack (ADR-20261206T135420Z-9b146ea0).
+		return CI, ci
+	case len(passed) > 0:
+		return CIPassed, strings.Join(passed, "; ")
 	}
 	return m, why
 }

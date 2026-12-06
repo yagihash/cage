@@ -158,3 +158,28 @@ func TestEndedReadyOnAStack(t *testing.T) {
 		})
 	}
 }
+
+// A run that ends to wait for CI keeps the heads of its open pull requests,
+// drafts too, and when it ended; with none open, it changes nothing
+// (ADR-20261206T135420Z-9b146ea0).
+func TestEndedWaitingForCI(t *testing.T) {
+	for name, c := range map[string]struct {
+		pulls string
+		want  map[int]string
+	}{
+		"draft": {`[{"number":7,"draft":true,"head":{"sha":"h1"}}]`, map[int]string{7: "h1"}},
+		"none":  {`[]`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := endedRig(t, c.pulls)
+			n := r.add(t, state.PROpen)
+			if err := r.d.Ended(ctx, n, Outcome{Status: StatusCI}); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := r.store.Get(ctx, n)
+			if !maps.Equal(got.CIHeads, c.want) || got.CISince.IsZero() != (c.want == nil) || len(got.ReadyHeads) != 0 {
+				t.Errorf("CI heads = %v since %v, ready heads %v; want %v", got.CIHeads, got.CISince, got.ReadyHeads, c.want)
+			}
+		})
+	}
+}

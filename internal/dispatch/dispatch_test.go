@@ -931,3 +931,159 @@ func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 		t.Errorf("after the give-up was lifted: %s", got.State)
 	}
 }
+
+// waitsForCI makes the task's developer one that ended while CI runs on
+// head h of its pull request 7.
+func (r *rig) waitsForCI(t *testing.T, name, h string) {
+	t.Helper()
+	tk, _ := r.store.Get(ctx, name)
+	if err := r.store.SetCIHeads(ctx, name, []state.Pull{{Number: 7, Branch: agent.StackBranch(name, 1), Head: h}}, tk.Starts, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lookAs is a Look that says m on head h for every task.
+func lookAs(m *Mover, h *string) func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
+	return func(_ context.Context, t state.Task) (TaskSnapshot, Mover, string, error) {
+		s := TaskSnapshot{Pulls: []Snapshot{{Pull: github.OpenPull{Number: 7, Head: *h, Draft: true}}}, Branches: map[string]string{agent.StackBranch(t.Name, 1): *h}}
+		return s, *m, string(*m), nil
+	}
+}
+
+// A wake for CI that passed on the heads waited for CI on is not counted,
+// nor held to the limit; one for CI that failed is counted, and the same
+// head does not stop either (ADR-20261206T135420Z-9b146ea0).
+func TestWakesForCIOnTheHeadsWaitedOn(t *testing.T) {
+	r := newRig(t, 2)
+	name := r.add(t, state.PROpen)
+	m, h := CIPassed, "h1"
+	r.d.Look = lookAs(&m, &h)
+	for i := range MaxWakes + 2 {
+		h = fmt.Sprint("h", i) // a push each time
+		r.waitsForCI(t, name, h)
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.state(t, name); got == state.DesignQuestion || len(r.actor.wakes) != MaxWakes+2 {
+		t.Fatalf("the task is %s after %d wakes", got, len(r.actor.wakes))
+	}
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: 0, Head: h}) {
+		t.Errorf("wakes for CI that passed = %v", got)
+	}
+	// CI failed on the same head, again and again: counted, up to the
+	// limit, and not stopped by the same head.
+	m = Developer
+	for range MaxWakes + 1 {
+		r.waitsForCI(t, name, h)
+		r.d.Round(ctx)
+	}
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != 2*MaxWakes+2 {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), 2*MaxWakes+2)
+	}
+}
+
+// A task whose developer waits for CI holds a developer's place: it is
+// woken when CI ends though the others fill the rest, and no new task
+// starts in its place.
+func TestATaskThatWaitsForCIHoldsAPlace(t *testing.T) {
+	r := newRig(t, 2)
+	runs := r.add(t, state.Running)
+	r.busy[runs] = true
+	waits := r.add(t, state.PROpen)
+	r.add(t, state.Waiting) // would start in a free place
+	m, h := CI, "h1"
+	r.d.Look = lookAs(&m, &h)
+	r.waitsForCI(t, waits, h)
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.starts) != 0 {
+		t.Errorf("started %v in the place of the task that waits for CI", r.actor.starts)
+	}
+	m = CIPassed
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.wakes) != 1 || r.actor.wakes[0].Task.Name != waits || len(r.actor.starts) != 0 {
+		t.Errorf("wakes %d, starts %v", len(r.actor.wakes), r.actor.starts)
+	}
+}
+
+// A developer that ends to wait for CI again with no push, on CI that
+// passed, is woken counted, and reaches the limit; so does one that cannot
+// start.
+func TestWakesForCIThatPassedDoNotGoOnForever(t *testing.T) {
+	for name, notStarted := range map[string]bool{"no push": false, "cannot start": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, 2)
+			task := r.add(t, state.PROpen)
+			m, h := CIPassed, "h1"
+			r.d.Look = lookAs(&m, &h)
+			if notStarted {
+				r.actor.err = fmt.Errorf("%w: claude not found", ErrNotStarted)
+			}
+			for range MaxWakes + 3 {
+				if r.state(t, task) == state.DesignQuestion {
+					break
+				}
+				r.waitsForCI(t, task, h)
+				r.d.Round(ctx)
+			}
+			if got := r.state(t, task); got != state.DesignQuestion {
+				t.Errorf("the task is %s after %d wakes", got, len(r.actor.wakes))
+			}
+		})
+	}
+}
+
+// developers: 0 pauses the wakes of tasks that wait for CI too, and no more
+// developers run than it allows.
+func TestATaskThatWaitsForCIKeepsToTheDevelopers(t *testing.T) {
+	r := newRig(t, 1)
+	a, b := r.add(t, state.PROpen), r.add(t, state.PROpen)
+	m, h := CIPassed, "h1"
+	r.d.Look = lookAs(&m, &h)
+	r.waitsForCI(t, a, h)
+	r.waitsForCI(t, b, h)
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.wakes) != 1 {
+		t.Errorf("%d woken with one developer", len(r.actor.wakes))
+	}
+	zero := 0
+	r.cfg.Developers = &zero
+	r.actor.wakes = nil
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.actor.wakes) != 0 {
+		t.Errorf("%d woken with developers: 0", len(r.actor.wakes))
+	}
+}
+
+// A developer that ended to wait for CI after the round listed the tasks
+// is read again: its turn is CI's, not the developer's.
+func TestARoundReadsAnEndedTaskAgain(t *testing.T) {
+	r := newRig(t, 2)
+	n := r.add(t, state.PROpen)
+	r.d.Busy = func(name string) (bool, error) {
+		// The developer ends between the list and this look.
+		if tk, _ := r.store.Get(ctx, name); len(tk.CIHeads) == 0 {
+			r.waitsForCI(t, name, "h1")
+		}
+		return false, nil
+	}
+	var saw state.Task
+	r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+		saw = tk
+		return TaskSnapshot{}, CI, "ci", nil
+	}
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if saw.Name != n || len(saw.CIHeads) == 0 {
+		t.Errorf("the turn was decided on %+v", saw)
+	}
+}
