@@ -268,7 +268,7 @@ func (a *AgentActor) resumeArgs(session, message string) []string {
 // its run ends (ADR-057). claude holds the developer's
 // last answer to it, and puts it in the result's structured_output.
 const endSchema = `{"type":"object","properties":{` +
-	`"status":{"type":"string","enum":["ready","question"],"description":"ready: every open pull request of the task is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +
+	`"status":{"type":"string","enum":["ready","question"],"description":"ready: every pull request the task needs is open (all of a stack's), and each is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +
 	`"question":{"type":"string","description":"With status question: the question for the user, the options, and the one you recommend."},` +
 	`"report":{"type":"string","description":"What you did, and what you left out."}` +
 	`},"required":["status","report"]}`

@@ -42,6 +42,8 @@ type Server struct {
 	// it, requests are relayed as they are.
 	GitHub *GitHub
 
+	limits limits
+
 	mu      sync.Mutex
 	closing bool
 	tunnels map[net.Conn]struct{}
@@ -342,6 +344,10 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 			// No X-Forwarded-* headers: they would tell upstream about this machine.
 		},
 		Transport: s.upstream(),
+		ModifyResponse: func(resp *http.Response) error {
+			s.noteRateLimit(resp)
+			return nil
+		},
 		// Pass streams on as they come. ReverseProxy already does so for server-sent events and for
 		// responses without a Content-Length; this keeps it so for any response.
 		FlushInterval: -1,

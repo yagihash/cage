@@ -128,7 +128,7 @@ func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, user string) string
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are woken for task %s: %s.\n\n", t.Name, why)
 	b.WriteString("Check where the task stands, then end in one of two ways:\n" +
-		"- ready: every open pull request of the task is ready for review (CI passed on your last push to each, and you ran gh pr ready);\n" +
+		"- ready: every pull request the task needs is open (all of a stack's: the task ends when its open ones merge), and each is ready for review (CI passed on your last push to each, and you ran gh pr ready);\n" +
 		"- question: you cannot go on without the user; put the pull requests back to draft, and ask.\n" +
 		"How to get there is yours to decide. The facts below are what cage read; they may be out of date or incomplete, so check them.\n")
 	var facts []string
