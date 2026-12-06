@@ -448,7 +448,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	}
 }
 
-// ADR-20261206T025531Z-ffc89eca: a run cage stopped is kept, and the wake
+// ADR-080: a run cage stopped is kept, and the wake
 // that goes on with it is not counted.
 func TestRecordStopped(t *testing.T) {
 	s, _, _ := open(t)

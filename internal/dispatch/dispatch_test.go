@@ -576,7 +576,7 @@ func TestWakesOncePerHead(t *testing.T) {
 
 // A run cage stopped is gone on with on the same head, also at the limit
 // of wakes, and that wake is not counted; the wake after it is held to both
-// again (ADR-20261206T025531Z-ffc89eca).
+// again (ADR-080).
 func TestAStoppedRunIsGoneOnWith(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)

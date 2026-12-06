@@ -165,7 +165,7 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 
 // A run cage stopped is not judged, and is kept as stopped; one that ended
 // as ready as it was stopped is judged as any other
-// (ADR-20261206T025531Z-ffc89eca).
+// (ADR-080).
 func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 	defer func(g time.Duration) { stopGrace = g }(stopGrace)
 	stopGrace = 2 * time.Second
@@ -600,7 +600,7 @@ func TestReadResultTakesTheLastResultEvent(t *testing.T) {
 
 // cage agent check --pause-file stops the agent at the end of its tool when
 // the file is there, and says nothing when it is not
-// (ADR-20261206T025531Z-ffc89eca).
+// (ADR-080).
 func TestAgentCheckPause(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "pause")
@@ -632,7 +632,7 @@ func TestAgentCheckPause(t *testing.T) {
 
 // At cage's stop, the developers are paused: the pause file is put, a run
 // that ends with no structured output is kept as stopped, and the file is
-// gone once they have ended (ADR-20261206T025531Z-ffc89eca).
+// gone once they have ended (ADR-080).
 func TestAgentActorPauses(t *testing.T) {
 	r := newActorRig(t, "", true)
 	pause := r.a.Agent.PauseFile()

@@ -440,7 +440,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}}
 	if c.Pausable {
 		// A task's developer stops at the end of any tool when cage up
-		// pauses it (ADR-20261206T025531Z-ffc89eca); reviewers and the
+		// pauses it (ADR-080); reviewers and the
 		// planner are stopped by cage up itself.
 		postToolUse = append(postToolUse, map[string]any{
 			"matcher": "*",

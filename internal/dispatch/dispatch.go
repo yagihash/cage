@@ -295,7 +295,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// or when the head has not moved since a wake in which the developer
 	// ran: it ended without a push, and would do the same again. A wake that
 	// goes on with a run cage stopped is not a new one: that run did not end
-	// of itself (ADR-20261206T025531Z-ffc89eca).
+	// of itself (ADR-080).
 	// It is held to the limit only once wakes in which the developer did
 	// not start have been counted after the stop.
 	switch {

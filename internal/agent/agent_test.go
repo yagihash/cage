@@ -729,7 +729,7 @@ func TestAllowReadTakesFiles(t *testing.T) {
 }
 
 // Only a pausable agent (a task's developer) has the pause hook, after
-// every tool (ADR-20261206T025531Z-ffc89eca).
+// every tool (ADR-080).
 func TestPlanPauseHook(t *testing.T) {
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
 	for _, pausable := range []bool{false, true} {

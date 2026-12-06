@@ -312,7 +312,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	dryRun := fs.Bool("dry-run", false, "write the settings and show how the agent would start, without starting it")
 	task := fs.String("task", "", "\"new\" makes a task and runs the agent in it; a task's name runs it there again (ADR-035)")
 	rev := fs.String("review", "", "the name of an open review of the review queue, whose worktree cage review made: runs the agent there (ADR-062)")
-	pausable := fs.Bool("pausable", false, "with --task: the agent stops at the end of its tool when cage up pauses the developers (cage dispatch sets it; ADR-20261206T025531Z-ffc89eca)")
+	pausable := fs.Bool("pausable", false, "with --task: the agent stops at the end of its tool when cage up pauses the developers (cage dispatch sets it; ADR-080)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -1081,7 +1081,7 @@ func runAgentCheck(env Env, args []string) error {
 	fs := newFlagSet(env, "agent", "cage agent check", usage)
 	worktree := fs.String("worktree", "", "the agent's worktree")
 	hook := fs.Bool("hook", false, "run as Claude Code's hook: exit code 2 on a finding")
-	pause := fs.String("pause-file", "", "with --hook: stop the agent at the end of its tool when this file is there (ADR-20261206T025531Z-ffc89eca)")
+	pause := fs.String("pause-file", "", "with --hook: stop the agent at the end of its tool when this file is there (ADR-080)")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}

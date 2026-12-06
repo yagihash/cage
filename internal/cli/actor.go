@@ -576,7 +576,7 @@ func (a *AgentActor) ask(name string) {
 }
 
 // stoppedRun reports whether the run whose result is at path is one cage
-// stopped (ADR-20261206T025531Z-ffc89eca): cage asked it to stop, and it
+// stopped (ADR-080): cage asked it to stop, and it
 // ended with no structured output. A run that ended as ready or with a
 // question as it was asked is judged as any other. One whose stream claude
 // wrote nothing to did not run (it was stopped while it prepared).
@@ -645,7 +645,7 @@ func (a *AgentActor) Wait() {
 var stopGrace = agent.KillAfter + agent.GroupGrace + 10*time.Second
 
 // WaitOrStop is Wait at cage's stop (ADR-067): it pauses the developers at
-// the end of their current tool (ADR-20261206T025531Z-ffc89eca), says which
+// the end of their current tool (ADR-080), says which
 // it waits for, and stops them when now is closed (the second stop signal).
 // ctx is the dispatcher's: done when cage stops. It is called once the
 // dispatcher's rounds are over, so that a stop is recorded after the wake.

@@ -61,7 +61,7 @@ yagihash/cages/                   (git 管理)
 
 ```
 $ cd cages && cage setup          # ユーザーが手で実行する
-$ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。Ctrl-C で、動いている developer をツールの区切りで一時停止させてから止まる。2 回目の Ctrl-C で developer をすぐに止める（ADR-067、[ADR-20261206T025531Z-ffc89eca](./adr/draft/20261206T025531Z-ffc89eca.md)）
+$ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。Ctrl-C で、動いている developer をツールの区切りで一時停止させてから止まる。2 回目の Ctrl-C で developer をすぐに止める（ADR-067、[ADR-080](./adr/080.md)）
 ```
 
 `cage setup` は、ユーザー本人の権限（gh の認証）で動き、proxy を通らない。次の作業を行う。

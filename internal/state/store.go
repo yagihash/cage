@@ -806,7 +806,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 17 {
-			// Form 17 (ADR-20261206T025531Z-ffc89eca) keeps
+			// Form 17 (ADR-080) keeps
 			// whether cage stopped the developer's last run.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE wakes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0"); err != nil {
 				return err
@@ -1788,7 +1788,7 @@ type WakeCount struct {
 	Head string
 	// Stopped is set when cage stopped the developer's last run (it paused
 	// it, or stopped it at cage's stop): the next wake goes on with that
-	// run, and is not a new one (ADR-20261206T025531Z-ffc89eca).
+	// run, and is not a new one (ADR-080).
 	Stopped bool
 }
 
@@ -1798,7 +1798,7 @@ type WakeCount struct {
 // without a push.
 //
 // It forgets a run cage stopped too: the developer's next turn is new work,
-// not that run to go on with (ADR-20261206T025531Z-ffc89eca).
+// not that run to go on with (ADR-080).
 func (s *Store) ForgetWakeHead(ctx context.Context, name string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE wakes SET head = '', stopped = 0 WHERE task = ? AND (head != '' OR stopped != 0)", name)
 	return err
@@ -1824,7 +1824,7 @@ func (s *Store) RecordWake(ctx context.Context, name, head string) error {
 }
 
 // RecordStopped keeps that cage stopped the task's developer's last run
-// (ADR-20261206T025531Z-ffc89eca): its end said nothing of the task, and
+// (ADR-080): its end said nothing of the task, and
 // the next wake goes on with it. It must come after RecordWake of that run's
 // wake, which forgets a stop: cage stops its developers only after the
 // dispatcher's rounds are over.

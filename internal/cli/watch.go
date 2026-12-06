@@ -57,7 +57,7 @@ func runWatch(ctx context.Context, env Env, args []string) error {
 // runs, and returns what takes it away; ended is told when the screen
 // ends on its own, failing. It lives on while cage up stops, and
 // shows that. Ctrl-C, which the screen reads as a key, stops cage up as
-// the signal does (ADR-067, ADR-20261206T025531Z-ffc89eca): the first
+// the signal does (ADR-067, ADR-080): the first
 // pauses the developers that run at the end of their current tool, and
 // waits for them; the second stops them now.
 func showScreen(in io.Reader, tty io.Writer, stateDir, upLog string, ended func(error)) func() {

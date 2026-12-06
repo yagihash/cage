@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.15.0](https://github.com/yagihash/cage/compare/v0.14.0...v0.15.0) - 2026-12-06
+
+### Features
+- feat(dispatch): do not count a run cage stopped, nor hold its resume to the same head by @yagihash in https://github.com/yagihash/cage/pull/266
+- feat(up): pause the developers at the end of their current tool at the first stop by @yagihash in https://github.com/yagihash/cage/pull/267
+- feat(tui): group the tasks by what they wait for, and say their states in words by @yagihash in https://github.com/yagihash/cage/pull/269
+
 ## [v0.14.0](https://github.com/yagihash/cage/compare/v0.13.1...v0.14.0) - 2026-12-05
 
 ### Features
