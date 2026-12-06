@@ -250,6 +250,12 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "created: %s\nupdated: %s\n",
 			t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
 		showDeps(env.Stdout, t)
+		for _, n := range slices.Sorted(maps.Keys(t.CIHeads)) {
+			if t.State != state.Running && t.State != state.PROpen {
+				break // the heads stay after a task ends
+			}
+			fmt.Fprintf(env.Stdout, "waits for CI on #%d: %s (since %s)\n", n, t.CIHeads[n], t.CISince.Format("2006-01-02 15:04:05Z"))
+		}
 		if t.State == state.ReviewStuck {
 			for _, b := range slices.Sorted(maps.Keys(t.ReadyHeads)) {
 				fmt.Fprintf(env.Stdout, "ready head of #%d: %s\n", b, t.ReadyHeads[b])

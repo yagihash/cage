@@ -145,15 +145,21 @@ const minTitle = 20
 
 // stateWord is the task's state in a few words and its style: what the
 // user reads in the list. The detail has the state's own name.
+//
+// A task whose developer ended to wait for CI says so until it is woken.
 func stateWord(t state.Task) (string, lipgloss.Style) {
 	switch t.State {
 	case state.DesignQuestion:
 		return "question", yours
 	case state.ReviewStuck:
 		return "stuck", yours
-	case state.Running:
-		return "running", good
-	case state.PROpen:
+	case state.Running, state.PROpen:
+		if waitsForCI(t) {
+			return "CI", review
+		}
+		if t.State == state.Running {
+			return "running", good
+		}
 		return "in review", review
 	case state.Waiting:
 		if t.Position > 0 {
@@ -162,6 +168,13 @@ func stateWord(t state.Task) (string, lipgloss.Style) {
 		return "queued", faint
 	}
 	return source.Clean(string(t.State)), faint
+}
+
+// waitsForCI reports whether the task's developer ended to wait for CI and
+// has not been woken since. The heads stay after a task ends, so its state
+// is asked too.
+func waitsForCI(t state.Task) bool {
+	return len(t.CIHeads) > 0 && (t.State == state.Running || t.State == state.PROpen)
 }
 
 // number is the number at the start of a task's name, or the name.
@@ -319,6 +332,9 @@ func detailLines(s Snapshot, sel string, w, h int) []string {
 	lines := []string{
 		bold.Render(fit(source.Clean(t.Title), w)),
 		faint.Render(fit(fmt.Sprintf("%s   %s   updated %s", source.Clean(t.Name), source.Clean(string(t.State)), clock(t.UpdatedAt)), w)),
+	}
+	if waitsForCI(t) {
+		lines = append(lines, review.Render(fit("The developer ended to wait for CI at "+clock(t.CISince), w)))
 	}
 	if t.Question != "" {
 		// What it asks is read whole, up to questionLines lines.

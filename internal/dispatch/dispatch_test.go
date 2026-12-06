@@ -1087,3 +1087,18 @@ func TestARoundReadsAnEndedTaskAgain(t *testing.T) {
 		t.Errorf("the turn was decided on %+v", saw)
 	}
 }
+
+// A wake forgets the heads waited for CI on: the task no longer waits.
+func TestAWakeForgetsTheCIWait(t *testing.T) {
+	r := newRig(t, 1)
+	n := r.add(t, state.PROpen)
+	m, h := CIPassed, "h1"
+	r.d.Look = lookAs(&m, &h)
+	r.waitsForCI(t, n, h)
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.store.Get(ctx, n); len(r.actor.wakes) != 1 || len(got.CIHeads) != 0 || !got.CISince.IsZero() {
+		t.Errorf("%d wakes, and the task waits for CI on %v since %v", len(r.actor.wakes), got.CIHeads, got.CISince)
+	}
+}
