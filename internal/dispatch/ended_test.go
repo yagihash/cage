@@ -161,7 +161,7 @@ func TestEndedReadyOnAStack(t *testing.T) {
 
 // A run that ends to wait for CI keeps the heads of its open pull requests,
 // drafts too, and when it ended; with none open, it changes nothing
-// (ADR-20261206T135420Z-9b146ea0).
+// (ADR-081).
 func TestEndedWaitingForCI(t *testing.T) {
 	for name, c := range map[string]struct {
 		pulls string

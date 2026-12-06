@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.16.0](https://github.com/yagihash/cage/compare/v0.15.0...v0.16.0) - 2026-12-06
+
+### Features
+- feat(state): keep the heads a developer waits for CI on, and wakes that are not counted by @yagihash in https://github.com/yagihash/cage/pull/273
+- feat(dispatch): wait for CI on the heads a developer ended to wait on, and wake it on the result by @yagihash in https://github.com/yagihash/cage/pull/274
+- feat(agent): the developer ends as ci after a push, and does not wait for CI by @yagihash in https://github.com/yagihash/cage/pull/275
+### Bug Fixes
+- fix: spare the developers' GitHub budget, say when it is used up, and keep stacks open by @yagihash in https://github.com/yagihash/cage/pull/270
+
 ## [v0.15.0](https://github.com/yagihash/cage/compare/v0.14.0...v0.15.0) - 2026-12-06
 
 ### Features

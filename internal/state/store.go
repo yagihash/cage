@@ -136,7 +136,7 @@ type Task struct {
 	// request's number was not kept: ReadyHeadOf reads it.
 	ReadyHeads map[int]string `json:"ready_heads,omitempty"`
 	// CIHeads are, by pull request number, the heads the developer waits
-	// for CI on: it ended while CI runs (ADR-20261206T135420Z-9b146ea0),
+	// for CI on: it ended while CI runs (ADR-081),
 	// at CISince. Empty when it did not, and once a developer starts again.
 	CIHeads map[int]string `json:"ci_heads,omitempty"`
 	CISince time.Time      `json:"ci_since,omitzero"`
@@ -818,7 +818,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 18 {
-			// Form 18 (ADR-20261206T135420Z-9b146ea0) keeps the heads a
+			// Form 18 (ADR-081) keeps the heads a
 			// developer that ended while CI runs waits on, and when it
 			// ended.
 			for _, q := range []string{
@@ -1733,7 +1733,7 @@ func (s *Store) SetReadyHeads(ctx context.Context, name string, pulls []Pull, st
 }
 
 // SetCIHeads keeps pulls' heads as those the developer waits for CI on, from
-// at: it ended while CI runs (ADR-20261206T135420Z-9b146ea0). As with
+// at: it ended while CI runs (ADR-081). As with
 // SetReadyHeads, a developer started since (starts moved) decides instead.
 func (s *Store) SetCIHeads(ctx context.Context, name string, pulls []Pull, starts int, at time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -1903,7 +1903,7 @@ func (s *Store) Wakes(ctx context.Context, name string) (WakeCount, error) {
 // on with a run cage stopped is not counted: it forgets the stop instead.
 //
 // A wake that is not counted (CI passed on the heads the developer waited
-// on, ADR-20261206T135420Z-9b146ea0) keeps the count as it is, as a wake
+// on, ADR-081) keeps the count as it is, as a wake
 // that goes on with a stopped run does.
 func (s *Store) RecordWake(ctx context.Context, name, head string, counted bool) error {
 	c := 0

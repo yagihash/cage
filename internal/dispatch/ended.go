@@ -13,7 +13,7 @@ import (
 )
 
 // The ways a developer's run ends, as it says in its structured output
-// (ADR-057, ADR-20261206T135420Z-9b146ea0).
+// (ADR-057, ADR-081).
 const (
 	// StatusReady: the pull request is ready for review. cage does not take
 	// its word for it: it reads the pull request.
@@ -22,7 +22,7 @@ const (
 	// why in the question.
 	StatusQuestion = "question"
 	// StatusCI: the developer pushed, and ended while CI runs; cage wakes it
-	// on CI's result (ADR-20261206T135420Z-9b146ea0).
+	// on CI's result (ADR-081).
 	StatusCI = "ci"
 )
 
@@ -45,7 +45,7 @@ type Outcome struct {
 //     pull request that was ready;
 //   - ci, with a pull request open, makes the heads of the open pull
 //     requests those it waits for CI on, from now
-//     (ADR-20261206T135420Z-9b146ea0);
+//     (ADR-081);
 //   - anything else changes nothing: the next round finds it is still the
 //     developer's turn, and the count of wakes goes on.
 //

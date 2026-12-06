@@ -952,7 +952,7 @@ func lookAs(m *Mover, h *string) func(context.Context, state.Task) (TaskSnapshot
 
 // A wake for CI that passed on the heads waited for CI on is not counted,
 // nor held to the limit; one for CI that failed is counted, and the same
-// head does not stop either (ADR-20261206T135420Z-9b146ea0).
+// head does not stop either (ADR-081).
 func TestWakesForCIOnTheHeadsWaitedOn(t *testing.T) {
 	r := newRig(t, 2)
 	name := r.add(t, state.PROpen)
