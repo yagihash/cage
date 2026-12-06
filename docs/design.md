@@ -216,6 +216,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - proxy は、宛先の許可と拒否のポリシーを持たない（[ADR-020](./adr/020.md)。試作は見送った）。止めるのは、内側のアドレスへの接続（ADR-017）と、宛先のすり替え（SNI と Host の食い違い）だけである。
 - エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する（[ADR-019](./adr/019.md)）。
 - アクセスログは JSON Lines で出力する（[ADR-018](./adr/018.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
+- GitHub が役割のレート制限（二次的な制限も含む）を使い切ったと答えたら、proxy は `up.log` に WARN を出す。役割、resource、いつまで続くかを書き、同じ制限はリセットまで 1 回だけにする。エージェントには 403 か 429 しか見えず、ユーザーにはタスクが遅いだけに見えるからである。
 - GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
 - 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`。[ADR-023](./adr/023.md)）。役割のない `listen` のポートの通信には、トークンを差し込まない。
 
