@@ -174,7 +174,7 @@ func (c Config) dataRoot() string {
 func (c Config) StateDir() string { return filepath.Join(c.dataRoot(), "state") }
 
 // PauseFile is where cage up puts the mark that asks the developers to stop
-// at the end of their current tool (ADR-20261206T025531Z-ffc89eca): their
+// at the end of their current tool (ADR-080): their
 // hook (PauseCommand) looks for it.
 func (c Config) PauseFile() string { return filepath.Join(c.StateDir(), "pause") }
 
