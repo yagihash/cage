@@ -871,7 +871,7 @@ func TestAFailedWakeIsNotCounted(t *testing.T) {
 func TestAnUnsettledMergeChangesNothing(t *testing.T) {
 	r := newRig(t, 2)
 	n := r.add(t, state.PROpen)
-	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
+	if err := r.store.RecordWake(ctx, n, "h1", true); err != nil {
 		t.Fatal(err)
 	}
 	r.d.Look = func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
@@ -903,7 +903,7 @@ func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
 	r := newRig(t, 2)
 	n := r.add(t, state.PROpen)
-	if err := r.store.RecordWake(ctx, n, "h1"); err != nil {
+	if err := r.store.RecordWake(ctx, n, "h1", true); err != nil {
 		t.Fatal(err)
 	}
 	m := Stuck

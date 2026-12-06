@@ -389,10 +389,10 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if err := s.Start(ctx, tk.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordWake(ctx, tk.Name, "h1"); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h1", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h2", true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: "h2"}) {
@@ -405,7 +405,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: ""}) {
 		t.Errorf("wakes after ForgetWakeHead = %v", got)
 	}
-	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h2", true); err != nil {
 		t.Fatal(err)
 	}
 	// A wake in which the developer did not run is counted, and keeps the
@@ -437,7 +437,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if err := s2.Cancel(ctx, tk.Name); err != nil {
 		t.Errorf("a task that waits for a decision was not cancelled: %v", err)
 	}
-	if err := s2.RecordWake(ctx, "00099-brave-otter", "h"); !errors.Is(err, ErrNotFound) {
+	if err := s2.RecordWake(ctx, "00099-brave-otter", "h", true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
 	}
 	if err := s2.RecordWakeNotStarted(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
@@ -461,13 +461,13 @@ func TestRecordStopped(t *testing.T) {
 	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{Stopped: true}) {
 		t.Errorf("wakes after a stop of the first run = %v", got)
 	}
-	if err := s.RecordWake(ctx, tk.Name, "h1"); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h1", true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 0, Head: "h1"}) {
 		t.Errorf("wakes after going on with the stopped run = %v", got)
 	}
-	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h2", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordStopped(ctx, tk.Name); err != nil {
@@ -481,13 +481,13 @@ func TestRecordStopped(t *testing.T) {
 	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: "h2", Stopped: true}) {
 		t.Errorf("wakes after a stop = %v", got)
 	}
-	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h2", true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: "h2"}) {
 		t.Errorf("wakes after going on with the stopped run = %v", got)
 	}
-	if err := s.RecordWake(ctx, tk.Name, "h3"); err != nil {
+	if err := s.RecordWake(ctx, tk.Name, "h3", true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 3, Head: "h3"}) {
@@ -634,6 +634,8 @@ func TestUpgradeFromForm6(t *testing.T) {
 	for _, q := range []string{
 		// Back to form 15: the ready head was the task's.
 		// Back to form 16: no stop of a run was kept.
+		"ALTER TABLE tasks DROP COLUMN ci_since",
+		"ALTER TABLE task_pulls DROP COLUMN ci_head",
 		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
@@ -680,7 +682,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 	if got, _ := s.Wakes(ctx, b.Name); got != (WakeCount{}) {
 		t.Errorf("wakes of b after the upgrade = %v", got)
 	}
-	if err := s.RecordWake(ctx, a.Name, "h2"); err != nil {
+	if err := s.RecordWake(ctx, a.Name, "h2", true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Wakes(ctx, a.Name); got != (WakeCount{N: 4, Head: "h2"}) {
@@ -700,7 +702,7 @@ func TestRevise(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetSession(ctx, b.Name, "sess-b")
-	s.RecordWake(ctx, b.Name, "h")
+	s.RecordWake(ctx, b.Name, "h", true)
 	title, body := "b revised", "new body"
 	if err := s.Revise(ctx, b.Name, &title, &body, Place{Top: true}); !errors.Is(err, ErrMove) {
 		t.Fatalf("a running task was revised: %v", err)
@@ -708,7 +710,7 @@ func TestRevise(t *testing.T) {
 	if err := s.AskDesign(ctx, b.Name, "q"); err != nil {
 		t.Fatal(err)
 	}
-	s.RecordWake(ctx, b.Name, "h")
+	s.RecordWake(ctx, b.Name, "h", true)
 	if err := s.Revise(ctx, b.Name, nil, nil, Place{}); err == nil {
 		t.Error("a revision of nothing")
 	}
@@ -887,6 +889,81 @@ func TestReadyHeadsOfAStack(t *testing.T) {
 	}
 }
 
+// The heads a developer waits for CI on are kept with when it ended, in
+// place of the ready heads; a start, an end as ready, or a question
+// forgets them (ADR-20261206T135420Z-9b146ea0).
+func TestCIHeads(t *testing.T) {
+	s, _, _ := open(t)
+	d, _ := s.Add(ctx, "a", "")
+	if err := s.Start(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	b1, b2 := agent.TaskBranch(d.Name)+"/1", agent.TaskBranch(d.Name)+"/2"
+	at := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{7, b1, "r7"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCIHeads(ctx, d.Name, []Pull{{7, b1, "h7"}, {8, b2, "h8"}}, 1, at); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(ctx, d.Name)
+	if !maps.Equal(got.CIHeads, map[int]string{7: "h7", 8: "h8"}) || !got.CISince.Equal(at) || len(got.ReadyHeads) != 0 {
+		t.Errorf("CI heads = %v since %v, ready heads %v", got.CIHeads, got.CISince, got.ReadyHeads)
+	}
+	// A developer started since decides instead; none is no wait.
+	if err := s.SetCIHeads(ctx, d.Name, []Pull{{7, b1, "x"}}, 0, at); !errors.Is(err, ErrStale) {
+		t.Errorf("a stale end: %v", err)
+	}
+	if err := s.SetCIHeads(ctx, d.Name, nil, 1, at); err == nil {
+		t.Error("a wait for CI with no pull request was kept")
+	}
+	// An end as ready replaces the wait.
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{7, b1, "h7"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, d.Name); len(got.CIHeads) != 0 || !got.CISince.IsZero() {
+		t.Errorf("an end as ready kept %v since %v", got.CIHeads, got.CISince)
+	}
+	for _, forget := range []func() error{
+		func() error { return s.Start(ctx, d.Name) },
+		func() error { return s.AskDesign(ctx, d.Name, "q") },
+	} {
+		if err := s.SetCIHeads(ctx, d.Name, []Pull{{7, b1, "h7"}}, got.Starts, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := forget(); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ = s.Get(ctx, d.Name); len(got.CIHeads) != 0 || !got.CISince.IsZero() {
+			t.Errorf("kept %v since %v", got.CIHeads, got.CISince)
+		}
+	}
+}
+
+// A wake that is not counted keeps the count, and still keeps its head.
+func TestRecordWakeNotCounted(t *testing.T) {
+	s, _, _ := open(t)
+	tk, _ := s.Add(ctx, "t", "")
+	if err := s.RecordWake(ctx, tk.Name, "h1", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 0, Head: "h1"}) {
+		t.Errorf("wakes after a first wake not counted = %v", got)
+	}
+	s.RecordWake(ctx, tk.Name, "h2", true)
+	s.RecordWake(ctx, tk.Name, "h3", false)
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 1, Head: "h3"}) {
+		t.Errorf("wakes = %v", got)
+	}
+	// One that goes on with a stopped run forgets the stop, and is not
+	// counted either.
+	s.RecordStopped(ctx, tk.Name)
+	s.RecordWake(ctx, tk.Name, "h4", false)
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 1, Head: "h4"}) {
+		t.Errorf("wakes after a stop = %v", got)
+	}
+}
+
 // A ready head of form 15 is kept on the upgrade, for the task's one pull
 // request, whatever its number; a later end as ready replaces it, and a
 // revise forgets it.
@@ -898,6 +975,8 @@ func TestUpgradeKeepsTheReadyHead(t *testing.T) {
 	}
 	for _, q := range []string{
 		// Back to form 16: no stop of a run was kept.
+		"ALTER TABLE tasks DROP COLUMN ci_since",
+		"ALTER TABLE task_pulls DROP COLUMN ci_head",
 		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
@@ -1234,6 +1313,8 @@ func TestTheStoreKeepsTheCageVersion(t *testing.T) {
 		// The tasks of forms 9 to 14: with kinds and give-ups.
 		// Back to form 15: the ready head was the task's.
 		// Back to form 16: no stop of a run was kept.
+		"ALTER TABLE tasks DROP COLUMN ci_since",
+		"ALTER TABLE task_pulls DROP COLUMN ci_head",
 		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",

@@ -345,7 +345,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	// Recorded also when cage is stopping: the developer runs, and a stop of
 	// it is recorded after this.
-	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, head)
+	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, head, true)
 }
 
 // started reports whether a task in st has started and not ended: a

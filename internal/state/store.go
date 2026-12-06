@@ -135,6 +135,11 @@ type Task struct {
 	// Number 0 is the ready head of a task from before stacks, whose pull
 	// request's number was not kept: ReadyHeadOf reads it.
 	ReadyHeads map[int]string `json:"ready_heads,omitempty"`
+	// CIHeads are, by pull request number, the heads the developer waits
+	// for CI on: it ended while CI runs (ADR-20261206T135420Z-9b146ea0),
+	// at CISince. Empty when it did not, and once a developer starts again.
+	CIHeads map[int]string `json:"ci_heads,omitempty"`
+	CISince time.Time      `json:"ci_since,omitzero"`
 	// Question is what the task waits for while it waits for a design
 	// decision: the developer's question, or why cage stopped waking it.
 	Question string `json:"question,omitempty"`
@@ -395,7 +400,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 17
+const schemaVersion = 18
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-066): a cage too old
@@ -810,6 +815,19 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			// whether cage stopped the developer's last run.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE wakes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0"); err != nil {
 				return err
+			}
+		}
+		if v < 18 {
+			// Form 18 (ADR-20261206T135420Z-9b146ea0) keeps the heads a
+			// developer that ended while CI runs waits on, and when it
+			// ended.
+			for _, q := range []string{
+				"ALTER TABLE task_pulls ADD COLUMN ci_head TEXT NOT NULL DEFAULT ''",
+				"ALTER TABLE tasks ADD COLUMN ci_since TEXT NOT NULL DEFAULT ''",
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
 			}
 		}
 		// Written only on an upgrade: a store opened at its form keeps who
@@ -1311,15 +1329,17 @@ const listQuery = "SELECT number, name, title, body, state, created_at, updated_
 	"CASE WHEN state = 'waiting' THEN SUM(state = 'waiting') OVER (ORDER BY rank) ELSE 0 END, rank, session, question, starts, " +
 	// The ready heads, in the same statement as the state, so that the two
 	// are read as one.
-	"(SELECT COALESCE(group_concat(number || ' ' || ready_head, ','), '') FROM task_pulls WHERE task = tasks.name AND ready_head <> '') FROM tasks"
+	"(SELECT COALESCE(group_concat(number || ' ' || ready_head, ','), '') FROM task_pulls WHERE task = tasks.name AND ready_head <> ''), " +
+	// The heads waited for CI on, the same way.
+	"(SELECT COALESCE(group_concat(number || ' ' || ci_head, ','), '') FROM task_pulls WHERE task = tasks.name AND ci_head <> ''), ci_since FROM tasks"
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (Task, error) {
 	var t Task
 	var c, u string
-	var rank, ready string
-	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.Question, &t.Starts, &ready); err != nil {
+	var rank, ready, ci, since string
+	if err := r.Scan(&t.Number, &t.Name, &t.Title, &t.Body, &t.State, &c, &u, &t.Position, &rank, &t.Session, &t.Question, &t.Starts, &ready, &ci, &since); err != nil {
 		return Task{}, err
 	}
 	var err error
@@ -1330,18 +1350,36 @@ func scan(r scanner) (Task, error) {
 		return Task{}, err
 	}
 	t.DependsOn = []Dependency{}
-	if ready != "" {
-		t.ReadyHeads = map[int]string{}
-		for _, p := range strings.Split(ready, ",") {
-			n, h, _ := strings.Cut(p, " ")
-			k, err := strconv.Atoi(n)
-			if err != nil {
-				return Task{}, fmt.Errorf("ready head %q: %w", p, err)
-			}
-			t.ReadyHeads[k] = h
+	if t.ReadyHeads, err = headsOf(ready); err != nil {
+		return Task{}, fmt.Errorf("ready heads: %w", err)
+	}
+	if t.CIHeads, err = headsOf(ci); err != nil {
+		return Task{}, fmt.Errorf("heads waited for CI on: %w", err)
+	}
+	if since != "" {
+		if t.CISince, err = time.Parse(time.RFC3339Nano, since); err != nil {
+			return Task{}, err
 		}
 	}
 	return t, nil
+}
+
+// headsOf reads heads by pull request, as "number head,number head"; none
+// is nil.
+func headsOf(s string) (map[int]string, error) {
+	if s == "" {
+		return nil, nil
+	}
+	out := map[int]string{}
+	for _, p := range strings.Split(s, ",") {
+		n, h, _ := strings.Cut(p, " ")
+		k, err := strconv.Atoi(n)
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", p, err)
+		}
+		out[k] = h
+	}
+	return out, nil
 }
 
 // withDeps fills in the dependencies of the tasks.
@@ -1694,6 +1732,46 @@ func (s *Store) SetReadyHeads(ctx context.Context, name string, pulls []Pull, st
 	})
 }
 
+// SetCIHeads keeps pulls' heads as those the developer waits for CI on, from
+// at: it ended while CI runs (ADR-20261206T135420Z-9b146ea0). As with
+// SetReadyHeads, a developer started since (starts moved) decides instead.
+func (s *Store) SetCIHeads(ctx context.Context, name string, pulls []Pull, starts int, at time.Time) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		var n int
+		err := tx.QueryRowContext(ctx, "SELECT state, starts FROM tasks WHERE name = ?", name).Scan(&st, &n)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		if st != Running && st != PROpen {
+			return fmt.Errorf("%s is %s: only a started task waits for CI: %w", name, st, ErrMove)
+		}
+		if n != starts {
+			return fmt.Errorf("%s: %w", name, ErrStale)
+		}
+		if len(pulls) == 0 {
+			return fmt.Errorf("%s: waiting for CI needs a pull request", name)
+		}
+		if err := forgetReady(ctx, tx, name); err != nil {
+			return err
+		}
+		for _, p := range pulls {
+			if p.Number <= 0 || p.Branch == "" || p.Head == "" {
+				return fmt.Errorf("%s: a head waited for CI on needs a pull request, its branch and a commit", name)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_pulls (task, number, branch, ci_head) VALUES (?, ?, ?, ?)
+				ON CONFLICT (task, number) DO UPDATE SET branch = excluded.branch, ci_head = excluded.ci_head`, name, p.Number, p.Branch, p.Head); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET ci_since = ? WHERE name = ?", at.UTC().Format(time.RFC3339Nano), name)
+		return err
+	})
+}
+
 // SawPulls keeps pulls as pull requests of the task that were seen open,
 // so that the task's end can read them after their branches are gone
 // (ADR-071). Each must be of one of the task's
@@ -1771,9 +1849,13 @@ func (s *Store) ForgetReadyHead(ctx context.Context, name string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error { return forgetReady(ctx, tx, name) })
 }
 
-// forgetReady forgets every ready head of the task, and keeps its branches.
+// forgetReady forgets every ready head of the task, and every head waited
+// for CI on: what the developer's last end said. It keeps the branches.
 func forgetReady(ctx context.Context, tx *sql.Tx, name string) error {
-	_, err := tx.ExecContext(ctx, "UPDATE task_pulls SET ready_head = '' WHERE task = ? AND ready_head <> ''", name)
+	if _, err := tx.ExecContext(ctx, "UPDATE task_pulls SET ready_head = '', ci_head = '' WHERE task = ? AND (ready_head <> '' OR ci_head <> '')", name); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE tasks SET ci_since = '' WHERE name = ? AND ci_since <> ''", name)
 	return err
 }
 
@@ -1819,8 +1901,16 @@ func (s *Store) Wakes(ctx context.Context, name string) (WakeCount, error) {
 // RecordWake counts one more wake of the task's developer, in which it ran,
 // and keeps the head commit it was at (empty if not known). A wake that goes
 // on with a run cage stopped is not counted: it forgets the stop instead.
-func (s *Store) RecordWake(ctx context.Context, name, head string) error {
-	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, head) VALUES (?, 1, ?) ON CONFLICT (task) DO UPDATE SET n = n + 1 - stopped, head = excluded.head, stopped = 0", name, head)
+//
+// A wake that is not counted (CI passed on the heads the developer waited
+// on, ADR-20261206T135420Z-9b146ea0) keeps the count as it is, as a wake
+// that goes on with a stopped run does.
+func (s *Store) RecordWake(ctx context.Context, name, head string, counted bool) error {
+	c := 0
+	if counted {
+		c = 1
+	}
+	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, head) VALUES (?, ?, ?) ON CONFLICT (task) DO UPDATE SET n = n + CASE WHEN stopped = 1 THEN 0 ELSE excluded.n END, head = excluded.head, stopped = 0", name, c, head)
 }
 
 // RecordStopped keeps that cage stopped the task's developer's last run
