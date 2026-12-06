@@ -7,6 +7,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -134,8 +135,10 @@ func (l *Loader) Close() error {
 	return l.log.Close()
 }
 
-// open are the tasks that have not ended, those that need the user first,
-// then in the order of the store.
+// open are the tasks that have not ended, in the order of the screen's
+// groups: those that need the user, those at work, and those that wait,
+// these by their place in the queue; within a group, in the order of the
+// store.
 func open(ts []state.Task) []state.Task {
 	var out []state.Task
 	for _, t := range ts {
@@ -146,15 +149,23 @@ func open(ts []state.Task) []state.Task {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b state.Task) int {
-		switch na, nb := source.NeedsUser(a), source.NeedsUser(b); {
-		case na && !nb:
-			return -1
-		case nb && !na:
-			return 1
+		if ga, gb := groupOf(a), groupOf(b); ga != gb {
+			return int(ga) - int(gb)
+		}
+		if a.State == state.Waiting && b.State == state.Waiting {
+			return queued(a) - queued(b)
 		}
 		return 0
 	})
 	return out
+}
+
+// queued is a waiting task's place in the queue; one with none comes last.
+func queued(t state.Task) int {
+	if t.Position > 0 {
+		return t.Position
+	}
+	return math.MaxInt
 }
 
 // Model is the screen as a Bubble Tea model.

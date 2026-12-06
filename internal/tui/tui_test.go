@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,13 +54,15 @@ func TestRender(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(out)
-	for _, want := range []string{"cage up 0.9.3 running since", "(pid 42)", "waits for you: SQLite or files?", "» Reading the code.", "$ Bash go test ./...", "= success", "proxy", "ERROR", "cannot read", "q quit"} {
+	for _, want := range []string{"cage up 0.9.3 running since", "(pid 42)", "Waits for you: SQLite or files?", "» Reading the code.", "$ Bash go test ./...", "= success", "proxy", "ERROR", "cannot read", "q quit"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in:\n%s", want, plain)
 		}
 	}
-	if !regexp.MustCompile(`! 00002-wise-owl +design_question`).MatchString(plain) {
-		t.Errorf("the list has no state:\n%s", plain)
+	// The list says the state in words, in groups with headings, and
+	// what a task asks under it.
+	if !regexp.MustCompile(`(?s)Needs you 1 +│[^\n]*\n +question +00002 +Pick a store +│[^\n]*\n +SQLite or files\? +│.*At work 1 +│[^\n]*\n +running +00001 +Write the README`).MatchString(plain) {
+		t.Errorf("the list has no groups or states:\n%s", plain)
 	}
 	// proxy comes before gate, as cage up starts them.
 	if strings.Index(plain, "proxy ") > strings.Index(plain, "gate  ") {
@@ -73,7 +76,7 @@ func TestRenderStates(t *testing.T) {
 		want string
 	}{
 		"no run":      {func(s *Snapshot) { s.Run = source.Parts{} }, "no cage up has run yet"},
-		"stopped":     {func(s *Snapshot) { s.Run.Up.Stopped = s.At }, "cage up stopped at"},
+		"stopped":     {func(s *Snapshot) { s.Run.Up.Stopped = s.At }, "cage up 0.9.3 stopped at"},
 		"gone":        {func(s *Snapshot) { s.Alive = false }, "pid 42 is gone"},
 		"no pid":      {func(s *Snapshot) { s.Run.Up.PID = 0 }, "whether it runs is not known"},
 		"another day": {func(s *Snapshot) { s.Run.Up.Started = time.Now().AddDate(0, 0, -2) }, time.Now().AddDate(0, 0, -2).Format("01-02 ")},
@@ -100,15 +103,30 @@ func TestOpenTasks(t *testing.T) {
 		{Name: "a", State: state.Running},
 		{Name: "b", State: state.Merged},
 		{Name: "c", State: state.ReviewStuck},
-		{Name: "d", State: state.Waiting},
+		{Name: "d", State: state.Waiting, Position: 2},
 		{Name: "e", State: state.Cancelled},
+		{Name: "f", State: state.Waiting},
+		{Name: "g", State: state.Waiting, Position: 1},
+		{Name: "h", State: state.PROpen},
 	})
 	var names []string
 	for _, t := range got {
 		names = append(names, t.Name)
 	}
-	if strings.Join(names, ",") != "c,a,d" {
+	// Those that need the user, those at work, then the queue in its order.
+	if strings.Join(names, ",") != "c,a,h,g,d,f" {
 		t.Errorf("open = %v", names)
+	}
+}
+
+// A part whose last record is its problem says it once.
+func TestRenderPartSaysItsProblemOnce(t *testing.T) {
+	s := snapshot()
+	at := s.At
+	s.Run.Parts["proxy"] = source.Part{Last: source.Record{Time: at, Msg: "upstream failed"}, LastProblem: source.Record{Time: at, Level: "WARN", Msg: "upstream failed"}}
+	out := ansi.Strip(Render(s, "00002-wise-owl", "", 100, 20))
+	if n := strings.Count(out, "upstream failed"); n != 1 || !strings.Contains(out, "WARN upstream failed") {
+		t.Errorf("%d times:\n%s", n, out)
 	}
 }
 
@@ -304,21 +322,22 @@ func TestRenderTaskColumns(t *testing.T) {
 		{Name: "00181-topaz-hamster", Title: "Third", State: state.Waiting},
 	}
 	out := ansi.Strip(Render(s, "00185-tawny-rabbit", "", 160, 20))
-	var states, titles []int
+	var numbers, titles []int
 	for _, l := range strings.Split(out, "\n") {
 		for _, tk := range s.Tasks {
-			if strings.Contains(l, tk.Name+" ") && strings.Contains(l, tk.Title) {
-				states = append(states, strings.Index(l, string(tk.State)))
+			if n, _, _ := strings.Cut(tk.Name, "-"); strings.Contains(l, n+"  "+tk.Title) {
+				numbers = append(numbers, strings.Index(l, n))
 				titles = append(titles, strings.Index(l, tk.Title))
 			}
 		}
 	}
-	if len(states) != 3 || slices.Max(states) != slices.Min(states) || slices.Max(titles) != slices.Min(titles) {
-		t.Errorf("columns: states at %v, titles at %v in:\n%s", states, titles, out)
+	if len(numbers) != 3 || slices.Max(numbers) != slices.Min(numbers) || slices.Max(titles) != slices.Min(titles) {
+		t.Errorf("columns: numbers at %v, titles at %v in:\n%s", numbers, titles, out)
 	}
-	// Too narrow for the columns: each title still shows.
-	if narrow := ansi.Strip(Render(s, "00185-tawny-rabbit", "", 100, 20)); !strings.Contains(narrow, "running  Sec") {
-		t.Errorf("narrow:\n%s", narrow)
+	for _, word := range []string{"question", "running", "queued"} {
+		if !strings.Contains(out, word) {
+			t.Errorf("no %q in:\n%s", word, out)
+		}
 	}
 }
 
@@ -337,7 +356,7 @@ func pullsSnapshot() Snapshot {
 func TestRenderPullsAreLinksAndDraftsSayIt(t *testing.T) {
 	out := Render(pullsSnapshot(), "00002-wise-owl", "", 120, 24)
 	plain := ansi.Strip(out)
-	for _, want := range []string{"pull requests as of ", "#8 draft Write the README", "#9 Pick a store", "› #9"} {
+	for _, want := range []string{"Pull requests 4  as of ", "#8 draft Write the README", "#9 Pick a store", "› #9"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in:\n%s", want, plain)
 		}
@@ -480,5 +499,93 @@ func TestRenderPullsPaneWindowAndLimits(t *testing.T) {
 	s.PullsErr = errors.New("pulls.json: broken")
 	if out := ansi.Strip(Render(s, "00002-wise-owl", "", 120, 30)); !strings.Contains(out, "pull requests: pulls.json: broken") {
 		t.Errorf("the error is not said:\n%s", out)
+	}
+}
+
+// At any size, no line is wider than the screen, there are as many lines as
+// rows, the help is on the last, and the selected task is drawn.
+func TestRenderFitsAnySize(t *testing.T) {
+	s := pullsSnapshot()
+	s.Run.Parts["review"] = source.Part{Last: source.Record{Time: s.At, Msg: "reviewed"}}
+	s.Tasks[0].Question = "Read https://github.com/o/r/pull/123456/files#diff-0123456789abcdef0123456789abcdef first?"
+	s.Events = append(s.Events, source.Event{Kind: "tool", Text: "ReadXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"})
+	for i := range 3 {
+		s.Tasks = append(s.Tasks, state.Task{Name: fmt.Sprintf("0010%d-late-owl", i), Title: "Later", State: state.Waiting, Position: 100 + i})
+	}
+	for _, sel := range []string{"00002-wise-owl", "00102-late-owl"} {
+		for w := 8; w <= 160; w += 7 {
+			for h := 1; h <= 30; h++ {
+				out := Render(s, sel, "q quit", w, h)
+				lines := strings.Split(out, "\n")
+				if len(lines) != h {
+					t.Fatalf("%dx%d: %d lines", w, h, len(lines))
+				}
+				for i, l := range lines {
+					if lw := lipgloss.Width(l); lw > w {
+						t.Fatalf("%dx%d: line %d is %d wide: %q", w, h, i, lw, ansi.Strip(l))
+					}
+				}
+				if h >= 4 && w >= 10 && !strings.Contains(ansi.Strip(lines[h-1]), "q quit") {
+					t.Fatalf("%dx%d: no help on the last line:\n%s", w, h, ansi.Strip(out))
+				}
+				if h >= 6 && w >= 40 && !strings.Contains(ansi.Strip(out), sel[:5]) && !strings.Contains(ansi.Strip(out), "Later") {
+					t.Fatalf("%dx%d: %s is not drawn:\n%s", w, h, sel, ansi.Strip(out))
+				}
+			}
+		}
+	}
+}
+
+// A short list shows the selected task, even with a line below it.
+func TestRenderShortListShowsTheSelected(t *testing.T) {
+	s := snapshot()
+	lines := taskLines(s, "00002-wise-owl", 60, 1)
+	if !strings.Contains(ansi.Strip(lines[0]), "Pick a store") {
+		t.Errorf("%q", ansi.Strip(lines[0]))
+	}
+}
+
+// The detail shows a question whole, a long word too, and yellow from its
+// label on.
+func TestRenderQuestionWhole(t *testing.T) {
+	s := snapshot()
+	url := "https://github.com/o/r/pull/123456/files#diff-abcdef"
+	s.Tasks[0].Question = "See " + url
+	out := detailLines(s, "00002-wise-owl", 30, 20)
+	joined := ""
+	for _, l := range out {
+		joined += strings.TrimRight(ansi.Strip(l), " ")
+	}
+	if !strings.Contains(joined, url) {
+		t.Errorf("the question is cut:\n%s", strings.Join(out, "\n"))
+	}
+	for _, l := range out {
+		if strings.Contains(l, "Waits for you:") && !strings.Contains(l, "\x1b[m\x1b[33m") {
+			t.Errorf("the rest of the first line is not yellow: %q", l)
+		}
+	}
+}
+
+// Queue places of three digits keep the titles in a column, and a narrow
+// list keeps room for the titles.
+func TestRenderTaskColumnsWiden(t *testing.T) {
+	s := snapshot()
+	s.Tasks = []state.Task{
+		{Name: "00001-a", Title: "First", State: state.Waiting, Position: 9},
+		{Name: "00002-b", Title: "Second", State: state.Waiting, Position: 100},
+	}
+	out := ansi.Strip(Render(s, "00001-a", "", 160, 20))
+	col := func(s string) int {
+		i := strings.Index(out, s)
+		if i < 0 {
+			return -1
+		}
+		return i - strings.LastIndex(out[:i], "\n")
+	}
+	if a, b := col("00001  First"), col("00002  Second"); a < 0 || a != b {
+		t.Errorf("titles not in a column:\n%s", out)
+	}
+	if narrow := ansi.Strip(Render(s, "00001-a", "", 60, 20)); !strings.Contains(narrow, "Second") {
+		t.Errorf("narrow:\n%s", narrow)
 	}
 }
