@@ -264,7 +264,7 @@ func (m Model) help() string {
 	case m.stops == 0:
 		return "↑/↓ select   ctrl+c stop cage up"
 	case m.stops == 1:
-		return "stopping: waiting for the developers that run   ctrl+c again stops them now"
+		return "stopping: developers pause after their current tool   ctrl+c stops them now"
 	}
 	return "stopping the developers now"
 }
