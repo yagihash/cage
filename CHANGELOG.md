@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.16.1](https://github.com/yagihash/cage/compare/v0.16.0...v0.16.1) - 2026-12-06
+
+### Features
+- feat: show which tasks wait for CI in cage watch and cage task show by @yagihash in https://github.com/yagihash/cage/pull/277
+
 ## [v0.16.0](https://github.com/yagihash/cage/compare/v0.15.0...v0.16.0) - 2026-12-06
 
 ### Features
