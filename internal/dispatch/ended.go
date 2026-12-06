@@ -12,8 +12,8 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-// The two ways a developer's run ends, as it says in its structured output
-// (ADR-057).
+// The ways a developer's run ends, as it says in its structured output
+// (ADR-057, ADR-20261206T135420Z-9b146ea0).
 const (
 	// StatusReady: the pull request is ready for review. cage does not take
 	// its word for it: it reads the pull request.

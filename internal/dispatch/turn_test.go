@@ -65,7 +65,7 @@ func TestGoal(t *testing.T) {
 		Talk: []gate.Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9}},
 	}
 	got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{Pulls: []Snapshot{s}}, "the pull request is a draft", "o/r", "rev[bot]", "usr")
-	for _, want := range []string{"task 00001-a: the pull request is a draft", "- ready:", "- question:", "#7", "It is a draft.",
+	for _, want := range []string{"task 00001-a: the pull request is a draft", "- ci:", "- ready:", "- question:", "#7", "It is a draft.",
 		"conflicts with main", "gh run view 5 --log-failed", "jobs: go", "pullrequestreview-9"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
