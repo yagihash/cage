@@ -589,3 +589,27 @@ func TestRenderTaskColumnsWiden(t *testing.T) {
 		t.Errorf("narrow:\n%s", narrow)
 	}
 }
+
+// A task whose developer waits for CI says so in the list and the detail.
+func TestRenderSaysATaskWaitsForCI(t *testing.T) {
+	s := snapshot()
+	s.Tasks[1].State = state.PROpen
+	s.Tasks[1].CIHeads = map[int]string{7: "h"}
+	s.Tasks[1].CISince = s.At
+	s.Selected = "00001-fond-firefly"
+	out := ansi.Strip(Render(s, "00001-fond-firefly", "", 120, 20))
+	if !regexp.MustCompile(`CI +00001 +Write the README`).MatchString(out) || !strings.Contains(out, "ended to wait for CI at") {
+		t.Errorf("no CI wait in:\n%s", out)
+	}
+}
+
+// A task that ended keeps its heads, but no longer waits for CI.
+func TestRenderSaysNothingOfCIOnceATaskEnded(t *testing.T) {
+	s := snapshot()
+	s.Tasks[1].State = state.ReviewStuck
+	s.Tasks[1].CIHeads = map[int]string{7: "h"}
+	out := ansi.Strip(Render(s, "00001-fond-firefly", "", 120, 20))
+	if strings.Contains(out, "wait for CI") || regexp.MustCompile(`CI +00001`).MatchString(out) {
+		t.Errorf("a CI wait in:\n%s", out)
+	}
+}

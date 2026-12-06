@@ -676,3 +676,22 @@ func TestTaskListShowsStops(t *testing.T) {
 		t.Errorf("stderr %q", e)
 	}
 }
+
+// show says which heads a developer waits for CI on, and since when.
+func TestTaskShowSaysItWaitsForCI(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	s, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tk, _ := s.Add(ctx0, "waits", "")
+	s.Start(ctx0, tk.Name)
+	at := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	if err := s.SetCIHeads(ctx0, tk.Name, []state.Pull{{Number: 7, Branch: agent.StackBranch(tk.Name, 1), Head: "abc123"}}, 1, at); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, code := cageTask(t, dir, "", "show", tk.Name); code != 0 || !strings.Contains(out, "waits for CI on #7: abc123 (since 2026-12-06 14:00:00Z)\n") {
+		t.Errorf("show: %d %q", code, out)
+	}
+}

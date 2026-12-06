@@ -356,9 +356,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		d.Log.Debug("no free developer", "task", t.Name, "why", why)
 		return false, nil
 	}
-	// The developer works again: nothing of the task is ready until it ends
-	// as ready again (ADR-057).
-	if !d.DryRun && len(t.ReadyHeads) > 0 {
+	// The developer works again: nothing of the task is ready, and it waits
+	// for CI on nothing, until it ends so again (ADR-057).
+	if !d.DryRun && (len(t.ReadyHeads) > 0 || len(t.CIHeads) > 0) {
 		if err := d.Store.ForgetReadyHead(ctx, t.Name); err != nil {
 			return false, err
 		}
