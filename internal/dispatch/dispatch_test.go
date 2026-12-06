@@ -574,6 +574,95 @@ func TestWakesOncePerHead(t *testing.T) {
 	}
 }
 
+// A run cage stopped is gone on with on the same head, also at the limit
+// of wakes, and that wake is not counted; the wake after it is held to both
+// again (ADR-20261206T025531Z-ffc89eca).
+func TestAStoppedRunIsGoneOnWith(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, state.PROpen)
+	ci.on[name] = true
+	round := func() {
+		t.Helper()
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range MaxWakes {
+		ci.head = fmt.Sprint("h", i)
+		round()
+	}
+	if err := r.store.RecordStopped(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	round() // same head, at the limit: goes on with the stopped run
+	if got := r.state(t, name); got == state.DesignQuestion || len(r.actor.wakes) != MaxWakes+1 {
+		t.Fatalf("the task is %s after %d wakes, want %d wakes and no design question", got, len(r.actor.wakes), MaxWakes+1)
+	}
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: MaxWakes, Head: ci.head}) {
+		t.Errorf("wakes = %v", got)
+	}
+	if msg := r.actor.wakes[MaxWakes].Message; !strings.Contains(msg, "cage stopped your last run") {
+		t.Errorf("the wake does not say the run was stopped:\n%s", msg)
+	}
+	ci.head = "new"
+	round()
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != MaxWakes+1 {
+		t.Errorf("the task is %s after %d wakes, want design_question", got, len(r.actor.wakes))
+	}
+}
+
+// A stopped run whose developer cannot start is not woken forever: the
+// wakes in which it did not start are counted past the limit.
+func TestAStoppedRunThatCannotStartReachesTheLimit(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, state.PROpen)
+	ci.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.RecordStopped(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	r.actor.err = fmt.Errorf("%w: claude not found", ErrNotStarted)
+	for range MaxWakes + 1 {
+		r.d.Round(ctx)
+	}
+	if got := r.state(t, name); got != state.DesignQuestion || len(r.actor.wakes) != MaxWakes+1 {
+		t.Errorf("the task is %s after %d wakes, want design_question after %d", got, len(r.actor.wakes), MaxWakes+1)
+	}
+}
+
+// Someone else's turn forgets the stopped run: the developer's next turn is
+// new work, counted and held to the same head.
+func TestSomeoneElsesTurnForgetsAStoppedRun(t *testing.T) {
+	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
+	r := newRig(t, 2, ci)
+	name := r.add(t, state.PROpen)
+	ci.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.RecordStopped(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	ci.on[name] = false // someone else's turn
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ci.on[name] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: 2, Head: "aaa"}) {
+		t.Errorf("wakes = %v", got)
+	}
+	if msg := r.actor.wakes[1].Message; strings.Contains(msg, "cage stopped your last run") {
+		t.Errorf("a new turn was told of the stopped run:\n%s", msg)
+	}
+}
+
 // The count and the head are the task's, not a reason's
 // (ADR-057): a task still the developer's on the head
 // it was woken at goes to a design question, whichever reason holds now.

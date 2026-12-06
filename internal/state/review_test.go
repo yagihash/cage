@@ -127,6 +127,8 @@ func TestReviewTasksMoveToTheQueue(t *testing.T) {
 	// of cage review, started, apart from the order.
 	stmts := []string{
 		// Back to form 15: the ready head was the task's.
+		// Back to form 16: no stop of a run was kept.
+		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
 		"DROP INDEX tasks_rank",

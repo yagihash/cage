@@ -54,6 +54,9 @@ type Config struct {
 	// DefaultSkills names the skills cage ships that the role is given. A
 	// skill of the project with the same name takes the place of one.
 	DefaultSkills []string `yaml:"default_skills"`
+	// Pausable is set for a task's developer, not read from the file: its
+	// hook stops it when cage up pauses it (PauseFile).
+	Pausable bool `yaml:"-"`
 	// Path are directories put on the agent's PATH after its own bin and
 	// before the system's. Each must be inside allow_read
 	// (ADR-060).
@@ -218,6 +221,12 @@ var (
 // CheckCommand is the hook's command: cage agent check on worktree.
 func CheckCommand(exe, worktree string) string {
 	return quote(exe) + " agent check --hook --worktree " + quote(worktree)
+}
+
+// PauseCommand is the hook's command that stops the agent at the end of its
+// tool when the pause file is there.
+func PauseCommand(exe, pauseFile string) string {
+	return quote(exe) + " agent check --hook --pause-file " + quote(pauseFile)
 }
 
 // quote quotes s for the shell that runs hooks.
@@ -425,6 +434,19 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		deny = append(deny, "Edit(/"+filepath.Join(c.Worktree, f)+")")
 	}
 	deny = append(deny, "WebFetch", "WebSearch")
+	postToolUse := []any{map[string]any{
+		"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+		"hooks":   []any{map[string]any{"type": "command", "command": CheckCommand(exe, c.Worktree)}},
+	}}
+	if c.Pausable {
+		// A task's developer stops at the end of any tool when cage up
+		// pauses it (ADR-20261206T025531Z-ffc89eca); reviewers and the
+		// planner are stopped by cage up itself.
+		postToolUse = append(postToolUse, map[string]any{
+			"matcher": "*",
+			"hooks":   []any{map[string]any{"type": "command", "command": PauseCommand(exe, c.PauseFile())}},
+		})
+	}
 	settings := map[string]any{
 		"sandbox": map[string]any{
 			"enabled":                  true,
@@ -448,12 +470,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// plain clone (ADR-030). The hook runs outside the sandbox, so it is
 		// cage itself, which only reads files; exit code 2 shows the agent
 		// what is wrong.
-		"hooks": map[string]any{
-			"PostToolUse": []any{map[string]any{
-				"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
-				"hooks":   []any{map[string]any{"type": "command", "command": CheckCommand(exe, c.Worktree)}},
-			}},
-		},
+		"hooks": map[string]any{"PostToolUse": postToolUse},
 	}
 	sj, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

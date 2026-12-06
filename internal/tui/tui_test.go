@@ -274,7 +274,7 @@ func TestModelOfCageUp(t *testing.T) {
 	if stops != 1 || cmd != nil {
 		t.Errorf("ctrl+c: %d stops, cmd %v", stops, cmd)
 	}
-	if !strings.Contains(ansi.Strip(model.View().Content), "ctrl+c again stops them now") {
+	if !strings.Contains(ansi.Strip(model.View().Content), "ctrl+c stops them now") {
 		t.Error("the screen does not say it stops")
 	}
 	model.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})

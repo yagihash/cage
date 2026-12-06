@@ -727,3 +727,42 @@ func TestAllowReadTakesFiles(t *testing.T) {
 		}
 	}
 }
+
+// Only a pausable agent (a task's developer) has the pause hook, after
+// every tool (ADR-20261206T025531Z-ffc89eca).
+func TestPlanPauseHook(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+	for _, pausable := range []bool{false, true} {
+		c.Pausable = pausable
+		l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s struct {
+			Hooks struct {
+				PostToolUse []struct {
+					Matcher string
+					Hooks   []struct{ Command string }
+				}
+			}
+		}
+		if err := json.Unmarshal(l.Settings, &s); err != nil {
+			t.Fatal(err)
+		}
+		var pauses []string
+		for _, h := range s.Hooks.PostToolUse {
+			for _, c := range h.Hooks {
+				if strings.Contains(c.Command, "--pause-file") {
+					pauses = append(pauses, h.Matcher+" "+c.Command)
+				}
+			}
+		}
+		want := 0
+		if pausable {
+			want = 1
+		}
+		if len(pauses) != want || (pausable && pauses[0] != "* "+PauseCommand(l.Cage, c.PauseFile())) {
+			t.Errorf("pausable %v: pause hooks %q", pausable, pauses)
+		}
+	}
+}

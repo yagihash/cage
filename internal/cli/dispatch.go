@@ -114,6 +114,11 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	}
 	if a, ok := actor.(*AgentActor); ok {
 		a.Ended = d.Ended
+		// A pause file left by a cage that died as it stopped would pause
+		// the developers this one starts.
+		if err := a.unpause(); err != nil {
+			return err
+		}
 	}
 	if cfg.Planner != "" {
 		// The planner's stderr goes through the dispatcher's writer, one
