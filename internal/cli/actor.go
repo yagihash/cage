@@ -68,6 +68,9 @@ type AgentActor struct {
 	inflight map[string]int
 	procs    map[*exec.Cmd]string // the developers running, by task
 	stopping bool                 // StopNow was called: a developer that starts is stopped
+	// asked are the tasks whose developers cage asked to stop, until their
+	// runs' ends are looked at (stoppedRun).
+	asked map[string]bool
 }
 
 // Running reports whether the actor has a run in the background for the task.
@@ -408,7 +411,11 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		ended <- end{p, err}
 		// After the caller can see the end: Ended reads GitHub.
 		if p != "" {
-			a.ended(name, p)
+			if a.stoppedRun(name, p) {
+				a.keepStopped(name, p)
+			} else {
+				a.ended(name, p)
+			}
 		}
 	}()
 	wait := a.LockWait
@@ -515,6 +522,7 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		a.procs[cmd] = name
 		if a.stopping {
 			// Started as StopNow stopped the others: stopped too.
+			a.ask(name)
 			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		}
 		a.mu.Unlock()
@@ -556,6 +564,48 @@ func (a *AgentActor) keepSession(name, resultPath string, runErr error) {
 		return
 	}
 	log.Info("the developer ended; its session is kept", "session", r.SessionID, "run_err", runErr)
+}
+
+// ask keeps that cage asked the task's developer to stop. a.mu is held.
+func (a *AgentActor) ask(name string) {
+	if a.asked == nil {
+		a.asked = map[string]bool{}
+	}
+	a.asked[name] = true
+}
+
+// stoppedRun reports whether the run whose result is at path is one cage
+// stopped (ADR-20261206T025531Z-ffc89eca): cage asked it to stop, and it
+// ended with no structured output. A run that ended as ready or with a
+// question as it was asked is judged as any other. One whose stream claude
+// wrote nothing to did not run (it was stopped while it prepared).
+func (a *AgentActor) stoppedRun(name, path string) bool {
+	a.mu.Lock()
+	asked := a.asked[name]
+	delete(a.asked, name)
+	a.mu.Unlock()
+	if !asked {
+		return false
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
+		return false
+	}
+	r, ok := readResult(path)
+	if ok && r.SessionID == "" {
+		return false
+	}
+	return !ok || r.Structured == nil
+}
+
+// keepStopped records that cage stopped the task's developer's last run:
+// its end is not judged, and the next wake goes on with it, uncounted.
+func (a *AgentActor) keepStopped(name, path string) {
+	log := a.Log.With("task", name, "result", path)
+	if err := a.Store.RecordStopped(context.Background(), name); err != nil {
+		log.Error("cannot record that cage stopped the developer", "err", err)
+		return
+	}
+	log.Info("cage stopped the developer; its session goes on at the next start")
 }
 
 // ended tells Ended how the run whose result is at path ended. A run with
@@ -654,6 +704,7 @@ func (a *AgentActor) StopNow() {
 	a.stopping = true
 	var names []string
 	for cmd, n := range a.procs {
+		a.ask(n)
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		names = append(names, n)
 	}

@@ -293,8 +293,16 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	// Waking does not mend the task when it was woken for the most times,
 	// or when the head has not moved since a wake in which the developer
-	// ran: it ended without a push, and would do the same again.
+	// ran: it ended without a push, and would do the same again. A wake that
+	// goes on with a run cage stopped is not a new one: that run did not end
+	// of itself (ADR-20261206T025531Z-ffc89eca).
+	// It is held to the limit only once wakes in which the developer did
+	// not start have been counted after the stop.
 	switch {
+	case w.Stopped && w.N <= MaxWakes:
+		why += "; cage stopped your last run before it ended, so go on from where it stopped"
+	case w.Stopped:
+		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", w.N, why))
 	case w.N >= MaxWakes:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", MaxWakes, why))
 	case w.N > 0 && head != "" && w.Head == head:

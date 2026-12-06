@@ -395,14 +395,14 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{2, "h2"}) {
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: "h2"}) {
 		t.Errorf("wakes = %v", got)
 	}
 	// Forgetting the head keeps the count.
 	if err := s.ForgetWakeHead(ctx, tk.Name); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{2, ""}) {
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: ""}) {
 		t.Errorf("wakes after ForgetWakeHead = %v", got)
 	}
 	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
@@ -420,7 +420,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	if got, _ := s2.Wakes(ctx, tk.Name); got != (WakeCount{4, "h2"}) {
+	if got, _ := s2.Wakes(ctx, tk.Name); got != (WakeCount{N: 4, Head: "h2"}) {
 		t.Errorf("wakes after reopening = %v", got)
 	}
 	if err := s2.AskDesign(ctx, tk.Name, "q"); err != nil {
@@ -442,6 +442,66 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	}
 	if err := s2.RecordWakeNotStarted(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wake of no task: %v", err)
+	}
+	if err := s2.RecordStopped(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a stop of no task: %v", err)
+	}
+}
+
+// ADR-20261206T025531Z-ffc89eca: a run cage stopped is kept, and the wake
+// that goes on with it is not counted.
+func TestRecordStopped(t *testing.T) {
+	s, _, _ := open(t)
+	tk, _ := s.Add(ctx, "t", "")
+	// A run started with no wake (the first start) is stopped: the stop is
+	// kept with no wake counted.
+	if err := s.RecordStopped(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{Stopped: true}) {
+		t.Errorf("wakes after a stop of the first run = %v", got)
+	}
+	if err := s.RecordWake(ctx, tk.Name, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 0, Head: "h1"}) {
+		t.Errorf("wakes after going on with the stopped run = %v", got)
+	}
+	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordStopped(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	// A wake in which the developer did not run keeps the stop: the stopped
+	// run is still to go on with.
+	if err := s.RecordWakeNotStarted(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: "h2", Stopped: true}) {
+		t.Errorf("wakes after a stop = %v", got)
+	}
+	if err := s.RecordWake(ctx, tk.Name, "h2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 2, Head: "h2"}) {
+		t.Errorf("wakes after going on with the stopped run = %v", got)
+	}
+	if err := s.RecordWake(ctx, tk.Name, "h3"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 3, Head: "h3"}) {
+		t.Errorf("wakes after a new wake = %v", got)
+	}
+	// Someone else's turn forgets the stop with the head.
+	if err := s.RecordStopped(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetWakeHead(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Wakes(ctx, tk.Name); got != (WakeCount{N: 3}) {
+		t.Errorf("wakes after someone else's turn = %v", got)
 	}
 }
 
@@ -573,6 +633,8 @@ func TestUpgradeFromForm6(t *testing.T) {
 	// Make the store the form 6 left: a count per cause, with its head.
 	for _, q := range []string{
 		// Back to form 15: the ready head was the task's.
+		// Back to form 16: no stop of a run was kept.
+		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
 		"DROP TABLE wakes",
@@ -612,7 +674,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got, _ := s.Wakes(ctx, a.Name); got != (WakeCount{3, ""}) {
+	if got, _ := s.Wakes(ctx, a.Name); got != (WakeCount{N: 3, Head: ""}) {
 		t.Errorf("wakes of a after the upgrade = %v", got)
 	}
 	if got, _ := s.Wakes(ctx, b.Name); got != (WakeCount{}) {
@@ -621,7 +683,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 	if err := s.RecordWake(ctx, a.Name, "h2"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Wakes(ctx, a.Name); got != (WakeCount{4, "h2"}) {
+	if got, _ := s.Wakes(ctx, a.Name); got != (WakeCount{N: 4, Head: "h2"}) {
 		t.Errorf("wakes = %v", got)
 	}
 }
@@ -835,6 +897,8 @@ func TestUpgradeKeepsTheReadyHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
+		// Back to form 16: no stop of a run was kept.
+		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
 		"UPDATE tasks SET ready_head = 'h0'",
@@ -1169,6 +1233,8 @@ func TestTheStoreKeepsTheCageVersion(t *testing.T) {
 	for _, q := range append([]string{
 		// The tasks of forms 9 to 14: with kinds and give-ups.
 		// Back to form 15: the ready head was the task's.
+		// Back to form 16: no stop of a run was kept.
+		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
 		"ALTER TABLE tasks ADD COLUMN ready_head TEXT NOT NULL DEFAULT ''",
 		"DROP INDEX tasks_rank",

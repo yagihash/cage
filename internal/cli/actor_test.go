@@ -163,6 +163,72 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 	}
 }
 
+// A run cage stopped is not judged, and is kept as stopped; one that ended
+// as ready as it was stopped is judged as any other
+// (ADR-20261206T025531Z-ffc89eca).
+func TestAgentActorKeepsAStoppedRun(t *testing.T) {
+	defer func(g time.Duration) { stopGrace = g }(stopGrace)
+	stopGrace = 2 * time.Second
+	for _, tc := range []struct {
+		name, onTerm string
+		stopped      bool
+	}{
+		{"killed", `echo '{"type":"result","session_id":"s1","result":""}'; exit 143`, true},
+		{"no result", `echo '{"type":"system","subtype":"init","session_id":"s1"}'; exit 143`, true},
+		{"before claude", `exit 143`, false},
+		{"ready", `echo '{"type":"result","session_id":"s1","structured_output":{"status":"ready","report":"r"}}'; exit 0`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newActorRig(t, `on_term() { `+tc.onTerm+`; }; trap on_term TERM; : > "$(dirname "$0")/trapped"; sleep 30 & wait`, true)
+			var judged []dispatch.Outcome
+			r.a.Ended = func(_ context.Context, _ string, o dispatch.Outcome) error {
+				judged = append(judged, o)
+				return nil
+			}
+			tk, _ := r.store.Add(ctx0, "t", "")
+			if err := r.a.Start(ctx0, tk); err != nil {
+				t.Fatal(err)
+			}
+			// Stopped once the developer would see it.
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(r.dir, "trapped")); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the developer did not start")
+				}
+			}
+			r.a.StopNow()
+			r.a.Wait()
+			w, _ := r.store.Wakes(ctx0, tk.Name)
+			if w.Stopped != tc.stopped {
+				t.Errorf("stopped = %v\n%s", w.Stopped, r.logged())
+			}
+			if tc.stopped && len(judged) != 0 {
+				t.Errorf("a stopped run was judged: %v", judged)
+			}
+			if tc.name == "ready" && (len(judged) != 1 || judged[0].Status != "ready") {
+				t.Errorf("judged %v, want ready", judged)
+			}
+		})
+	}
+}
+
+// A run that ends of itself is not kept as stopped.
+func TestAgentActorARunNotStoppedIsJudged(t *testing.T) {
+	r := newActorRig(t, `echo '{"type":"result","session_id":"s1","result":""}'`, true)
+	judged := 0
+	r.a.Ended = func(context.Context, string, dispatch.Outcome) error { judged++; return nil }
+	tk, _ := r.store.Add(ctx0, "t", "")
+	if err := r.a.Start(ctx0, tk); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Wait()
+	if w, _ := r.store.Wakes(ctx0, tk.Name); w.Stopped || judged != 1 {
+		t.Errorf("stopped = %v, judged %d times", w.Stopped, judged)
+	}
+}
+
 // A developer that ends before it holds the lock is an error of Start.
 func TestAgentActorEndedBeforeTheLock(t *testing.T) {
 	r := newActorRig(t, "echo oops >&2; exit 3", false)

@@ -395,7 +395,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 16
+const schemaVersion = 17
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form (ADR-066): a cage too old
@@ -803,6 +803,13 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
 				}
+			}
+		}
+		if v < 17 {
+			// Form 17 (ADR-20261206T025531Z-ffc89eca) keeps
+			// whether cage stopped the developer's last run.
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE wakes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
 			}
 		}
 		// Written only on an upgrade: a store opened at its form keeps who
@@ -1779,14 +1786,21 @@ type WakeCount struct {
 	// Head is the head commit at the last wake in which the developer ran;
 	// empty if not known, or forgotten. Empty matches no head.
 	Head string
+	// Stopped is set when cage stopped the developer's last run (it paused
+	// it, or stopped it at cage's stop): the next wake goes on with that
+	// run, and is not a new one (ADR-20261206T025531Z-ffc89eca).
+	Stopped bool
 }
 
 // ForgetWakeHead forgets the head commit of the task's last wake, and keeps
 // its count: the task is someone else's turn now, so a later turn of the
 // developer on the same head is a new event, not a developer that ended
 // without a push.
+//
+// It forgets a run cage stopped too: the developer's next turn is new work,
+// not that run to go on with (ADR-20261206T025531Z-ffc89eca).
 func (s *Store) ForgetWakeHead(ctx context.Context, name string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE wakes SET head = '' WHERE task = ? AND head != ''", name)
+	_, err := s.db.ExecContext(ctx, "UPDATE wakes SET head = '', stopped = 0 WHERE task = ? AND (head != '' OR stopped != 0)", name)
 	return err
 }
 
@@ -1795,7 +1809,7 @@ func (s *Store) ForgetWakeHead(ctx context.Context, name string) error {
 // the store's, not the dispatcher's memory, so that a restart loses nothing.
 func (s *Store) Wakes(ctx context.Context, name string) (WakeCount, error) {
 	var w WakeCount
-	err := s.db.QueryRowContext(ctx, "SELECT n, head FROM wakes WHERE task = ?", name).Scan(&w.N, &w.Head)
+	err := s.db.QueryRowContext(ctx, "SELECT n, head, stopped FROM wakes WHERE task = ?", name).Scan(&w.N, &w.Head, &w.Stopped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WakeCount{}, nil
 	}
@@ -1803,9 +1817,19 @@ func (s *Store) Wakes(ctx context.Context, name string) (WakeCount, error) {
 }
 
 // RecordWake counts one more wake of the task's developer, in which it ran,
-// and keeps the head commit it was at (empty if not known).
+// and keeps the head commit it was at (empty if not known). A wake that goes
+// on with a run cage stopped is not counted: it forgets the stop instead.
 func (s *Store) RecordWake(ctx context.Context, name, head string) error {
-	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, head) VALUES (?, 1, ?) ON CONFLICT (task) DO UPDATE SET n = n + 1, head = excluded.head", name, head)
+	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, head) VALUES (?, 1, ?) ON CONFLICT (task) DO UPDATE SET n = n + 1 - stopped, head = excluded.head, stopped = 0", name, head)
+}
+
+// RecordStopped keeps that cage stopped the task's developer's last run
+// (ADR-20261206T025531Z-ffc89eca): its end said nothing of the task, and
+// the next wake goes on with it. It must come after RecordWake of that run's
+// wake, which forgets a stop: cage stops its developers only after the
+// dispatcher's rounds are over.
+func (s *Store) RecordStopped(ctx context.Context, name string) error {
+	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, stopped) VALUES (?, 0, 1) ON CONFLICT (task) DO UPDATE SET stopped = 1", name)
 }
 
 // RecordWakeNotStarted counts one more wake of the task's developer, in which
