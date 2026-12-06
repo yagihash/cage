@@ -34,7 +34,7 @@ const MaxWakes = 10
 // CIWait is how long a developer that ended while CI runs waits for CI's
 // result before it is woken without one: CI that does not run (GitHub is
 // down, a workflow does not start) does not leave it asleep
-// (ADR-20261206T135420Z-9b146ea0). A constant, not a setting, as MaxWakes.
+// (ADR-081). A constant, not a setting, as MaxWakes.
 const CIWait = 10 * time.Minute
 
 // ErrNotStarted is a wake whose developer ended before it took the task.
@@ -152,7 +152,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// waits for a review or for the user has none, and counts for nothing.
 	// A task whose developer waits for CI counts as one that runs, and
 	// keeps that place for its wake: a short task is not kept waiting for
-	// a free developer each time CI ends (ADR-20261206T135420Z-9b146ea0).
+	// a free developer each time CI ends (ADR-081).
 	running, procs := 0, 0
 	idle, held := map[string]bool{}, map[string]bool{}
 	for i, t := range tasks {
@@ -332,7 +332,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// is a new event, not a developer that ended without a push: the same
 	// head does not stop it. One for CI that passed moves the task on, and
 	// is neither counted nor held to the limit; one for CI that failed or
-	// gave no result is (ADR-20261206T135420Z-9b146ea0).
+	// gave no result is (ADR-081).
 	// A wake for CI that passed is counted after all when the heads have
 	// not moved since the last wake in which the developer ran: it ended
 	// to wait for CI again without a push, and would do so forever. Not

@@ -891,7 +891,7 @@ func TestReadyHeadsOfAStack(t *testing.T) {
 
 // The heads a developer waits for CI on are kept with when it ended, in
 // place of the ready heads; a start, an end as ready, or a question
-// forgets them (ADR-20261206T135420Z-9b146ea0).
+// forgets them (ADR-081).
 func TestCIHeads(t *testing.T) {
 	s, _, _ := open(t)
 	d, _ := s.Add(ctx, "a", "")

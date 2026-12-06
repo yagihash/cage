@@ -126,7 +126,7 @@ func TestTaskTurn(t *testing.T) {
 
 // On a head the developer waits for CI on, CI's result decides, before
 // whether it is a draft; CI with no result past CIWait is the developer's
-// (ADR-20261206T135420Z-9b146ea0).
+// (ADR-081).
 func TestTurnOnAHeadWaitedForCIOn(t *testing.T) {
 	since := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
 	waits := state.Task{CIHeads: map[int]string{7: "h1"}, CISince: since}

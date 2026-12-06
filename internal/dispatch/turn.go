@@ -19,7 +19,7 @@ const (
 	Developer Mover = "developer"
 	// CIPassed: the developer is woken, as for Developer, because CI passed
 	// on the heads it waits for CI on: a wake that moves the task on, and
-	// is not counted (ADR-20261206T135420Z-9b146ea0).
+	// is not counted (ADR-081).
 	CIPassed Mover = "ci-passed"
 	// CI: the CI check on the head has no result yet.
 	CI Mover = "ci"
@@ -60,7 +60,7 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 	case waitsForCI(t, s.Pull):
 		// The developer ended while CI runs on this head: CI's result
 		// decides, before whether it is a draft
-		// (ADR-20261206T135420Z-9b146ea0). A conflict comes first: GitHub
+		// (ADR-081). A conflict comes first: GitHub
 		// does not run a pull request's CI while it conflicts.
 		switch {
 		case s.Conflict:
@@ -152,7 +152,7 @@ func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why
 		return Stuck, stuck
 	case ci != "":
 		// CI that passed on one pull request waits for the others' CI:
-		// the developer is woken once for a stack (ADR-20261206T135420Z-9b146ea0).
+		// the developer is woken once for a stack (ADR-081).
 		return CI, ci
 	case len(passed) > 0:
 		return CIPassed, strings.Join(passed, "; ")
