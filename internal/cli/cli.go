@@ -361,7 +361,19 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	l, err := agent.Plan(c, p, *role, tmp, fs.Args())
+	extra := fs.Args()
+	// An agent in a task or a review gets the repository's memory, from the
+	// default branch (ADR-20261207T025657Z-c73f9663): the setting sources
+	// that would bring it bring the repository's settings and hooks too.
+	if (*task != "" || *rev != "") && c.HasTasks() {
+		mem, err := memoryArgs(ctx, c.Tasks.Base, tmp)
+		if err != nil {
+			os.RemoveAll(tmp)
+			return fmt.Errorf("the repository's memory: %w", err)
+		}
+		extra = append(mem, extra...)
+	}
+	l, err := agent.Plan(c, p, *role, tmp, extra)
 	if err != nil {
 		os.RemoveAll(tmp)
 		return err
