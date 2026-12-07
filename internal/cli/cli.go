@@ -363,7 +363,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	}
 	extra := fs.Args()
 	// An agent in a task or a review gets the repository's memory, from the
-	// default branch (ADR-20261207T025657Z-c73f9663): the setting sources
+	// default branch (ADR-083): the setting sources
 	// that would bring it bring the repository's settings and hooks too.
 	if (*task != "" || *rev != "") && c.HasTasks() {
 		mem, err := memoryArgs(ctx, c.Tasks.Base, tmp)

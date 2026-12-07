@@ -13,7 +13,7 @@ package cage.gate
 # Changes here always need the user's approval: ghmint's policies,
 # workflows, and the like, CODEOWNERS wherever GitHub reads it, and the
 # repository's memory, which cage gives its agents
-# (ADR-20261207T025657Z-c73f9663).
+# (ADR-083).
 builtin_key_paths := {".github/**", "CODEOWNERS", "docs/CODEOWNERS", "CLAUDE.md", ".claude/**"}
 
 key_paths := builtin_key_paths | {p | some p in data.cage.project.key_paths}

@@ -21,7 +21,7 @@ const memoryLimit = 128 << 10
 // memoryRef is where the memory is read from: the default branch as cage
 // last fetched it into the base clone, which no agent can write. Never the
 // pull request's head, whose memory would steer its own review
-// (ADR-20261207T025657Z-c73f9663).
+// (ADR-083).
 const memoryRef = "refs/remotes/origin/" + taskBase
 
 // isMemory reports whether path is a file of the repository's memory: the

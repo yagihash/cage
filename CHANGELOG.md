@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.17.0](https://github.com/yagihash/cage/compare/v0.16.1...v0.17.0) - 2026-12-07
+
+### Features
+- feat(agent): give the developer and the reviewer the repository's CLAUDE.md and .claude/rules by @yagihash in https://github.com/yagihash/cage/pull/281
+### Bug Fixes
+- fix(workflow): never turn auto-merge on for tagpr's release pull request by @yagihash in https://github.com/yagihash/cage/pull/279
+
 ## [v0.16.1](https://github.com/yagihash/cage/compare/v0.16.0...v0.16.1) - 2026-12-06
 
 ### Features
