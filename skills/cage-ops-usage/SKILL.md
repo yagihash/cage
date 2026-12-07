@@ -23,7 +23,8 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 - `cage up` in a project directory runs the proxy, gate, review and dispatch together. It refuses to start unless `cage project check` holds in full.
 - Flow: a task waits → dispatch starts a developer → PR → reviewer approves or asks for changes → gate passes `cage/gate` → GitHub auto-merges. Each round, dispatch decides whose turn each started task is (CI, the reviewer, the user, the merge, or the developer) and wakes the developer whenever it is the developer's, with one goal: make the PR ready for review, or ask a question. The developer does not wait for CI: after a push it ends as `ci`, and dispatch wakes it when CI has a result (or has had none for a while); such a task still holds one of the `developers` places, and `cage task show` and `cage watch` say that it waits for CI. The gate passes only the head the developer ended as ready on.
 - With a planner, dispatch starts it when fewer than 3 tasks are startable or started, and again only when goals.md changes, a task is added, or a task ends.
-- A change to a key place (`.github/**`, and what the project's `policy/gate.rego` lists) also needs the user's approval. Only the user gives it.
+- A change to a key place (`.github/**`, CODEOWNERS, the top `CLAUDE.md`, `.claude/**`, and what the project's `policy/gate.rego` lists) also needs the user's approval. Only the user gives it.
+- The developer and the reviewer are given the target repository's top `CLAUDE.md` and `.claude/rules/**/*.md`, as they are on main (what cage last fetched), not on the pull request: a change to them works once merged. Nothing else of the repository's `.claude/` is read (no settings or hooks). The developer cannot write `.claude/`; you or the user add rules there. A rule for the agents of one project only goes in its prompts.
 
 ## Where things are
 

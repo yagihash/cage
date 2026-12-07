@@ -226,7 +226,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 
 1. **cage 本体に組み込む決まり**（設定で外せない）
    - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く。ADR-017）。
-   - `.github/**` を変える PR には、ユーザーの approve を必須にする（gate。ADR-029）。
+   - `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**` を変える PR には、ユーザーの approve を必須にする（gate。ADR-029）。
    - マージ、check run と status の書き込み、素の git push、cages リポジトリへのアクセスは、本体ではなく GitHub の側で制限する（ADR-019）。
 2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
 
@@ -238,7 +238,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 - 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json を生成し、決めた環境変数だけで Claude Code を起動する（`cage agent run`。[ADR-026](./adr/026.md)）。
 - エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012.md)）。
   - 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する（ADR-026）。ほかに読ませたい場所（ディレクトリかファイル）は、`cage.yaml` の `allow_read` に書く。ユーザーが mise で入れた jactionlint は、いつも読ませ、PATH にも置く（[ADR-060](./adr/060.md)）。
-  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、CLAUDE.md、claude.ai のコネクターは読み込ませない。skill は、cage が起動のたびに作る読み取り専用の plugin（`--plugin-dir`）で渡す。developer には cage の `pr` skill（ラベルの付け方）が既定で付き、プロジェクトの `skills/<役割>/<名前>/` で足したり、同じ名前で置き換えたりできる（[ADR-078](./adr/078.md)）。
+  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、ユーザーの CLAUDE.md、claude.ai のコネクターは読み込ませない。developer と reviewer には、対象リポジトリの一番上の `CLAUDE.md` と `.claude/rules/**/*.md` を、cage が既定のブランチ（土台の clone に fetch したもの）から読んで、`--append-system-prompt-file` で渡す。PR の head からは読まない。これらは gate の本体に組み込む大事な場所である（[ADR-20261207T025657Z-c73f9663](./adr/draft/20261207T025657Z-c73f9663.md)）。skill は、cage が起動のたびに作る読み取り専用の plugin（`--plugin-dir`）で渡す。developer には cage の `pr` skill（ラベルの付け方）が既定で付き、プロジェクトの `skills/<役割>/<名前>/` で足したり、同じ名前で置き換えたりできる（[ADR-078](./adr/078.md)）。
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
 - 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
@@ -284,7 +284,7 @@ gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）�
   - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く（[ADR-041](./adr/041.md)）。
   - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる（[ADR-071](./adr/071.md)）。gate は状態 DB のタスクを読むだけで、読めないときは通さない（[ADR-057](./adr/057.md)）。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである（ADR-066）。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない（ADR-029）。
-- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
+- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る（[ADR-043](./adr/043.md)）。
 - GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
 - ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-065](./adr/065.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
