@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -94,6 +97,9 @@ type replayer struct {
 	mapPath string
 	m       map[string]string // old (local) -> new (replayed)
 	log     func(format string, a ...any)
+	// blobsOnly is set once GitHub has not taken a tree's content as it
+	// was sent: the rest of the push sends every file as a blob.
+	blobsOnly bool
 }
 
 // replay replays the commits reachable from src that GitHub does not have
@@ -157,18 +163,41 @@ func (r *replayer) replayOne(ctx context.Context, c string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tree := strings.TrimSpace(baseTree)
-	if len(entries) > 0 { // an empty commit, or a merge that keeps the first parent's tree, reuses it
-		if tree, err = r.api.createTree(ctx, tree, entries); err != nil {
-			return "", err
-		}
-	}
-	want, err := git(ctx, "rev-parse", c+"^{tree}")
+	out, err = git(ctx, "rev-parse", c+"^{tree}")
 	if err != nil {
 		return "", err
 	}
-	if tree != strings.TrimSpace(want) {
-		return "", fmt.Errorf("the tree GitHub made for %s is %s, not %s", short(c), tree, strings.TrimSpace(want))
+	want := strings.TrimSpace(out)
+	tree, err := r.buildTree(ctx, strings.TrimSpace(baseTree), entries)
+	var refused *apiError
+	if inline := slices.ContainsFunc(entries, func(e treeEntry) bool { return e.Content != nil }); inline &&
+		(err == nil && tree != want || errors.As(err, &refused) && (refused.code == 400 || refused.code == 422)) {
+		// GitHub did not take some content as it was sent: refused it, or
+		// wrote it otherwise. Send those files as blobs, as their bytes,
+		// and build the tree again; and so for the rest of the push.
+		if err != nil {
+			r.log("GitHub refused the tree of %s (%v): sending its files one by one", short(c), err)
+		} else {
+			r.log("the tree GitHub made for %s is %s, not %s: sending its files one by one", short(c), short(tree), short(want))
+		}
+		r.blobsOnly = true
+		for i, e := range entries {
+			if e.Content == nil {
+				continue
+			}
+			sha, err := r.blob(ctx, e.Path, []byte(*e.Content), *e.want)
+			if err != nil {
+				return "", err
+			}
+			entries[i].Content, entries[i].SHA = nil, &sha
+		}
+		tree, err = r.buildTree(ctx, strings.TrimSpace(baseTree), entries)
+	}
+	if err != nil {
+		return "", err
+	}
+	if tree != want {
+		return "", fmt.Errorf("the tree GitHub made for %s is %s, not %s", short(c), tree, want)
 	}
 	msg, err := message(ctx, c)
 	if err != nil {
@@ -186,7 +215,10 @@ func (r *replayer) changes(ctx context.Context, parent, c string) ([]treeEntry, 
 	}
 	// -z: ":oldmode newmode oldsha newsha status\0path\0" per change.
 	fields := bytes.Split(bytes.TrimSuffix(raw, []byte{0}), []byte{0})
-	entries := []treeEntry{}
+	// Deletions first: a commit built in several requests may turn a file
+	// into a directory or back, and the path must be gone before the
+	// request that adds the other.
+	var deletions, entries []treeEntry
 	for i := 0; i+1 < len(fields); i += 2 {
 		meta := strings.Fields(strings.TrimPrefix(string(fields[i]), ":"))
 		path := string(fields[i+1])
@@ -198,24 +230,93 @@ func (r *replayer) changes(ctx context.Context, parent, c string) ([]treeEntry, 
 			return nil, fmt.Errorf("%s in %s is a submodule, which cage does not replay", path, short(c))
 		}
 		if status == "D" {
-			entries = append(entries, treeEntry{Path: path, Mode: "100644", Type: "blob"})
+			deletions = append(deletions, treeEntry{Path: path, Mode: "100644", Type: "blob"})
 			continue
 		}
 		content, err := gitBytes(ctx, "cat-file", "blob", newSHA)
 		if err != nil {
 			return nil, err
 		}
-		got, err := r.api.createBlob(ctx, content)
-		if err != nil {
+		sha := newSHA
+		if !r.blobsOnly && len(content) <= maxInline && utf8.Valid(content) {
+			// Text goes in the tree's request: one call for many files,
+			// not one for each (GitHub limits how many it takes an hour).
+			text := string(content)
+			size, err := jsonSize(text)
+			if err != nil {
+				return nil, err
+			}
+			if size <= maxInline {
+				entries = append(entries, treeEntry{Path: path, Mode: newMode, Type: "blob", Content: &text, want: &sha, size: size})
+				continue
+			}
+		}
+		if _, err := r.blob(ctx, path, content, newSHA); err != nil {
 			return nil, err
 		}
-		if got != newSHA {
-			return nil, fmt.Errorf("the blob GitHub made for %s is %s, not %s", path, got, newSHA)
-		}
-		sha := newSHA
 		entries = append(entries, treeEntry{Path: path, Mode: newMode, Type: "blob", SHA: &sha})
 	}
-	return entries, nil
+	return append(deletions, entries...), nil
+}
+
+// jsonSize is the length of s as a request's JSON writes it: control
+// characters take six bytes each.
+func jsonSize(s string) (int, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return 0, err
+	}
+	return buf.Len(), nil
+}
+
+// blob creates the blob of path and checks that GitHub made it as want.
+func (r *replayer) blob(ctx context.Context, path string, content []byte, want string) (string, error) {
+	got, err := r.api.createBlob(ctx, content)
+	if err != nil {
+		return "", err
+	}
+	if got != want {
+		return "", fmt.Errorf("the blob GitHub made for %s is %s, not %s", path, got, want)
+	}
+	return got, nil
+}
+
+const (
+	// maxInline is the largest file whose content goes in a tree's
+	// request, in the request's JSON; a larger one is sent as a blob of
+	// its own.
+	maxInline = 1 << 20
+	// maxTreeContent and maxTreeEntries bound one tree's request; a commit
+	// with more is built in steps, each on the tree of the one before.
+	maxTreeContent = 8 << 20
+	maxTreeEntries = 1000
+)
+
+// buildTree makes the tree of base with entries, in as few requests as the
+// bounds allow. With no entries it is base: an empty commit, or a merge
+// that keeps the first parent's tree.
+func (r *replayer) buildTree(ctx context.Context, base string, entries []treeEntry) (string, error) {
+	tree := base
+	for len(entries) > 0 {
+		n, size := 0, 0
+		for n < len(entries) && n < maxTreeEntries {
+			if e := entries[n]; e.Content != nil {
+				if n > 0 && size+e.size > maxTreeContent {
+					break
+				}
+				size += e.size
+			}
+			n++
+		}
+		var err error
+		if tree, err = r.api.createTree(ctx, tree, entries[:n]); err != nil {
+			return "", err
+		}
+		entries = entries[n:]
+	}
+	return tree, nil
 }
 
 // message is the commit message of c, byte for byte.
