@@ -258,6 +258,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
   - エージェントは普段どおり `git push` する（新しいブランチ、追加の push、force push、stacked PR を試作で確かめた）。
   - remote helper は、REST の Git Data API（blob、tree、commit）で、作者を指定せずにコミットを作り直す。作者を指定すると署名されない。
   - 作り直した tree の SHA が、手元の tree の SHA と一致することを確かめる。
+  - UTF-8 のテキストのファイルは、blob を 1 つずつ作らず、中身を tree の要求に入れて送る。レート制限で断られたら、GitHub が言うだけ待って送り直す（[ADR-20261208T082043Z-7546b45d](./adr/draft/20261208T082043Z-7546b45d.md)）。
   - 作り直したコミットを fetch して、手元のブランチを付け替える。
   - git が push のあとに古い SHA で更新する追跡ブランチは、cage が用意する `reference-transaction` hook で向け直す。
   - 古い SHA と作り直した SHA の対応を `git rev-parse --git-common-dir` の下に残し、stacked PR の子を push するときに親を作り直さない。

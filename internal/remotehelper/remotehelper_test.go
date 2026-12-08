@@ -1,6 +1,7 @@
 package remotehelper
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -9,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/testenv"
 )
@@ -24,6 +27,7 @@ func TestMain(m *testing.M) {
 		apiBase = os.Getenv("CAGE_TEST_API")
 		bare := os.Getenv("CAGE_TEST_BARE")
 		gitURL = func(string) string { return bare }
+		minRateWait = time.Millisecond
 		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
@@ -39,6 +43,17 @@ type fakeGitHub struct {
 	// commits records the bodies of POST /git/commits, to check that no
 	// author is given.
 	commits []map[string]any
+	// calls counts the requests by method and path.
+	calls map[string]int
+	// mangle makes the fake write a tree entry's content changed, as a
+	// GitHub that did not keep the bytes would.
+	mangle bool
+	// refuseNUL refuses a tree whose content holds a NUL, as a GitHub that
+	// does not take it would.
+	refuseNUL bool
+	// limited refuses that many requests for the secondary rate limit
+	// before serving any.
+	limited int
 }
 
 func (f *fakeGitHub) git(stdin string, env []string, args ...string) (string, error) {
@@ -58,6 +73,17 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/repos/o/r")
+	if f.calls == nil {
+		f.calls = map[string]int{}
+	}
+	if f.limited > 0 {
+		f.limited--
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"You have exceeded a secondary rate limit"}`)
+		return
+	}
+	f.calls[r.Method+" "+path]++
 	var in map[string]any
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -89,7 +115,23 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var info strings.Builder
 		for _, e := range in["tree"].([]any) {
 			e := e.(map[string]any)
-			if e["sha"] == nil {
+			if c, ok := e["content"].(string); ok {
+				if f.refuseNUL && strings.ContainsRune(c, 0) {
+					reply(0, "", fmt.Errorf("content is not valid"))
+					return
+				}
+				if f.mangle {
+					c += "!"
+				}
+				cmd := exec.Command("git", "--git-dir", f.bare, "hash-object", "-w", "--stdin")
+				cmd.Stdin = strings.NewReader(c)
+				out, err := cmd.Output()
+				if err != nil {
+					reply(0, "", err)
+					return
+				}
+				fmt.Fprintf(&info, "%s %s\t%s\n", e["mode"], strings.TrimSpace(string(out)), e["path"])
+			} else if e["sha"] == nil {
 				fmt.Fprintf(&info, "0 %s\t%s\n", strings.Repeat("0", 40), e["path"])
 			} else {
 				fmt.Fprintf(&info, "%s %s\t%s\n", e["mode"], e["sha"], e["path"])
@@ -435,5 +477,131 @@ func TestTheMapIsPerRepository(t *testing.T) {
 	m, err := readMap(path, "O/R")
 	if err != nil || len(m) != 1 || m["a"] != "b" {
 		t.Errorf("map for o/r = %v, %v", m, err)
+	}
+}
+
+// Text files go in the tree's request: a push of many files makes few
+// requests, and a file that is not UTF-8 is sent as a blob of its own.
+func TestPushSendsTextInTheTree(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("x/a", "in a directory\n", 0o644)
+	f.commit("x is a directory")
+	f.git("push", "-q", "-u", "origin", "feat")
+	os.RemoveAll(filepath.Join(f.work, "x"))
+	f.write("x", "now a file\n", 0o644)
+	for i := range 1500 {
+		f.write(fmt.Sprintf("fixtures/%04d.jsonl", i), fmt.Sprintf("{\"n\": %d}\r\n<&>\x00\n", i), 0o644)
+	}
+	f.write("bin.dat", "\xff\xfe\x00binary", 0o644)
+	os.Symlink("fixtures/0001.jsonl", filepath.Join(f.work, "link"))
+	local := f.commit("many files")
+	f.git("push", "-q", "-u", "origin", "feat")
+	head := f.inSync("feat")
+	if f.git("rev-parse", head+"^{tree}") != f.git("rev-parse", local+"^{tree}") {
+		t.Error("the tree changed")
+	}
+	if n := f.fake.calls["POST /git/blobs"]; n != 1 {
+		t.Errorf("%d blobs were sent on their own, want 1 (the binary file)", n)
+	}
+	if n := f.fake.calls["POST /git/trees"]; n != 3 {
+		t.Errorf("%d tree requests, want 3 (1 for x/a, then 1503 entries, %d a request)", n, maxTreeEntries)
+	}
+}
+
+// If GitHub wrote the content otherwise than it was sent, the files are
+// sent again one by one, and the push still makes the same tree.
+func TestPushFallsBackToBlobs(t *testing.T) {
+	f := newFixture(t)
+	f.fake.mangle = true
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "one\n", 0o644)
+	f.write("b.txt", "two\n", 0o644)
+	local := f.commit("two files")
+	f.git("push", "-q", "-u", "origin", "feat")
+	head := f.inSync("feat")
+	if f.git("rev-parse", head+"^{tree}") != f.git("rev-parse", local+"^{tree}") {
+		t.Error("the tree changed")
+	}
+	if n := f.fake.calls["POST /git/blobs"]; n != 2 {
+		t.Errorf("%d blobs, want 2", n)
+	}
+}
+
+// A tree GitHub refuses for its content is sent again with blobs, and so
+// is the rest of the push.
+func TestPushFallsBackWhenTheTreeIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.fake.refuseNUL = true
+	f.git("switch", "-q", "-c", "feat")
+	f.write("nul.txt", "a\x00b\n", 0o644)
+	f.commit("a NUL")
+	f.write("next.txt", "plain\n", 0o644)
+	f.commit("plain")
+	f.git("push", "-q", "-u", "origin", "feat")
+	f.inSync("feat")
+	if n := f.fake.calls["POST /git/blobs"]; n != 2 {
+		t.Errorf("%d blobs, want 2 (both commits' files)", n)
+	}
+}
+
+// A request refused for the rate limit is sent again after the wait GitHub
+// asks for, and the push goes through.
+func TestPushWaitsOutTheRateLimit(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "one\n", 0o644)
+	f.commit("add a")
+	f.fake.limited = 3
+	f.git("push", "-q", "-u", "origin", "feat")
+	f.inSync("feat")
+}
+
+func TestRateWait(t *testing.T) {
+	reset := strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)
+	for _, tt := range []struct {
+		name    string
+		code    int
+		header  map[string]string
+		message string
+		min     time.Duration
+		max     time.Duration
+	}{
+		{"retry-after", 403, map[string]string{"Retry-After": "30"}, "", 30 * time.Second, 30 * time.Second},
+		{"retry-after as a date", 403, map[string]string{"Retry-After": time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)}, "", 59 * time.Minute, time.Hour},
+		{"429 saying nothing", 429, nil, "", time.Minute, time.Minute},
+		{"429", 429, map[string]string{"Retry-After": "2"}, "", 2 * time.Second, 2 * time.Second},
+		{"primary", 403, map[string]string{"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": reset}, "API rate limit exceeded", 9 * time.Minute, 11 * time.Minute},
+		{"secondary without a header", 403, nil, "You have exceeded a secondary rate limit", time.Minute, time.Minute},
+		{"forbidden", 403, map[string]string{"X-Ratelimit-Remaining": "10"}, "Resource not accessible by integration", 0, 0},
+		{"unprocessable", 422, map[string]string{"Retry-After": "5"}, "", 0, 0},
+	} {
+		resp := &http.Response{StatusCode: tt.code, Header: http.Header{}}
+		for k, v := range tt.header {
+			resp.Header.Set(k, v)
+		}
+		if got := rateWait(resp, tt.message); got < tt.min || got > tt.max {
+			t.Errorf("%s: wait = %v, want %v to %v", tt.name, got, tt.min, tt.max)
+		}
+	}
+}
+
+// A wait longer than maxRateWait is not waited: the push fails at once,
+// saying until when the limit holds.
+func TestALongRateLimitFailsWithWhen(t *testing.T) {
+	testenv.NeedsPorts(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"You have exceeded a secondary rate limit"}`)
+	}))
+	defer srv.Close()
+	old, oldSleep := apiBase, sleep
+	defer func() { apiBase, sleep = old, oldSleep }()
+	apiBase = srv.URL
+	sleep = func(context.Context, time.Duration) error { t.Fatal("it waited"); return nil }
+	_, err := newAPI("o/r").createBlob(context.Background(), []byte("x"))
+	if err == nil || !strings.Contains(err.Error(), "used up until") {
+		t.Errorf("err = %v", err)
 	}
 }

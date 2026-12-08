@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,6 +30,7 @@ type api struct {
 	repo   string // owner/name
 	client *http.Client
 	token  string
+	waited time.Duration // for the rate limit, in this push
 }
 
 func newAPI(repo string) *api {
@@ -39,18 +41,71 @@ func newAPI(repo string) *api {
 	}
 }
 
+// sleep waits for d, or until ctx ends. A variable for tests.
+var sleep = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// maxRateWait bounds how long one push waits for GitHub's rate limit in
+// all; past it, the push fails with when to try again.
+const maxRateWait = 5 * time.Minute
+
+// minRateWait is the shortest wait before a refused request is sent again:
+// a clock ahead of GitHub's, or a reset about to come, would otherwise
+// send it again at once. A variable for tests.
+var minRateWait = 10 * time.Second
+
+// do sends one request. When GitHub refuses it for its rate limit (the
+// request was not carried out), it waits as GitHub says and sends it
+// again, longer each time, up to maxRateWait for the whole push: a push
+// that fails would be tried again from the start, and spend more of the
+// App's budget, which the other agents share.
 func (a *api) do(ctx context.Context, method, path string, in, out any) (int, error) {
-	var body io.Reader
+	var body []byte
 	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false) // < > & as they are: smaller requests
+		if err := enc.Encode(in); err != nil {
 			return 0, err
 		}
-		body = bytes.NewReader(b)
+		body = buf.Bytes()
+	}
+	var last time.Duration
+	for {
+		code, wait, err := a.once(ctx, method, path, body, out)
+		if wait == 0 {
+			return code, err
+		}
+		wait = max(wait, minRateWait, 2*last)
+		if a.waited+wait > maxRateWait {
+			return code, fmt.Errorf("%w; GitHub's rate limit is used up until %s: pushing again before then fails the same way", err, time.Now().Add(wait).Format("2006-01-02 15:04:05 MST"))
+		}
+		if err := sleep(ctx, wait); err != nil {
+			return code, err
+		}
+		a.waited += wait
+		last = wait
+	}
+}
+
+// once sends one request. A refusal for the rate limit comes back with how
+// long to wait before sending it again.
+func (a *api) once(ctx context.Context, method, path string, in []byte, out any) (int, time.Duration, error) {
+	var body io.Reader
+	if in != nil {
+		body = bytes.NewReader(in)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, apiBase+"/repos/"+a.repo+path, body)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -62,26 +117,64 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) (int, er
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%s %s: %w", method, path, err)
+		return 0, 0, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return resp.StatusCode, err
-	}
 	if resp.StatusCode/100 != 2 {
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return resp.StatusCode, 0, err
+		}
 		var e struct {
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(b, &e)
-		return resp.StatusCode, fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, oneLine(e.Message))
+		return resp.StatusCode, rateWait(resp, e.Message), &apiError{code: resp.StatusCode, text: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, oneLine(e.Message))}
 	}
 	if out != nil {
-		if err := json.Unmarshal(b, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("%s %s: %w", method, path, err)
+		// Decoded as it comes, with no bound: a new tree's answer lists
+		// every entry at its root, which can be long.
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return resp.StatusCode, 0, fmt.Errorf("%s %s: %w", method, path, err)
 		}
 	}
-	return resp.StatusCode, nil
+	return resp.StatusCode, 0, nil
+}
+
+// apiError is GitHub refusing a request.
+type apiError struct {
+	code int
+	text string
+}
+
+func (e *apiError) Error() string { return e.text }
+
+// rateWait is how long GitHub asks to wait when resp refuses a request for
+// its rate limit, primary or secondary; 0 for any other refusal. GitHub
+// says it with Retry-After (seconds or a date), or with the time the
+// primary limit is reset; a limit that says neither is waited out for a
+// minute, as GitHub's documentation asks. A 429 is always a rate limit.
+func rateWait(resp *http.Response, message string) time.Duration {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return 0
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "" {
+		if s, err := strconv.Atoi(ra); err == nil && s >= 0 {
+			return max(time.Duration(s)*time.Second, 1) // do raises it to minRateWait
+		}
+		if t, err := http.ParseTime(ra); err == nil {
+			return max(time.Until(t), 1)
+		}
+	}
+	if resp.Header.Get("X-Ratelimit-Remaining") == "0" {
+		if r, err := strconv.ParseInt(resp.Header.Get("X-Ratelimit-Reset"), 10, 64); err == nil {
+			return max(time.Until(time.Unix(r, 0))+time.Second, 1)
+		}
+	}
+	if resp.StatusCode == http.StatusTooManyRequests || strings.Contains(strings.ToLower(message), "rate limit") {
+		return time.Minute
+	}
+	return 0
 }
 
 type shaOnly struct {
@@ -97,12 +190,29 @@ func (a *api) createBlob(ctx context.Context, content []byte) (string, error) {
 	return out.SHA, err
 }
 
-// treeEntry is an entry of a tree to create; a nil SHA removes the path.
+// treeEntry is an entry of a tree to create: a blob by its SHA, or by its
+// Content, which GitHub writes as the blob; with neither, it removes the
+// path.
 type treeEntry struct {
-	Path string  `json:"path"`
-	Mode string  `json:"mode"`
-	Type string  `json:"type"`
-	SHA  *string `json:"sha"`
+	Path    string
+	Mode    string
+	Type    string
+	SHA     *string
+	Content *string
+	want    *string // the SHA of Content's blob, as it is here
+	size    int     // the length of Content in the request's JSON
+}
+
+// MarshalJSON writes sha or content: GitHub takes one of them, and a null
+// sha removes the path.
+func (e treeEntry) MarshalJSON() ([]byte, error) {
+	m := map[string]any{"path": e.Path, "mode": e.Mode, "type": e.Type}
+	if e.Content != nil {
+		m["content"] = *e.Content
+	} else {
+		m["sha"] = e.SHA
+	}
+	return json.Marshal(m)
 }
 
 func (a *api) createTree(ctx context.Context, base string, entries []treeEntry) (string, error) {
