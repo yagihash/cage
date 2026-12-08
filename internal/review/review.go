@@ -207,7 +207,10 @@ func (w *Watcher) round(ctx context.Context) error {
 			current[key] = true
 			t := key
 			if gate.IsRelease(pr, w.Tagpr) {
-				continue // tagpr's release pull request: the gate asks for no review
+				if w.DryRun {
+					fmt.Fprintf(w.Out, "%s is tagpr's release pull request: not reviewed\n", t)
+				}
+				continue // the gate asks for no review of it
 			}
 			if !Waits(pr, w.Reviewer) {
 				w.askUser(ctx, pr, t)

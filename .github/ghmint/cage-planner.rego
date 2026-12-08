@@ -1,5 +1,9 @@
 package ghmint
 
+# The planner's token comes from ghmint's default App, which may also be cage.yaml's gate.tagpr_app: a pull request that App
+# opens from a tagpr-from-* branch is not reviewed (ADR-20261208T161220Z-4705b89e). Keep the planner unable to push
+# branches or open pull requests; if it ever needs to, give it an App of its own.
+
 # The planner role of cage (ADR-061): the planner agent, in its sandbox on the user's Mac, reads the
 # repository's main and its recent pull requests to choose the next tasks toward the project's goals. cage writes the tasks;
 # the planner writes nothing on GitHub. The ID token is signed by cage with the Secure Enclave key of the machine and verified

@@ -460,12 +460,17 @@ max_code_lines := 10
 			p.Files = append(p.Files, "main.go")
 			p.PlusOneLooked, p.PlusOnes = true, map[string][]int64{user: {1}}
 		}, false, "does not count for this head"},
-		"no file":                   {func(p *PullRequest) { p.Files, p.Changes = []string{}, nil }, false, "changes no file"},
-		"the changelog removed":     {func(p *PullRequest) { p.Changes[0].Status = "removed" }, false, "changes more than CHANGELOG.md"},
-		"a changelog below the top": {func(p *PullRequest) { p.Files = []string{"docs/CHANGELOG.md"} }, false, "changes more than CHANGELOG.md"},
-		"a fork's tagpr branch":     {func(p *PullRequest) { p.HeadRepo = "someone/cage" }, false, "reviewer has not approved"},
-		"another branch":            {func(p *PullRequest) { p.HeadRef = "feat/tagpr-from-v1" }, false, "reviewer has not approved"},
-		"another author":            {func(p *PullRequest) { p.Author = dev }, false, "reviewer has not approved"},
+		"no file":               {func(p *PullRequest) { p.Files, p.Changes = []string{}, nil }, false, "changes no file"},
+		"the changelog removed": {func(p *PullRequest) { p.Changes[0].Status = "removed" }, false, "changes more than CHANGELOG.md"},
+		"a changelog below the top": {func(p *PullRequest) {
+			p.Files, p.Changes[0].Path = []string{"docs/CHANGELOG.md"}, "docs/CHANGELOG.md"
+		}, false, "changes more than CHANGELOG.md"},
+		"another file only": {func(p *PullRequest) {
+			p.Files, p.Changes[0].Path = []string{"main.go"}, "main.go"
+		}, false, "changes more than CHANGELOG.md"},
+		"a fork's tagpr branch": {func(p *PullRequest) { p.HeadRepo = "someone/cage" }, false, "reviewer has not approved"},
+		"another branch":        {func(p *PullRequest) { p.HeadRef = "feat/tagpr-from-v1" }, false, "reviewer has not approved"},
+		"another author":        {func(p *PullRequest) { p.Author = dev }, false, "reviewer has not approved"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pr := release()
