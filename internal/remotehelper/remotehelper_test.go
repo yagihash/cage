@@ -51,6 +51,8 @@ type fakeGitHub struct {
 	// refuseNUL refuses a tree whose content holds a NUL, as a GitHub that
 	// does not take it would.
 	refuseNUL bool
+	// failing answers that many tree requests with 502.
+	failing int
 	// limited refuses that many requests for the secondary rate limit
 	// before serving any.
 	limited int
@@ -69,6 +71,20 @@ func (f *fakeGitHub) git(stdin string, env []string, args ...string) (string, er
 	return strings.TrimSpace(string(out)), err
 }
 
+// set changes the fake while it may be serving.
+func (f *fakeGitHub) set(change func(*fakeGitHub)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
+}
+
+// count is how many requests came by method and path.
+func (f *fakeGitHub) count(call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[call]
+}
+
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -84,6 +100,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.calls[r.Method+" "+path]++
+	if f.failing > 0 && path == "/git/trees" {
+		f.failing--
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
 	var in map[string]any
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -501,10 +522,10 @@ func TestPushSendsTextInTheTree(t *testing.T) {
 	if f.git("rev-parse", head+"^{tree}") != f.git("rev-parse", local+"^{tree}") {
 		t.Error("the tree changed")
 	}
-	if n := f.fake.calls["POST /git/blobs"]; n != 1 {
+	if n := f.fake.count("POST /git/blobs"); n != 1 {
 		t.Errorf("%d blobs were sent on their own, want 1 (the binary file)", n)
 	}
-	if n := f.fake.calls["POST /git/trees"]; n != 3 {
+	if n := f.fake.count("POST /git/trees"); n != 3 {
 		t.Errorf("%d tree requests, want 3 (1 for x/a, then 1503 entries, %d a request)", n, maxTreeEntries)
 	}
 }
@@ -513,7 +534,7 @@ func TestPushSendsTextInTheTree(t *testing.T) {
 // sent again one by one, and the push still makes the same tree.
 func TestPushFallsBackToBlobs(t *testing.T) {
 	f := newFixture(t)
-	f.fake.mangle = true
+	f.fake.set(func(g *fakeGitHub) { g.mangle = true })
 	f.git("switch", "-q", "-c", "feat")
 	f.write("a.txt", "one\n", 0o644)
 	f.write("b.txt", "two\n", 0o644)
@@ -523,7 +544,7 @@ func TestPushFallsBackToBlobs(t *testing.T) {
 	if f.git("rev-parse", head+"^{tree}") != f.git("rev-parse", local+"^{tree}") {
 		t.Error("the tree changed")
 	}
-	if n := f.fake.calls["POST /git/blobs"]; n != 2 {
+	if n := f.fake.count("POST /git/blobs"); n != 2 {
 		t.Errorf("%d blobs, want 2", n)
 	}
 }
@@ -532,7 +553,7 @@ func TestPushFallsBackToBlobs(t *testing.T) {
 // is the rest of the push.
 func TestPushFallsBackWhenTheTreeIsRefused(t *testing.T) {
 	f := newFixture(t)
-	f.fake.refuseNUL = true
+	f.fake.set(func(g *fakeGitHub) { g.refuseNUL = true })
 	f.git("switch", "-q", "-c", "feat")
 	f.write("nul.txt", "a\x00b\n", 0o644)
 	f.commit("a NUL")
@@ -540,8 +561,27 @@ func TestPushFallsBackWhenTheTreeIsRefused(t *testing.T) {
 	f.commit("plain")
 	f.git("push", "-q", "-u", "origin", "feat")
 	f.inSync("feat")
-	if n := f.fake.calls["POST /git/blobs"]; n != 2 {
+	if n := f.fake.count("POST /git/blobs"); n != 2 {
 		t.Errorf("%d blobs, want 2 (both commits' files)", n)
+	}
+}
+
+// A tree or blob request that fails with a server error is sent again,
+// without sending the blobs already made.
+func TestPushRetriesAServerError(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "one\n", 0o644)
+	f.write("bin.dat", "\xff\x00", 0o644)
+	f.commit("add a")
+	f.fake.set(func(g *fakeGitHub) { g.failing = 1 })
+	f.git("push", "-q", "-u", "origin", "feat")
+	f.inSync("feat")
+	if n := f.fake.count("POST /git/blobs"); n != 1 {
+		t.Errorf("%d blobs, want 1", n)
+	}
+	if n := f.fake.count("POST /git/trees"); n != 2 {
+		t.Errorf("%d tree requests, want 2", n)
 	}
 }
 
@@ -552,7 +592,7 @@ func TestPushWaitsOutTheRateLimit(t *testing.T) {
 	f.git("switch", "-q", "-c", "feat")
 	f.write("a.txt", "one\n", 0o644)
 	f.commit("add a")
-	f.fake.limited = 3
+	f.fake.set(func(g *fakeGitHub) { g.limited = 3 })
 	f.git("push", "-q", "-u", "origin", "feat")
 	f.inSync("feat")
 }

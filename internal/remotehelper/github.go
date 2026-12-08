@@ -79,8 +79,17 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) (int, er
 		body = buf.Bytes()
 	}
 	var last time.Duration
-	for {
+	for retried := false; ; {
 		code, wait, err := a.once(ctx, method, path, body, out)
+		if code/100 == 5 && !retried && method == http.MethodPost && (path == "/git/blobs" || path == "/git/trees") {
+			// A blob or a tree is the same whenever it is made: send it
+			// once more, rather than fail the push and have it start over.
+			retried = true
+			if err := sleep(ctx, minRateWait); err != nil {
+				return code, err
+			}
+			continue
+		}
 		if wait == 0 {
 			return code, err
 		}
