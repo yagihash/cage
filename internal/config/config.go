@@ -132,6 +132,11 @@ type Gate struct {
 	// until they pass (ADR-064). They run outside the sandbox, as the
 	// user, on a checkout of main.
 	Stops []gate.StopCommand `yaml:"stops"`
+	// TagprApp is the slug of the App that runs tagpr (the one ghmint gives
+	// its token), without [bot]. Its release pull request is not reviewed,
+	// and passes the gate on CI while it changes CHANGELOG.md alone. Empty
+	// means none: every pull request is reviewed.
+	TagprApp string `yaml:"tagpr_app"`
 }
 
 // Planner is how the project's one planner runs.
@@ -280,6 +285,19 @@ func (w *Workspace) validate() error {
 	}
 	if err := gate.ValidateStops(p.Gate.Stops); err != nil {
 		errs = append(errs, fmt.Errorf("%s: gate.stops: %w", ProjectFile, err))
+	}
+	for _, err := range gate.CheckTagprApp(p.Gate.TagprApp) {
+		errs = append(errs, fmt.Errorf("%s: gate.%w", ProjectFile, err))
+	}
+	// One of cage's own Apps would make its pull requests releases, which
+	// are not reviewed.
+	for _, a := range []struct {
+		name string
+		app  App
+	}{{"developer", p.GitHub.Apps.Developer}, {"reviewer", p.GitHub.Apps.Reviewer}, {"gate", p.GitHub.Apps.Gate}} {
+		if p.Gate.TagprApp != "" && strings.EqualFold(p.Gate.TagprApp, a.app.Slug) {
+			errs = append(errs, fmt.Errorf("%s: gate.tagpr_app %q is the %s App: name the App that runs tagpr", ProjectFile, p.Gate.TagprApp, a.name))
+		}
 	}
 	if pl := p.Planner; pl != nil {
 		switch {

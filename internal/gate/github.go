@@ -390,7 +390,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		return PullRequest{}, fmt.Errorf("#%d is of %s, not %s", n, p.Base.Repo.FullName, repo)
 	}
 	pr := PullRequest{
-		Number: p.Number, State: p.state(), Draft: p.Draft, Author: p.User.Login, Base: p.Base.Ref,
+		Number: p.Number, Repo: p.Base.Repo.FullName, State: p.state(), Draft: p.Draft, Author: p.User.Login, Base: p.Base.Ref,
 		DefaultBranch: p.Base.Repo.DefaultBranch, HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref, HeadRepo: p.Head.Repo.FullName, Body: p.Body,
 		ChangedFiles: p.ChangedFiles, FilesAt: p.Head.SHA,
 	}

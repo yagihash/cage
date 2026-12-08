@@ -29,6 +29,9 @@ type Config struct {
 	Reviewer string `yaml:"reviewer"`
 	// User is the user's login, whom the reviewer asks for a review.
 	User string `yaml:"user"`
+	// TagprApp is the slug of the App that runs tagpr, without [bot]: its
+	// release pull request is not reviewed. Empty means none.
+	TagprApp string `yaml:"tagpr_app,omitempty"`
 	// Agent is the reviewer's agent.yaml: its own worktree, apart from the
 	// developer's.
 	Agent string `yaml:"agent"`
@@ -133,6 +136,7 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, errors.New("github.issuer is required"))
 	}
 	errs = append(errs, gate.CheckWho(c.User, map[string]string{"reviewer": c.Reviewer})...)
+	errs = append(errs, gate.CheckTagprApp(c.TagprApp)...)
 	for name, v := range map[string]string{"agent": c.Agent, "prompt": c.Prompt, "log_dir": c.LogDir} {
 		if v == "" {
 			errs = append(errs, fmt.Errorf("%s is required", name))

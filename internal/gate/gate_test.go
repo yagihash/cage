@@ -407,3 +407,111 @@ func TestKeyPathsStillMeansAnyChange(t *testing.T) {
 		t.Errorf("needs user %v, missing %v", d.NeedsUser, d.Missing)
 	}
 }
+
+// release is tagpr's release pull request that may pass: CI passed, and it
+// changes CHANGELOG.md alone.
+func release() PullRequest {
+	return PullRequest{
+		Number: 9, Repo: "yagihash/cage", Author: "yagihash-ghmint[bot]", Base: "main", DefaultBranch: "main", HeadSHA: head,
+		HeadRef: "tagpr-from-v1.2.3", HeadRepo: "yagihash/cage",
+		Files: []string{"CHANGELOG.md"}, FilesAt: head,
+		Changes: []FileChange{{Path: "CHANGELOG.md", Status: "modified", Additions: 900}},
+		CIOK:    true,
+	}
+}
+
+const tagpr = "yagihash-ghmint[bot]"
+
+func newReleaseGate(t *testing.T, p *policy.Module) *Gate {
+	t.Helper()
+	g, err := New(context.Background(), Who{User: user, Reviewer: reviewer, Tagpr: tagpr}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func TestReleasePullRequest(t *testing.T) {
+	g := newReleaseGate(t, &policy.Module{Name: "cage.rego", Source: `package cage.project
+
+key_paths := {"docs/adr/**"}
+key_paths_existing := {"CHANGELOG.md"}
+max_code_lines := 10
+`})
+	for name, c := range map[string]struct {
+		change  func(*PullRequest)
+		pass    bool
+		missing string
+	}{
+		"changelog only":             {func(*PullRequest) {}, true, ""},
+		"no review asked":            {func(p *PullRequest) { p.Reviews = nil }, true, ""},
+		"reviewer requested changes": {func(p *PullRequest) { p.Reviews = []Review{{reviewer, "CHANGES_REQUESTED", head, 0}} }, true, ""},
+		"reviewer asked the user":    {func(p *PullRequest) { p.Requests = []ReviewRequest{{reviewer, user}} }, true, ""},
+		"ci not passed":              {func(p *PullRequest) { p.CIOK = false }, false, "ci-ok"},
+		"draft":                      {func(p *PullRequest) { p.Draft = true }, false, "draft"},
+		"user requested changes":     {func(p *PullRequest) { p.Reviews = []Review{{user, "CHANGES_REQUESTED", head, 0}} }, false, "the user requested changes"},
+		"more than the changelog":    {func(p *PullRequest) { p.Files = append(p.Files, "docs/adr/090.md") }, false, "changes more than CHANGELOG.md"},
+		"more, with the user's +1":   {func(p *PullRequest) { p.Files = append(p.Files, "docs/adr/090.md"); p.PlusOne = true }, true, ""},
+		"more, with the user's Approve": {func(p *PullRequest) {
+			p.Files = append(p.Files, "main.go")
+			p.Reviews = []Review{{user, "APPROVED", head, 0}}
+		}, false, "changes more than CHANGELOG.md"},
+		"more, an unbound +1": {func(p *PullRequest) {
+			p.Files = append(p.Files, "main.go")
+			p.PlusOneLooked, p.PlusOnes = true, map[string][]int64{user: {1}}
+		}, false, "does not count for this head"},
+		"no file":                   {func(p *PullRequest) { p.Files, p.Changes = []string{}, nil }, false, "changes no file"},
+		"the changelog removed":     {func(p *PullRequest) { p.Changes[0].Status = "removed" }, false, "changes more than CHANGELOG.md"},
+		"a changelog below the top": {func(p *PullRequest) { p.Files = []string{"docs/CHANGELOG.md"} }, false, "changes more than CHANGELOG.md"},
+		"a fork's tagpr branch":     {func(p *PullRequest) { p.HeadRepo = "someone/cage" }, false, "reviewer has not approved"},
+		"another branch":            {func(p *PullRequest) { p.HeadRef = "feat/tagpr-from-v1" }, false, "reviewer has not approved"},
+		"another author":            {func(p *PullRequest) { p.Author = dev }, false, "reviewer has not approved"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pr := release()
+			c.change(&pr)
+			d := decide(t, g, pr)
+			if d.Pass != c.pass {
+				t.Fatalf("pass = %v, want %v (missing %q)", d.Pass, c.pass, d.Missing)
+			}
+			if c.missing != "" && !slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, c.missing) }) {
+				t.Errorf("missing = %q, want one with %q", d.Missing, c.missing)
+			}
+			if IsRelease(pr, tagpr) && (len(d.KeyFiles) > 0 || d.NeedsUser) {
+				t.Errorf("a release names key places: %q, needs the user %v", d.KeyFiles, d.NeedsUser)
+			}
+		})
+	}
+}
+
+func TestAStopHoldsTheReleasePullRequest(t *testing.T) {
+	g := newReleaseGate(t, nil)
+	d, err := g.Decide(context.Background(), release(), []Stop{{Source: "the monitor", Reason: "stopped"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Pass {
+		t.Fatalf("a stop did not hold the release pull request")
+	}
+}
+
+func TestIsRelease(t *testing.T) {
+	if !IsRelease(release(), tagpr) {
+		t.Error("tagpr's release pull request is not one")
+	}
+	if IsRelease(release(), "") {
+		t.Error("with no tagpr App, a pull request is one")
+	}
+	pr := release()
+	pr.Repo = ""
+	if IsRelease(pr, tagpr) {
+		t.Error("a pull request of an unknown repository is one")
+	}
+}
+
+func TestWithoutATagprAppTheReleaseIsReviewed(t *testing.T) {
+	d := decide(t, newGate(t, nil), release())
+	if d.Pass || !slices.Contains(d.Missing, "the reviewer has not approved the head commit") {
+		t.Fatalf("missing = %q, want the reviewer's approval", d.Missing)
+	}
+}
