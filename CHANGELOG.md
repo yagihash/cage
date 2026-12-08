@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.0](https://github.com/yagihash/cage/compare/v0.17.0...v0.18.0) - 2026-12-08
+
+### Features
+- feat(config): pass environment variables to the agents from cage.yaml's env by @yagihash in https://github.com/yagihash/cage/pull/282
+
 ## [v0.17.0](https://github.com/yagihash/cage/compare/v0.16.1...v0.17.0) - 2026-12-07
 
 ### Features
