@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.1](https://github.com/yagihash/cage/compare/v0.18.0...v0.18.1) - 2026-12-08
+
+### Features
+- docs(skills): tell the operator where an environment variable for the agents goes by @yagihash in https://github.com/yagihash/cage/pull/284
+
 ## [v0.18.0](https://github.com/yagihash/cage/compare/v0.17.0...v0.18.0) - 2026-12-08
 
 ### Features
