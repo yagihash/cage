@@ -18,7 +18,7 @@ jobs:
   # Every run uses a ghmint token (.github/ghmint/tagpr.rego), not GITHUB_TOKEN:
   #   - A pull request made or updated with GITHUB_TOKEN runs no CI, so the release pull request could not pass the required check.
   #   - The ruleset lets only the ghmint App make v* tags (Restrict release tag) and tagpr-* branches (tagpr branch).
-  # This file is managed in yagihash/.github (repos/fileset-tagpr-ghmint.yaml) with reconcile: create_only: it is made when the
+  # This file is managed in yagihash/.github (repos/fileset-tagpr.yaml) with reconcile: create_only: it is made when the
   # repository is, and the jobs below are cage's own.
   tagpr:
     runs-on: ubuntu-latest
