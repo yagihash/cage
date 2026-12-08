@@ -80,6 +80,7 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 - A PR does not merge: read the `cage/gate` check's text on the PR; it says what is missing (reviewer's approval, the user's approval, CI, a dependency, size, a stop). The user's approval can also be a +1 from the user on the PR's description, bound to the head they saw: it works on the user's own PRs (yours too, which use the user's account), and it lifts the stops for that PR only. It never replaces the reviewer's approval or CI. Ask the user for it; never add it.
 - Every PR is stopped by a "stop command" (cage.yaml's `gate.stops`, also on `cage task list`'s stderr): the user's local check failed, for example main's CI. Find and fix the cause; ask the user to +1 the PR that fixes it. Do not change or remove the command to get past it.
 - Tasks are slow, and pushes or `gh` calls fail with 403: look in `logs/up.log` for the proxy's warning that GitHub's rate limit is used up (its role, and until when). The developers of every project that shares the App share one budget; a loop in a prompt that asks GitHub often uses it up. The template does not wait for CI: it ends as `ci`, and never polls GitHub in a loop.
+- The agents' builds or tests fail for want of an environment variable (a private module's `GOPRIVATE`, a test switch): add it to cage.yaml's `env`, or `developer.env` / `reviewer.env` for one role, quoted and never a secret (cage.yaml is committed), then restart `cage up`. cage refuses names it sets or that would undo the sandbox; do not work around that.
 - `cage up` will not start: run `cage project check` and fix what does not hold with the cage-ops-setup skill.
 - The queue runs dry with a planner: `cage task list` prints the planner's state on stderr. `wait` or `reached`: it waits for a change (goals.md, a task added or ended); `stopped after N failed runs`: its answers could not be written (see `logs/up.log` and `state/planner/`), and a change of goals.md starts it again. Without `goals.md`, it is not started.
 
@@ -88,4 +89,4 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 - Never loosen a guard without the user's explicit yes for that change: rulesets, `.github/ghmint/*.rego`, `policy/gate.rego`, the Apps in `cage.yaml`, the sandbox. cage cannot stop you; the user's approval is the only check.
 - Never merge, approve, or bypass a ruleset for cage's PRs yourself.
 - Never add a +1 reaction to a pull request's body: the gate takes the user's +1 as the user's approval and ignores the stops for that pull request (ADR-065), and you act with the user's identity. Ask the user to add it.
-- Never put secrets in a task.
+- Never put secrets in a task, nor in cage.yaml's `env`: the agents read it.
