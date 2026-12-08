@@ -91,6 +91,9 @@ func TestLoadErrors(t *testing.T) {
 		{"negative parallel", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201, parallel: -1}\nreviewer: {port: 18202}\n" + who, "developer.parallel"},
 		{"owner starts with a hyphen", validRoot, "name: rivus\nrepositories: [-acme/rivus]\n" + agents, "must be owner/name"},
 		{"reviewer parallel 0", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202, parallel: 0}\n" + who, "reviewer.parallel 0 must be 1"},
+		{"a reserved env", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nenv: {PATH: /x}\n" + agents, "env: PATH is set by cage"},
+		{"a reserved role env", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18202, env: {GH_TOKEN: x}}\n" + who, "reviewer.env: GH_TOKEN"},
+		{"an unquoted env value", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nenv: {V: 0755}\n" + agents, "quote it"},
 		{"duplicate repository", validRoot, "name: rivus\nrepositories: [yagihash/rivus, yagihash/rivus]\n" + agents, "more than once"},
 	}
 	for _, tt := range tests {

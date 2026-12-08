@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/user"
@@ -61,6 +62,10 @@ type Config struct {
 	// before the system's. Each must be inside allow_read
 	// (ADR-060).
 	Path []string `yaml:"path"`
+	// Env are more environment variables for what the agent runs: its
+	// Bash commands, through the settings' env. They cannot take the place
+	// of what cage sets (CheckEnv).
+	Env Env `yaml:"env"`
 	// Git is the identity of the agent's commits. Empty means a name made
 	// from the role.
 	Git struct {
@@ -140,6 +145,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if _, err := pluginFiles(c.DefaultSkills, c.Skills); err != nil {
 		errs = append(errs, err)
+	}
+	if err := CheckEnv(c.Env); err != nil {
+		errs = append(errs, fmt.Errorf("env: %w", err))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
@@ -383,6 +391,13 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"GOFLAGS":             "-modcacherw", // so that the cache can be removed
 		"STATICCHECK_CACHE":   filepath.Join(cache, "staticcheck"),
 	}
+	// Checked again here: a Config need not come from LoadConfig.
+	if err := CheckEnv(c.Env); err != nil {
+		return Launch{}, fmt.Errorf("env: %w", err)
+	}
+	for k, v := range c.Env {
+		sandboxEnv[k] = v
+	}
 	// The Read and Edit tools (and Grep, Glob, Write) run inside Claude
 	// Code, not in the sandbox: only permission rules bound them. The
 	// dontAsk mode refuses whatever no allow rule matches, without asking,
@@ -544,6 +559,73 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		Hook: []byte(remotehelper.HookScript), Plugin: plugin, Cage: exe, DataDir: dataDir, Owner: c.path, Cache: cache,
 		Claude: claude, Args: args, Env: sortedEnv(env), Worktree: c.Worktree,
 	}, nil
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// reservedEnv are the names cage sets for the agent, in its process or in
+// its settings, and the prefixes of names that would undo its fences: the
+// proxy, the CA, git's and gh's config, Claude Code's own settings, and
+// what loads code into every process. The names are compared in upper
+// case: the proxies are read in lower case too.
+var (
+	reservedEnv = []string{
+		"HOME", "USER", "LOGNAME", "PATH", "TERM", "LANG", "COLORTERM", "SHELL", "TMPDIR",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
+		"GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "STATICCHECK_CACHE",
+		"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_TLS_REJECT_UNAUTHORIZED",
+		"BASH_ENV", "ENV", "GODEBUG",
+	}
+	reservedPrefixes = []string{"GIT_", "GH_", "CLAUDE", "ANTHROPIC_", "DYLD_", "LD_", "SSH_", "OPENSSL_"}
+)
+
+// Env are environment variables, as agent.yaml and cage.yaml write them.
+// Each value must be a YAML string: 3.10 would be read as 3.1, and 0755
+// as 493.
+type Env map[string]string
+
+// UnmarshalYAML refuses a value that is not a string.
+func (e *Env) UnmarshalYAML(b []byte) error {
+	var m map[string]any
+	if err := yaml.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	out := Env{}
+	var errs []error
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		v, ok := m[k].(string)
+		if !ok {
+			errs = append(errs, fmt.Errorf("env %s: the value must be a string; quote it", k))
+		}
+		out[k] = v
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	*e = out
+	return nil
+}
+
+// The settings' env reaches Claude Code itself and the hooks it runs, out
+// of the sandbox, as well as the Bash commands; what changes TLS or loads
+// code is refused for them.
+
+// CheckEnv refuses an env entry that is not a plain name, holds a NUL, or
+// would take the place of what cage sets (reservedEnv).
+func CheckEnv(env Env) error {
+	var errs []error
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		u := strings.ToUpper(k)
+		switch {
+		case !envName.MatchString(k):
+			errs = append(errs, fmt.Errorf("%q is not a variable name", k))
+		case strings.ContainsRune(env[k], 0):
+			errs = append(errs, fmt.Errorf("%s holds a NUL", k))
+		case slices.Contains(reservedEnv, u) || slices.ContainsFunc(reservedPrefixes, func(p string) bool { return strings.HasPrefix(u, p) }):
+			errs = append(errs, fmt.Errorf("%s is set by cage, or would undo the sandbox", k))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // gitValue quotes a git config value.
