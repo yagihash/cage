@@ -13,6 +13,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 )
 
@@ -112,6 +113,9 @@ type Project struct {
 	// both roles may read in the sandbox, besides DefaultAllowRead
 	// (ADR-060). Each is absolute, or starts with ~/.
 	AllowRead []string `yaml:"allow_read"`
+	// Env are environment variables for the agents of both roles. A
+	// role's own env adds to it, and wins for a name in both.
+	Env agent.Env `yaml:"env"`
 	// Developer and Reviewer are how the agents of the two roles run.
 	Developer Agents `yaml:"developer"`
 	Reviewer  Agents `yaml:"reviewer"`
@@ -148,6 +152,9 @@ type Agents struct {
 	// Parallel is how many agents of the role run at once. Nil means the
 	// part's default.
 	Parallel *int `yaml:"parallel"`
+	// Env are environment variables for the role's agents, over the
+	// project's env.
+	Env agent.Env `yaml:"env"`
 }
 
 // Workspace is a project directory inside a cages repository.
@@ -261,6 +268,12 @@ func (w *Workspace) validate() error {
 		if r.a.Parallel != nil && *r.a.Parallel < r.min {
 			errs = append(errs, fmt.Errorf("%s: %s.parallel %d must be %d or more", ProjectFile, r.role, *r.a.Parallel, r.min))
 		}
+		if err := agent.CheckEnv(r.a.Env); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s.env: %w", ProjectFile, r.role, err))
+		}
+	}
+	if err := agent.CheckEnv(p.Env); err != nil {
+		errs = append(errs, fmt.Errorf("%s: env: %w", ProjectFile, err))
 	}
 	if p.Developer.Port != 0 && p.Developer.Port == p.Reviewer.Port {
 		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))

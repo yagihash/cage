@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,6 +182,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Tasks:     agent.Tasks{Repository: repo, Base: base},
 			AllowRead: append(append([]string{filepath.Join(base, ".git", "objects")}, DefaultAllowRead...), p.AllowRead...),
 			Path:      DefaultPath,
+			Env:       mergeEnv(p.Env, a.Env),
 			Skills:    filepath.Join(w.ProjectDir, SkillsDir, skillRole[role]),
 		}
 		if role == DeveloperRole {
@@ -236,6 +238,8 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		// No tasks: a planner's run is not a task, and has no task's
 		// worktree (ADR-061).
 		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model})
+		// env is for building and testing, which the planner does not do.
+		pc.Env = nil
 		pc.Tasks = agent.Tasks{}
 		files = append(files, struct {
 			path string
@@ -323,3 +327,17 @@ func (w *Workspace) claude() (string, error) {
 
 // skillRole is the directory under SkillsDir of each role's skills.
 var skillRole = map[string]string{DeveloperRole: "developer", ReviewerRole: "reviewer", PlannerRole: "planner"}
+
+// mergeEnv is the project's env with the role's over it; nil if both are
+// empty, so that agent.yaml says nothing of it.
+func mergeEnv(project, role map[string]string) map[string]string {
+	if len(project)+len(role) == 0 {
+		return nil
+	}
+	m := maps.Clone(project)
+	if m == nil {
+		m = map[string]string{}
+	}
+	maps.Copy(m, role)
+	return m
+}

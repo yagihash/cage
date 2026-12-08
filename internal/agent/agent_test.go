@@ -148,6 +148,9 @@ func TestPlanRefuses(t *testing.T) {
 		"allow /":                 "proxy: p.yaml\nworktree: w\nallow_read: [/]\n",
 		"path outside allow_read": "proxy: p.yaml\nworktree: w\nallow_read: [/opt/a]\npath: [/opt/b]\n",
 		"unknown":                 "proxy: p.yaml\nworktree: w\nextra: 1\n",
+		"a reserved env":          "proxy: p.yaml\nworktree: w\nenv: {HTTPS_PROXY: x}\n",
+		"an env number":           "proxy: p.yaml\nworktree: w\nenv: {V: 3.10}\n",
+		"an env null":             "proxy: p.yaml\nworktree: w\nenv: {V: null}\n",
 	} {
 		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".yaml")
 		os.WriteFile(path, []byte(y), 0o600)
@@ -344,6 +347,67 @@ func TestTheAgentHasItsOwnCaches(t *testing.T) {
 	}
 	if fi, err := os.Stat(cache); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("cache: %v %v", fi, err)
+	}
+}
+
+// env reaches the agent's commands through the settings, and cannot take
+// the place of what cage sets.
+func TestPlanPassesTheEnv(t *testing.T) {
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nenv: {GOPRIVATE: example.com/*, EMPTY: \"\", V: \"3.10\"}\n")
+	l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(l.Settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := s.Env["EMPTY"]; s.Env["GOPRIVATE"] != "example.com/*" || s.Env["V"] != "3.10" || !ok || v != "" {
+		t.Errorf("env = %v", s.Env)
+	}
+	// Whatever cage sets, in the process or in the settings, is refused.
+	c.Env = nil
+	l, err = Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Env = nil
+	if err := json.Unmarshal(l.Settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for k := range s.Env {
+		names = append(names, k)
+	}
+	for _, kv := range l.Env {
+		k, _, _ := strings.Cut(kv, "=")
+		names = append(names, k)
+	}
+	for _, k := range names {
+		c.Env = Env{k: "x"}
+		if _, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil); err == nil {
+			t.Errorf("Plan let env take the place of %s", k)
+		}
+	}
+}
+
+func TestCheckEnv(t *testing.T) {
+	for _, k := range []string{"FOO", "_x", "GOPRIVATE", "NPM_CONFIG_REGISTRY", "GITHUB_ACTIONS"} {
+		if err := CheckEnv(Env{k: "v"}); err != nil {
+			t.Errorf("%s: %v", k, err)
+		}
+	}
+	for _, k := range []string{"", "1A", "A-B", "A=B", "PATH", "https_proxy", "No_Proxy", "GIT_DIR", "GH_HOST", "CLAUDE_CODE_X",
+		"ANTHROPIC_BASE_URL", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "NODE_OPTIONS", "SSL_CERT_DIR", "HOME", "GOMODCACHE", "SSH_AUTH_SOCK",
+		"NODE_TLS_REJECT_UNAUTHORIZED", "OPENSSL_CONF", "BASH_ENV", "GODEBUG"} {
+		if err := CheckEnv(Env{k: "v"}); err == nil {
+			t.Errorf("%q was accepted", k)
+		}
+	}
+	if err := CheckEnv(Env{"FOO": "a\x00b"}); err == nil {
+		t.Error("a NUL was accepted")
 	}
 }
 
