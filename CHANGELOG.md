@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.2](https://github.com/yagihash/cage/compare/v0.18.1...v0.18.2) - 2026-12-08
+
+### Bug Fixes
+- fix(remotehelper): send text files in the tree's request, and wait out rate limits by @yagihash in https://github.com/yagihash/cage/pull/287
+
 ## [v0.18.1](https://github.com/yagihash/cage/compare/v0.18.0...v0.18.1) - 2026-12-08
 
 ### Features
