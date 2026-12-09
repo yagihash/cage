@@ -66,6 +66,9 @@ type Config struct {
 	// Bash commands, through the settings' env. They cannot take the place
 	// of what cage sets (CheckEnv).
 	Env Env `yaml:"env"`
+	// Resources is how much of the Mac the agent and all it starts may
+	// take. Empty means the QoS clamp utility.
+	Resources Resources `yaml:"resources"`
 	// Git is the identity of the agent's commits. Empty means a name made
 	// from the role.
 	Git struct {
@@ -148,6 +151,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if err := CheckEnv(c.Env); err != nil {
 		errs = append(errs, fmt.Errorf("env: %w", err))
+	}
+	if err := c.Resources.Check(); err != nil {
+		errs = append(errs, err)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
@@ -276,6 +282,8 @@ type Launch struct {
 	Claude string
 	Args   []string
 	Env    []string
+	// Resources is the policy the agent runs under.
+	Resources Resources
 	// Worktree is the working directory.
 	Worktree string
 }
@@ -557,7 +565,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	return Launch{
 		Role: role, Dir: dir, TmpDir: tmpDir, Settings: append(sj, '\n'), GitConfig: []byte(gc),
 		Hook: []byte(remotehelper.HookScript), Plugin: plugin, Cage: exe, DataDir: dataDir, Owner: c.path, Cache: cache,
-		Claude: claude, Args: args, Env: sortedEnv(env), Worktree: c.Worktree,
+		Claude: claude, Args: args, Env: sortedEnv(env), Resources: c.Resources, Worktree: c.Worktree,
 	}, nil
 }
 

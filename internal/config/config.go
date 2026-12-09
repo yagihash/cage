@@ -155,6 +155,8 @@ type Planner struct {
 	Port int `yaml:"port"`
 	// Model is passed to claude as --model. Empty means claude's default.
 	Model string `yaml:"model"`
+	// Resources is as in Agents.
+	Resources agent.Resources `yaml:"resources"`
 }
 
 // Agents is how the agents of one role run.
@@ -170,6 +172,9 @@ type Agents struct {
 	// Env are environment variables for the role's agents, over the
 	// project's env.
 	Env agent.Env `yaml:"env"`
+	// Resources is how much of the Mac the role's agents, and all they
+	// start, may take. Empty means the QoS clamp utility.
+	Resources agent.Resources `yaml:"resources"`
 }
 
 // Workspace is a project directory inside a cages repository.
@@ -292,6 +297,16 @@ func (w *Workspace) validate() error {
 	}
 	if p.Developer.Port != 0 && p.Developer.Port == p.Reviewer.Port {
 		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))
+	}
+	for role, r := range map[string]agent.Resources{"developer": p.Developer.Resources, "reviewer": p.Reviewer.Resources} {
+		if err := r.Check(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s.%w", ProjectFile, role, err))
+		}
+	}
+	if p.Planner != nil {
+		if err := p.Planner.Resources.Check(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: planner.%w", ProjectFile, err))
+		}
 	}
 	if err := gate.ValidateStops(p.Gate.Stops); err != nil {
 		errs = append(errs, fmt.Errorf("%s: gate.stops: %w", ProjectFile, err))

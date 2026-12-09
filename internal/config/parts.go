@@ -183,6 +183,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			AllowRead: append(append([]string{filepath.Join(base, ".git", "objects")}, DefaultAllowRead...), p.AllowRead...),
 			Path:      DefaultPath,
 			Env:       mergeEnv(p.Env, a.Env),
+			Resources: a.Resources,
 			Skills:    filepath.Join(w.ProjectDir, SkillsDir, skillRole[role]),
 		}
 		if role == DeveloperRole {
@@ -237,7 +238,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	if p.Planner != nil {
 		// No tasks: a planner's run is not a task, and has no task's
 		// worktree (ADR-061).
-		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model})
+		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model, Resources: p.Planner.Resources})
 		// env is for building and testing, which the planner does not do.
 		pc.Env = nil
 		pc.Tasks = agent.Tasks{}
