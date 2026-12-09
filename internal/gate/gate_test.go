@@ -408,8 +408,8 @@ func TestKeyPathsStillMeansAnyChange(t *testing.T) {
 	}
 }
 
-// release is tagpr's release pull request that may pass: CI passed, and it
-// changes CHANGELOG.md alone.
+// release is tagpr's release pull request that may pass: CI passed, and the
+// user approved its head.
 func release() PullRequest {
 	return PullRequest{
 		Number: 9, Repo: "yagihash/cage", Author: "yagihash-ghmint[bot]", Base: "main", DefaultBranch: "main", HeadSHA: head,

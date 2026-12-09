@@ -129,8 +129,9 @@ missing contains "the user has not approved the head commit of tagpr's release p
 }
 
 # The user's +1 on the pull request's body, bound to this head, stands for
-# the user's approval, also of their own pull request, and lifts the stops
-# for this pull request (ADR-065). Nothing else.
+# the user's approval, also of their own pull request (not of tagpr's
+# release pull request, above), and lifts the stops for this pull request
+# (ADR-065). Nothing else.
 missing contains msg if {
 	needs_user
 	input.author_is_user

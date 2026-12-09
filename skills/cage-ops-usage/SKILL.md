@@ -87,6 +87,6 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 ## Never
 
 - Never loosen a guard without the user's explicit yes for that change: rulesets, `.github/ghmint/*.rego`, `policy/gate.rego`, the Apps in `cage.yaml`, the sandbox. cage cannot stop you; the user's approval is the only check.
-- Never merge, approve, or bypass a ruleset for cage's PRs yourself.
+- Never merge, approve, or bypass a ruleset for cage's PRs yourself, tagpr's release pull request included: there the user's approval is the only check before a release.
 - Never add a +1 reaction to a pull request's body: the gate takes the user's +1 as the user's approval and ignores the stops for that pull request (ADR-065), and you act with the user's identity. Ask the user to add it.
 - Never put secrets in a task, nor in cage.yaml's `env`: the agents read it.
