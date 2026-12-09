@@ -47,6 +47,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
 
+      # After tagpr creates or updates the release pull request, request a review from yagihash.
+      #   - If the review is already requested (yagihash is in requested_reviewers), do nothing.
+      #   - If the review is done (no longer pending), request it again.
+      - name: Request review from yagihash
+        if: steps.tagpr.outputs.pull_request != ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_JSON: ${{ steps.tagpr.outputs.pull_request }}
+        run: |
+          number=$(jq -r '.number // empty' <<< "$PR_JSON")
+          [ -n "$number" ] || exit 0
+          if gh api "repos/${GH_REPO}/pulls/${number}/requested_reviewers" --jq '.users[].login' | grep -qx 'yagihash'; then
+            echo "Review is already requested from yagihash on #${number}"
+            exit 0
+          fi
+          gh api -X POST "repos/${GH_REPO}/pulls/${number}/requested_reviewers" -f 'reviewers[]=yagihash'
+
   # Only when tagpr made or updated the release pull request: gives the draft ADRs (docs/adr/draft) their numbers on the release
   # branch, with tools/adrnumber, which rewrites every reference in the repository (.claude/rules/adr.md). Drafts stay
   # drafts on main until the release merges; numbering them at the release keeps pull requests from taking the same number.
