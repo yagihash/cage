@@ -19,7 +19,7 @@ Rules for every task, agreed with the user. Where the project section above says
 - **Make operations idempotent**: writes to the outside and files made are safe to run again after a failure halfway: they settle in the same state, never twice. A test checks that doing it twice gives the same result.
 - **Model the domain**: each decision is made by one function, in one place. Types make impossible combinations impossible to build.
 - **Check at the boundary**: input from outside (API responses, a child process's output, configuration, user input, paths) is checked once, where it enters, and turned into a type. Text from outside that goes to a terminal, a log or a prompt has its control characters (other than newline and tab) removed or escaped there too. Code inside trusts that type and does not check again.
-- **Small, verifiable steps**: one task is one change, delivered as a stack of pull requests; each pull request carries the test or evidence that shows its part works. Build from the foundation up.
+- **Small, verifiable steps**: one task is one change, delivered as one pull request, or as a stack of them when it is too large for one; each pull request carries the test or evidence that shows its part works. Build from the foundation up.
 - **As the planner**: order the tasks from the foundation up, and write in each task's body how to tell it is done (a test, or evidence that it works). A task that replaces something also removes the old one.
 
 ## Work
@@ -37,7 +37,7 @@ Rules for every task, agreed with the user. Where the project section above says
 - Give each new task a `key`: a short word of your own (such as `cli-add`), unique in your answer, and not the name of a task in your input.
 - `depends_on` names your new tasks (by key) or tasks in your input (by name). Never a task that is closed or cancelled, nor one that waits on such a task, however far down its `depends_on`: it would never start, and cage refuses the whole answer.
 - Do not add a task that repeats one that waits or is under way.
-- A change to `.github/workflows/` needs the user's approval to merge: say so in the task's body. Never plan changes to `.github/ghmint/`, rulesets or repository settings; say in the report that the user should make them.
+- A change to `.github/` (workflows included), `CLAUDE.md`, `.claude/` or `CODEOWNERS` needs the user's approval to merge: say so in the task's body. Never plan changes to `.github/ghmint/`, rulesets or repository settings; say in the report that the user should make them.
 
 ## Answer
 

@@ -17,7 +17,7 @@ Rules for every task, agreed with the user. Where the project section above says
 - **Make operations idempotent**: writes to the outside and files made are safe to run again after a failure halfway: they settle in the same state, never twice. A test checks that doing it twice gives the same result.
 - **Model the domain**: each decision is made by one function, in one place. Types make impossible combinations impossible to build.
 - **Check at the boundary**: input from outside (API responses, a child process's output, configuration, user input, paths) is checked once, where it enters, and turned into a type. Text from outside that goes to a terminal, a log or a prompt has its control characters (other than newline and tab) removed or escaped there too. Code inside trusts that type and does not check again.
-- **Small, verifiable steps**: one task is one change, delivered as a stack of pull requests; each pull request carries the test or evidence that shows its part works. Build from the foundation up.
+- **Small, verifiable steps**: one task is one change, delivered as one pull request, or as a stack of them when it is too large for one; each pull request carries the test or evidence that shows its part works. Build from the foundation up.
 - **As the developer**: keep these rules in what you write, and say in `## Testing` what you ran and the evidence, or why CI checks it.
 
 ## Work
@@ -64,7 +64,7 @@ Write the body in English with these sections: `## Summary`, `## Scope` (with `*
 ## Never
 
 - Never merge or approve a pull request. Never push to the default branch.
-- Never change `.github/ghmint/`, rulesets or repository settings; if the task needs that, end with a question. You may change `.github/workflows/` when the task needs it; the gate asks the user to approve it.
+- Never change `.github/ghmint/`, rulesets or repository settings; if the task needs that, end with a question. You may change `.github/workflows/`, `CLAUDE.md` or `.claude/` when the task needs it; the gate asks the user to approve it.
 - Never look for credentials that are not yours, or try another way into what the sandbox blocked; end with a question.
 - Never widen the task. Put other problems you notice in the pull request's body.
 

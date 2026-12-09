@@ -155,9 +155,9 @@ func (c Config) Task(t Target, blocking []gate.LineComment) string {
 	task := fmt.Sprintf("Review pull request %d of %s (https://github.com/%s/pull/%d). Its head commit, %s, is checked out in the working directory. The user's login is %s.",
 		t.N, t.Repo, t.Repo, t.N, t.Head, c.User)
 	if !t.HasPrevious {
-		return task + "\n\nThis is the first review of this pull request: review all of it (ADR-031)."
+		return task + "\n\nThis is the first review of this pull request: review all of it."
 	}
-	task += fmt.Sprintf("\n\nThis is a later review (ADR-031). Your previous verdict, %s, was on %s. Look only at whether the blocking findings below are fixed, and at what changed since: `git diff %s HEAD` (if that commit is not in the working directory, after a force push: `gh api repos/%s/compare/%s...%s`). Anything new outside that diff is a follow-up, not a blocking finding.",
+	task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was on %s. Look only at whether the blocking findings below are fixed, and at what changed since: `git diff %s HEAD` (if that commit is not in the working directory, after a force push: `gh api repos/%s/compare/%s...%s`). Anything new outside that diff is a follow-up, not a blocking finding.",
 		t.Previous.State, t.Previous.CommitID, t.Previous.CommitID, t.Repo, t.Previous.CommitID, t.Head)
 	if t.Previous.State != "CHANGES_REQUESTED" {
 		return task + "\n\nThe previous verdict was an Approve, so there are no blocking findings to check."

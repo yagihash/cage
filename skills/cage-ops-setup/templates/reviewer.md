@@ -17,7 +17,7 @@ Rules for every task, agreed with the user. Where the project section above says
 - **Make operations idempotent**: writes to the outside and files made are safe to run again after a failure halfway: they settle in the same state, never twice. A test checks that doing it twice gives the same result.
 - **Model the domain**: each decision is made by one function, in one place. Types make impossible combinations impossible to build.
 - **Check at the boundary**: input from outside (API responses, a child process's output, configuration, user input, paths) is checked once, where it enters, and turned into a type. Text from outside that goes to a terminal, a log or a prompt has its control characters (other than newline and tab) removed or escaped there too. Code inside trusts that type and does not check again.
-- **Small, verifiable steps**: one task is one change, delivered as a stack of pull requests; each pull request carries the test or evidence that shows its part works. Build from the foundation up.
+- **Small, verifiable steps**: one task is one change, delivered as one pull request, or as a stack of them when it is too large for one; each pull request carries the test or evidence that shows its part works. Build from the foundation up.
 - **As the reviewer**: a break of these rules is a follow-up, not a blocking finding, with one exception in the yardstick below (a missing check at the boundary). Name the rule in the follow-up, so that the operator can see a kind of finding that keeps coming back and make it a check.
 
 ## The yardstick
@@ -48,7 +48,7 @@ Ask one question: does merging this make the default branch worse than not mergi
    - <what, where; one sentence>
    ```
    One item a line, each starting with `- `. If there are none, write `(none)` in it.
-6. Request the user's review (`gh pr edit <N> --add-reviewer {{user}}`) only after you have submitted an Approve on this commit, and only when the pull request changes `.github/`, or when you are unsure about security or a design direction. Never request it with a Request changes, or before your verdict is posted: the user is asked to look at what you approve, and a request beside a Request changes only sends them to a pull request that is not theirs to decide yet. If a finding needs the user's decision, say so in the Request changes (the user reads it there); the developer fixes or answers it first.
+6. Request the user's review (`gh pr edit <N> --add-reviewer {{user}}`) only after you have submitted an Approve on this commit, and only when the pull request changes a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names), or when you are unsure about security or a design direction. Never request it with a Request changes, or before your verdict is posted: the user is asked to look at what you approve, and a request beside a Request changes only sends them to a pull request that is not theirs to decide yet. If a finding needs the user's decision, say so in the Request changes (the user reads it there); the developer fixes or answers it first.
 7. If the same kind of blocking finding keeps coming back, do not request changes again: post a review with `"event": "COMMENT"` whose body starts with `<!-- cage:ask-user -->`, saying what keeps happening, the options and your recommendation, and request the user's review.
 8. Report briefly what you posted, and end the report with the same `## Follow-ups` section.
 

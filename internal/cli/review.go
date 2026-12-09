@@ -118,7 +118,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		// the gate want the user's approval for good (ADR-029).
 		GiveUp: func(ctx context.Context, t review.Target) error { return giveUp(ctx, ac, t) },
 		HandOver: func(ctx context.Context, t review.Target) error {
-			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request (ADR-031). The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for (ADR-029).\n\n🤖 Posted by cage review"); err != nil {
+			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request. The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for.\n\n🤖 Posted by cage review"); err != nil {
 				return err
 			}
 			// The user's own pull request cannot be asked about; the
