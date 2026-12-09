@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.18.6](https://github.com/yagihash/cage/compare/v0.18.5...v0.18.6) - 2026-12-09
+
+### Features
+- feat(agent): run the agents under a QoS clamp, utility by default by @yagihash in https://github.com/yagihash/cage/pull/301
+### Bug Fixes
+- fix(prompts): name every place the gate holds, drop ADR numbers from agent text by @yagihash in https://github.com/yagihash/cage/pull/303
+
 ## [v0.18.5](https://github.com/yagihash/cage/compare/v0.18.4...v0.18.5) - 2026-12-09
 
 ### Features
