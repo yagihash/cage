@@ -40,11 +40,11 @@ func prProject(t *testing.T, approve bool) (dir, body string) {
 func prGH(login, pr string, posted *[]string) func(context.Context, ...string) ([]byte, error) {
 	return func(_ context.Context, args ...string) ([]byte, error) {
 		switch a := strings.Join(args, " "); {
-		case a == "api user --jq .login":
+		case a == "api --hostname github.com user --jq .login":
 			return []byte(login + "\n"), nil
-		case a == "api repos/yagihash/rivus/pulls/7":
+		case a == "api --hostname github.com repos/yagihash/rivus/pulls/7":
 			return []byte(pr), nil
-		case strings.HasPrefix(a, "api --method POST repos/yagihash/rivus/pulls/7/reviews "):
+		case strings.HasPrefix(a, "api --hostname github.com --method POST repos/yagihash/rivus/pulls/7/reviews "):
 			*posted = append(*posted, a)
 			return []byte("{}"), nil
 		}
@@ -81,6 +81,13 @@ func TestPRRequestChangesFromStdin(t *testing.T) {
 	}
 	if len(posted) != 1 || !strings.Contains(posted[0], "-f event=REQUEST_CHANGES -f body=Fix the test.") {
 		t.Errorf("posted %q", posted)
+	}
+}
+
+func TestPRUnknownSubcommand(t *testing.T) {
+	env, _, errb := testEnv(t.TempDir())
+	if code := Main(context.Background(), []string{"cage", "pr", "aprove", "7", "0123456", "f"}, env); code == 0 || !strings.Contains(errb.String(), "usage: cage pr approve") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
 	}
 }
 

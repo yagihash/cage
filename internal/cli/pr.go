@@ -35,8 +35,11 @@ func runPR(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	event := map[string]string{"approve": "APPROVE", "request-changes": "REQUEST_CHANGES"}[sub]
 	if event == "" {
-		if err := parseAll(newFlagSet(env, "pr", "cage pr", prUsage), args); err != nil {
-			return err
+		if sub == "" {
+			// Without a subcommand, only the help is answered.
+			if err := parseAll(newFlagSet(env, "pr", "cage pr", prUsage), args); err != nil {
+				return err
+			}
 		}
 		return errors.New(prUsage)
 	}
@@ -79,14 +82,14 @@ func runPR(ctx context.Context, env Env, args []string) error {
 		return errors.New("the review's text is empty")
 	}
 
-	out, err := env.gh(ctx, "api", "user", "--jq", ".login")
+	out, err := env.gh(ctx, "api", "--hostname", "github.com", "user", "--jq", ".login")
 	if err != nil {
 		return err
 	}
 	if login := strings.TrimSpace(string(out)); !strings.EqualFold(login, p.GitHub.User) {
 		return fmt.Errorf("gh is logged in as %s, not the user %s of %s", login, p.GitHub.User, config.ProjectFile)
 	}
-	out, err = env.gh(ctx, "api", "repos/"+r+"/pulls/"+n)
+	out, err = env.gh(ctx, "api", "--hostname", "github.com", "repos/"+r+"/pulls/"+n)
 	if err != nil {
 		return err
 	}
@@ -118,7 +121,7 @@ func runPR(ctx context.Context, env Env, args []string) error {
 	}
 	// The review names the commit, so a push after the read cannot make
 	// it count for a head that was not read.
-	if _, err := env.gh(ctx, "api", "--method", "POST", "repos/"+r+"/pulls/"+n+"/reviews",
+	if _, err := env.gh(ctx, "api", "--hostname", "github.com", "--method", "POST", "repos/"+r+"/pulls/"+n+"/reviews",
 		"-f", "commit_id="+pr.Head.SHA, "-f", "event="+event, "-f", "body="+string(body)); err != nil {
 		return err
 	}
