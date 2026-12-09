@@ -137,7 +137,7 @@ func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
 // question. A resumed session is given the new title and body; a new session
 // is given the task already, by freshMessage.
 func revisedMessage(t state.Task, withTask bool) string {
-	msg := "The task was revised after your design question: the decision is in it. Carry on from your pull request and work to the revised task."
+	msg := "The task was revised after your question: the answer is in it. Carry on from your pull requests, if any, and work to the revised task."
 	if withTask {
 		msg += "\n\nThe task now reads:\n\n" + t.Title + bodyOf(t)
 	}
