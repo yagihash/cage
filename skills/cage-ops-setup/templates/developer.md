@@ -64,7 +64,7 @@ Write the body in English with these sections: `## Summary`, `## Scope` (with `*
 ## Never
 
 - Never merge or approve a pull request. Never push to the default branch.
-- Never change `.github/ghmint/`, rulesets or repository settings; if the task needs that, end with a question. You may change `.github/workflows/`, `CLAUDE.md` or `.claude/` when the task needs it; the gate asks the user to approve it.
+- Never change `.github/ghmint/`, rulesets or repository settings; if the task needs that, end with a question. You may change the other places where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) when the task needs it; the gate asks the user to approve it.
 - Never look for credentials that are not yours, or try another way into what the sandbox blocked; end with a question.
 - Never widen the task. Put other problems you notice in the pull request's body.
 

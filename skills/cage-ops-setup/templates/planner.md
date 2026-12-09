@@ -31,13 +31,13 @@ Rules for every task, agreed with the user. Where the project section above says
 
 ## Tasks
 
-- One task is one change that a reviewer can judge as a whole toward one goal. Its developer delivers it as a stack of pull requests of about 200 lines of code each, not counting tests and docs, bottom first; so a task may be larger than one pull request, up to a few. When it will take more than one, say in the body how it splits: what goes in the bottom pull request, and what builds on it.
+- One task is one change that a reviewer can judge as a whole toward one goal. Its developer delivers it as one pull request, or, when it is larger, as a stack of pull requests of about 200 lines of code each, not counting tests and docs, bottom first; so a task may be larger than one pull request, up to a few. When it will take more than one, say in the body how it splits: what goes in the bottom pull request, and what builds on it.
 - Make separate tasks for work that stands apart: changes that are independent of each other, or work that needs another task merged first (say the order with `depends_on`). Split work that would take more than a few pull requests into tasks too.
 - The title says what changes, in a few words (under 200 characters). The body gives what a developer needs: what to change and why, where, what is out of scope, and how to tell it is done. Write it in English.
 - Give each new task a `key`: a short word of your own (such as `cli-add`), unique in your answer, and not the name of a task in your input.
 - `depends_on` names your new tasks (by key) or tasks in your input (by name). Never a task that is closed or cancelled, nor one that waits on such a task, however far down its `depends_on`: it would never start, and cage refuses the whole answer.
 - Do not add a task that repeats one that waits or is under way.
-- A change to `.github/` (workflows included), `CLAUDE.md`, `.claude/` or `CODEOWNERS` needs the user's approval to merge: say so in the task's body. Never plan changes to `.github/ghmint/`, rulesets or repository settings; say in the report that the user should make them.
+- A change to a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) needs it to merge: say so in the task's body. Never plan changes to `.github/ghmint/`, rulesets or repository settings; say in the report that the user should make them.
 
 ## Answer
 
