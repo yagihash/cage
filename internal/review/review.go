@@ -42,6 +42,9 @@ type Watcher struct {
 	Repositories []string
 	// Reviewer is the reviewer App's login.
 	Reviewer string
+	// Tagpr is the login of the App that runs tagpr: its release pull
+	// request is not reviewed (gate.IsRelease). Empty means none.
+	Tagpr string
 	// Launch runs the reviewer on t and returns when it has finished.
 	// started says whether the reviewer itself ran: a failure before it
 	// (a fetch) is tried again next round without counting.
@@ -203,6 +206,12 @@ func (w *Watcher) round(ctx context.Context) error {
 			key := Target{Repo: repo, N: n, Head: pr.HeadSHA}
 			current[key] = true
 			t := key
+			if gate.IsRelease(pr, w.Tagpr) {
+				if w.DryRun {
+					fmt.Fprintf(w.Out, "%s is tagpr's release pull request: not reviewed\n", t)
+				}
+				continue // the gate asks for no review of it
+			}
 			if !Waits(pr, w.Reviewer) {
 				w.askUser(ctx, pr, t)
 				continue

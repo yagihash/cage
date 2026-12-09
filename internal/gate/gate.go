@@ -78,6 +78,8 @@ type Dismissal struct {
 // PullRequest is what the gate reads about one pull request.
 type PullRequest struct {
 	Number int
+	// Repo is the repository the pull request is in (owner/name), as read.
+	Repo string
 	// State is StateOpen, StateMerged or StateClosed (closed without
 	// merging), as read. Empty means it was not read.
 	State         string
@@ -158,6 +160,9 @@ type Who struct {
 	User string
 	// Reviewer is the reviewer App's login, such as yagihash-cage-reviewer[bot].
 	Reviewer string
+	// Tagpr is the login of the App that runs tagpr, whose release pull
+	// request is not reviewed (IsRelease). Empty means none.
+	Tagpr string
 }
 
 // Decision is the gate's answer for one head commit.
@@ -261,6 +266,7 @@ type input struct {
 	AuthorIsUser           bool     `json:"author_is_user"`
 	UserPlusOne            bool     `json:"user_plus_one"`
 	UserPlusOneUnbound     bool     `json:"user_plus_one_unbound"`
+	Release                bool     `json:"release"`
 	Files                  []string `json:"files"`
 	Changes                []change `json:"changes"`
 	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
@@ -314,6 +320,7 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
 		UserPlusOne:            pr.PlusOne,
 		UserPlusOneUnbound:     pr.PlusOneLooked && !pr.PlusOne && len(pr.PlusOnes[strings.ToLower(g.who.User)]) > 0,
+		Release:                IsRelease(pr, g.who.Tagpr),
 		Files:                  append([]string{}, pr.Files...),
 		Changes:                []change{},
 		UnmergedDependencies:   []int{},
@@ -392,6 +399,21 @@ func strings_(v any) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
+}
+
+// releaseBranch begins the name of tagpr's release branch (tagpr-from-v1.2.3).
+const releaseBranch = "tagpr-from-"
+
+// IsRelease reports whether pr is tagpr's release pull request: app (the
+// login of the App that runs tagpr) opened it, and its head is a
+// tagpr-from-* branch of the repository itself (a fork's is not). With app
+// empty, no pull request is. The reviewer does not review it, and the gate
+// passes it on CI while it changes CHANGELOG.md alone; any other change
+// needs the user's +1, since another App's push to the branch could have
+// made it.
+func IsRelease(pr PullRequest, app string) bool {
+	return app != "" && strings.EqualFold(pr.Author, app) &&
+		strings.HasPrefix(pr.HeadRef, releaseBranch) && pr.Repo != "" && strings.EqualFold(pr.HeadRepo, pr.Repo)
 }
 
 // Standing returns the state of login's standing review: its last review

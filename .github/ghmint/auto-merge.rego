@@ -7,6 +7,9 @@ package ghmint
 issuer := "https://token.actions.githubusercontent.com"
 
 # Enabling auto-merge needs write access to the contents; GitHub then merges as this App.
+# This App may also be cage.yaml's gate.tagpr_app, whose tagpr-from-* pull requests are not reviewed
+# (ADR-20261208T161220Z-4705b89e): auto-merge.yml must only pass a pull request's number to gh pr merge,
+# and never push a branch or open a pull request with this token.
 permissions := {"contents": "write", "pull_requests": "write"}
 
 # Only that workflow, as defined on main (pull_request_target runs the default branch's definition, which a pull request

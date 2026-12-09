@@ -296,6 +296,39 @@ func TestWritePartsWithStops(t *testing.T) {
 	}
 }
 
+// cage.yaml's gate.tagpr_app goes to gate.yaml and review.yaml, and one
+// that is no App slug is refused.
+func TestWritePartsWithTheTagprApp(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngate: {tagpr_app: yagihash-ghmint}\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, err := gate.LoadConfig(ps.Gate); err != nil || g.TagprApp != "yagihash-ghmint" {
+		t.Errorf("gate.yaml: %q, %v", g.TagprApp, err)
+	}
+	if r, err := review.LoadConfig(ps.Review); err != nil || r.TagprApp != "yagihash-ghmint" {
+		t.Errorf("review.yaml: %q, %v", r.TagprApp, err)
+	}
+	bad := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngate: {tagpr_app: \"yagihash-ghmint[bot]\"}\n"+agents)
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "gate.tagpr_app") {
+		t.Errorf("a login, not a slug: %v", err)
+	}
+	own := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngate: {tagpr_app: "+w.Project.GitHub.Apps.Developer.Slug+"}\n"+agents)
+	if _, err := Load(own); err == nil || !strings.Contains(err.Error(), "is the developer App") {
+		t.Errorf("cage's own App: %v", err)
+	}
+}
+
 func TestEveryRoleHasASkillsDirectoryAndOnlyTheDeveloperHasDefaults(t *testing.T) {
 	for _, role := range []string{DeveloperRole, ReviewerRole, PlannerRole} {
 		if skillRole[role] == "" {
