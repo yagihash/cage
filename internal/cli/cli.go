@@ -392,8 +392,9 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 		for _, kv := range l.Env {
 			fmt.Fprintf(env.Stdout, "  %s \\\n", shellQuote(kv))
 		}
-		fmt.Fprintf(env.Stdout, "  %s", shellQuote(exe))
-		for _, a := range l.Args {
+		name, args := l.Resources.Command(exe, l.Args)
+		fmt.Fprintf(env.Stdout, "  %s", shellQuote(name))
+		for _, a := range args {
 			fmt.Fprintf(env.Stdout, " %s", shellQuote(a))
 		}
 		fmt.Fprintln(env.Stdout)

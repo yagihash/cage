@@ -250,6 +250,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 - ユーザーの環境にならって渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。gitleaks の hook は cage が書くもので、ユーザーの hook と違い、gitleaks がないときも commit を止める（[ADR-070](./adr/070.md)）。
 - ユーザーの skills は渡さない。エージェント向けに作り直した skills を、`cages/<project>/` か、全プロジェクト共通の `_shared/` に置く。
 - ユーザーの permissions の拒否（`npx` などのパッケージマネージャー）は持ち込まない。sandbox で制御する。
+- エージェントは、ユーザーの Mac を取り切らないよう、macOS の `taskpolicy` の QoS の上限の下で動く（[ADR-20261209T152357Z-350f81e0](./adr/draft/20261209T152357Z-350f81e0.md)）。上限は、エージェントが起動するもの（ビルド、テスト、git）にも引き継がれる。既定は `utility` で、`cage.yaml` の役ごとの `resources`（`qos: utility|background|maintenance|off`、`io: throttle`）で変えられる。上限は引き継がれる既定で、子が自分で付け直せば `utility` に戻せる。launchd を通して動くものには効かない。
 
 ## コミット
 

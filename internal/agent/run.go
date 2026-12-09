@@ -155,7 +155,15 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	}
 	// Not CommandContext: cancelling would SIGKILL the agent, and the
 	// context ends on Ctrl-C.
-	cmd := exec.Command(exe, l.Args...)
+	// Under the resources' policy, which all the agent starts inherits:
+	// its builds and tests must not take the Mac from the user.
+	// taskpolicy would start a missing claude and fail with a message that
+	// does not name it.
+	if _, err := os.Stat(exe); err != nil {
+		return 0, fmt.Errorf("claude: %w", err)
+	}
+	name, args := l.Resources.Command(exe, l.Args)
+	cmd := exec.Command(name, args...)
 	cmd.Env = l.Env
 	cmd.Dir = l.Worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr

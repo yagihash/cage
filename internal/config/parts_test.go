@@ -306,6 +306,38 @@ func TestALeftOverTagprAppLoads(t *testing.T) {
 	}
 }
 
+// A role's resources go to its agent.yaml; a value cage does not know is
+// refused.
+func TestWritePartsWithResources(t *testing.T) {
+	project := "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "developer: {port: 18201}", "developer: {port: 18201, resources: {qos: background, io: throttle}}", 1)
+	dir := writeWorkspace(t, validRoot, project)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := agent.LoadConfig(ps.Developer)
+	if err != nil || dev.Resources != (agent.Resources{QoS: "background", IO: "throttle"}) {
+		t.Errorf("developer: %+v, %v", dev.Resources, err)
+	}
+	rev, err := agent.LoadConfig(ps.Reviewer)
+	if err != nil || rev.Resources != (agent.Resources{}) || rev.Resources.Clamp() != "utility" {
+		t.Errorf("reviewer: %+v, %v", rev.Resources, err)
+	}
+	bad := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+strings.Replace(agents, "reviewer: {port: 18202}", "reviewer: {port: 18202, resources: {qos: fast}}", 1))
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "reviewer.resources.qos") {
+		t.Errorf("an unknown qos: %v", err)
+	}
+}
+
 func TestEveryRoleHasASkillsDirectoryAndOnlyTheDeveloperHasDefaults(t *testing.T) {
 	for _, role := range []string{DeveloperRole, ReviewerRole, PlannerRole} {
 		if skillRole[role] == "" {
