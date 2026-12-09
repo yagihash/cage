@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.18.3](https://github.com/yagihash/cage/compare/v0.18.2...v0.18.3) - 2026-12-09
+
+### Features
+- feat(gate): pass tagpr's release pull request without a review by @yagihash in https://github.com/yagihash/cage/pull/289
+- docs(skills): move tagpr to a ghmint token in setup, and ship auto-merge's jactionlint baseline by @yagihash in https://github.com/yagihash/cage/pull/290
+
 ## [v0.18.2](https://github.com/yagihash/cage/compare/v0.18.1...v0.18.2) - 2026-12-08
 
 ### Bug Fixes
