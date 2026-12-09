@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.4](https://github.com/yagihash/cage/compare/v0.18.3...v0.18.4) - 2026-12-09
+
+### Features
+- feat(gate): tagpr's release pull request needs the user's approval by @yagihash in https://github.com/yagihash/cage/pull/293
+
 ## [v0.18.3](https://github.com/yagihash/cage/compare/v0.18.2...v0.18.3) - 2026-12-09
 
 ### Features
