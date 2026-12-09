@@ -37,6 +37,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 - `cage project info`: the project's fixed facts as JSON. Use these values; never look them up or guess them.
 - `cage project check [--json]`: each GitHub-side condition as holds, fails or undecided.
 - `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a task in `review_stuck` and starts the reviewer on its heads again. A task may have a stack of pull requests, on `cage/<name>/1`, `/2`, … (a task from before stacks has the one branch `cage/<name>`): it is ready when all of them are, and it ends when none is open, `merged` if all the developer ended as ready on merged, `closed` if one of them closed without a merge; `cage task show` lists the ready head of each. Tasks are the developers' work only: reviews are not tasks (ADR-062). `cage review list` shows the reviews under way and the heads cage review gave up on; `cage review retry OWNER/NAME#N` starts the reviewer again for a pull request that has no task (the user's own, for example). Never touch the store's files.
+- `cage pr approve|request-changes [-R owner/name] PR HEAD BODY_FILE`: only with `operator: {approve: true}` in `cage.yaml`, review a task's PR in the user's place (see "Reviewing in the user's place").
 - `cage up`: runs the project in the foreground until Ctrl-C (or SIGINT/SIGTERM to its PID). The first stop pauses the running developers at the end of their current tool (a long command such as a test run goes to its end first; a task that waits for CI has no developer running) and logs which it waits for; a second stop ends them now. Their tasks resume at the next `cage up`, and the stopped run does not count against the task. While it waits, a new `cage up` fails on the dispatch lock.
 
 ## What you do without asking
@@ -84,9 +85,17 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 - `cage up` will not start: run `cage project check` and fix what does not hold with the cage-ops-setup skill.
 - The queue runs dry with a planner: `cage task list` prints the planner's state on stderr. `wait` or `reached`: it waits for a change (goals.md, a task added or ended); `stopped after N failed runs`: its answers could not be written (see `logs/up.log` and `state/planner/`), and a change of goals.md starts it again. Without `goals.md`, it is not started.
 
+## Reviewing in the user's place
+
+Only when the project's `cage.yaml` has `operator: {approve: true}`: the user has left the review of the task PRs that wait for them to you. Without it, ask the user; never set it yourself without the user's yes.
+- Which PRs: task PRs (`cage/*`) whose `cage/gate` says the user has not approved the head, or that request the user's review. Not tagpr's release PR, nor the user's own, nor another tool's (renovate): `cage pr` refuses them. The user may narrow it further (for example, keep guard-loosening changes for themselves); keep to what they said.
+- Read the whole diff at the head, the PR's description, the reviewer's review and the gate's text, against the task and `goals.md`: tests not deleted or weakened, no secret, workflow permissions kept minimal, actions pinned.
+- Write the review's text (what you read, and why it passes or what to change) to a file first, then run `cage pr approve PR HEAD FILE` in the project directory, HEAD being the commit you read. A blocking point is `cage pr request-changes`, which wakes the developer. After a new push, read and review again.
+- Tell the user each review in a line, and say so when one loosened a guard.
+
 ## Never
 
 - Never loosen a guard without the user's explicit yes for that change: rulesets, `.github/ghmint/*.rego`, `policy/gate.rego`, the Apps in `cage.yaml`, the sandbox. cage cannot stop you; the user's approval is the only check.
-- Never merge, approve, or bypass a ruleset for cage's PRs yourself, tagpr's release pull request included: there the user's approval is the only check before a release.
+- Never merge or bypass a ruleset for cage's PRs yourself. Never approve one, except with `cage pr` where the project lets you (above); never tagpr's release pull request: there the user's approval is the only check before a release.
 - Never add a +1 reaction to a pull request's body: the gate takes the user's +1 as the user's approval and ignores the stops for that pull request (ADR-065), and you act with the user's identity. Ask the user to add it.
 - Never put secrets in a task, nor in cage.yaml's `env`: the agents read it.

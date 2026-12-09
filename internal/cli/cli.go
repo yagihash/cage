@@ -181,6 +181,7 @@ func init() {
 		"project":    {"print the facts a project's setup fills in (project info), or check its GitHub side (project check; ADR-053)", runProject},
 		"agent":      {"run Claude Code for a role in its sandbox (agent run)", runAgent},
 		"task":       {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
+		"pr":         {"review a cage task's pull request in the user's place, where cage.yaml lets the operator (pr approve, pr request-changes)", runPR},
 		"key":        {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":      {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
 		"jwks":       {"export the JWKS and the OIDC discovery document", runJWKS},

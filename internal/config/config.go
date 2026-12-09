@@ -124,6 +124,17 @@ type Project struct {
 	Planner *Planner `yaml:"planner"`
 	// Gate is what the gate does besides its checks.
 	Gate Gate `yaml:"gate"`
+	// Operator is what the user lets the operator do in their place.
+	Operator Operator `yaml:"operator"`
+}
+
+// Operator is what the user lets the operator do in their place, with the
+// user's own GitHub login.
+type Operator struct {
+	// Approve lets the operator review cage's pull requests in the user's
+	// place, with cage pr approve and cage pr request-changes. False means
+	// the commands refuse.
+	Approve bool `yaml:"approve"`
 }
 
 // Gate is the project's settings of the gate.

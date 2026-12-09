@@ -26,6 +26,7 @@ var subcommands = map[string][]string{
 	"project": {"info", "check"},
 	"skill":   {"check"},
 	"review":  {"follow-ups", "retry", "list"},
+	"pr":      {"approve", "request-changes"},
 }
 
 // Flags whose value is one of a few words, or the name of a task.
