@@ -421,19 +421,8 @@ func release() PullRequest {
 	}
 }
 
-const tagpr = "yagihash-ghmint[bot]"
-
-func newReleaseGate(t *testing.T, p *policy.Module) *Gate {
-	t.Helper()
-	g, err := New(context.Background(), Who{User: user, Reviewer: reviewer, Tagpr: tagpr}, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return g
-}
-
 func TestReleasePullRequest(t *testing.T) {
-	g := newReleaseGate(t, &policy.Module{Name: "cage.rego", Source: `package cage.project
+	g := newGate(t, &policy.Module{Name: "cage.rego", Source: `package cage.project
 
 key_paths := {"docs/adr/**"}
 key_paths_existing := {"CHANGELOG.md"}
@@ -460,7 +449,8 @@ max_code_lines := 10
 		"no file":               {func(p *PullRequest) { p.Files, p.Changes = []string{}, nil }, true, ""},
 		"a fork's tagpr branch": {func(p *PullRequest) { p.HeadRepo = "someone/cage" }, false, "reviewer has not approved"},
 		"another branch":        {func(p *PullRequest) { p.HeadRef = "feat/tagpr-from-v1" }, false, "reviewer has not approved"},
-		"another author":        {func(p *PullRequest) { p.Author = dev }, false, "reviewer has not approved"},
+		"another author":        {func(p *PullRequest) { p.Author = dev }, true, ""},
+		"the user's own":        {func(p *PullRequest) { p.Author, p.PlusOne = user, true }, false, "cannot approve it: let tagpr open"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pr := release()
@@ -472,7 +462,10 @@ max_code_lines := 10
 			if c.missing != "" && !slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, c.missing) }) {
 				t.Errorf("missing = %q, want one with %q", d.Missing, c.missing)
 			}
-			if IsRelease(pr, tagpr) && (len(d.KeyFiles) > 0 || !d.NeedsUser) {
+			if IsRelease(pr) && slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, "+1 its description") }) {
+				t.Errorf("a release asks for a +1: %q", d.Missing)
+			}
+			if IsRelease(pr) && (len(d.KeyFiles) > 0 || !d.NeedsUser) {
 				t.Errorf("a release names key places: %q, or needs no user %v", d.KeyFiles, d.NeedsUser)
 			}
 		})
@@ -480,7 +473,7 @@ max_code_lines := 10
 }
 
 func TestAStopHoldsTheReleasePullRequest(t *testing.T) {
-	g := newReleaseGate(t, nil)
+	g := newGate(t, nil)
 	d, err := g.Decide(context.Background(), release(), []Stop{{Source: "the monitor", Reason: "stopped"}})
 	if err != nil {
 		t.Fatal(err)
@@ -491,22 +484,17 @@ func TestAStopHoldsTheReleasePullRequest(t *testing.T) {
 }
 
 func TestIsRelease(t *testing.T) {
-	if !IsRelease(release(), tagpr) {
+	if !IsRelease(release()) {
 		t.Error("tagpr's release pull request is not one")
 	}
-	if IsRelease(release(), "") {
-		t.Error("with no tagpr App, a pull request is one")
-	}
 	pr := release()
-	pr.Repo = ""
-	if IsRelease(pr, tagpr) {
-		t.Error("a pull request of an unknown repository is one")
+	pr.Author = "github-actions[bot]"
+	if !IsRelease(pr) {
+		t.Error("a release pull request opened with GITHUB_TOKEN is not one")
 	}
-}
-
-func TestWithoutATagprAppTheReleaseIsReviewed(t *testing.T) {
-	d := decide(t, newGate(t, nil), release())
-	if d.Pass || !slices.Contains(d.Missing, "the reviewer has not approved the head commit") {
-		t.Fatalf("missing = %q, want the reviewer's approval", d.Missing)
+	pr = release()
+	pr.Repo = ""
+	if IsRelease(pr) {
+		t.Error("a pull request of an unknown repository is one")
 	}
 }

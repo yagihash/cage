@@ -107,14 +107,14 @@ func TestRoundReviewsWhatWaitsAndGivesUp(t *testing.T) {
 }
 
 func TestRoundSkipsTagprsRelease(t *testing.T) {
-	const tagpr = "yagihash-ghmint[bot]"
-	release := gate.PullRequest{HeadSHA: "a", CIOK: true, Repo: "o/r", Author: tagpr, HeadRepo: "o/r", HeadRef: "tagpr-from-v1.2.3"}
-	byDev, fork := release, release
-	byDev.HeadSHA, byDev.Author = "b", "yagihash-cage-developer[bot]"
+	release := gate.PullRequest{HeadSHA: "a", CIOK: true, Repo: "o/r", Author: "yagihash-ghmint[bot]", HeadRepo: "o/r", HeadRef: "tagpr-from-v1.2.3"}
+	byActions, fork, other := release, release, release
+	byActions.HeadSHA, byActions.Author = "b", "github-actions[bot]"
 	fork.HeadSHA, fork.HeadRepo = "c", "x/r"
-	f := &fakeReader{pulls: map[int]gate.PullRequest{1: release, 2: byDev, 3: fork}}
+	other.HeadSHA, other.HeadRef = "d", "feat/tagpr-from-v1"
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: release, 2: byActions, 3: fork, 4: other}}
 	var launched []string
-	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Tagpr: tagpr, Log: quiet(),
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
 		Launch: func(_ context.Context, t Target) (bool, error) {
 			launched = append(launched, t.String())
 			return true, nil
@@ -123,15 +123,8 @@ func TestRoundSkipsTagprsRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(launched)
-	if want := "o/r#2@b o/r#3@c"; strings.Join(launched, " ") != want {
+	if want := "o/r#3@c o/r#4@d"; strings.Join(launched, " ") != want {
 		t.Errorf("launched %v, want %s", launched, want)
-	}
-	w.Tagpr, launched = "", nil
-	if err := w.Round(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(launched, "o/r#1@a") {
-		t.Errorf("with no tagpr App, the release was not reviewed: %v", launched)
 	}
 }
 

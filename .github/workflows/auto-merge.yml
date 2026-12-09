@@ -11,8 +11,8 @@ name: auto-merge
 #
 # A release pull request of tagpr (its head is a tagpr-from-* branch of this repository) never gets auto-merge, and has it
 # turned off: merging it publishes a release, which the user decides. With tagpr's pushes made by an App's token, its pull
-# request runs CI, and the gate passes it like any other (or, for the App that runs tagpr, on CI and the user's approval
-# of its head); only this keeps it from merging by itself. tagpr updates its one release pull request by a push,
+# request runs CI, and the gate passes it on CI and the user's approval of its head; only this keeps it from merging by
+# itself. tagpr updates its one release pull request by a push,
 # so a push to it (synchronize) turns auto-merge off too: one turned on before this rule is not kept. A project's own
 # workflow that merges pull requests must leave this one alone as well.
 #

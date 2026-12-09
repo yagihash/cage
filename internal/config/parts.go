@@ -191,7 +191,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		return c
 	}
 	reviewCfg := review.Config{
-		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, TagprApp: p.Gate.TagprApp, Agent: ps.Reviewer, Role: ReviewerRole,
+		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
 		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
 		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(),
 	}
@@ -228,7 +228,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		{ps.Reviewer, agentFor(ReviewerRole, p.Reviewer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Gate, gate.Config{
 			GitHub: gh, User: who.User, Reviewer: who.Apps.Reviewer.Slug, App: who.Apps.Gate.Slug, TokenPolicy: gatePolicy, Policy: policyPath,
-			Tasks: ps.Developer, Stops: p.Gate.Stops, TagprApp: p.Gate.TagprApp,
+			Tasks: ps.Developer, Stops: p.Gate.Stops,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
 		{ps.Dispatch, dispatchCfg, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},

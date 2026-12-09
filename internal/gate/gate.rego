@@ -114,18 +114,24 @@ missing contains "the reviewer has not approved the head commit" if {
 	not input.reviewer_approved
 }
 
-# tagpr's release pull request (opened by the App that runs tagpr, from
-# a tagpr-from-* branch of the repository) is not reviewed by the
+# tagpr's release pull request (a pull request from a tagpr-from-*
+# branch of the repository, whoever opened it) is not reviewed by the
 # reviewer: it passes on CI and the user's approval of this head, which
-# the user gives with a GitHub review (the App, not the user, is its
-# author). The +1 on its description does not stand for that approval,
-# and neither the key places nor the size of the code ask anything more
-# of it.
+# the user gives with a GitHub review. The +1 on its description does
+# not stand for that approval, and neither the key places nor the size
+# of the code ask anything more of it. One the user opened cannot pass:
+# the user cannot approve it.
 needs_user if input.release
 
 missing contains "the user has not approved the head commit of tagpr's release pull request" if {
 	input.release
+	not input.author_is_user
 	not input.user_approved
+}
+
+missing contains "the user opened this pull request from a tagpr-from-* branch, and cannot approve it: let tagpr open the release pull request" if {
+	input.release
+	input.author_is_user
 }
 
 # The user's +1 on the pull request's body, bound to this head, stands for
@@ -134,6 +140,7 @@ missing contains "the user has not approved the head commit of tagpr's release p
 # (ADR-065). Nothing else.
 missing contains msg if {
 	needs_user
+	not input.release
 	input.author_is_user
 	not input.user_plus_one
 	msg := own_pull_msg

@@ -124,6 +124,17 @@ type Project struct {
 	Planner *Planner `yaml:"planner"`
 	// Gate is what the gate does besides its checks.
 	Gate Gate `yaml:"gate"`
+	// Operator is what the user lets the operator do in their place.
+	Operator Operator `yaml:"operator"`
+}
+
+// Operator is what the user lets the operator do in their place, with the
+// user's own GitHub login.
+type Operator struct {
+	// Approve lets the operator review cage's pull requests in the user's
+	// place, with cage pr approve and cage pr request-changes. False means
+	// the commands refuse.
+	Approve bool `yaml:"approve"`
 }
 
 // Gate is the project's settings of the gate.
@@ -132,11 +143,10 @@ type Gate struct {
 	// until they pass (ADR-064). They run outside the sandbox, as the
 	// user, on a checkout of main.
 	Stops []gate.StopCommand `yaml:"stops"`
-	// TagprApp is the slug of the App that runs tagpr (the one ghmint gives
-	// its token), without [bot]. Its release pull request is not reviewed,
-	// and passes the gate on CI and the user's approval of its head. Empty
-	// means none: every pull request is reviewed.
-	TagprApp string `yaml:"tagpr_app"`
+	// TagprApp is read and ignored: cage 0.18.3 and 0.18.4 told tagpr's
+	// release pull request by this App, and a cage.yaml written for them
+	// still loads. The branch alone tells it now (gate.IsRelease).
+	TagprApp string `yaml:"tagpr_app,omitempty"`
 }
 
 // Planner is how the project's one planner runs.
@@ -285,19 +295,6 @@ func (w *Workspace) validate() error {
 	}
 	if err := gate.ValidateStops(p.Gate.Stops); err != nil {
 		errs = append(errs, fmt.Errorf("%s: gate.stops: %w", ProjectFile, err))
-	}
-	for _, err := range gate.CheckTagprApp(p.Gate.TagprApp) {
-		errs = append(errs, fmt.Errorf("%s: gate.%w", ProjectFile, err))
-	}
-	// One of cage's own Apps would make its pull requests releases, which
-	// are not reviewed.
-	for _, a := range []struct {
-		name string
-		app  App
-	}{{"developer", p.GitHub.Apps.Developer}, {"reviewer", p.GitHub.Apps.Reviewer}, {"gate", p.GitHub.Apps.Gate}} {
-		if p.Gate.TagprApp != "" && strings.EqualFold(p.Gate.TagprApp, a.app.Slug) {
-			errs = append(errs, fmt.Errorf("%s: gate.tagpr_app %q is the %s App: name the App that runs tagpr", ProjectFile, p.Gate.TagprApp, a.name))
-		}
 	}
 	if pl := p.Planner; pl != nil {
 		switch {

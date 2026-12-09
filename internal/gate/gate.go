@@ -160,9 +160,6 @@ type Who struct {
 	User string
 	// Reviewer is the reviewer App's login, such as yagihash-cage-reviewer[bot].
 	Reviewer string
-	// Tagpr is the login of the App that runs tagpr, whose release pull
-	// request is not reviewed (IsRelease). Empty means none.
-	Tagpr string
 }
 
 // Decision is the gate's answer for one head commit.
@@ -320,7 +317,7 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		AuthorIsUser:           strings.EqualFold(pr.Author, g.who.User),
 		UserPlusOne:            pr.PlusOne,
 		UserPlusOneUnbound:     pr.PlusOneLooked && !pr.PlusOne && len(pr.PlusOnes[strings.ToLower(g.who.User)]) > 0,
-		Release:                IsRelease(pr, g.who.Tagpr),
+		Release:                IsRelease(pr),
 		Files:                  append([]string{}, pr.Files...),
 		Changes:                []change{},
 		UnmergedDependencies:   []int{},
@@ -404,15 +401,13 @@ func strings_(v any) ([]string, bool) {
 // releaseBranch begins the name of tagpr's release branch (tagpr-from-v1.2.3).
 const releaseBranch = "tagpr-from-"
 
-// IsRelease reports whether pr is tagpr's release pull request: app (the
-// login of the App that runs tagpr) opened it, and its head is a
-// tagpr-from-* branch of the repository itself (a fork's is not). With app
-// empty, no pull request is. The reviewer does not review it, and the gate
-// passes it on CI and the user's GitHub approval of its head, whatever it
-// changes (the user's +1 does not stand for that approval).
-func IsRelease(pr PullRequest, app string) bool {
-	return app != "" && strings.EqualFold(pr.Author, app) &&
-		strings.HasPrefix(pr.HeadRef, releaseBranch) && pr.Repo != "" && strings.EqualFold(pr.HeadRepo, pr.Repo)
+// IsRelease reports whether pr is tagpr's release pull request: its head
+// is a tagpr-from-* branch of the repository itself (a fork's is not),
+// whoever opened it. The reviewer does not review it, and the gate passes
+// it on CI and the user's GitHub approval of its head, whatever it changes
+// (the user's +1 does not stand for that approval).
+func IsRelease(pr PullRequest) bool {
+	return strings.HasPrefix(pr.HeadRef, releaseBranch) && pr.Repo != "" && strings.EqualFold(pr.HeadRepo, pr.Repo)
 }
 
 // Standing returns the state of login's standing review: its last review
