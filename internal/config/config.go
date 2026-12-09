@@ -134,7 +134,7 @@ type Gate struct {
 	Stops []gate.StopCommand `yaml:"stops"`
 	// TagprApp is the slug of the App that runs tagpr (the one ghmint gives
 	// its token), without [bot]. Its release pull request is not reviewed,
-	// and passes the gate on CI while it changes CHANGELOG.md alone. Empty
+	// and passes the gate on CI and the user's approval of its head. Empty
 	// means none: every pull request is reviewed.
 	TagprApp string `yaml:"tagpr_app"`
 }

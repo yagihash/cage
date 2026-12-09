@@ -30,7 +30,8 @@ type Config struct {
 	// App is the gate App's slug: its check runs are the gate's.
 	App string `yaml:"app"`
 	// TagprApp is the slug of the App that runs tagpr, without [bot]: its
-	// release pull request needs no review. Empty means none.
+	// release pull request needs no reviewer, only the user's approval.
+	// Empty means none.
 	TagprApp string `yaml:"tagpr_app,omitempty"`
 	// TokenPolicy is the ghmint policy that gives the gate's token
 	// (cage-gate).

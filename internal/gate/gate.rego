@@ -60,10 +60,7 @@ key_reasons contains msg if {
 
 key_change if count(key_files) > 0
 
-needs_user if {
-	key_change
-	not input.release
-}
+needs_user if key_change
 
 # The lines (additions plus deletions) of the changed files that are not
 # in not_code. Without a max_code_lines in the project's policy there is
@@ -84,10 +81,7 @@ missing contains msg if {
 	msg := sprintf("the code changes %d lines; the limit is %d", [code_lines, limit])
 }
 
-needs_user if {
-	input.reviewer_requested_user
-	not input.release
-}
+needs_user if input.reviewer_requested_user
 
 missing contains "the pull request is a draft" if input.draft
 
@@ -121,37 +115,18 @@ missing contains "the reviewer has not approved the head commit" if {
 }
 
 # tagpr's release pull request (opened by the App that runs tagpr, from
-# a tagpr-from-* branch of the repository) is not reviewed: it passes on
-# CI while it adds to or changes CHANGELOG.md alone. Any other change in
-# it, which tagpr does not make (removing CHANGELOG.md included), needs
-# the user's +1 on its description, bound to this head; neither the key
-# places nor the size of the code ask anything more of it.
-changelog_only if {
-	count(input.files) > 0
-	every f in input.files {
-		f == "CHANGELOG.md"
-	}
-	every c in input.changes {
-		c.path == "CHANGELOG.md"
-		c.status != "removed"
-	}
-}
+# a tagpr-from-* branch of the repository) is not reviewed by the
+# reviewer: it passes on CI and the user's approval of this head, which
+# the user gives with a GitHub review (the App, not the user, is its
+# author). The +1 on its description does not stand for that approval,
+# and neither the key places nor the size of the code ask anything more
+# of it.
+needs_user if input.release
 
-missing contains msg if {
+missing contains "the user has not approved the head commit of tagpr's release pull request" if {
 	input.release
-	not changelog_only
-	not input.user_plus_one
-	msg := release_msg
+	not input.user_approved
 }
-
-default release_msg := "the release pull request changes more than CHANGELOG.md: the user's +1 on its description is needed"
-
-release_msg := "the release pull request changes no file: the user's +1 on its description is needed" if {
-	count(input.files) == 0
-	not input.user_plus_one_unbound
-}
-
-release_msg := unbound_msg if input.user_plus_one_unbound
 
 # The user's +1 on the pull request's body, bound to this head, stands for
 # the user's approval, also of their own pull request, and lifts the stops
@@ -187,6 +162,7 @@ missing contains msg if {
 
 missing contains msg if {
 	needs_user
+	not input.release
 	not input.author_is_user
 	not input.user_approved
 	not input.user_plus_one
