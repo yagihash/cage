@@ -11,7 +11,7 @@ GitHub's auto-merge merges only the pull requests that pass `cage/gate`. The AI 
 
 Where a pull request needs your approval, you can approve it on GitHub, or add a +1 reaction to its description. The +1 counts for the head you saw, until a new commit is pushed; if the check says your +1 does not count (you added it before the gate saw the head, or a commit came after it), remove it and add it again. It also works on your own pull requests, which you cannot approve on GitHub, and it lets that one pull request through while a stop holds the rest. The reviewer's approval and CI are still required, except that tagpr's release pull request (below) needs no reviewer's approval.
 
-tagpr's release pull request, a pull request from a `tagpr-from-*` branch of the repository (whoever opened it), is not reviewed by the reviewer. The gate passes it on CI and your approval of its head on GitHub, whatever it changes; a +1 does not stand for that approval there. You still merge it yourself.
+tagpr's release pull request, a pull request from a `tagpr-from-*` branch of the repository (whoever opened it), is not reviewed by the reviewer. The gate passes it on CI and your approval of its head on GitHub, whatever it changes; a +1 does not stand for that approval there, so one you open yourself cannot pass. Before you approve it, check that tagpr opened it. You still merge it yourself.
 
 The design is in [docs/design.md](docs/design.md), and the decisions are in [docs/adr/](docs/adr/) (both in Japanese).
 

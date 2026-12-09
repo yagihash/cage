@@ -7,7 +7,7 @@ package ghmint
 issuer := "https://token.actions.githubusercontent.com"
 
 # Enabling auto-merge needs write access to the contents; GitHub then merges as this App.
-# A pull request from a tagpr-from-* branch skips the reviewer, whoever opened it (ADR-086, ADR-087): auto-merge.yml must
+# A pull request from a tagpr-from-* branch skips the reviewer, whoever opened it (ADR-087, ADR-20261209T140800Z-79084191): auto-merge.yml must
 # only pass a pull request's number to gh pr merge, and never push a branch or open a pull request with this token.
 permissions := {"contents": "write", "pull_requests": "write"}
 

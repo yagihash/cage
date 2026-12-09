@@ -1,7 +1,7 @@
 package ghmint
 
 # Keep the planner unable to push branches or open pull requests: a pull request from a tagpr-from-* branch skips the
-# reviewer and waits only for the user's approval (ADR-086, ADR-087), whoever opened it.
+# reviewer and waits only for the user's approval (ADR-087, ADR-20261209T140800Z-79084191), whoever opened it.
 
 # The planner role of cage (ADR-061): the planner agent, in its sandbox on the user's Mac, reads the
 # repository's main and its recent pull requests to choose the next tasks toward the project's goals. cage writes the tasks;

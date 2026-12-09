@@ -450,6 +450,7 @@ max_code_lines := 10
 		"a fork's tagpr branch": {func(p *PullRequest) { p.HeadRepo = "someone/cage" }, false, "reviewer has not approved"},
 		"another branch":        {func(p *PullRequest) { p.HeadRef = "feat/tagpr-from-v1" }, false, "reviewer has not approved"},
 		"another author":        {func(p *PullRequest) { p.Author = dev }, true, ""},
+		"the user's own":        {func(p *PullRequest) { p.Author, p.PlusOne = user, true }, false, "cannot approve it: let tagpr open"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pr := release()
@@ -460,6 +461,9 @@ max_code_lines := 10
 			}
 			if c.missing != "" && !slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, c.missing) }) {
 				t.Errorf("missing = %q, want one with %q", d.Missing, c.missing)
+			}
+			if IsRelease(pr) && slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, "+1 its description") }) {
+				t.Errorf("a release asks for a +1: %q", d.Missing)
 			}
 			if IsRelease(pr) && (len(d.KeyFiles) > 0 || !d.NeedsUser) {
 				t.Errorf("a release names key places: %q, or needs no user %v", d.KeyFiles, d.NeedsUser)
