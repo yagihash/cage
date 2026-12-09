@@ -408,9 +408,8 @@ const releaseBranch = "tagpr-from-"
 // login of the App that runs tagpr) opened it, and its head is a
 // tagpr-from-* branch of the repository itself (a fork's is not). With app
 // empty, no pull request is. The reviewer does not review it, and the gate
-// passes it on CI while it changes CHANGELOG.md alone; any other change
-// needs the user's +1, since another App's push to the branch could have
-// made it.
+// passes it on CI and the user's GitHub approval of its head, whatever it
+// changes (the user's +1 does not stand for that approval).
 func IsRelease(pr PullRequest, app string) bool {
 	return app != "" && strings.EqualFold(pr.Author, app) &&
 		strings.HasPrefix(pr.HeadRef, releaseBranch) && pr.Repo != "" && strings.EqualFold(pr.HeadRepo, pr.Repo)

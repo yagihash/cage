@@ -408,14 +408,15 @@ func TestKeyPathsStillMeansAnyChange(t *testing.T) {
 	}
 }
 
-// release is tagpr's release pull request that may pass: CI passed, and it
-// changes CHANGELOG.md alone.
+// release is tagpr's release pull request that may pass: CI passed, and the
+// user approved its head.
 func release() PullRequest {
 	return PullRequest{
 		Number: 9, Repo: "yagihash/cage", Author: "yagihash-ghmint[bot]", Base: "main", DefaultBranch: "main", HeadSHA: head,
 		HeadRef: "tagpr-from-v1.2.3", HeadRepo: "yagihash/cage",
 		Files: []string{"CHANGELOG.md"}, FilesAt: head,
 		Changes: []FileChange{{Path: "CHANGELOG.md", Status: "modified", Additions: 900}},
+		Reviews: []Review{{user, "APPROVED", head, 0}},
 		CIOK:    true,
 	}
 }
@@ -443,31 +444,20 @@ max_code_lines := 10
 		pass    bool
 		missing string
 	}{
-		"changelog only":             {func(*PullRequest) {}, true, ""},
-		"no review asked":            {func(p *PullRequest) { p.Reviews = nil }, true, ""},
-		"reviewer requested changes": {func(p *PullRequest) { p.Reviews = []Review{{reviewer, "CHANGES_REQUESTED", head, 0}} }, true, ""},
+		"the user's Approve":         {func(*PullRequest) {}, true, ""},
+		"no review":                  {func(p *PullRequest) { p.Reviews = nil }, false, "approved the head commit of tagpr's release"},
+		"an older head's Approve":    {func(p *PullRequest) { p.Reviews = []Review{{user, "APPROVED", "old", 0}} }, false, "approved the head commit of tagpr's release"},
+		"the user's +1 only":         {func(p *PullRequest) { p.Reviews, p.PlusOne = nil, true }, false, "approved the head commit of tagpr's release"},
+		"reviewer requested changes": {func(p *PullRequest) { p.Reviews = append(p.Reviews, Review{reviewer, "CHANGES_REQUESTED", head, 0}) }, true, ""},
 		"reviewer asked the user":    {func(p *PullRequest) { p.Requests = []ReviewRequest{{reviewer, user}} }, true, ""},
 		"ci not passed":              {func(p *PullRequest) { p.CIOK = false }, false, "ci-ok"},
 		"draft":                      {func(p *PullRequest) { p.Draft = true }, false, "draft"},
 		"user requested changes":     {func(p *PullRequest) { p.Reviews = []Review{{user, "CHANGES_REQUESTED", head, 0}} }, false, "the user requested changes"},
-		"more than the changelog":    {func(p *PullRequest) { p.Files = append(p.Files, "docs/adr/090.md") }, false, "changes more than CHANGELOG.md"},
-		"more, with the user's +1":   {func(p *PullRequest) { p.Files = append(p.Files, "docs/adr/090.md"); p.PlusOne = true }, true, ""},
-		"more, with the user's Approve": {func(p *PullRequest) {
-			p.Files = append(p.Files, "main.go")
-			p.Reviews = []Review{{user, "APPROVED", head, 0}}
-		}, false, "changes more than CHANGELOG.md"},
-		"more, an unbound +1": {func(p *PullRequest) {
-			p.Files = append(p.Files, "main.go")
-			p.PlusOneLooked, p.PlusOnes = true, map[string][]int64{user: {1}}
-		}, false, "does not count for this head"},
-		"no file":               {func(p *PullRequest) { p.Files, p.Changes = []string{}, nil }, false, "changes no file"},
-		"the changelog removed": {func(p *PullRequest) { p.Changes[0].Status = "removed" }, false, "changes more than CHANGELOG.md"},
-		"a changelog below the top": {func(p *PullRequest) {
-			p.Files, p.Changes[0].Path = []string{"docs/CHANGELOG.md"}, "docs/CHANGELOG.md"
-		}, false, "changes more than CHANGELOG.md"},
-		"another file only": {func(p *PullRequest) {
-			p.Files, p.Changes[0].Path = []string{"main.go"}, "main.go"
-		}, false, "changes more than CHANGELOG.md"},
+		"a key place and code": {func(p *PullRequest) {
+			p.Files = append(p.Files, "docs/adr/090.md", "main.go")
+			p.Changes = append(p.Changes, FileChange{Path: "main.go", Status: "modified", Additions: 50})
+		}, true, ""},
+		"no file":               {func(p *PullRequest) { p.Files, p.Changes = []string{}, nil }, true, ""},
 		"a fork's tagpr branch": {func(p *PullRequest) { p.HeadRepo = "someone/cage" }, false, "reviewer has not approved"},
 		"another branch":        {func(p *PullRequest) { p.HeadRef = "feat/tagpr-from-v1" }, false, "reviewer has not approved"},
 		"another author":        {func(p *PullRequest) { p.Author = dev }, false, "reviewer has not approved"},
@@ -482,8 +472,8 @@ max_code_lines := 10
 			if c.missing != "" && !slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, c.missing) }) {
 				t.Errorf("missing = %q, want one with %q", d.Missing, c.missing)
 			}
-			if IsRelease(pr, tagpr) && (len(d.KeyFiles) > 0 || d.NeedsUser) {
-				t.Errorf("a release names key places: %q, needs the user %v", d.KeyFiles, d.NeedsUser)
+			if IsRelease(pr, tagpr) && (len(d.KeyFiles) > 0 || !d.NeedsUser) {
+				t.Errorf("a release names key places: %q, or needs no user %v", d.KeyFiles, d.NeedsUser)
 			}
 		})
 	}
