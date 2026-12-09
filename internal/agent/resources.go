@@ -6,7 +6,7 @@ import (
 )
 
 // Resources is how much of the Mac an agent and all it starts may take
-// (ADR-20261209T152357Z-350f81e0): macOS has no cgroups, so the agent runs under
+// (ADR-090): macOS has no cgroups, so the agent runs under
 // taskpolicy, whose QoS clamp and I/O policy every child inherits.
 type Resources struct {
 	// QoS is the clamp: utility (the default when empty), background or
