@@ -157,6 +157,11 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	// context ends on Ctrl-C.
 	// Under the resources' policy, which all the agent starts inherits:
 	// its builds and tests must not take the Mac from the user.
+	// taskpolicy would start a missing claude and fail with a message that
+	// does not name it.
+	if _, err := os.Stat(exe); err != nil {
+		return 0, fmt.Errorf("claude: %w", err)
+	}
 	name, args := l.Resources.Command(exe, l.Args)
 	cmd := exec.Command(name, args...)
 	cmd.Env = l.Env

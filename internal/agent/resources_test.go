@@ -79,3 +79,12 @@ func TestRunClampsTheAgentAndItsChildren(t *testing.T) {
 		}
 	}
 }
+
+// A claude that is not there is named, not left to taskpolicy's message.
+func TestRunNamesAMissingClaude(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "claud")
+	l := Launch{Claude: missing, Worktree: t.TempDir(), TmpDir: t.TempDir()}
+	if _, err := Run(t.Context(), l, nil, os.Stdout, os.Stderr); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Errorf("err %v, want one naming %s", err, missing)
+	}
+}

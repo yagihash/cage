@@ -291,17 +291,15 @@ func (w *Workspace) validate() error {
 		if err := agent.CheckEnv(r.a.Env); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %s.env: %w", ProjectFile, r.role, err))
 		}
+		if err := r.a.Resources.Check(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s.%w", ProjectFile, r.role, err))
+		}
 	}
 	if err := agent.CheckEnv(p.Env); err != nil {
 		errs = append(errs, fmt.Errorf("%s: env: %w", ProjectFile, err))
 	}
 	if p.Developer.Port != 0 && p.Developer.Port == p.Reviewer.Port {
 		errs = append(errs, fmt.Errorf("%s: developer.port and reviewer.port must differ", ProjectFile))
-	}
-	for role, r := range map[string]agent.Resources{"developer": p.Developer.Resources, "reviewer": p.Reviewer.Resources} {
-		if err := r.Check(); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %s.%w", ProjectFile, role, err))
-		}
 	}
 	if p.Planner != nil {
 		if err := p.Planner.Resources.Check(); err != nil {
