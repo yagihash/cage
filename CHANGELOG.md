@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.18.5](https://github.com/yagihash/cage/compare/v0.18.4...v0.18.5) - 2026-12-09
+
+### Features
+- feat(gate): tell tagpr's release pull request by its branch alone by @yagihash in https://github.com/yagihash/cage/pull/297
+- feat(cli): cage pr approve / request-changes, the operator's review in the user's place by @yagihash in https://github.com/yagihash/cage/pull/298
+- feat(skills): development rules in the agents' prompt templates by @yagihash in https://github.com/yagihash/cage/pull/300
+
 ## [v0.18.4](https://github.com/yagihash/cage/compare/v0.18.3...v0.18.4) - 2026-12-09
 
 ### Features
