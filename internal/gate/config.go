@@ -29,10 +29,6 @@ type Config struct {
 	Reviewer string `yaml:"reviewer"`
 	// App is the gate App's slug: its check runs are the gate's.
 	App string `yaml:"app"`
-	// TagprApp is the slug of the App that runs tagpr, without [bot]: its
-	// release pull request needs no reviewer, only the user's approval.
-	// Empty means none.
-	TagprApp string `yaml:"tagpr_app,omitempty"`
 	// TokenPolicy is the ghmint policy that gives the gate's token
 	// (cage-gate).
 	TokenPolicy string `yaml:"token_policy"`
@@ -115,7 +111,6 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, errors.New("github.issuer is required"))
 	}
 	errs = append(errs, CheckWho(c.User, map[string]string{"reviewer": c.Reviewer, "app": c.App})...)
-	errs = append(errs, CheckTagprApp(c.TagprApp)...)
 	if err := errors.Join(errs...); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
@@ -154,23 +149,6 @@ func CheckWho(user string, apps map[string]string) []error {
 		}
 	}
 	return errs
-}
-
-// CheckTagprApp checks the slug of the App that runs tagpr, which may be
-// empty.
-func CheckTagprApp(slug string) []error {
-	if slug == "" || slugPattern.MatchString(slug) {
-		return nil
-	}
-	return []error{fmt.Errorf("tagpr_app %q must be the App's slug: lower case, without [bot]", slug)}
-}
-
-// TagprLogin is the login of the App that runs tagpr, or "" for none.
-func TagprLogin(slug string) string {
-	if slug == "" {
-		return ""
-	}
-	return BotLogin(slug)
 }
 
 // IntervalDuration is Interval, parsed.

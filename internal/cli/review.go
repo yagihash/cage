@@ -109,7 +109,6 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		GitHub:       gh,
 		Repositories: cfg.GitHub.Repositories,
 		Reviewer:     cfg.ReviewerLogin(),
-		Tagpr:        gate.TagprLogin(cfg.TagprApp),
 		User:         cfg.User,
 		GaveUp: func(ctx context.Context, t review.Target) (bool, error) {
 			return gaveUp(ctx, ac, t, *dryRun)

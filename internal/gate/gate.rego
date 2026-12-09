@@ -114,11 +114,10 @@ missing contains "the reviewer has not approved the head commit" if {
 	not input.reviewer_approved
 }
 
-# tagpr's release pull request (opened by the App that runs tagpr, from
-# a tagpr-from-* branch of the repository) is not reviewed by the
+# tagpr's release pull request (a pull request from a tagpr-from-*
+# branch of the repository, whoever opened it) is not reviewed by the
 # reviewer: it passes on CI and the user's approval of this head, which
-# the user gives with a GitHub review (the App, not the user, is its
-# author). The +1 on its description does not stand for that approval,
+# the user gives with a GitHub review. The +1 on its description does not stand for that approval,
 # and neither the key places nor the size of the code ask anything more
 # of it.
 needs_user if input.release
