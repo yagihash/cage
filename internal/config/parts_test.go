@@ -339,8 +339,9 @@ func TestWritePartsWithResources(t *testing.T) {
 	}
 }
 
-// cages.yaml's usage goes to dispatch.yaml (ADR-20261211T174456Z-c472cbee);
-// a limit out of 1 to 100, or for a window cage does not know, is refused.
+// cages.yaml's usage goes to dispatch.yaml, and review.yaml says where the
+// dispatcher keeps the hold (ADR-20261211T174456Z-c472cbee); a limit out of
+// 1 to 100, or for a window cage does not know, is refused.
 func TestWritePartsWithUsage(t *testing.T) {
 	dir := writeWorkspace(t, validRoot+"usage: {seven_day: 90}\n", "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
 	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
@@ -360,6 +361,10 @@ func TestWritePartsWithUsage(t *testing.T) {
 	d, err := dispatch.LoadConfig(ps.Dispatch)
 	if err != nil || len(d.Usage) != 1 || d.Usage[quota.SevenDay] != 90 {
 		t.Errorf("dispatch usage = %v, %v", d.Usage, err)
+	}
+	r, err := review.LoadConfig(ps.Review)
+	if err != nil || r.Usage != l.State() {
+		t.Errorf("review usage = %q, %v", r.Usage, err)
 	}
 	two := writeWorkspace(t, validRoot+"usage: {seven_day: 0, five_hour: 101}\n", "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
 	if _, err := Load(two); err == nil || strings.Count(err.Error(), "cages.yaml: usage:") != 2 {

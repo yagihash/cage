@@ -206,3 +206,24 @@ func TestCleanupSparesOpenAndRunningPullRequests(t *testing.T) {
 type discard struct{}
 
 func (*discard) Write(p []byte) (int, error) { return len(p), nil }
+
+// ADR-20261211T174456Z-c472cbee: while every agent is held for the Claude
+// account's usage, no reviewer starts, and the pull request still waits:
+// once the hold ends, it is reviewed.
+func TestHeldForTheUsageStartsNoReviewer(t *testing.T) {
+	var launched []string
+	held := true
+	w := &Watcher{GitHub: readyPulls(1), Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Held: func() (string, bool) { return "the 7d window is at 99%", held },
+		Launch: func(_ context.Context, t Target) (bool, error) {
+			launched = append(launched, t.String())
+			return true, nil
+		}}
+	if err := w.Round(context.Background()); err != nil || len(launched) != 0 {
+		t.Fatalf("held, yet launched %v, %v", launched, err)
+	}
+	held = false
+	if err := w.Round(context.Background()); err != nil || len(launched) != 1 {
+		t.Errorf("after the hold, launched %v, %v", launched, err)
+	}
+}

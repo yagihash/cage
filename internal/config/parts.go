@@ -194,7 +194,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	reviewCfg := review.Config{
 		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
 		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
-		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(),
+		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(), Usage: l.State(),
 	}
 	if p.Reviewer.Parallel != nil {
 		reviewCfg.Parallel = *p.Reviewer.Parallel

@@ -78,6 +78,11 @@ type Watcher struct {
 	// start of every round, so a change takes effect without a restart. Nil,
 	// or less than 1, means 1.
 	Parallel func() int
+	// Held reports whether every agent is held for the Claude account's
+	// usage, and why (ADR-20261211T174456Z-c472cbee): no reviewer is
+	// started then. A reviewer that runs goes on to its end. Nil holds
+	// nothing.
+	Held func() (string, bool)
 	// Cleanup is called once for each repository whose open pull requests
 	// were read, to remove what a pull request that is no longer open left
 	// (its worktree, ADR-038). keep says which pull requests it must leave:
@@ -104,6 +109,29 @@ type Watcher struct {
 	// that succeeded is not repeated, and a failing one is tried Attempts
 	// times.
 	asked map[Target]int
+	// heldSaid is the hold last logged, to log each one once.
+	heldSaid string
+}
+
+// held asks Held, and logs a hold when it starts and ends.
+func (w *Watcher) held() bool {
+	if w.Held == nil {
+		return false
+	}
+	why, held := w.Held()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case held && why != w.heldSaid:
+		w.Log.Warn("holding the reviewer: the Claude account's usage is past its limit", "hold", why)
+	case !held && w.heldSaid != "":
+		w.Log.Info("the reviewer is no longer held for the usage", "was", w.heldSaid)
+	}
+	if !held {
+		why = ""
+	}
+	w.heldSaid = why
+	return held
 }
 
 // Run does a round every Interval until ctx ends, and then waits for the
@@ -295,8 +323,17 @@ func (w *Watcher) round(ctx context.Context) error {
 			// The round waits for a free reviewer, as it waited for the one
 			// before: what is read of the next pull requests is then as
 			// old as it was.
+			// Asked before the wait for a free reviewer, so that a held round
+			// does not wait for one only to start nothing, and again after
+			// it: the hold may have started while it waited.
+			if w.held() {
+				continue // the pull request still waits, and is reviewed once the hold ends
+			}
 			if !w.waitForRoom(ctx, parallel) {
 				return nil
+			}
+			if w.held() {
+				continue
 			}
 			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
 			w.mu.Lock()

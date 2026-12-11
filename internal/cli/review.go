@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/review"
 	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/token"
@@ -150,6 +152,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			}
 			return parallel
 		},
+		Held: func() (string, bool) { return usageHeld(cfg.Usage, log) },
 		Cleanup: func(ctx context.Context, repo string, keep func(int) bool) {
 			if err := cleanReviews(ctx, ac, gh, repo, keep, log); err != nil {
 				log.Warn("cannot remove the worktrees of ended pull requests", "repo", repo, "err", err)
@@ -710,4 +713,24 @@ func runReviewRetry(ctx context.Context, env Env, args []string) error {
 	}
 	fmt.Fprintf(env.Stdout, "%s#%d\tthe reviewer is started on %.12s again\n", repo, n, head)
 	return nil
+}
+
+// usageHeld reads, in the state directory dir, whether the dispatcher holds
+// every agent for the Claude account's usage
+// (ADR-20261211T174456Z-c472cbee). What cannot be read holds nothing: the
+// dispatcher, which reads the streams, is what holds.
+func usageHeld(dir string, log *slog.Logger) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	s, err := quota.Read(dir)
+	if err != nil {
+		log.Warn("cannot read whether the agents are held for the usage", "err", err)
+		return "", false
+	}
+	h, held := s.Held(time.Now())
+	if !held {
+		return "", false
+	}
+	return h.String(), true
 }

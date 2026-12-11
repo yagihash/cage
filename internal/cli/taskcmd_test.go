@@ -16,6 +16,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -674,6 +675,32 @@ func TestTaskListShowsStops(t *testing.T) {
 	_, e, _ := cageTask(t, dir, "", "list")
 	if !strings.Contains(e, "gate: stop command main-ci stops every pull request: main's ci-ok failed (main 0123456") || strings.Contains(e, "fine") {
 		t.Errorf("stderr %q", e)
+	}
+}
+
+// ADR-20261211T174456Z-c472cbee: while the dispatcher holds every agent for
+// the usage, cage task list says so on stderr; once the window has started
+// again, it says nothing.
+func TestTaskListShowsTheUsageHold(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	cageTask(t, dir, "", "list")
+	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour)
+	if err := quota.Write(ac.StateDir(), quota.State{Hold: &quota.Hold{Window: quota.SevenDay, Utilization: 0.985, Limit: 98, Until: until}}); err != nil {
+		t.Fatal(err)
+	}
+	_, e, _ := cageTask(t, dir, "", "list")
+	if !strings.Contains(e, "usage: cage holds every agent: the 7d window is at 98% (cage holds at 98%) until "+until.Local().Format(time.DateTime)+"; it starts them again then") {
+		t.Errorf("stderr %q", e)
+	}
+	if err := quota.Write(ac.StateDir(), quota.State{Hold: &quota.Hold{Window: quota.SevenDay, Until: time.Now().Add(-time.Minute)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, e, _ := cageTask(t, dir, "", "list"); strings.Contains(e, "usage:") {
+		t.Errorf("after the reset, stderr %q", e)
 	}
 }
 

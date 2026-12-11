@@ -439,7 +439,13 @@ func tooNew(ctx context.Context, q queryer, v int) error {
 
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
-type Store struct{ db *sql.DB }
+type Store struct {
+	db  *sql.DB
+	dir string // the state directory
+}
+
+// Dir is the state directory the store is in.
+func (s *Store) Dir() string { return s.dir }
 
 // Open opens the store of the state directory (agent.Config.StateDir),
 // making the database if it is not there. Making it imports the task
@@ -490,7 +496,7 @@ func openAt(stateDir, claimsDir string) (*Store, error) {
 	// One connection: a transaction of this process never waits for
 	// another of its own. The other processes wait on the file's lock.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, dir: filepath.Dir(path)}
 	if err := s.useWAL(); err != nil {
 		db.Close()
 		if filepath.Base(path) != DBFile {
@@ -573,7 +579,7 @@ func openReadOnly(path, hint string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("state store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dir: filepath.Dir(path)}, nil
 }
 
 // Close closes the database.
