@@ -13,6 +13,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/proxy"
+	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/review"
 )
 
@@ -335,6 +336,40 @@ func TestWritePartsWithResources(t *testing.T) {
 	bad := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+strings.Replace(agents, "reviewer: {port: 18202}", "reviewer: {port: 18202, resources: {qos: fast}}", 1))
 	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "reviewer.resources.qos") {
 		t.Errorf("an unknown qos: %v", err)
+	}
+}
+
+// cages.yaml's usage goes to dispatch.yaml (ADR-20261211T174456Z-c472cbee);
+// a limit out of 1 to 100, or for a window cage does not know, is refused.
+func TestWritePartsWithUsage(t *testing.T) {
+	dir := writeWorkspace(t, validRoot+"usage: {seven_day: 90}\n", "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layout.Layout{Base: filepath.Join(tmp, "rivus")}
+	ps, err := w.WriteParts(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := dispatch.LoadConfig(ps.Dispatch)
+	if err != nil || len(d.Usage) != 1 || d.Usage[quota.SevenDay] != 90 {
+		t.Errorf("dispatch usage = %v, %v", d.Usage, err)
+	}
+	two := writeWorkspace(t, validRoot+"usage: {seven_day: 0, five_hour: 101}\n", "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
+	if _, err := Load(two); err == nil || strings.Count(err.Error(), "cages.yaml: usage:") != 2 {
+		t.Errorf("each wrong limit is said with its file: %v", err)
+	}
+	for _, bad := range []string{"usage: {seven_day: 0}\n", "usage: {five_hour: 101}\n", "usage: {seven_day_opus: 90}\n"} {
+		dir := writeWorkspace(t, validRoot+bad, "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)
+		if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "cages.yaml: usage:") {
+			t.Errorf("%s: %v", strings.TrimSpace(bad), err)
+		}
 	}
 }
 

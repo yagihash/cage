@@ -100,6 +100,7 @@ github:
   issuer: https://<owner>.github.io/<cages>   # the GitHub Pages URL, without a trailing /
   # audience: sts.example.com                 # ghmint's host name; sts.yagihash.dev if omitted
   # endpoint: https://sts.example.com/token   # ghmint's token endpoint; https://<audience>/token if omitted
+# usage: {five_hour: 95, seven_day: 98}       # hold every agent at this percent of the Claude account's usage window; these if omitted
 defaults:
   github:
     user: <your login>

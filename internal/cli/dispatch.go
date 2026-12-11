@@ -106,6 +106,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Busy:     dispatchBusy,
 		Pulls:    gh,
 		PullsDir: ac.StateDir(),
+		Sessions: filepath.Join(ac.StateDir(), "sessions"),
 		Cleaner:  taskCleaner{agent: ac, store: store},
 		GitHub:   gh,
 		Repo:     cfg.Repository,
