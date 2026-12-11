@@ -21,6 +21,7 @@ import (
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
+	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -74,6 +75,16 @@ type Dispatcher struct {
 	DryRun bool
 	// Plan is the project's planner (NewPlan); nil when it has none.
 	Plan *PlanRunner
+	// Sessions is where the developers' streams are; each round reads the
+	// Claude account's usage from what was written there since the last
+	// (ADR-20261211T174456Z-c472cbee), and keeps it in quota.File in
+	// PullsDir. Empty reads none, and holds nothing.
+	Sessions string
+	// Now is the clock; nil is time.Now. A variable for tests.
+	Now func() time.Time
+
+	usage     *quota.State // what was read of the usage; nil until the first round
+	usageHold string       // the hold last logged, to log each one once
 
 	last   *Config   // the last config that was read well
 	first  [8]string // what the first one fixed (Config.fixed)
@@ -145,6 +156,10 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// While the account's usage is past a limit, no agent starts: no
+	// developer is started or woken, and the planner is not started. A
+	// developer that runs goes on to its end.
+	held := d.checkUsage(cfg)
 	// What is shown on the screen is read after the round's work, and a
 	// failure of it (the rate limit too) never stops the round.
 	defer d.recordPulls(ctx, tasks)
@@ -154,7 +169,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// keeps that place for its wake: a short task is not kept waiting for
 	// a free developer each time CI ends (ADR-081).
 	running, procs := 0, 0
-	idle, held := map[string]bool{}, map[string]bool{}
+	idle, ciHeld := map[string]bool{}, map[string]bool{}
 	for i, t := range tasks {
 		if !started(t.State) {
 			continue
@@ -182,7 +197,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		}
 		idle[t.Name] = true
 		if len(t.CIHeads) > 0 {
-			held[t.Name] = true
+			ciHeld[t.Name] = true
 			running++
 		}
 	}
@@ -198,7 +213,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		// A task that waits for CI is woken in the place it holds, but
 		// never past the developers that may run: developers: 0 pauses
 		// it too.
-		woke, err := d.one(ctx, t, slots > 0 || held[t.Name] && procs < cfg.MaxDevelopers())
+		woke, err := d.one(ctx, t, !held && (slots > 0 || ciHeld[t.Name] && procs < cfg.MaxDevelopers()))
 		if err != nil {
 			var limit *gate.RateLimitError
 			if errors.As(err, &limit) {
@@ -208,7 +223,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		}
 		if woke {
 			procs++
-			if !held[t.Name] {
+			if !ciHeld[t.Name] {
 				slots--
 			}
 		}
@@ -219,6 +234,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		return errors.Join(append(errs, err)...)
 	}
 	for _, t := range startable {
+		if held {
+			break
+		}
 		if slots <= 0 {
 			d.Log.Debug("no free developer", "task", t.Name)
 			continue
@@ -231,7 +249,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	}
 	// The planner reads the tasks as they are now, with this round's
 	// starts.
-	if tasks, err = d.Store.List(ctx); err == nil {
+	if held {
+		err = nil
+	} else if tasks, err = d.Store.List(ctx); err == nil {
 		err = d.maybePlan(ctx, tasks)
 	}
 	if err != nil {

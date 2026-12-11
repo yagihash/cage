@@ -13,6 +13,7 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/quota"
 )
 
 // DefaultDevelopers is how many developers run at once when dispatch.yaml
@@ -29,9 +30,10 @@ const DefaultDevelopers = 2
 //	user: yagihash             # the user's GitHub login
 //	developers: 2              # optional; how many developers run at once
 //	interval: 60s              # optional; the time between rounds
+//	usage: {five_hour: 95, seven_day: 98}   # optional; the percent of a window at which every agent is held
 //
-// The file is read again each round. Of what it says, developers and
-// interval take effect at once; the rest (reviewer and user too) is what the dispatcher started
+// The file is read again each round. Of what it says, developers,
+// interval and usage take effect at once; the rest (reviewer and user too) is what the dispatcher started
 // with, and a change of it is logged and takes effect after a restart.
 type Config struct {
 	// Agent is the developer's agent.yaml.
@@ -52,6 +54,10 @@ type Config struct {
 	Developers *int `yaml:"developers"`
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
+	// Usage is, by window of the Claude account's usage, the percent at
+	// which the agents are held (ADR-20261211T174456Z-c472cbee). A window it
+	// leaves out takes quota.DefaultLimits.
+	Usage quota.Limits `yaml:"usage,omitempty"`
 	// Planner is the planner's agent.yaml, PlannerPrompt its instructions
 	// and Goals the goals.md it plans for (ADR-061).
 	// The three go together; with none, there is no planner. They are what
@@ -100,6 +106,9 @@ func LoadConfig(path string) (Config, error) {
 	var errs []error
 	if c.interval, err = time.ParseDuration(c.Interval); err != nil || c.interval < 5*time.Second {
 		errs = append(errs, fmt.Errorf("interval %q must be a duration of 5s or more", c.Interval))
+	}
+	if err := c.Usage.Check(); err != nil {
+		errs = append(errs, err)
 	}
 	if c.Developers != nil && *c.Developers < 0 {
 		errs = append(errs, fmt.Errorf("developers is %d; it must be 0 or more", *c.Developers))

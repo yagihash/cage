@@ -15,6 +15,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
+	"github.com/yagihash/cage/internal/quota"
 )
 
 const (
@@ -32,6 +33,11 @@ type Root struct {
 	Version int `yaml:"version"`
 	// GitHub is where the ID tokens come from.
 	GitHub RootGitHub `yaml:"github"`
+	// Usage is, by window of the Claude account's usage (five_hour,
+	// seven_day), the percent at which every project's agents are held
+	// (ADR-20261211T174456Z-c472cbee). A window it leaves out takes cage's
+	// default (95 and 98).
+	Usage quota.Limits `yaml:"usage"`
 	// Defaults are copied into a new project's cage.yaml by the operator's
 	// skill. cage never reads them at run time.
 	Defaults Defaults `yaml:"defaults"`
@@ -244,6 +250,9 @@ func (r Root) errors() []error {
 	}
 	if g.Endpoint != "" && !strings.HasPrefix(g.Endpoint, "https://") {
 		errs = append(errs, fmt.Errorf("%s: github.endpoint %q must be an https URL", RootFile, g.Endpoint))
+	}
+	for _, err := range r.Usage.Problems() {
+		errs = append(errs, fmt.Errorf("%s: %w", RootFile, err))
 	}
 	// The defaults are only copied, so they may be left out; what is
 	// there must still be a login or a slug.

@@ -194,7 +194,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	reviewCfg := review.Config{
 		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
 		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
-		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(),
+		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(), Usage: l.State(),
 	}
 	if p.Reviewer.Parallel != nil {
 		reviewCfg.Parallel = *p.Reviewer.Parallel
@@ -202,6 +202,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	dispatchCfg := dispatch.Config{
 		Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
 		Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
+		Usage: w.Root.Usage,
 	}
 	if p.Planner != nil {
 		ps.Planner = filepath.Join(dir, "agent-planner.yaml")

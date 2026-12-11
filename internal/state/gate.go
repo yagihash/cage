@@ -45,7 +45,7 @@ func OpenForGate(stateDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("state store %s is of form %d; the gate reads form %d and does not upgrade it (any cage task command does)", path, v, schemaVersion)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dir: filepath.Dir(path)}, nil
 }
 
 // gateTx is tx for the gate's writes: it refuses a store whose form

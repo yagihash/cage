@@ -59,6 +59,10 @@ type Config struct {
 	// request (ADR-038). 0 means 1. cage review reads it again at every
 	// round.
 	Parallel int `yaml:"parallel"`
+	// Usage is the state directory where the dispatcher keeps the Claude
+	// account's usage (quota.File); while it holds the agents, no reviewer
+	// is started (ADR-20261211T174456Z-c472cbee). Empty holds nothing.
+	Usage string `yaml:"usage,omitempty"`
 
 	timeout, interval time.Duration
 }
