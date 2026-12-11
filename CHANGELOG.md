@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.7](https://github.com/yagihash/cage/compare/v0.18.6...v0.18.7) - 2026-12-11
+
+### Features
+- feat(skills): stop the operator's recurring jobs when no next task is left by @yagihash in https://github.com/yagihash/cage/pull/304
+
 ## [v0.18.6](https://github.com/yagihash/cage/compare/v0.18.5...v0.18.6) - 2026-12-09
 
 ### Features
