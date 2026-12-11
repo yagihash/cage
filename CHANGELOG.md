@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.9](https://github.com/yagihash/cage/compare/v0.18.8...v0.18.9) - 2026-12-11
+
+### Bug Fixes
+- fix(agent): resume a developer that went on after the pause and asked only that cage stopped by @yagihash in https://github.com/yagihash/cage/pull/312
+
 ## [v0.18.8](https://github.com/yagihash/cage/compare/v0.18.7...v0.18.8) - 2026-12-11
 
 ### Features
