@@ -51,7 +51,7 @@ Still ask for what is the user's to decide, and see "Never" below.
 
 ## Recurring jobs
 
-Once a project runs, set up these two jobs as recurring jobs of your own (a scheduled task, or `/loop`), and keep them running. Each run reports in a few lines what it did; it says nothing when nothing changed.
+Once a project runs, set up these two jobs as recurring jobs of your own (a scheduled task, or `/loop`), and keep them running until there is no next task to stack ("When to stop the jobs" below). Each run reports in a few lines what it did; it says nothing when nothing changed.
 
 ### Triage the review follow-ups (every 6 hours)
 
@@ -70,6 +70,17 @@ You are the check on the planner: it chooses and orders the tasks, and you see t
 2. Ask: do the tasks that wait, in their order, lead to the goals? Is anything under way stuck (`design_question`, `review_stuck`, the same task woken again and again)? Is the planner stopped, or has it said the goals are reached when they are not?
 3. Act within your part: reorder with `cage task move`, cancel a task that leads nowhere (`cage task cancel`), add a missing one, and make `goals.md` clearer where the planner read it wrong. Tell the user what you changed and why.
 4. Take to the user what is theirs: a design question, a change of the goals' direction, a stuck pull request that needs their approval (unless it is yours to review: "Reviewing in the user's place").
+5. See whether the jobs should stop ("When to stop the jobs").
+
+### When to stop the jobs
+
+Stop both jobs together, from a progress run, only when there is no next task to stack, that is when all of these hold:
+- No task is `waiting`, `running`, `pr_open`, `design_question` or `review_stuck`. A task that waits for the user's answer or approval still moves once they give it, so the jobs keep running and the progress job keeps taking it to the user.
+- With a planner (`planner:` in cage.yaml): `cage task list`'s stderr has its line, it reads `planner: the goals are reached (…)` or `planner: wait (…)`, and its time is later than the last task's end. No line means it has not run yet, and a line older than the last task's end means its next run is still to come: wait for a later progress run. `stopped after N failed runs` is a stuck planner to fix ("Why is it stuck?"), not a reason to stop.
+- The follow-ups triage has run after the last pull request ended and a `cage review` round has passed since, and added no task. If it has not, run it now, then decide.
+- You find no task to add toward `goals.md` yourself.
+
+Then delete the scheduled tasks, or end the `/loop`s, and tell the user that the queue is empty and why: the goals are reached, or what the goals still need is theirs to decide (say what). Ask them to tell you when they change `goals.md` or add a task, since nothing watches until then. When the user next talks to you, run `cage task list`; if a task waits or is under way, or the planner has a newer line, set the jobs up again.
 
 ## Task states
 
