@@ -678,7 +678,7 @@ func TestTaskListShowsStops(t *testing.T) {
 	}
 }
 
-// ADR-20261211T174456Z-c472cbee: while the dispatcher holds every agent for
+// ADR-091: while the dispatcher holds every agent for
 // the usage, cage task list says so on stderr; once the window has started
 // again, it says nothing.
 func TestTaskListShowsTheUsageHold(t *testing.T) {

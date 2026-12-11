@@ -61,7 +61,7 @@ type Config struct {
 	Parallel int `yaml:"parallel"`
 	// Usage is the state directory where the dispatcher keeps the Claude
 	// account's usage (quota.File); while it holds the agents, no reviewer
-	// is started (ADR-20261211T174456Z-c472cbee). Empty holds nothing.
+	// is started (ADR-091). Empty holds nothing.
 	Usage string `yaml:"usage,omitempty"`
 
 	timeout, interval time.Duration

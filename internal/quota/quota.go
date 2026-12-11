@@ -1,7 +1,7 @@
 // Package quota reads how much of the Claude account's rolling usage windows
 // (5 hours, 7 days) is used, from the rate_limit_event lines claude writes in
 // the developers' streams, and decides when cage holds its agents
-// (ADR-20261211T174456Z-c472cbee).
+// (ADR-091).
 //
 // The usage is the account's, but cage only sees it in its own developers'
 // streams: each project decides from its own, and a project whose developers

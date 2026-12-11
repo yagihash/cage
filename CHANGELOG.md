@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.18.8](https://github.com/yagihash/cage/compare/v0.18.7...v0.18.8) - 2026-12-11
+
+### Features
+- feat(quota): decide when to hold the agents for the Claude account's usage by @yagihash in https://github.com/yagihash/cage/pull/306
+- feat(quota): read the usage windows from the developers' streams by @yagihash in https://github.com/yagihash/cage/pull/307
+- feat(dispatch): hold the developers and the planner past the usage limits by @yagihash in https://github.com/yagihash/cage/pull/308
+- feat(review): hold the reviewer too, and say the hold in cage task list by @yagihash in https://github.com/yagihash/cage/pull/309
+
 ## [v0.18.7](https://github.com/yagihash/cage/compare/v0.18.6...v0.18.7) - 2026-12-11
 
 ### Features

@@ -35,7 +35,7 @@ type Root struct {
 	GitHub RootGitHub `yaml:"github"`
 	// Usage is, by window of the Claude account's usage (five_hour,
 	// seven_day), the percent at which every project's agents are held
-	// (ADR-20261211T174456Z-c472cbee). A window it leaves out takes cage's
+	// (ADR-091). A window it leaves out takes cage's
 	// default (95 and 98).
 	Usage quota.Limits `yaml:"usage"`
 	// Defaults are copied into a new project's cage.yaml by the operator's
