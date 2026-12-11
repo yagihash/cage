@@ -163,9 +163,10 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 	}
 }
 
-// A run cage stopped is not judged, and is kept as stopped; one that ended
-// as ready as it was stopped is judged as any other
-// (ADR-080).
+// A run cage stopped is not judged, and is kept as stopped, also when it
+// went on after the stop and ended with a question; one that ended as
+// ready, or with a question and no stop before it, as it was stopped is
+// judged as any other (ADR-080, ADR-20261211T200750Z-35f94de7).
 func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 	defer func(g time.Duration) { stopGrace = g }(stopGrace)
 	stopGrace = 2 * time.Second
@@ -176,6 +177,8 @@ func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 		{"killed", `echo '{"type":"result","session_id":"s1","result":""}'; exit 143`, true},
 		{"no result", `echo '{"type":"system","subtype":"init","session_id":"s1"}'; exit 143`, true},
 		{"before claude", `exit 143`, false},
+		{"question", `echo '{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"A or B?"}}'; exit 0`, false},
+		{"question after a stop", `echo '{"type":"result","session_id":"s1","result":""}'; echo '{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"cage is stopping"}}'; exit 0`, true},
 		{"ready", `echo '{"type":"result","session_id":"s1","structured_output":{"status":"ready","report":"r"}}'; exit 0`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -207,8 +210,8 @@ func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 			if tc.stopped && len(judged) != 0 {
 				t.Errorf("a stopped run was judged: %v", judged)
 			}
-			if tc.name == "ready" && (len(judged) != 1 || judged[0].Status != "ready") {
-				t.Errorf("judged %v, want ready", judged)
+			if want := map[string]string{"ready": "ready", "question": "question"}[tc.name]; want != "" && (len(judged) != 1 || judged[0].Status != want) {
+				t.Errorf("judged %v, want %s", judged, want)
 			}
 		})
 	}
@@ -634,9 +637,20 @@ func TestAgentCheckPause(t *testing.T) {
 // that ends with no structured output is kept as stopped, and the file is
 // gone once they have ended (ADR-080).
 func TestAgentActorPauses(t *testing.T) {
+	stoppedResult := `{"type":"result","session_id":"s1","result":""}`
+	// The hook stopped the run, and claude went on (a background task's
+	// end woke it): the developer said that cage is stopping, as a
+	// question (ADR-20261211T200750Z-35f94de7).
+	wokenAfter := stoppedResult + "'\necho '" + `{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"cage is stopping"}}`
+	for name, results := range map[string]string{"stopped": stoppedResult, "woken after the stop": wokenAfter} {
+		t.Run(name, func(t *testing.T) { testAgentActorPauses(t, results) })
+	}
+}
+
+func testAgentActorPauses(t *testing.T, results string) {
 	r := newActorRig(t, "", true)
 	pause := r.a.Agent.PauseFile()
-	script := "while [ ! -e '" + pause + "' ]; do sleep 0.05; done\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'\necho '{\"type\":\"result\",\"session_id\":\"s1\",\"result\":\"\"}'"
+	script := "while [ ! -e '" + pause + "' ]; do sleep 0.05; done\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'\necho '" + results + "'"
 	body, _ := os.ReadFile(r.a.Cage)
 	os.WriteFile(r.a.Cage, append(body, []byte(script+"\n")...), 0o700)
 	judged := 0

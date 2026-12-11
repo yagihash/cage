@@ -286,6 +286,10 @@ type result struct {
 		Status   string `json:"status"`
 		Question string `json:"question"`
 	} `json:"structured_output"`
+	// stoppedBefore says that a result event before this one ended with no
+	// structured output: the pause hook stopped the run there, and claude
+	// went on in the same run (a background task's end woke it).
+	stoppedBefore bool
 }
 
 // readResult reads the result of a run from its stream (stream-json, one
@@ -312,6 +316,7 @@ func readResultErr(path string) (result, bool, error) {
 		line, err := br.ReadBytes('\n')
 		var r result
 		if bytes.Contains(line, []byte(`"result"`)) && json.Unmarshal(line, &r) == nil && r.Type == "result" {
+			r.stoppedBefore = found && (last.stoppedBefore || last.Structured == nil && !last.IsError)
 			last, found = r, true
 		}
 		if err == io.EOF {
@@ -576,10 +581,16 @@ func (a *AgentActor) ask(name string) {
 }
 
 // stoppedRun reports whether the run whose result is at path is one cage
-// stopped (ADR-080): cage asked it to stop, and it
-// ended with no structured output. A run that ended as ready or with a
-// question as it was asked is judged as any other. One whose stream claude
-// wrote nothing to did not run (it was stopped while it prepared).
+// stopped (ADR-080, ADR-20261211T200750Z-35f94de7): cage asked it to stop, and it
+// ended with no structured output, or with a question after the pause hook
+// had stopped it. A run the hook stopped can go on (a background task's end
+// wakes claude), and the developer, told that cage is stopping, ends with a
+// question that only says so: it is no question for the user, and the next
+// start goes on with the session. A question with no stop before it is
+// judged as any other, even as cage stops: it may be a real one. So is a
+// run that ended as ready or to wait for CI: its push is done. One whose
+// stream claude wrote nothing to did not run (it was stopped while it
+// prepared).
 func (a *AgentActor) stoppedRun(name, path string) bool {
 	a.mu.Lock()
 	asked := a.asked[name] || a.pausing
@@ -595,7 +606,7 @@ func (a *AgentActor) stoppedRun(name, path string) bool {
 	if ok && r.SessionID == "" {
 		return false
 	}
-	return !ok || r.Structured == nil
+	return !ok || r.Structured == nil || r.stoppedBefore && r.Structured.Status == dispatch.StatusQuestion
 }
 
 // keepStopped records that cage stopped the task's developer's last run:
