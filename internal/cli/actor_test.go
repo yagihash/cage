@@ -166,7 +166,7 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 // A run cage stopped is not judged, and is kept as stopped, also when it
 // went on after the stop and ended with a question; one that ended as
 // ready, or with a question and no stop before it, as it was stopped is
-// judged as any other (ADR-080, ADR-20261211T200750Z-35f94de7).
+// judged as any other (ADR-080, ADR-092).
 func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 	defer func(g time.Duration) { stopGrace = g }(stopGrace)
 	stopGrace = 2 * time.Second
@@ -640,7 +640,7 @@ func TestAgentActorPauses(t *testing.T) {
 	stoppedResult := `{"type":"result","session_id":"s1","result":""}`
 	// The hook stopped the run, and claude went on (a background task's
 	// end woke it): the developer said that cage is stopping, as a
-	// question (ADR-20261211T200750Z-35f94de7).
+	// question (ADR-092).
 	wokenAfter := stoppedResult + "'\necho '" + `{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"cage is stopping"}}`
 	for name, results := range map[string]string{"stopped": stoppedResult, "woken after the stop": wokenAfter} {
 		t.Run(name, func(t *testing.T) { testAgentActorPauses(t, results) })
