@@ -581,7 +581,7 @@ func (a *AgentActor) ask(name string) {
 }
 
 // stoppedRun reports whether the run whose result is at path is one cage
-// stopped (ADR-080, ADR-20261211T200750Z-35f94de7): cage asked it to stop, and it
+// stopped (ADR-080, ADR-092): cage asked it to stop, and it
 // ended with no structured output, or with a question after the pause hook
 // had stopped it. A run the hook stopped can go on (a background task's end
 // wakes claude), and the developer, told that cage is stopping, ends with a
