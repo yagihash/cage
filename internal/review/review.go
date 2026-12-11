@@ -79,7 +79,7 @@ type Watcher struct {
 	// or less than 1, means 1.
 	Parallel func() int
 	// Held reports whether every agent is held for the Claude account's
-	// usage, and why (ADR-20261211T174456Z-c472cbee): no reviewer is
+	// usage, and why (ADR-091): no reviewer is
 	// started then. A reviewer that runs goes on to its end. Nil holds
 	// nothing.
 	Held func() (string, bool)

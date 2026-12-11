@@ -8,7 +8,7 @@ import (
 
 // checkUsage reads what the developers' streams said of the Claude account's
 // usage since the last round, decides whether the agents are held
-// (ADR-20261211T174456Z-c472cbee), keeps it for cage review and cage task
+// (ADR-091), keeps it for cage review and cage task
 // list, and reports whether they are held now. What cannot be read is
 // logged, and the round goes on with what was read before: a stream that
 // cannot be read does not stop the project.

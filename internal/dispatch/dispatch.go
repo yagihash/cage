@@ -77,7 +77,7 @@ type Dispatcher struct {
 	Plan *PlanRunner
 	// Sessions is where the developers' streams are; each round reads the
 	// Claude account's usage from what was written there since the last
-	// (ADR-20261211T174456Z-c472cbee), and keeps it in quota.File in
+	// (ADR-091), and keeps it in quota.File in
 	// PullsDir. Empty reads none, and holds nothing.
 	Sessions string
 	// Now is the clock; nil is time.Now. A variable for tests.

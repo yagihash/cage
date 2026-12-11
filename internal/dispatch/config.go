@@ -55,7 +55,7 @@ type Config struct {
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
 	// Usage is, by window of the Claude account's usage, the percent at
-	// which the agents are held (ADR-20261211T174456Z-c472cbee). A window it
+	// which the agents are held (ADR-091). A window it
 	// leaves out takes quota.DefaultLimits.
 	Usage quota.Limits `yaml:"usage,omitempty"`
 	// Planner is the planner's agent.yaml, PlannerPrompt its instructions

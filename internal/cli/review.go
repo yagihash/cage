@@ -717,7 +717,7 @@ func runReviewRetry(ctx context.Context, env Env, args []string) error {
 
 // usageHeld reads, in the state directory dir, whether the dispatcher holds
 // every agent for the Claude account's usage
-// (ADR-20261211T174456Z-c472cbee). What cannot be read holds nothing: the
+// (ADR-091). What cannot be read holds nothing: the
 // dispatcher, which reads the streams, is what holds.
 func usageHeld(dir string, log *slog.Logger) (string, bool) {
 	if dir == "" {

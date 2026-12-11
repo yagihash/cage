@@ -387,7 +387,7 @@ func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error 
 		fmt.Fprintln(env.Stderr, line)
 	}
 	// The hold of every agent for the Claude account's usage
-	// (ADR-20261211T174456Z-c472cbee), as the dispatcher last decided it.
+	// (ADR-091), as the dispatcher last decided it.
 	if q, err := quota.Read(s.Dir()); err != nil {
 		fmt.Fprintf(env.Stderr, "usage: cannot read whether the agents are held: %v\n", err)
 	} else if line := q.Line(time.Now()); line != "" {

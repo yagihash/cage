@@ -340,7 +340,7 @@ func TestWritePartsWithResources(t *testing.T) {
 }
 
 // cages.yaml's usage goes to dispatch.yaml, and review.yaml says where the
-// dispatcher keeps the hold (ADR-20261211T174456Z-c472cbee); a limit out of
+// dispatcher keeps the hold (ADR-091); a limit out of
 // 1 to 100, or for a window cage does not know, is refused.
 func TestWritePartsWithUsage(t *testing.T) {
 	dir := writeWorkspace(t, validRoot+"usage: {seven_day: 90}\n", "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)

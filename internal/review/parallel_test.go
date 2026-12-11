@@ -207,7 +207,7 @@ type discard struct{}
 
 func (*discard) Write(p []byte) (int, error) { return len(p), nil }
 
-// ADR-20261211T174456Z-c472cbee: while every agent is held for the Claude
+// ADR-091: while every agent is held for the Claude
 // account's usage, no reviewer starts, and the pull request still waits:
 // once the hold ends, it is reviewed.
 func TestHeldForTheUsageStartsNoReviewer(t *testing.T) {
