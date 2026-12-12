@@ -73,8 +73,11 @@ type Window struct {
 	ResetsAt time.Time `json:"resets_at"`
 	// Status is claude's word for it: allowed, allowed_warning or rejected.
 	Status string `json:"status"`
-	// Seen is when it was written: the time of the stream it is in.
+	// Seen is when the report was written (readStream).
 	Seen time.Time `json:"seen"`
+	// Timed says that Seen is a time claude wrote, not the time of the
+	// stream's file: only such times say which of two reports is newer.
+	Timed bool `json:"timed,omitempty"`
 }
 
 // Hold is why cage holds its agents, and until when.
@@ -107,8 +110,16 @@ func Name(w string) string {
 	return w
 }
 
+// form is the form of File this cage writes. One of an older form is read
+// as empty, and the streams are read again: its reports have the time of
+// their stream's file, which says nothing of which is newer
+// (ADR-20261212T182804Z-fc56e9b1).
+const form = 1
+
 // State is what the dispatcher keeps in File.
 type State struct {
+	// Form is the form of File (form).
+	Form int `json:"form,omitempty"`
 	// Scanned is the time up to which the streams were read: a stream
 	// written since is read again.
 	Scanned time.Time         `json:"scanned"`
@@ -165,11 +176,15 @@ func Read(dir string) (State, error) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return State{}, errors.New(File + ": " + err.Error())
 	}
+	if s.Form < form {
+		return State{}, nil
+	}
 	return s, nil
 }
 
 // Write writes s to File in dir, whole or not at all.
 func Write(dir string, s State) error {
+	s.Form = form
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
