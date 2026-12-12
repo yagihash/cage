@@ -13,7 +13,7 @@ Where a pull request needs your approval, you can approve it on GitHub, or add a
 
 tagpr's release pull request, a pull request from a `tagpr-from-*` branch of the repository (whoever opened it), is not reviewed by the reviewer. The gate passes it on CI and your approval of its head on GitHub, whatever it changes; a +1 does not stand for that approval there, so one you open yourself cannot pass. Before you approve it, check that tagpr opened it. You still merge it yourself.
 
-The design is in [docs/design.md](docs/design.md), and the decisions are in [docs/adr/](docs/adr/) (both in Japanese).
+The design is in [docs/design.md](docs/design.md), and the decisions made up to v0.18.10 are in [docs/adr/](docs/adr/) (both in Japanese). The ADRs are a record of the past: no new ones are written and the existing ones are no longer updated, so they do not follow what changes after v0.18.10: where the code has changed since, the code is right and the ADR is out of date.
 
 ## Requirements
 
