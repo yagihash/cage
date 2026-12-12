@@ -72,12 +72,6 @@ func TestLimits(t *testing.T) {
 	}
 }
 
-// Two developers run at once: A's stream is written last, but its report of
-// the window is older (lower). The higher report of the same window stands,
-// whatever order the streams are read in.
-// A stream that cannot be read is skipped: the others are still read, and
-// the scan moves on.
-// A used-up window in unifiedWindows holds without a share.
 // A share exactly at the limit holds, whatever the float rounding.
 func TestAShareAtTheLimitHolds(t *testing.T) {
 	now := reset5h.Add(-time.Hour)
