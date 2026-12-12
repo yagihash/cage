@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.10](https://github.com/yagihash/cage/compare/v0.18.9...v0.18.10) - 2026-12-12
+
+### Other changes
+- ci: list uncategorized changes under Other changes by @yagihash in https://github.com/yagihash/cage/pull/314
+
 ## [v0.18.9](https://github.com/yagihash/cage/compare/v0.18.8...v0.18.9) - 2026-12-11
 
 ### Bug Fixes
