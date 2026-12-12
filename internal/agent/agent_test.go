@@ -64,11 +64,15 @@ func TestPlan(t *testing.T) {
 				DenyRead, AllowRead, AllowWrite []string
 			} `json:"filesystem"`
 		} `json:"sandbox"`
-		Permissions struct{ Deny []string } `json:"permissions"`
-		Env         map[string]string       `json:"env"`
+		Permissions       struct{ Deny []string } `json:"permissions"`
+		Env               map[string]string       `json:"env"`
+		AutoMemoryEnabled *bool                   `json:"autoMemoryEnabled"`
 	}
 	if err := json.Unmarshal(l.Settings, &s); err != nil {
 		t.Fatal(err)
+	}
+	if s.AutoMemoryEnabled == nil || *s.AutoMemoryEnabled {
+		t.Errorf("autoMemoryEnabled is not false (set: %t)", s.AutoMemoryEnabled != nil)
 	}
 	fs := s.Sandbox.Filesystem
 	home, _ := os.UserHomeDir()
@@ -104,7 +108,7 @@ func TestPlan(t *testing.T) {
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	want := []string{"CLAUDE_CODE_TMPDIR", "HOME", "HTTPS_PROXY", "LOGNAME", "NODE_EXTRA_CA_CERTS", "PATH", "TERM", "USER"}
+	want := []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_TMPDIR", "HOME", "HTTPS_PROXY", "LOGNAME", "NODE_EXTRA_CA_CERTS", "PATH", "TERM", "USER"}
 	var got []string
 	for k := range env {
 		got = append(got, k)
@@ -113,7 +117,7 @@ func TestPlan(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("env names = %v, want %v", got, want)
 	}
-	if env["HTTPS_PROXY"] != "http://127.0.0.1:18091" || env["CLAUDE_CODE_TMPDIR"] != "/private/tmp/cage.1" || env["PATH"] != filepath.Join(l.Dir, "bin")+":"+c.Path[0]+":"+fixedPath {
+	if env["HTTPS_PROXY"] != "http://127.0.0.1:18091" || env["CLAUDE_CODE_TMPDIR"] != "/private/tmp/cage.1" || env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" || env["PATH"] != filepath.Join(l.Dir, "bin")+":"+c.Path[0]+":"+fixedPath {
 		t.Errorf("env = %v", env)
 	}
 	wantArgs := []string{"--settings", filepath.Join(l.Dir, "settings.json"), "--setting-sources", "", "--strict-mcp-config", "--model", "m", "-p", "hi"}

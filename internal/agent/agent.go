@@ -494,6 +494,13 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// cage itself, which only reads files; exit code 2 shows the agent
 		// what is wrong.
 		"hooks": map[string]any{"PostToolUse": postToolUse},
+		// No auto memory: an agent starts from what cage gives it, and
+		// nothing one run writes for itself is read by the next. With
+		// --setting-sources "" and the real HOME, claude still reads
+		// ~/.claude/projects/<worktree>/memory, and the planner and the
+		// reviewers run in the same worktree each time (checked
+		// 2026-12-13). The env below turns it off too.
+		"autoMemoryEnabled": false,
 	}
 	sj, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
@@ -556,6 +563,9 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"HTTPS_PROXY":         "http://127.0.0.1:" + portText,
 		"NODE_EXTRA_CA_CERTS": caCert,
 		"CLAUDE_CODE_TMPDIR":  tmpDir,
+		// A second switch, as autoMemoryEnabled in the settings: each
+		// turns auto memory off alone, so it stays off if one is ignored.
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
 	}
 	for _, k := range []string{"TERM", "LANG", "COLORTERM"} {
 		if v, ok := os.LookupEnv(k); ok {
