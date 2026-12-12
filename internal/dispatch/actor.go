@@ -19,21 +19,19 @@ type Actor interface {
 	Start(ctx context.Context, t state.Task) error
 	// Wake wakes the developer of a task that has started. It resumes the
 	// developer's session; it makes a new one (given the pull request and
-	// the task) only when the session is too long or resuming fails
-	// (ADR-037). That choice is the actor's, not the dispatcher's.
+	// the task) only when the session is too long or resuming fails. That choice is the actor's, not the dispatcher's.
 	Wake(ctx context.Context, w Wake) error
 }
 
 // Cleaner ends a task whose pull request has ended: it tells the store, and
-// removes the worktree and the generated files, as cage agent clean does
-// (ADR-035). It takes the task's lock, and leaves a task alone in which a
+// removes the worktree and the generated files, as cage agent clean does. It takes the task's lock, and leaves a task alone in which a
 // developer runs (done is false then).
 type Cleaner interface {
 	Clean(ctx context.Context, t state.Task, to state.State) (done bool, err error)
 }
 
 // Notifier tells the user that a task needs a decision. Until the auditor
-// exists it is the log (ADR-037).
+// exists it is the log.
 type Notifier interface {
 	Notify(ctx context.Context, t state.Task, msg string)
 }

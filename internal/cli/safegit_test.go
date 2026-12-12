@@ -54,7 +54,7 @@ func TestSafeGitReadsOnlyStandardOutput(t *testing.T) {
 }
 
 // cage's git does not start git's maintenance: in a base clone, it would
-// rewrite the commit-graph that the tasks' clones chain onto (ADR-028).
+// rewrite the commit-graph that the tasks' clones chain onto.
 func TestSafeGitRunsNoMaintenance(t *testing.T) {
 	src := t.TempDir()
 	plainGit(t, "", "init", "-q", src)

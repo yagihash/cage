@@ -6,8 +6,7 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 )
 
-// Markers the reviewer, and cage review, start a part of a review with
-// (ADR-031).
+// Markers the reviewer, and cage review, start a part of a review with.
 const (
 	// AskUserMarker starts a review that hands the pull request to the
 	// user: the reviewer is not started on it again until the user
@@ -19,7 +18,7 @@ const (
 )
 
 // Progress is how the review of a pull request is going, read from its
-// timeline (ADR-031).
+// timeline.
 type Progress struct {
 	// Rounds is the number of head commits the reviewer requested changes
 	// on since its last Approve or the user's last word.
@@ -105,7 +104,7 @@ func listItem(line string) (string, bool) {
 }
 
 // Previous is the reviewer's latest verdict on a pull request: what a
-// later review starts from (ADR-031).
+// later review starts from.
 type Previous struct {
 	// CommitID is the commit it was made on.
 	CommitID string

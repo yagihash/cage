@@ -70,7 +70,7 @@ func newActorRig(t *testing.T, script string, busy bool) *actorRig {
 	}}
 }
 
-// ADR-037: Start runs cage agent run for the task, with the prompt and the
+// Start runs cage agent run for the task, with the prompt and the
 // task's title and body, and keeps the result and the session.
 func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 	r := newActorRig(t, `echo '{"type":"result","session_id":"sess-42","result":"done"}'`, true)
@@ -85,8 +85,7 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 	}
 	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
 	lines := strings.Split(strings.TrimSuffix(string(args), "\n"), "\n")
-	// The session's id is chosen by cage, before the start
-	// (ADR-067).
+	// The session's id is chosen by cage, before the start.
 	i := slices.Index(lines, "--session-id")
 	if i < 0 || i+1 >= len(lines) || !uuidPattern.MatchString(lines[i+1]) {
 		t.Fatalf("no session id chosen: %q", lines)
@@ -127,7 +126,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89a
 
 // At cage's stop, the actor says which developers it waits for; at the
 // second stop, it stops them, and the session chosen before the start stays
-// recorded (ADR-067).
+// recorded.
 func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 	defer func(g time.Duration) { stopGrace = g }(stopGrace)
 	stopGrace = 2 * time.Second
@@ -166,7 +165,7 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 // A run cage stopped is not judged, and is kept as stopped, also when it
 // went on after the stop and ended with a question; one that ended as
 // ready, or with a question and no stop before it, as it was stopped is
-// judged as any other (ADR-080, ADR-092).
+// judged as any other.
 func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 	defer func(g time.Duration) { stopGrace = g }(stopGrace)
 	stopGrace = 2 * time.Second
@@ -264,7 +263,7 @@ func wakeOf(tk state.Task, msg string) dispatch.Wake {
 	return dispatch.Wake{Task: tk, Why: "a conflict", Message: msg}
 }
 
-// ADR-037: Wake resumes the recorded session with the wake message, and
+// Wake resumes the recorded session with the wake message, and
 // records the session the result says.
 func TestAgentActorWakeResumes(t *testing.T) {
 	r := newActorRig(t, `echo '{"type":"result","session_id":"sess-1"}'`, true)
@@ -328,7 +327,7 @@ func TestAgentActorWakeWithoutASession(t *testing.T) {
 	}
 }
 
-// ADR-048: a task that started before (it has a worktree) is not started
+// A task that started before (it has a worktree) is not started
 // from nothing: the recorded session is resumed with the revised task.
 func TestAgentActorStartResumesARevisedTask(t *testing.T) {
 	r := newActorRig(t, `echo '{"type":"result","session_id":"sess-1"}'`, true)
@@ -494,7 +493,7 @@ func TestEndedErrIsNotStartedOnlyWhenSure(t *testing.T) {
 	}
 }
 
-// ADR-057: once a run has ended and its session is
+// Once a run has ended and its session is
 // kept, Ended is told what its structured output says; a result with none
 // is an end that said nothing.
 func TestAgentActorTellsHowTheRunEnded(t *testing.T) {
@@ -544,8 +543,7 @@ func TestAgentActorDoesNotTellARunThatDidNotRun(t *testing.T) {
 	}
 }
 
-// A new session is told every open pull request of the task's branches
-// (ADR-071).
+// A new session is told every open pull request of the task's branches.
 func TestFreshMessageListsTheStack(t *testing.T) {
 	testenv.NeedsPorts(t)
 	name := agent.TaskName(42)
@@ -602,8 +600,7 @@ func TestReadResultTakesTheLastResultEvent(t *testing.T) {
 }
 
 // cage agent check --pause-file stops the agent at the end of its tool when
-// the file is there, and says nothing when it is not
-// (ADR-080).
+// the file is there, and says nothing when it is not.
 func TestAgentCheckPause(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "pause")
@@ -635,12 +632,12 @@ func TestAgentCheckPause(t *testing.T) {
 
 // At cage's stop, the developers are paused: the pause file is put, a run
 // that ends with no structured output is kept as stopped, and the file is
-// gone once they have ended (ADR-080).
+// gone once they have ended.
 func TestAgentActorPauses(t *testing.T) {
 	stoppedResult := `{"type":"result","session_id":"s1","result":""}`
 	// The hook stopped the run, and claude went on (a background task's
 	// end woke it): the developer said that cage is stopping, as a
-	// question (ADR-092).
+	// question.
 	wokenAfter := stoppedResult + "'\necho '" + `{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"cage is stopping"}}`
 	for name, results := range map[string]string{"stopped": stoppedResult, "woken after the stop": wokenAfter} {
 		t.Run(name, func(t *testing.T) { testAgentActorPauses(t, results) })

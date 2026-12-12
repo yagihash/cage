@@ -1,6 +1,6 @@
 // Package agent starts Claude Code for a role inside its sandbox, with
 // settings made from agent.yaml and proxy.yaml every time, and with no
-// environment but what it sets (ADR-012, ADR-026). It is a part (ADR-015).
+// environment but what it sets. It is a part.
 package agent
 
 import (
@@ -59,8 +59,7 @@ type Config struct {
 	// hook stops it when cage up pauses it (PauseFile).
 	Pausable bool `yaml:"-"`
 	// Path are directories put on the agent's PATH after its own bin and
-	// before the system's. Each must be inside allow_read
-	// (ADR-060).
+	// before the system's. Each must be inside allow_read.
 	Path []string `yaml:"path"`
 	// Env are more environment variables for what the agent runs: its
 	// Bash commands, through the settings' env. They cannot take the place
@@ -82,7 +81,7 @@ type Config struct {
 	// directory.
 	DataDir string `yaml:"data_dir"`
 
-	// Tasks says where a task's worktree is made from (ADR-035). It is
+	// Tasks says where a task's worktree is made from. It is
 	// needed only for --task.
 	Tasks Tasks `yaml:"tasks"`
 
@@ -199,7 +198,7 @@ func realPath(p string) string {
 var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // systemRead is what every agent may read besides its own places: the
-// system and Homebrew, nothing of the user's (ADR-026).
+// system and Homebrew, nothing of the user's.
 var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/homebrew", "/etc", "/private/etc", "/dev",
 	// Symlinks only: /bin/sh picks its shell through /private/var/select/sh.
 	"/private/var/select"}
@@ -208,7 +207,7 @@ var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/
 // make git run a command, or read its config or hooks from elsewhere, when
 // someone runs git there outside the sandbox. They are not all the ways (a
 // broken HEAD sends git to the top of the worktree): gitcheck finds the
-// rest, at launch, after each Bash command and at exit (ADR-030). git writes the rest
+// rest, at launch, after each Bash command and at exit. git writes the rest
 // (objects, refs, index, HEAD, logs), and Claude Code turns Edit's deny
 // rules into the sandbox's, so denying all of .git stops every fetch and
 // commit (cage 0.1.3).
@@ -227,7 +226,7 @@ var (
 		".git/commondir", // config, hooks and objects from another directory
 		".git/info/attributes",
 		// Outside .git: with no HEAD at the top, the worktree itself can
-		// never pass for a bare repository when .git is broken (ADR-030).
+		// never pass for a bare repository when .git is broken.
 		"HEAD",
 	}
 )
@@ -267,8 +266,7 @@ type Launch struct {
 	TmpDir    string
 	Settings  []byte
 	GitConfig []byte
-	// Hook is the reference-transaction hook git-remote-cage needs
-	// (ADR-013), written to Dir/hooks.
+	// Hook is the reference-transaction hook git-remote-cage needs, written to Dir/hooks.
 	Hook []byte
 	// Plugin is the files of the role's skills' plugin, by their paths
 	// under Dir/plugin. Empty means no plugin.
@@ -333,7 +331,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	dir := filepath.Join(data, "agent", role)
 	if c.task != "" {
 		// A task's files are its own, so that two agents never share or
-		// overwrite them, and they go away with the task (ADR-035).
+		// overwrite them, and they go away with the task.
 		dir = filepath.Join(dir, "tasks", c.task)
 	}
 	p.CADir = caDir
@@ -353,7 +351,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// where it is installed.
 	// Caches the agent's tools may write, kept between runs and apart from
 	// the user's (their homes' caches are not writable in the sandbox). One
-	// per worktree, that is per task (ADR-028): a task's agent must not
+	// per worktree, that is per task: a task's agent must not
 	// change what another task builds through a shared module cache.
 	cache := filepath.Join(dir, cacheDir, cacheKey(c.Worktree))
 	plugin, err := pluginFiles(c.DefaultSkills, c.Skills)
@@ -377,7 +375,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"SSL_CERT_FILE":       caCert,
 		"CURL_CA_BUNDLE":      caCert,
 		"GIT_SSL_CAINFO":      caCert,
-		"GH_TOKEN":            "dummy", // the proxy puts the real token in (ADR-025)
+		"GH_TOKEN":            "dummy", // the proxy puts the real token in
 		"GH_CONFIG_DIR":       gh,
 		"GIT_CONFIG_GLOBAL":   gitConfig,
 		"GIT_CONFIG_NOSYSTEM": "1",
@@ -389,7 +387,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"GIT_CONFIG_VALUE_0": "false",
 		// No maintenance after a fetch or commit: git 2.54 runs it detached,
 		// so it would still be repacking .git when cage checks the clone
-		// after the run (ADR-030).
+		// after the run.
 		"GIT_CONFIG_KEY_1":    "maintenance.auto",
 		"GIT_CONFIG_VALUE_1":  "false",
 		"GIT_TERMINAL_PROMPT": "0",
@@ -463,7 +461,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}}
 	if c.Pausable {
 		// A task's developer stops at the end of any tool when cage up
-		// pauses it (ADR-080); reviewers and the
+		// pauses it; reviewers and the
 		// planner are stopped by cage up itself.
 		postToolUse = append(postToolUse, map[string]any{
 			"matcher": "*",
@@ -490,7 +488,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		"permissions": map[string]any{"deny": deny, "allow": toolRules(allowRead, readFiles, missing, c.Worktree), "defaultMode": "dontAsk"},
 		"env":         sandboxEnv,
 		// After every command and edit, cage checks that the worktree is still a
-		// plain clone (ADR-030). The hook runs outside the sandbox, so it is
+		// plain clone. The hook runs outside the sandbox, so it is
 		// cage itself, which only reads files; exit code 2 shows the agent
 		// what is wrong.
 		"hooks": map[string]any{"PostToolUse": postToolUse},
@@ -510,13 +508,13 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	// No credential helper (the proxy puts the token in), and nothing from
 	// the user's ~/.config/git.
 	// The worktree borrows objects from a clone the sandbox lets it read
-	// only under .git/objects (ADR-028). After a fetch, git asks that clone
+	// only under .git/objects. After a fetch, git asks that clone
 	// for its refs (core.alternateRefsCommand, by default git for-each-ref
 	// run there) to speed up the connectivity check; it cannot see a
 	// repository there and prints "fatal: not a git repository". The
 	// answer would only be a hint, so say there are no refs.
 	// Pushes go to git-remote-cage, which replays them as the App's
-	// Verified commits (ADR-013); fetches stay plain HTTPS. Its hook keeps
+	// Verified commits; fetches stay plain HTTPS. Its hook keeps
 	// the remote-tracking branches on the replayed commits. A branch is
 	// pushed to its own name with no upstream set: the sandbox keeps
 	// .git/config from being written. For the same reason a branch made
@@ -697,8 +695,7 @@ func checkAllowRead(a string, fences []string) error {
 }
 
 // markFiles marks the files among paths in files: allow_read takes files as
-// well as directories, and a file's Read rule is the file alone
-// (ADR-060). What is not there yet goes in
+// well as directories, and a file's Read rule is the file alone. What is not there yet goes in
 // missing: it may become either, and gets both rules.
 func markFiles(files, missing map[string]bool, paths []string) {
 	for _, p := range paths {
@@ -748,7 +745,7 @@ func cacheKey(worktree string) string {
 const maxAlternatesDepth = 5
 
 // checkAlternates refuses a worktree whose git objects come from somewhere
-// the sandbox does not open (a git clone --shared, ADR-028): git would
+// the sandbox does not open (a git clone --shared): git would
 // fail there. It follows alternates as git does. It only checks them and
 // never opens what they name: the agent can write these files.
 func checkAlternates(worktree string, allowRead, fences []string) error {
@@ -760,17 +757,17 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 	case err != nil:
 		return err
 	case !fi.IsDir():
-		return fmt.Errorf("%s is not a directory (a git worktree or a submodule?): the sandbox cannot reach its common dir; make the worktree with git clone --shared (ADR-028)", gitDir)
+		return fmt.Errorf("%s is not a directory (a git worktree or a submodule?): the sandbox cannot reach its common dir; make the worktree with git clone --shared", gitDir)
 	}
 	// A HEAD at the top makes the worktree a bare repository to git, should
 	// .git break.
 	if _, err := os.Lstat(filepath.Join(worktree, "HEAD")); err == nil {
-		return fmt.Errorf("%s has a HEAD at its top: git could take the worktree itself for a bare repository (ADR-030)", worktree)
+		return fmt.Errorf("%s has a HEAD at its top: git could take the worktree itself for a bare repository", worktree)
 	}
 	// A common dir elsewhere would bring its own config, hooks and
 	// alternates, which this check does not see.
 	if _, err := os.Lstat(filepath.Join(gitDir, "commondir")); err == nil {
-		return fmt.Errorf("%s has a commondir: git would take its config, hooks and objects from elsewhere; make the worktree with git clone --shared (ADR-028)", gitDir)
+		return fmt.Errorf("%s has a commondir: git would take its config, hooks and objects from elsewhere; make the worktree with git clone --shared", gitDir)
 	}
 	open := append([]string{worktree}, allowRead...)
 	var missing, closed []string

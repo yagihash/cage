@@ -1,6 +1,6 @@
 // Package gitcheck checks that an agent's worktree is still a plain clone:
 // nothing in it would make git, run there outside the sandbox, run a
-// command or read its config, hooks or objects from elsewhere (ADR-030).
+// command or read its config, hooks or objects from elsewhere.
 // It reads files and runs nothing, git least of all: the worktree may be
 // crafted.
 package gitcheck
@@ -20,14 +20,14 @@ import (
 // Check reports what in worktree is not as a plain clone has it.
 func Check(worktree string) error { return check(worktree, PlainCloneKey) }
 
-// CheckBase is Check for a base clone (ADR-028), whose config also keeps
+// CheckBase is Check for a base clone, whose config also keeps
 // git from removing the objects the tasks' worktrees borrow (BaseCloneKey).
 // The agent cannot write a base clone; it is checked because everything is
 // cloned from it.
 func CheckBase(base string) error { return check(base, BaseCloneKey) }
 
 // BaseCloneKey reports whether key may be in a base clone's config: a key
-// a plain clone has, or one of the settings ADR-028 asks of a base clone
+// a plain clone has, or one of the settings cage gives a base clone
 // (gc.auto=0, gc.pruneExpire=never, maintenance.auto=false), which run
 // nothing.
 func BaseCloneKey(key string) bool {
@@ -55,7 +55,7 @@ func check(worktree string, keyOK func(string) bool) error {
 	}
 	checkTree(worktree, bad)
 	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("gitcheck: %s is not a plain clone any more (ADR-030):\n%w", worktree, err)
+		return fmt.Errorf("gitcheck: %s is not a plain clone any more:\n%w", worktree, err)
 	}
 	return nil
 }
@@ -71,7 +71,7 @@ var (
 		"gc.log": true, "gc.pid": true, "SQUASH_MSG": true, "BISECT_START": true, "BISECT_LOG": true,
 		"BISECT_TERMS": true, "BISECT_NAMES": true, "BISECT_EXPECTED_REV": true, "BISECT_ANCESTORS_OK": true,
 		"BISECT_RUN": true, "BISECT_FIRST_PARENT": true, "BISECT_HEAD": true,
-		"cage-replayed": true, // git-remote-cage's record (ADR-013)
+		"cage-replayed": true, // git-remote-cage's record
 	}
 	// Directories git fills with refs, logs and objects.
 	gitDataDirs = map[string]bool{"refs": true, "logs": true, "objects": true}

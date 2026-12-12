@@ -41,7 +41,7 @@ func endedRig(t *testing.T, pulls string) *rig {
 	return r
 }
 
-// ADR-057: a run that ends saying ready, with the pull
+// A run that ends saying ready, with the pull
 // request ready for review, makes its head the task's ready head; one that
 // said nothing (killed), or left a draft or no pull request, changes nothing.
 func TestEndedReadyKeepsTheHead(t *testing.T) {
@@ -122,8 +122,7 @@ func TestAWakeForgetsTheReadyHead(t *testing.T) {
 }
 
 // A stack is ready only when every open pull request is: a draft left
-// among them keeps nothing; all ready keeps each one's head
-// (ADR-071).
+// among them keeps nothing; all ready keeps each one's head.
 func TestEndedReadyOnAStack(t *testing.T) {
 	for name, c := range map[string]struct {
 		draft bool
@@ -160,8 +159,7 @@ func TestEndedReadyOnAStack(t *testing.T) {
 }
 
 // A run that ends to wait for CI keeps the heads of its open pull requests,
-// drafts too, and when it ended; with none open, it changes nothing
-// (ADR-081).
+// drafts too, and when it ended; with none open, it changes nothing.
 func TestEndedWaitingForCI(t *testing.T) {
 	for name, c := range map[string]struct {
 		pulls string

@@ -2,7 +2,7 @@
 <!-- What changes, as bullets. -->
 
 ## Scope
-<!-- The reviewer reviews against this (ADR-031). -->
+<!-- The reviewer reviews against this. -->
 **Does:**
 <!-- What this pull request sets out to do, in terms a reviewer can check. -->
 

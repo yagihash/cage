@@ -30,12 +30,11 @@ import (
 
 // reviewWaitDelay is how long cage review waits for cage agent run to end
 // after SIGTERM before it kills it. agent.KillAfter must be shorter, so cage
-// agent run kills the agent's group itself and nothing is left behind
-// (ADR-034); a test holds the two apart.
+// agent run kills the agent's group itself and nothing is left behind; a test holds the two apart.
 const reviewWaitDelay = time.Minute
 
 // runReview is cage review: it starts the reviewer agent, in its sandbox,
-// on each pull request that waits for its review (ADR-029). It is a process
+// on each pull request that waits for its review. It is a process
 // apart from cage gate.
 func runReview(ctx context.Context, env Env, args []string) error {
 	switch sub, rest := subcommand(args); sub {
@@ -70,9 +69,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	// Each pull request is reviewed in a worktree of its own, made like a
-	// task's (ADR-038).
+	// task's.
 	if !ac.HasTasks() {
-		return fmt.Errorf("%s has no tasks: section (repository and base), which the reviewer's worktrees are made from (ADR-038)", cfg.Agent)
+		return fmt.Errorf("%s has no tasks: section (repository and base), which the reviewer's worktrees are made from", cfg.Agent)
 	}
 	// The prompt is read at each launch, so a change takes effect without
 	// starting cage review again; reading it here finds a bad path at start.
@@ -117,7 +116,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		},
 		// The store says it, and the dispatcher tells the user. No review is
 		// asked of the user on GitHub: one asked by the reviewer's App makes
-		// the gate want the user's approval for good (ADR-029).
+		// the gate want the user's approval for good.
 		GiveUp: func(ctx context.Context, t review.Target) error { return giveUp(ctx, ac, t) },
 		HandOver: func(ctx context.Context, t review.Target) error {
 			if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request. The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for.\n\n🤖 Posted by cage review"); err != nil {
@@ -133,7 +132,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		// The reviewer approved the head, and the user's change request still
 		// stands on an older commit: ask the user to look again. Once the
 		// reviewer's App has asked, the gate wants the user's approval of the
-		// head, not only the end of the change request (ADR-029).
+		// head, not only the end of the change request.
 		AskUser: func(ctx context.Context, t review.Target) error {
 			return gh.RequestReview(ctx, t.Repo, t.N, cfg.User)
 		},
@@ -219,7 +218,7 @@ func scopesOf(list, what string, keyOK func(string) bool) error {
 			continue
 		}
 		if !keyOK(key) {
-			return fmt.Errorf("%s config sets %s (%s): refused (ADR-028)", what, key, scope)
+			return fmt.Errorf("%s config sets %s (%s): refused", what, key, scope)
 		}
 	}
 	return nil
@@ -227,7 +226,7 @@ func scopesOf(list, what string, keyOK func(string) bool) error {
 
 // checkOut puts the reviewer's worktree at t's head, fetched from GitHub
 // (pull/N/head), checked out detached, with nothing left of an earlier
-// review. The agent can write the worktree, so git runs as ADR-028 says:
+// review. The agent can write the worktree, so git runs guarded:
 // without the user's or the system's config, with no hooks, fsmonitor or
 // ssh command, and only when every config key git reads (the worktree's
 // config.worktree too) is one a plain clone has. token reads the
@@ -397,8 +396,7 @@ func projectFollowUps(wd, configPath string) (string, bool, error) {
 	return l.FollowUps(), true, nil
 }
 
-// endFollowUps keeps the follow-ups' pull request states up to date
-// (ADR-068): for each pull request of repo whose
+// endFollowUps keeps the follow-ups' pull request states up to date: for each pull request of repo whose
 // latest review listed items, it adds an Ended record with GitHub's state
 // when the records say open but keep does not name it (it is no longer
 // open), and one that says open when the records say it ended but keep
@@ -458,7 +456,7 @@ done:
 }
 
 // runFollowUps is cage review follow-ups: the findings the reviewer left
-// for later (ADR-031), until cage's tasks hold them (ADR-014). It reads the
+// for later, until cage's tasks hold them. It reads the
 // file cage review appends them to; the latest review of each pull request
 // counts.
 func runFollowUps(_ context.Context, env Env, args []string) error {
@@ -504,7 +502,7 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 
 // gaveUp reports whether cage review gave up on t's head. A give-up on
 // another head is forgotten: the head has moved, and the reviewer is
-// started on the new one (ADR-059). A dry run only
+// started on the new one. A dry run only
 // reads, and a store it cannot read gives up on nothing.
 func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bool, error) {
 	var s *state.Store
@@ -532,7 +530,7 @@ func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bo
 }
 
 // giveUp keeps t's head on its pull request's review row as the head cage
-// review gave up on (ADR-059).
+// review gave up on.
 func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 	s, err := openStore(ac)
 	if err != nil {
@@ -550,10 +548,9 @@ func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 }
 
 // reviewTask returns the name of the review row of t's pull request, and
-// makes its worktree when there is none: the way a developer's task is made
-// (ADR-035), from the base clone, with the same guarded git and checks. The
-// next head of the pull request finds it there (ADR-038).
-// The row is in the review queue of the state store (ADR-062),
+// makes its worktree when there is none: the way a developer's task is made, from the base clone, with the same guarded git and checks. The
+// next head of the pull request finds it there.
+// The row is in the review queue of the state store,
 // which names it; a pull request opened again gets a new one. A row made
 // here whose worktree cannot be made is removed, not left behind. The
 // caller makes one at a time, as the base clone is fetched into.
@@ -597,9 +594,8 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 
 // cleanReviews removes the worktree and generated files of each open review
 // row of repo whose pull request is merged or closed, and that keep does
-// not name, and ends the row (ADR-038, ADR-062). The files an ended row still has (one closed
-// when the review tasks were moved to the queue) go too. It runs no git
-// (ADR-030), and leaves a row an agent runs in. A pull request whose state
+// not name, and ends the row. The files an ended row still has (one closed
+// when the review tasks were moved to the queue) go too. It runs no git, and leaves a row an agent runs in. A pull request whose state
 // cannot be read is left.
 func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo string, keep func(int) bool, log interface{ Info(string, ...any) }) error {
 	s, err := openStore(ac)
@@ -669,10 +665,10 @@ func cleanReviews(ctx context.Context, ac agent.Config, gh *gate.GitHub, repo st
 const reviewRetryUsage = "cage review retry OWNER/NAME#N [--config agent.yaml] (in a project directory, the project's reviews without --config)"
 
 // runReviewRetry is cage review retry: it forgets the head cage review gave
-// up on for a pull request (ADR-059), so that the reviewer is
+// up on for a pull request, so that the reviewer is
 // started on it again at cage review's next round. A pull request of a
 // task is retried with cage task retry, which also moves the task out of
-// review_stuck (ADR-062).
+// review_stuck.
 func runReviewRetry(ctx context.Context, env Env, args []string) error {
 	fs := newFlagSet(env, "review", "cage review retry", "usage: "+reviewRetryUsage)
 	configPath := fs.String("config", "agent.yaml", "the agent configuration file (its data_dir holds the state store); in a project directory, without it, the project's")
@@ -716,8 +712,7 @@ func runReviewRetry(ctx context.Context, env Env, args []string) error {
 }
 
 // usageHeld reads, in the state directory dir, whether the dispatcher holds
-// every agent for the Claude account's usage
-// (ADR-091). What cannot be read holds nothing: the
+// every agent for the Claude account's usage. What cannot be read holds nothing: the
 // dispatcher, which reads the streams, is what holds.
 func usageHeld(dir string, log *slog.Logger) (string, bool) {
 	if dir == "" {

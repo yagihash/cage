@@ -196,7 +196,7 @@ jobs:
           CAGE_REQUIRE_PORTS: "1"
         run: go test -race ./...
 
-  # Builds cage-se, the Secure Enclave helper (ADR-004), on macOS. The runner is a virtual machine without a Secure Enclave, so
+  # Builds cage-se, the Secure Enclave helper, on macOS. The runner is a virtual machine without a Secure Enclave, so
   # signing is tested on a Mac by hand (CAGE_SE_TEST in internal/identity); here the helper must build and refuse cleanly.
   # cicd-sensor-action runs only on Linux runners, so this job goes without it.
   cage-se:

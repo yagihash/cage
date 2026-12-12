@@ -10,7 +10,7 @@ import (
 const redacted = "[REDACTED]"
 
 // Well-known credential formats. The access log keeps no queries, headers
-// or bodies (ADR-018); these are redacted from what it does keep that comes
+// or bodies; these are redacted from what it does keep that comes
 // from a request, the path and the reason of a failure.
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{30,}`),                                 // GitHub tokens

@@ -11,7 +11,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-// ADR-057: only the others' turns are listed, each on
+// Only the others' turns are listed, each on
 // the head the developer ended as ready on; anything else is the
 // developer's.
 func TestTurn(t *testing.T) {
@@ -98,8 +98,7 @@ func TestGoalLeavesWhatWaitsForTheUser(t *testing.T) {
 }
 
 // The turn of a stack is the developer's if it is any pull request's, then
-// review_stuck if any was given up on, else the first one's
-// (ADR-071).
+// review_stuck if any was given up on, else the first one's.
 func TestTaskTurn(t *testing.T) {
 	tk := state.Task{ReadyHeads: map[int]string{7: "h7", 8: "h8"}}
 	passed := github.CIResult{State: github.CIPassed}
@@ -125,8 +124,7 @@ func TestTaskTurn(t *testing.T) {
 }
 
 // On a head the developer waits for CI on, CI's result decides, before
-// whether it is a draft; CI with no result past CIWait is the developer's
-// (ADR-081).
+// whether it is a draft; CI with no result past CIWait is the developer's.
 func TestTurnOnAHeadWaitedForCIOn(t *testing.T) {
 	since := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
 	waits := state.Task{CIHeads: map[int]string{7: "h1"}, CISince: since}

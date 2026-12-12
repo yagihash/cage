@@ -39,7 +39,7 @@ func claimN(t *testing.T, c Config, n int) string {
 	return name
 }
 
-// ADR-036, ADR-069: the name has the form, and its words are chosen at
+// The name has the form, and its words are chosen at
 // random.
 func TestTaskNamesAreCages(t *testing.T) {
 	c := taskConfig(t)
@@ -298,7 +298,7 @@ func TestTaskLockedNeverRefusesAStartingAgent(t *testing.T) {
 	}
 }
 
-// One rule tells a task's branch, in either form (ADR-071).
+// One rule tells a task's branch, in either form.
 func TestTaskOfBranch(t *testing.T) {
 	const name = "00042-brave-otter"
 	for branch, want := range map[string]bool{

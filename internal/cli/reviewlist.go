@@ -10,8 +10,7 @@ import (
 
 const reviewListUsage = "cage review list [--all] [--json] [--config agent.yaml] (in a project directory, the project's reviews without --config)"
 
-// runReviewList is cage review list: the review queue
-// (ADR-062), where the reviews are seen now that they are not
+// runReviewList is cage review list: the review queue, where the reviews are seen now that they are not
 // tasks. The open reviews by default, with the head cage review gave up on.
 func runReviewList(ctx context.Context, env Env, args []string) error {
 	fs := newFlagSet(env, "review", "cage review list", "usage: "+reviewListUsage)

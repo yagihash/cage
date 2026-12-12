@@ -17,7 +17,7 @@ import (
 )
 
 // DefaultDevelopers is how many developers run at once when dispatch.yaml
-// does not say (ADR-037).
+// does not say.
 const DefaultDevelopers = 2
 
 // Config is dispatch.yaml, kept in the cages repository beside review.yaml
@@ -45,7 +45,7 @@ type Config struct {
 	Repository string `yaml:"repository"`
 	// Reviewer is the reviewer App's slug, without [bot], and User the
 	// user's login: whose change requests wake a developer. Neither has a
-	// default (ADR-054).
+	// default.
 	Reviewer string `yaml:"reviewer"`
 	User     string `yaml:"user"`
 	// Developers is how many developers run at once. Tasks that wait for a
@@ -55,11 +55,11 @@ type Config struct {
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
 	// Usage is, by window of the Claude account's usage, the percent at
-	// which the agents are held (ADR-091). A window it
+	// which the agents are held. A window it
 	// leaves out takes quota.DefaultLimits.
 	Usage quota.Limits `yaml:"usage,omitempty"`
 	// Planner is the planner's agent.yaml, PlannerPrompt its instructions
-	// and Goals the goals.md it plans for (ADR-061).
+	// and Goals the goals.md it plans for.
 	// The three go together; with none, there is no planner. They are what
 	// the dispatcher started with.
 	Planner       string `yaml:"planner"`

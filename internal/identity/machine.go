@@ -17,8 +17,7 @@ var (
 )
 
 // MachineSubject returns the sub claim for the machine with the hardware
-// UUID uuid (IOPlatformUUID): it says which machine a token comes from
-// (ADR-022). The UUID itself is not published: sub carries the SHA-256 of
+// UUID uuid (IOPlatformUUID): it says which machine a token comes from. The UUID itself is not published: sub carries the SHA-256 of
 // it under a fixed prefix, so that it matches no hash of the bare UUID that
 // another program may publish.
 func MachineSubject(uuid string) string {

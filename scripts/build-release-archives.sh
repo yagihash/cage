@@ -7,7 +7,7 @@
 # It runs on macOS: cage is macOS only, and cage-se (Swift, CryptoKit) builds only there.
 #
 # dist/ gets:
-#   - cage_<version>_darwin_arm64.tar.gz: cage, git-remote-cage (a link to cage, ADR-016), cage-se, the LICENSE of cage and the
+#   - cage_<version>_darwin_arm64.tar.gz: cage, git-remote-cage (a link to cage), cage-se, the LICENSE of cage and the
 #     license texts of what cage links, from scripts/third-party-licenses.sh, which also stops the build on a copyleft license
 #     or on a module without a license file. cage-se links only the Swift runtime and CryptoKit of macOS, part of the system.
 #   - cage_<version>_source.tar.gz: the url and sha256 of the tap's formula. GitHub's archive/refs/tags/<tag>.tar.gz is not

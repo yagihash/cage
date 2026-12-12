@@ -152,7 +152,7 @@ func TestOnePullRequestIsNotReviewedTwiceAtOnce(t *testing.T) {
 	}
 }
 
-// What ADR-029 and ADR-031 keep: the tries per head hold with parallel
+// The tries per head hold with parallel
 // reviewers.
 func TestTriesPerHeadHoldInParallel(t *testing.T) {
 	var mu sync.Mutex
@@ -207,7 +207,7 @@ type discard struct{}
 
 func (*discard) Write(p []byte) (int, error) { return len(p), nil }
 
-// ADR-091: while every agent is held for the Claude
+// While every agent is held for the Claude
 // account's usage, no reviewer starts, and the pull request still waits:
 // once the hold ends, it is reviewed.
 func TestHeldForTheUsageStartsNoReviewer(t *testing.T) {

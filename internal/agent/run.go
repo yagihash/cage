@@ -139,7 +139,7 @@ func Executable(l Launch) (string, error) {
 
 // Run starts the agent in the foreground with l.Env as its whole
 // environment, waits for it, and removes its temp directory. The agent runs
-// in its own process group (ADR-034). SIGTERM and SIGHUP are passed on to
+// in its own process group. SIGTERM and SIGHUP are passed on to
 // the group, and cage still waits and cleans up; when the agent has not
 // ended KillAfter after that, the group gets SIGKILL, so nothing depends on
 // cage being killed to stop the agent. When stdin is a terminal, the group
@@ -167,7 +167,7 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 	cmd.Env = l.Env
 	cmd.Dir = l.Worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	// Its own process group (ADR-034), so what the agent leaves can be
+	// Its own process group, so what the agent leaves can be
 	// stopped. On a terminal the group takes the foreground: Ctrl-C and
 	// the keyboard belong to the agent, as before.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -236,7 +236,7 @@ func Run(_ context.Context, l Launch, stdin io.Reader, stdout, stderr io.Writer)
 
 // KillAfter is how long the agent may take to end after SIGTERM or SIGHUP
 // was passed on before its group gets SIGKILL. It is shorter than the time
-// cage review waits before killing cage agent run (ADR-034). A variable for
+// cage review waits before killing cage agent run. A variable for
 // tests.
 var KillAfter = 30 * time.Second
 
@@ -246,7 +246,7 @@ var GroupGrace = 2 * time.Second
 
 // stopGroup stops what is left of the process group pgid after its leader
 // ended: SIGTERM, then SIGKILL for what is still there after GroupGrace.
-// What left the group (setpgid, setsid) is not reached (ADR-034).
+// What left the group (setpgid, setsid) is not reached.
 func stopGroup(pgid int) {
 	if syscall.Kill(-pgid, syscall.SIGTERM) != nil { // nothing left
 		return

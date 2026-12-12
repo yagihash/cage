@@ -16,9 +16,7 @@ import (
 
 // TaskSnapshot is what GitHub says of a started task, read once a round:
 // whose turn it is and what the developer is told both come from it, so
-// that they cannot disagree, and each pull request is read once
-// (ADR-057). A task may have a stack of pull requests
-// (ADR-071).
+// that they cannot disagree, and each pull request is read once. A task may have a stack of pull requests.
 type TaskSnapshot struct {
 	// Branches are the heads of the task's branches on GitHub, by branch.
 	Branches map[string]string
@@ -33,7 +31,7 @@ type TaskSnapshot struct {
 }
 
 // Heads is the heads of the task's branches as one string, which a push to
-// any of them changes: what the head of a wake is (ADR-071).
+// any of them changes: what the head of a wake is.
 // With one branch it is that branch's head, as before stacks; empty with
 // none.
 func (s TaskSnapshot) Heads() string {
@@ -73,8 +71,7 @@ type Snapshot struct {
 	// the pull request below.
 	BaseEnded bool
 	// ReviewerGaveUp says cage review gave up on the head: the state store
-	// keeps it on the pull request's row of the review queue (ADR-062)
-	// (ADR-059).
+	// keeps it on the pull request's row of the review queue.
 	ReviewerGaveUp bool
 	// CI is the CI App's check on the pull request's head.
 	CI github.CIResult

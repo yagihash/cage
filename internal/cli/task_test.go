@@ -271,7 +271,7 @@ func TestAgentRunTaskNeedsASection(t *testing.T) {
 	}
 }
 
-// Decision 2: the guards of ADR-028 and ADR-030 apply to the base clone,
+// The guards of safeGit apply to the base clone,
 // and a failed try leaves no worktree.
 func TestCreateTaskRefusesAnUnsafeBase(t *testing.T) {
 	dir, base, _ := taskFixture(t, "/nonexistent/claude")
@@ -454,7 +454,7 @@ func claimTask(t *testing.T, c agent.Config) string {
 	return tk.Name
 }
 
-// ADR-042: the store is told before the files are removed, so a failed
+// The store is told before the files are removed, so a failed
 // store write leaves the files for the next clean, and a failed removal
 // leaves an ended task whose files clean still removes.
 func TestTaskCleanerTellsTheStoreFirst(t *testing.T) {
@@ -505,7 +505,7 @@ func TestTaskCleanerTellsTheStoreFirst(t *testing.T) {
 	}
 }
 
-// ADR-061: the planner's clone of main is detached,
+// The planner's clone of main is detached,
 // with no branch of its own, and only origin/main left.
 func TestCloneOfMainDetached(t *testing.T) {
 	dir, _, newMain := taskFixture(t, "/nonexistent/claude")

@@ -9,7 +9,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-// ADR-057: the gate reads a cage branch's task from the
+// The gate reads a cage branch's task from the
 // store, read-only; a branch that is not a task's has none, and a store it
 // cannot read is an error, so that the pull request is not passed unread.
 func TestGateTasks(t *testing.T) {

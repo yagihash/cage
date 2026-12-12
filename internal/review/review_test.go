@@ -263,7 +263,7 @@ func TestAFailedHandOverIsRetriedABoundedNumberOfTimes(t *testing.T) {
 	}
 }
 
-// ADR-059: after the tries on a head, cage review
+// After the tries on a head, cage review
 // gives up on it once, where it is kept; it is not started on the head
 // while that stands, and has its tries again once the user forgets it. A
 // give-up that fails is tried again.

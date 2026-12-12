@@ -49,7 +49,7 @@ func wantOrder(t *testing.T, s *Store, want ...string) {
 	}
 }
 
-// ADR-039 (1), (2): a new task is at the bottom; moves are relative; the
+// A new task is at the bottom; moves are relative; the
 // position counts the tasks that wait.
 func TestOrderAndMoves(t *testing.T) {
 	s, _, _ := open(t)
@@ -220,7 +220,7 @@ func checkRanksAreOne(t *testing.T, s *Store, want int) {
 	}
 }
 
-// ADR-039 (5): moves from several processes at once never leave two tasks
+// Moves from several processes at once never leave two tasks
 // with one rank.
 func TestTwoProcessesMove(t *testing.T) {
 	root := t.TempDir()
@@ -249,7 +249,7 @@ func TestTwoProcessesMove(t *testing.T) {
 	checkRanksAreOne(t, s, 12)
 }
 
-// ADR-039 (5): the same in one process, each goroutine with its own handle,
+// The same in one process, each goroutine with its own handle,
 // moving and adding together.
 func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 	s, state, claims := open(t)
@@ -293,8 +293,8 @@ func TestHandlesMoveAndAddAtOnce(t *testing.T) {
 	checkRanksAreOne(t, s, total)
 }
 
-// ADR-039 (1), ADR-044 (1): a store made by ADR-036 (form 1), ADR-037 (form
-// 2, with the wakes) ADR-039 (form 3, with the order) or ADR-037 (form 4, with the session, form 5, with the kind) is taken to form 7 (one count of wakes per task, with its head):
+// A store of form 1, 2 (with the wakes), 3 (with the order), 4 (with the
+// session) or 5 (with the kind) is taken to form 7 (one count of wakes per task, with its head):
 // the tasks have ranks in the order of their numbers, the tasks whose title
 // is a review's are the review queue's rows and have left the tasks (and any
 // dependency), none changes state, and the store goes on as before.
@@ -332,7 +332,7 @@ func testUpgrade(t *testing.T, form int) {
 		stmts = append(stmts, "ALTER TABLE tasks ADD COLUMN session TEXT NOT NULL DEFAULT ''")
 	}
 	// Numbers with a gap, and states of every kind. Tasks 2 and 4 are the
-	// reviews of pull requests, as cage review made them (ADR-038).
+	// reviews of pull requests, as cage review made them.
 	sts := map[int]State{1: Merged, 2: Running, 4: Waiting, 5: Cancelled, 7: Waiting}
 	titles := map[int]string{2: reviewTitlePrefix + "o/r#2", 4: reviewTitlePrefix + "o/r#4"}
 	rank := ""
@@ -390,8 +390,7 @@ func testUpgrade(t *testing.T, form int) {
 			t.Errorf("%s is %s, was %s", tk.Name, tk.State, sts[tk.Number])
 		}
 	}
-	// The review tasks are the review queue's rows now, with their names
-	// (ADR-062).
+	// The review tasks are the review queue's rows now, with their names.
 	rows, err := s.Reviews().List(ctx, true)
 	if err != nil || len(rows) != 2 || rows[0].Name != agent.TaskName(4) && rows[1].Name != agent.TaskName(4) {
 		t.Errorf("reviews %+v, %v", rows, err)
@@ -460,7 +459,7 @@ func TestNewDatabaseWithClaimsIsRanked(t *testing.T) {
 	wantOrder(t, s, agent.TaskName(1), agent.TaskName(2), agent.TaskName(3))
 }
 
-// ADR-039 (3): a dependency that would make a cycle is refused, and nothing
+// A dependency that would make a cycle is refused, and nothing
 // is changed by the refused one.
 func TestDependCycle(t *testing.T) {
 	s, _, _ := open(t)
@@ -516,7 +515,7 @@ func TestDependCycle(t *testing.T) {
 	}
 }
 
-// ADR-039 (3), (5): two dependencies that make a cycle together, asked at
+// Two dependencies that make a cycle together, asked at
 // once, are not both taken.
 func TestDependCycleAtOnce(t *testing.T) {
 	s, state, claims := open(t)
@@ -542,7 +541,7 @@ func TestDependCycleAtOnce(t *testing.T) {
 	}
 }
 
-// ADR-039 (3): only a task that waits has dependencies.
+// Only a task that waits has dependencies.
 func TestDependNeedsAWaitingTask(t *testing.T) {
 	s, _, _ := open(t)
 	n := addN(t, s, 2)
@@ -555,7 +554,7 @@ func TestDependNeedsAWaitingTask(t *testing.T) {
 	}
 }
 
-// ADR-039 (3), (4): a task starts only when every dependency is merged;
+// A task starts only when every dependency is merged;
 // closed or cancelled does not let it through.
 func TestStartableAndBlocked(t *testing.T) {
 	s, _, _ := open(t)
@@ -631,7 +630,7 @@ func TestStartableAndBlocked(t *testing.T) {
 	}
 }
 
-// ADR-039 (5): the check of the dependencies and the start are one
+// The check of the dependencies and the start are one
 // transaction: a start and the removal of a dependency's merge cannot both
 // be taken in the wrong order. Here: a start races a new dependency.
 func TestStartAndDependAtOnce(t *testing.T) {

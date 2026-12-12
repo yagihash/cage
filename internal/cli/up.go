@@ -23,7 +23,7 @@ import (
 )
 
 // upParts are the parts cage up runs, each as its own command would with
-// the configuration cage up wrote (ADR-052). A variable for tests.
+// the configuration cage up wrote. A variable for tests.
 var upParts = struct {
 	proxy, gate, review, dispatch func(context.Context, Env, []string) error
 }{runProxy, runGate, runReview, runDispatch}
@@ -48,7 +48,7 @@ var upCheck = func(ctx context.Context, env Env, w *config.Workspace) ([]project
 // runUp loads the project in the current directory, writes the parts'
 // configuration, and runs the proxy, the gate, the reviewer's and the
 // dispatcher's loops in this one process until ctx is done (Ctrl-C) or one
-// of them stops (ADR-052).
+// of them stops.
 func runUp(ctx context.Context, env Env, args []string) (err error) {
 	if err := parseAll(newFlagSet(env, "up", "cage up", "usage: cage up"), args); err != nil {
 		return err
@@ -87,8 +87,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		}
 	}()
 	// On a terminal, with the log open, cage up shows the screen, drawn
-	// from up.log and the state: what it logs goes to up.log only
-	// (ADR-076). Otherwise it logs on the terminal
+	// from up.log and the state: what it logs goes to up.log only. Otherwise it logs on the terminal
 	// too.
 	// From the background (cage up &) it does not take the terminal.
 	if logErr == nil && foregroundTerminal(env.Stdin) && terminal(env.Stdout) {
@@ -141,9 +140,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		ulog.Info("stopped")
 		return nil
 	}
-	// The GitHub side must hold, all of it (ADR-019): a check that cannot
+	// The GitHub side must hold, all of it: a check that cannot
 	// decide stops cage up as one that fails does. The setup is made again
-	// until cage can tell (ADR-055).
+	// until cage can tell.
 	rs, err := upCheck(ctx, env, w)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -187,7 +186,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	}
 
 	// The state store of an older cage moves to its name now, before any
-	// part opens it (ADR-066).
+	// part opens it.
 	moved, err := state.MoveOld(l.State())
 	if errors.Is(err, state.ErrStoreInUse) {
 		return fmt.Errorf("cannot move the state store to its new name: %w; stop the other cage processes of the project (an older cage's too) and start cage up again", err)
@@ -209,7 +208,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	// The proxy stops last: the developers a stopping dispatch waits for
-	// reach the network through it (ADR-067).
+	// reach the network through it.
 	proxyCtx, stopProxy := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopProxy()
 	var (
@@ -311,8 +310,7 @@ func waitListening(ctx context.Context, addrs []string) error {
 // repository.
 var baseRemote = func(repo string) (string, []string) { return "https://github.com/" + repo + ".git", nil }
 
-// cloneBase makes the base clone of repo at base when there is none
-// (ADR-028), with the user's gh login, outside the sandbox and with the
+// cloneBase makes the base clone of repo at base when there is none, with the user's gh login, outside the sandbox and with the
 // guards of a task's clone. The tasks fetch main into it as they start;
 // one that is there already is only checked. The clone is made beside base
 // and moved into place when it is complete, so base is never half a clone,
@@ -360,7 +358,7 @@ func cloneBase(ctx context.Context, env Env, repo, base string) error {
 		return err
 	}
 	// The tasks' clones borrow its objects and chain their commit-graphs
-	// onto its own: none may be removed or rewritten (ADR-028).
+	// onto its own: none may be removed or rewritten.
 	for _, kv := range [][2]string{{"gc.auto", "0"}, {"gc.pruneExpire", "never"}, {"maintenance.auto", "false"}} {
 		if _, err := bg.run(nil, "config", kv[0], kv[1]); err != nil {
 			return err

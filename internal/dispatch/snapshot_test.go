@@ -54,7 +54,7 @@ func snapshotRig(t *testing.T, pulls, checks, pull, timeline string) *rig {
 	return r
 }
 
-// ADR-057: the snapshot reads the pull request once:
+// The snapshot reads the pull request once:
 // its head and draft, CI on the head, the conflict, what was said, without
 // the dismissed reviews, and whether cage review gave up on the head.
 func TestSnapshot(t *testing.T) {
@@ -67,7 +67,7 @@ func TestSnapshot(t *testing.T) {
 		  {"event":"reviewed","id":2,"user":{"login":"rev[bot]"},"state":"approved","commit_id":"h1","body":"ok"},
 		  {"event":"commented","actor":{"login":"u"},"body":"hi"}]`)
 	n := r.add(t, state.PROpen)
-	// cage review gave up on the head (ADR-059).
+	// cage review gave up on the head.
 	k, err := r.store.Reviews().Add(ctx, "o/r", 7)
 	if err != nil {
 		t.Fatal(err)
@@ -127,8 +127,7 @@ func TestSnapshotOfAnEndedTask(t *testing.T) {
 }
 
 // A pull request whose base is a branch of the task with no open pull
-// request was left on it when the one below ended
-// (ADR-071): it is the developer's turn, once that
+// request was left on it when the one below ended: it is the developer's turn, once that
 // one merged.
 func TestSnapshotOfAStackWhoseBaseEnded(t *testing.T) {
 	testenv.NeedsPorts(t)

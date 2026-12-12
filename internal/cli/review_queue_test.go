@@ -13,7 +13,7 @@ import (
 
 // cage agent run --review runs the agent in an open review's worktree,
 // which cage review made, and refuses an ended review, one with no
-// worktree, and a name that is no review's (ADR-062).
+// worktree, and a name that is no review's.
 func TestAgentRunInAReview(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))
 	c := loadTaskConfig(t, dir)
@@ -55,7 +55,7 @@ func TestAgentRunInAReview(t *testing.T) {
 }
 
 // cage review retry forgets the head cage review gave up on for a pull
-// request (ADR-062).
+// request.
 func TestReviewRetry(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	store, err := openStore(loadTaskConfig(t, dir))
@@ -96,7 +96,7 @@ func TestReviewRetry(t *testing.T) {
 }
 
 // cage review list shows the open reviews, with the head cage review gave
-// up on; --all the ended ones too; --json the rows (ADR-062).
+// up on; --all the ended ones too; --json the rows.
 func TestReviewList(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	s, err := openStore(loadTaskConfig(t, dir))
@@ -133,7 +133,7 @@ func TestReviewList(t *testing.T) {
 }
 
 // cage task list shows the tasks only: the reviews are not tasks, and
-// there are no kinds to choose (ADR-062).
+// there are no kinds to choose.
 func TestTaskListHasNoReviews(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	s, err := openStore(loadTaskConfig(t, dir))
@@ -162,10 +162,10 @@ func TestTaskListHasNoReviews(t *testing.T) {
 	}
 }
 
-// ADR-059: cage task retry starts the reviewer again
+// cage task retry starts the reviewer again
 // on the head cage review gave up on, for a task in review_stuck: the
 // reviews that gave up on its ready head forget it. A task that is not
-// stuck is refused, with a pointer to cage review retry (ADR-062).
+// stuck is refused, with a pointer to cage review retry.
 func TestTaskRetry(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	s, err := openStore(loadTaskConfig(t, dir))

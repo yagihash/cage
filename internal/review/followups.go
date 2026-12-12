@@ -27,8 +27,7 @@ type Record struct {
 	Item  string    `json:"item"`
 	Time  time.Time `json:"time"`
 	// Ended marks the record cage review adds when it finds the pull
-	// request merged or closed: it has no item, and is no review
-	// (ADR-068).
+	// request merged or closed: it has no item, and is no review.
 	Ended bool `json:"ended,omitempty"`
 }
 
@@ -72,11 +71,10 @@ type key struct {
 func keyOf(r Record) key { return key{strings.ToLower(r.Repo), r.N} }
 
 // LatestRecords returns, for each pull request, the items of its latest
-// review (each review repeats the ones still open, as in ADR-031), in the
+// review (each review repeats the ones still open), in the
 // order the pull requests first appear. The records of one review share
 // their Time. States, when not empty, keeps the pull requests whose state
-// is in it: the state of their latest record, an Ended one included
-// (ADR-068).
+// is in it: the state of their latest record, an Ended one included.
 func LatestRecords(recs []Record, states ...string) []Record {
 	review := map[key]time.Time{} // the latest review's
 	stateAt := map[key]Record{}   // the latest record, an Ended one too

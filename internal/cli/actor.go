@@ -32,13 +32,13 @@ import (
 // developerRole is the role of a developer in proxy.yaml, as cage up writes it.
 const developerRole = config.DeveloperRole
 
-// AgentActor starts developers with cage agent run (ADR-037). It is in
+// AgentActor starts developers with cage agent run. It is in
 // internal/cli, not internal/dispatch, because it runs the cage binary and
 // asks the agent's lock, which is what cli has; the dispatch package stays
 // a loop over the store and the Actor it is given.
 //
 // Wake resumes the session that Start records, and starts a new one when it
-// is gone (ADR-050, which partly replaces ADR-037).
+// is gone.
 type AgentActor struct {
 	dispatch.LogActor
 	Store *state.Store
@@ -98,7 +98,7 @@ func (a *AgentActor) track(name string, d int) {
 // task's lock, or when it has ended without (an error).
 //
 // A task that has started before (it has a worktree: it came back from a
-// design question, ADR-048) is not started from nothing: its session is
+// design question) is not started from nothing: its session is
 // resumed, told that the task was revised, and with no session a new one is
 // started in the same worktree.
 func (a *AgentActor) Start(ctx context.Context, t state.Task) error {
@@ -125,7 +125,7 @@ func (a *AgentActor) Start(ctx context.Context, t state.Task) error {
 // started in its place, with the task, the pull request and the same
 // message, and it is the one that is recorded. Any other end of a resume (a
 // crash, a kill, a refusal because the task is busy) is an error, and the
-// recorded session is kept for the next round (ADR-050).
+// recorded session is kept for the next round.
 //
 // A session that is too long is not told from the others yet; when it is,
 // its test goes where sessionGone is called below, and it takes the same way.
@@ -205,7 +205,7 @@ func (a *AgentActor) freshMessage(ctx context.Context, t state.Task, wake string
 	fmt.Fprintf(&b, "You are taking over the task %s; the earlier conversation could not be resumed.\n\n%s%s", t.Name, t.Title, bodyOf(t))
 	if a.GitHub != nil && a.Repo != "" {
 		// Every open pull request of the task's branches: a task may have a
-		// stack (ADR-071).
+		// stack.
 		branches, err := a.GitHub.TaskBranches(ctx, a.Repo, t.Name)
 		var open []github.TaskPull
 		if err == nil {
@@ -241,8 +241,7 @@ func (a *AgentActor) startArgs(session, message string) []string {
 
 // newSession chooses the id of a new session of the task's developer and
 // records it before the developer starts, so that a developer stopped
-// midway, or a cage that went down, leaves a session to resume
-// (ADR-067).
+// midway, or a cage that went down, leaves a session to resume.
 func (a *AgentActor) newSession(ctx context.Context, name string) (string, error) {
 	if ctx.Err() != nil {
 		return "", errors.New("not started: cage is stopping")
@@ -265,7 +264,7 @@ func (a *AgentActor) resumeArgs(session, message string) []string {
 }
 
 // endSchema is the JSON schema of the developer's structured output: how
-// its run ends (ADR-057). claude holds the developer's
+// its run ends. claude holds the developer's
 // last answer to it, and puts it in the result's structured_output.
 const endSchema = `{"type":"object","properties":{` +
 	`"status":{"type":"string","enum":["ci","ready","question"],"description":"ci: you pushed, every pull request the task needs is open, and CI runs; cage wakes you on its result. ready: every pull request the task needs is open (all of a stack's), and each is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +
@@ -470,8 +469,7 @@ func endedErr(path string, err error, blind bool) error {
 
 // exec runs the developer for the task to its end, and keeps its stream
 // (stream-json, whose last event is the result) in a private file: one per
-// run. It is what a screen shows of the developer as it works
-// (ADR-076). claudeArgs go after the developer's own
+// run. It is what a screen shows of the developer as it works. claudeArgs go after the developer's own
 // (prompt, output).
 func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	prompt, err := os.ReadFile(a.Prompt)
@@ -581,7 +579,7 @@ func (a *AgentActor) ask(name string) {
 }
 
 // stoppedRun reports whether the run whose result is at path is one cage
-// stopped (ADR-080, ADR-092): cage asked it to stop, and it
+// stopped: cage asked it to stop, and it
 // ended with no structured output, or with a question after the pause hook
 // had stopped it. A run the hook stopped can go on (a background task's end
 // wakes claude), and the developer, told that cage is stopping, ends with a
@@ -655,8 +653,8 @@ func (a *AgentActor) Wait() {
 // do: claude runs in a group of its own.
 var stopGrace = agent.KillAfter + agent.GroupGrace + 10*time.Second
 
-// WaitOrStop is Wait at cage's stop (ADR-067): it pauses the developers at
-// the end of their current tool (ADR-080), says which
+// WaitOrStop is Wait at cage's stop: it pauses the developers at
+// the end of their current tool, says which
 // it waits for, and stops them when now is closed (the second stop signal).
 // ctx is the dispatcher's: done when cage stops. It is called once the
 // dispatcher's rounds are over, so that a stop is recorded after the wake.

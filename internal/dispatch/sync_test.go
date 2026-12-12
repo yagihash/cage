@@ -82,7 +82,7 @@ func syncRig(t *testing.T) (*rig, *fakePulls, *fakeCleaner) {
 	return r, p, c
 }
 
-// ADR-042 (1): a started task whose pull request has ended moves, before the
+// A started task whose pull request has ended moves, before the
 // round decides what to start, so what depends on it starts in the same round.
 func TestRoundEndsTaskAndStartsWhatDependsOnIt(t *testing.T) {
 	r, p, c := syncRig(t)
@@ -148,7 +148,7 @@ func TestSyncClosedAndBusyAndOpen(t *testing.T) {
 	}
 }
 
-// ADR-042 (3): a GitHub error leaves the task as it is, and the round goes on.
+// A GitHub error leaves the task as it is, and the round goes on.
 func TestSyncGitHubErrorLeavesTaskAndGoesOn(t *testing.T) {
 	r, p, c := syncRig(t)
 	bad, good := r.add(t, state.Running), r.add(t, state.Running)
@@ -186,7 +186,7 @@ func TestSyncRateLimitStopsTheRound(t *testing.T) {
 	}
 }
 
-// ADR-042 (4): a dry run says what it would move and changes nothing.
+// A dry run says what it would move and changes nothing.
 func TestSyncDryRunChangesNothing(t *testing.T) {
 	r, p, c := syncRig(t)
 	r.d.DryRun = true

@@ -1,5 +1,4 @@
-// Package state is the state store (ADR-033, ADR-036,
-// ADR-066): the one package that touches the SQLite
+// Package state is the state store: the one package that touches the SQLite
 // database of the project's running state: its tasks, and more. Every check of what
 // goes in is here, in the transaction of the write, so that processes that
 // write at once cannot get past it.
@@ -32,7 +31,7 @@ import (
 )
 
 // State is where a task is. The store keeps it as text, which Valid checks,
-// so that a state added later (ADR-036: the design question) needs no change
+// so that a state added later (the design question) needs no change
 // of the database's form.
 type State string
 
@@ -43,11 +42,11 @@ const (
 	Merged    State = "merged"
 	Closed    State = "closed"
 	Cancelled State = "cancelled"
-	// DesignQuestion is a task that waits for a design decision (ADR-037):
+	// DesignQuestion is a task that waits for a design decision:
 	// no developer works on it until the decision is made.
 	DesignQuestion State = "design_question"
 	// ReviewStuck is a task whose pull request's head cage review gave up
-	// on (ADR-059): it waits for the user's cage task
+	// on: it waits for the user's cage task
 	// retry, or a new push.
 	ReviewStuck State = "review_stuck"
 )
@@ -68,7 +67,7 @@ func (s State) Valid() bool {
 func (s State) Ended() bool { return s == Merged || s == Closed || s == Cancelled }
 
 // moves are the moves a task may make, by the state it is in. Who makes
-// which is decided where the move is asked for (ADR-036); this is what no
+// which is decided where the move is asked for; this is what no
 // one may do.
 var moves = map[State][]State{
 	Waiting: {Running, Cancelled},
@@ -94,17 +93,17 @@ func canMove(from, to State) bool {
 }
 
 // reviewTitlePrefix started the title of every review task, before the
-// review queue (ADR-062): the title tied a pull request to its
-// task (ADR-038). Forms 5 and 14 tell the old review tasks by it.
+// review queue: the title tied a pull request to its
+// task. Forms 5 and 14 tell the old review tasks by it.
 const reviewTitlePrefix = "cage review: "
 
-// oldBranchPrefix starts the branch of a task from before stacks (ADR-035),
+// oldBranchPrefix starts the branch of a task from before stacks,
 // whose ready head form 16 keeps as number 0. It is not the agent package's,
 // which may change: what form 16 kept stays as it was.
 const oldBranchPrefix = "cage/"
 
 // Limits of what goes in. They are the store's, not the commands': the
-// MCP server of ADR-033 asks the same store.
+// planned MCP server asks the same store.
 const (
 	MaxTitle = 200
 	MaxBody  = 64 << 10
@@ -120,23 +119,23 @@ type Task struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Position is the place among the tasks that wait, from 1; a task that
-	// does not wait has none (ADR-039). The stored rank is not shown.
+	// does not wait has none. The stored rank is not shown.
 	Position int `json:"position,omitempty"`
 	// DependsOn are the tasks this one waits for, in the order of the queue.
 	DependsOn []Dependency `json:"depends_on"`
 	// Session is the id of the developer's conversation, kept so that the
-	// developer can be resumed (ADR-037). Empty until it is known.
+	// developer can be resumed. Empty until it is known.
 	Session string `json:"session,omitempty"`
 	// ReadyHeads are, by pull request number, the head commits of the
 	// task's pull requests when the developer last ended as ready: what the
 	// gate may pass. Empty while the developer works, after it asked a
-	// question, and until it ends as ready (ADR-057). A task may have a
-	// stack of pull requests (ADR-071).
+	// question, and until it ends as ready. A task may have a
+	// stack of pull requests.
 	// Number 0 is the ready head of a task from before stacks, whose pull
 	// request's number was not kept: ReadyHeadOf reads it.
 	ReadyHeads map[int]string `json:"ready_heads,omitempty"`
 	// CIHeads are, by pull request number, the heads the developer waits
-	// for CI on: it ended while CI runs (ADR-081),
+	// for CI on: it ended while CI runs,
 	// at CISince. Empty when it did not, and once a developer starts again.
 	CIHeads map[int]string `json:"ci_heads,omitempty"`
 	CISince time.Time      `json:"ci_since,omitzero"`
@@ -168,7 +167,7 @@ type Dependency struct {
 	Name  string `json:"name"`
 	State State  `json:"state"`
 	// Lost is set when the dependency ended without being merged: it will
-	// not be, so the task that depends on it does not start (ADR-039).
+	// not be, so the task that depends on it does not start.
 	Lost bool `json:"lost,omitempty"`
 }
 
@@ -196,8 +195,7 @@ var (
 	ErrCycle = errors.New("the dependency would make a cycle")
 )
 
-// DBFile is the state store's name in the state directory
-// (ADR-066). It is not "tasks", which is the
+// DBFile is the state store's name in the state directory. It is not "tasks", which is the
 // directory of the claims (agent.Config.TaskClaims).
 const DBFile = "state.sqlite"
 
@@ -253,7 +251,7 @@ func inUse(err error) bool {
 var moveWait = 5 * time.Second
 
 // MoveOld moves the store of an older cage (oldDBFile) to DBFile, and
-// reports whether it did (ADR-066). cage up calls it
+// reports whether it did. cage up calls it
 // at its start, before any part runs; nothing else moves the store.
 //
 // It holds a lock only cage ups take, so two never move at once. It takes
@@ -403,7 +401,7 @@ func syncDir(dir string) error { return syncFile(dir) }
 const schemaVersion = 18
 
 // CageVersion is the version of this cage, which a store keeps when this
-// cage upgrades its form (ADR-066): a cage too old
+// cage upgrades its form: a cage too old
 // for the store's form can say which one is needed. cage sets it once, at
 // start.
 var CageVersion = "dev"
@@ -450,7 +448,7 @@ func (s *Store) Dir() string { return s.dir }
 // Open opens the store of the state directory (agent.Config.StateDir),
 // making the database if it is not there. Making it imports the task
 // claims already made (agent.Config.TaskClaims), so that their numbers are
-// not given again (ADR-036).
+// not given again.
 func Open(stateDir, claimsDir string) (*Store, error) {
 	if err := layout.EnsurePrivateDir(stateDir); err != nil {
 		return nil, err
@@ -549,7 +547,7 @@ func OpenReadOnly(stateDir string) (*Store, error) {
 // OpenCurrentReadOnly is OpenReadOnly of the store under its current name
 // (DBFile) only: a store not yet moved from its old name is missing. It is
 // what a reader that runs beside cage up opens, for each read: cage up
-// moves the old store only while no other connection has it open (ADR-066).
+// moves the old store only while no other connection has it open.
 func OpenCurrentReadOnly(stateDir string) (*Store, error) {
 	return openReadOnly(filepath.Join(stateDir, DBFile), "cage makes it, and cage up moves an older one to it")
 }
@@ -598,11 +596,11 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			return nil
 		}
 		// Each step takes the database from the form before it; a database
-		// is taken through the steps it has not had (ADR-039).
+		// is taken through the steps it has not had.
 		if v < 1 {
 			// number is never reused, also if a task is ever deleted
 			// (AUTOINCREMENT): a name that comes back would reach an old
-			// pull request's branch (ADR-035).
+			// pull request's branch.
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE tasks (
 				number     INTEGER PRIMARY KEY AUTOINCREMENT,
 				name       TEXT NOT NULL UNIQUE,
@@ -619,7 +617,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 2 {
-			// Form 2 (ADR-037) adds the wakes.
+			// Form 2 adds the wakes.
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE wakes (
 				task  TEXT NOT NULL REFERENCES tasks(name),
 				cause TEXT NOT NULL,
@@ -630,39 +628,39 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 3 {
-			// Form 3 (ADR-039) adds the order and the dependencies.
+			// Form 3 adds the order and the dependencies.
 			if err := addOrder(ctx, tx); err != nil {
 				return err
 			}
 		}
 		if v < 4 {
-			// Form 4 (ADR-037) adds the developer's session.
+			// Form 4 adds the developer's session.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN session TEXT NOT NULL DEFAULT ''"); err != nil {
 				return err
 			}
 		}
 		if v < 5 {
-			// Form 5 (ADR-044) adds the kind.
+			// Form 5 adds the kind.
 			if err := addKind(ctx, tx); err != nil {
 				return err
 			}
 		}
 		if v < 6 {
-			// Form 6 (ADR-037) adds the head commit of the last wake. A wake
+			// Form 6 adds the head commit of the last wake. A wake
 			// made before it has none (''), which matches no head.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE wakes ADD COLUMN head TEXT NOT NULL DEFAULT ''"); err != nil {
 				return err
 			}
 		}
 		if v < 7 {
-			// Form 7 (ADR-057) counts the wakes per
+			// Form 7 counts the wakes per
 			// task, not per cause.
 			if err := wakesPerTask(ctx, tx); err != nil {
 				return err
 			}
 		}
 		if v < 8 {
-			// Form 8 (ADR-057) adds the head the
+			// Form 8 adds the head the
 			// developer ended as ready on, the design question, and the
 			// count of the developer's starts.
 			for _, q := range []string{
@@ -676,14 +674,14 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 9 {
-			// Form 9 (ADR-059) adds the head cage
+			// Form 9 adds the head cage
 			// review gave up on.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE tasks ADD COLUMN gave_up_head TEXT NOT NULL DEFAULT ''"); err != nil {
 				return err
 			}
 		}
 		if v < 10 {
-			// Form 10 (ADR-061) keeps the planner's
+			// Form 10 keeps the planner's
 			// state: one row.
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE planner (
 				id       INTEGER PRIMARY KEY CHECK (id = 1),
@@ -698,7 +696,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 11 {
-			// Form 11 (ADR-066) keeps the version of
+			// Form 11 keeps the version of
 			// the cage that last upgraded the form: one row.
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE meta (
 				id           INTEGER PRIMARY KEY CHECK (id = 1),
@@ -708,8 +706,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 12 {
-			// Form 12 (ADR-065,
-			// ADR-066) holds the gate's records: its
+			// Form 12 holds the gate's records: its
 			// round, each pull request's head and when it was first seen,
 			// the head each of the user's +1s was bound to, and the stop
 			// commands' results. Only the gate writes them.
@@ -732,8 +729,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 					head     TEXT NOT NULL,
 					PRIMARY KEY (repo, number, reaction)
 				)`,
-				// The last result of each stop command
-				// (ADR-064), by its name.
+				// The last result of each stop command, by its name.
 				`CREATE TABLE gate_stops (
 					name     TEXT PRIMARY KEY,
 					def_hash TEXT NOT NULL,
@@ -749,7 +745,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 13 {
-			// Form 13 (ADR-062) holds the review queue:
+			// Form 13 holds the review queue:
 			// one row per life of a pull request (a pull request opened again
 			// gets a new row), apart from the tasks. A pull request has one
 			// open row at most.
@@ -772,14 +768,14 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 14 {
-			// Form 14 (ADR-062) moves the review tasks to
+			// Form 14 moves the review tasks to
 			// the review queue: the tasks are the developers' only.
 			if err := moveReviewTasks(ctx, tx); err != nil {
 				return err
 			}
 		}
 		if v < 15 {
-			// Form 15 (ADR-062) drops the kind and the
+			// Form 15 drops the kind and the
 			// head cage review gave up on from the tasks: every task is a
 			// developer's, in the order, and the review queue keeps the
 			// give-ups.
@@ -795,7 +791,7 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 16 {
-			// Form 16 (ADR-071)
+			// Form 16
 			// keeps the task's pull requests: those seen open, and the
 			// ready head of each the developer ended as ready on. The ready
 			// head of before is kept as number 0: its pull request's number
@@ -817,14 +813,14 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			}
 		}
 		if v < 17 {
-			// Form 17 (ADR-080) keeps
+			// Form 17 keeps
 			// whether cage stopped the developer's last run.
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE wakes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0"); err != nil {
 				return err
 			}
 		}
 		if v < 18 {
-			// Form 18 (ADR-081) keeps the heads a
+			// Form 18 keeps the heads a
 			// developer that ended while CI runs waits on, and when it
 			// ended.
 			for _, q := range []string{
@@ -870,7 +866,7 @@ func wakesPerTask(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// addOrder is form 3 (ADR-039): every task gets a rank, in the order of
+// addOrder is form 3: every task gets a rank, in the order of
 // its number, and the dependencies get their table. The rank is UNIQUE, so
 // that no write can leave two tasks with one.
 func addOrder(ctx context.Context, tx *sql.Tx) error {
@@ -917,7 +913,7 @@ func addOrder(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// addKind is form 5 (ADR-044): every task has a kind. The tasks that cage
+// addKind is form 5: every task has a kind. The tasks that cage
 // review made (by their titles) are review tasks, which are not in the
 // order: they lose their rank and their dependencies, and the rank is UNIQUE
 // among the dev tasks only.
@@ -1001,7 +997,7 @@ func CheckText(title, body string) error {
 	return nil
 }
 
-// Place is where a task goes in the order (ADR-039). Set at most one field;
+// Place is where a task goes in the order. Set at most one field;
 // none means the bottom. The names are tasks that wait.
 type Place struct {
 	Before, After string
@@ -1022,8 +1018,7 @@ func (p Place) check() error {
 }
 
 // nextNumber is the number the next task gets: above every number the store
-// has had, deleted or not. The review tasks of before the review queue
-// (ADR-062) had numbers too, so the numbers have gaps.
+// has had, deleted or not. The review tasks of before the review queue had numbers too, so the numbers have gaps.
 func nextNumber(ctx context.Context, tx *sql.Tx) (int, error) {
 	var n int
 	err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) + 1 FROM sqlite_sequence WHERE name = 'tasks'").Scan(&n)
@@ -1159,7 +1154,7 @@ func (s *Store) Move(ctx context.Context, name string, to Place) error {
 }
 
 // Revise rewrites the task, which waits for a design decision or waits to be
-// started (ADR-048: a design question is answered by revising the
+// started (a design question is answered by revising the
 // task). A nil title or body is kept. A task that waits for a design decision
 // goes back to waiting in the same transaction, at the place it had in the
 // queue or at "at", and its wakes are forgotten, so that the counts start
@@ -1453,13 +1448,13 @@ func (s *Store) read(ctx context.Context, where string, args ...any) ([]Task, er
 	return out, s.withDeps(ctx, out)
 }
 
-// List returns the tasks in the order of the queue (ADR-039). Each task that
-// waits has its position. The reviews are not tasks (ADR-062).
+// List returns the tasks in the order of the queue. Each task that
+// waits has its position. The reviews are not tasks.
 func (s *Store) List(ctx context.Context) ([]Task, error) { return s.read(ctx, "") }
 
 // Startable returns the tasks that may be started now, in the order of the
 // queue: they wait, and every task they depend on is merged. It is what the
-// dispatcher asks for (ADR-039). A task whose dependency ended without a
+// dispatcher asks for. A task whose dependency ended without a
 // merge is not in it.
 func (s *Store) Startable(ctx context.Context) ([]Task, error) {
 	ts, err := s.read(ctx, "WHERE state = 'waiting'")
@@ -1512,7 +1507,7 @@ func (s *Store) move(ctx context.Context, name string, to State, also ...func(*s
 }
 
 // mustBeStartable checks, in the transaction of the start, that every task
-// the task depends on is merged (ADR-039).
+// the task depends on is merged.
 func mustBeStartable(ctx context.Context, tx *sql.Tx, name string) error {
 	rows, err := tx.QueryContext(ctx, "SELECT d.dep, t.state FROM task_deps d JOIN tasks t ON t.name = d.dep WHERE d.task = ? AND t.state <> ? ORDER BY t.rank", name, Merged)
 	if err != nil {
@@ -1586,15 +1581,14 @@ func (s *Store) StuckOnReview(ctx context.Context, name string) error {
 	return s.move(ctx, name, ReviewStuck)
 }
 
-// Retry forgets the give-up of cage review that holds the task name
-// (ADR-059): the task, in review_stuck, is pr_open
+// Retry forgets the give-up of cage review that holds the task name: the task, in review_stuck, is pr_open
 // again, and every open review that gave up on one of its ready heads (the
 // heads of its pull requests, while it is stuck) forgets it, in one
 // transaction: the store does not know which pull request is the task's,
 // and a head given up on twice is retried on both. heads are the ready
 // heads, in the order of their pull requests; forgot counts the give-ups
 // forgotten, and none means the heads had moved already. A pull request
-// with no task is retried with Reviews.Retry (ADR-062).
+// with no task is retried with Reviews.Retry.
 func (s *Store) Retry(ctx context.Context, name string) (heads []string, forgot int, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		var st State
@@ -1656,12 +1650,11 @@ func readyHeads(ctx context.Context, tx *sql.Tx, name string) (map[int]string, e
 }
 
 // PROpened moves the task to pr_open: its pull request is open and no
-// developer runs in it. A developer that starts again makes it running (ADR-036).
+// developer runs in it. A developer that starts again makes it running.
 func (s *Store) PROpened(ctx context.Context, name string) error { return s.move(ctx, name, PROpen) }
 
 // AskDesign moves the task to design_question, with what it waits for: the
-// developer's question, or why the dispatcher stopped waking it (ADR-037,
-// ADR-057), as Question cuts it. The counts of wakes
+// developer's question, or why the dispatcher stopped waking it, as Question cuts it. The counts of wakes
 // are forgotten, so that they start again when the decision has been made,
 // and so is the ready head: nothing of the task is ready until the
 // developer ends as ready again.
@@ -1739,7 +1732,7 @@ func (s *Store) SetReadyHeads(ctx context.Context, name string, pulls []Pull, st
 }
 
 // SetCIHeads keeps pulls' heads as those the developer waits for CI on, from
-// at: it ended while CI runs (ADR-081). As with
+// at: it ended while CI runs. As with
 // SetReadyHeads, a developer started since (starts moved) decides instead.
 func (s *Store) SetCIHeads(ctx context.Context, name string, pulls []Pull, starts int, at time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -1779,8 +1772,7 @@ func (s *Store) SetCIHeads(ctx context.Context, name string, pulls []Pull, start
 }
 
 // SawPulls keeps pulls as pull requests of the task that were seen open,
-// so that the task's end can read them after their branches are gone
-// (ADR-071). Each must be of one of the task's
+// so that the task's end can read them after their branches are gone. Each must be of one of the task's
 // branches. Their ready heads are not touched, and their heads are not
 // kept, but for one of the branch of before stacks: the ready head form 16
 // kept as number 0 becomes its own.
@@ -1866,7 +1858,7 @@ func forgetReady(ctx context.Context, tx *sql.Tx, name string) error {
 }
 
 // WakeCount is what the store keeps of the wakes of a task's developer:
-// one count per task, not per cause (ADR-057).
+// one count per task, not per cause.
 type WakeCount struct {
 	// N is how many times the developer was woken over the task's life,
 	// until the task goes to a design question.
@@ -1876,7 +1868,7 @@ type WakeCount struct {
 	Head string
 	// Stopped is set when cage stopped the developer's last run (it paused
 	// it, or stopped it at cage's stop): the next wake goes on with that
-	// run, and is not a new one (ADR-080).
+	// run, and is not a new one.
 	Stopped bool
 }
 
@@ -1886,14 +1878,14 @@ type WakeCount struct {
 // without a push.
 //
 // It forgets a run cage stopped too: the developer's next turn is new work,
-// not that run to go on with (ADR-080).
+// not that run to go on with.
 func (s *Store) ForgetWakeHead(ctx context.Context, name string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE wakes SET head = '', stopped = 0 WHERE task = ? AND (head != '' OR stopped != 0)", name)
 	return err
 }
 
 // Wakes returns how many times the dispatcher has woken the task's
-// developer, and at which head commit it did last (ADR-037, ADR-049). It is
+// developer, and at which head commit it did last. It is
 // the store's, not the dispatcher's memory, so that a restart loses nothing.
 func (s *Store) Wakes(ctx context.Context, name string) (WakeCount, error) {
 	var w WakeCount
@@ -1909,7 +1901,7 @@ func (s *Store) Wakes(ctx context.Context, name string) (WakeCount, error) {
 // on with a run cage stopped is not counted: it forgets the stop instead.
 //
 // A wake that is not counted (CI passed on the heads the developer waited
-// on, ADR-081) keeps the count as it is, as a wake
+// on) keeps the count as it is, as a wake
 // that goes on with a stopped run does.
 func (s *Store) RecordWake(ctx context.Context, name, head string, counted bool) error {
 	c := 0
@@ -1919,8 +1911,7 @@ func (s *Store) RecordWake(ctx context.Context, name, head string, counted bool)
 	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, head) VALUES (?, ?, ?) ON CONFLICT (task) DO UPDATE SET n = n + CASE WHEN stopped = 1 THEN 0 ELSE excluded.n END, head = excluded.head, stopped = 0", name, c, head)
 }
 
-// RecordStopped keeps that cage stopped the task's developer's last run
-// (ADR-080): its end said nothing of the task, and
+// RecordStopped keeps that cage stopped the task's developer's last run: its end said nothing of the task, and
 // the next wake goes on with it. It must come after RecordWake of that run's
 // wake, which forgets a stop: cage stops its developers only after the
 // dispatcher's rounds are over.

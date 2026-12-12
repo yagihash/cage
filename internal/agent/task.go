@@ -17,13 +17,13 @@ import (
 	"syscall"
 )
 
-// Tasks is the tasks: section of agent.yaml (ADR-035): where cage makes a
+// Tasks is the tasks: section of agent.yaml: where cage makes a
 // task's worktree from.
 type Tasks struct {
 	// Repository is the GitHub repository, owner/name. A task's origin is
 	// https://github.com/<Repository>.git.
 	Repository string `yaml:"repository"`
-	// Base is the repository's base clone (ADR-028). The sandbox reads its
+	// Base is the repository's base clone. The sandbox reads its
 	// objects, which allow_read must open.
 	Base string `yaml:"base"`
 	// Worktrees is the directory the tasks' worktrees go in. Empty means
@@ -48,7 +48,7 @@ var (
 func ValidTaskName(s string) bool { return taskNamePattern.MatchString(s) }
 
 // ValidReviewName reports whether s is the name of a row of the review
-// queue (ADR-062): review- and five or more digits, or a
+// queue: review- and five or more digits, or a
 // task's name, which the rows made from review tasks keep.
 func ValidReviewName(s string) bool { return reviewNamePattern.MatchString(s) || ValidTaskName(s) }
 
@@ -56,21 +56,18 @@ func ValidReviewName(s string) bool { return reviewNamePattern.MatchString(s) ||
 // review's.
 func validWorkName(s string) bool { return ValidReviewName(s) }
 
-// TaskBranch is the branch of the task name in the form before stacks
-// (ADR-035): a task that has it keeps it, and cannot stack
-// (ADR-071). A new task gets StackBranch(name, 1).
+// TaskBranch is the branch of the task name in the form before stacks: a task that has it keeps it, and cannot stack. A new task gets StackBranch(name, 1).
 func TaskBranch(name string) string { return BranchPrefix + name }
 
 // StackBranch is the branch of the task name's n-th pull request of a stack,
-// from 1 at the bottom (ADR-071).
+// from 1 at the bottom.
 func StackBranch(name string, n int) string { return BranchPrefix + name + "/" + strconv.Itoa(n) }
 
 // stackSuffix is the part of a stack's branch after the task's name: a
 // number from 1, with no leading zero.
 var stackSuffix = regexp.MustCompile(`^/[1-9][0-9]*$`)
 
-// TaskOfBranch is the one rule that tells a task's branch
-// (ADR-071): it returns the task's
+// TaskOfBranch is the one rule that tells a task's branch: it returns the task's
 // name, and ok, for cage/<name>/<n> and the earlier cage/<name>. Any other
 // branch (cage/<name>-x, cage/<name>/2/x) is no task's.
 func TaskOfBranch(branch string) (name string, ok bool) {
@@ -138,7 +135,7 @@ var nouns = []string{
 
 // TaskName makes a name for task number n, with words chosen at random, so
 // that the first tasks of every project do not share their names. The
-// state store gives the numbers and keeps the names (ADR-036, ADR-069).
+// state store gives the numbers and keeps the names.
 func TaskName(n int) string {
 	var w [8]byte
 	if predictableNames.Load() {
@@ -169,18 +166,18 @@ func (c Config) dataRoot() string {
 	return c.dir
 }
 
-// StateDir is where cage keeps what agents must not see (ADR-012): the task
-// store's database (ADR-036) and the claims of the tasks' names.
+// StateDir is where cage keeps what agents must not see: the task
+// store's database and the claims of the tasks' names.
 func (c Config) StateDir() string { return filepath.Join(c.dataRoot(), "state") }
 
 // PauseFile is where cage up puts the mark that asks the developers to stop
-// at the end of their current tool (ADR-080): their
+// at the end of their current tool: their
 // hook (PauseCommand) looks for it.
 func (c Config) PauseFile() string { return filepath.Join(c.StateDir(), "pause") }
 
 // TaskClaims is the directory with one directory per task, named as the
 // task. A task's lock is in it (LockTask), and it stays after the task is
-// removed. Before the state store (ADR-036) it was also where the numbers
+// removed. Before the state store it was also where the numbers
 // were taken; the store imports what is in it when it is made, so that no
 // number is used twice.
 func (c Config) TaskClaims() string { return filepath.Join(c.StateDir(), "tasks") }
@@ -200,7 +197,7 @@ func (c Config) HasTasks() bool { return c.Tasks.Repository != "" && c.Tasks.Bas
 func (c Config) TaskWorktree(name string) string { return filepath.Join(c.worktreesDir(), name) }
 
 // ForTask returns c as it is for the task name: the task's worktree is the
-// agent's, and its generated files are the task's own (ADR-035).
+// agent's, and its generated files are the task's own.
 func (c Config) ForTask(name string) (Config, error) {
 	if !c.HasTasks() {
 		return c, errors.New("agent.yaml has no tasks: section (repository and base)")
@@ -217,7 +214,7 @@ func (c Config) ForTask(name string) (Config, error) {
 func (c Config) Task() string { return c.task }
 
 // EnsureClaim makes the directory that holds the lock of the task name,
-// which the state store has named (ADR-036).
+// which the state store has named.
 func (c Config) EnsureClaim(name string) error {
 	if !validWorkName(name) {
 		return fmt.Errorf("%q is not a task name", name)
@@ -360,7 +357,7 @@ func (c Config) sessionFiles(name string) []string {
 
 // RemoveTask removes the task's worktree, its generated files and the
 // streams of its developer runs. It never runs git: the worktree was the
-// agent's, and is not trusted (ADR-030). The caller holds the task's lock.
+// agent's, and is not trusted. The caller holds the task's lock.
 // The claim stays.
 func (c Config) RemoveTask(name string) error {
 	if !validWorkName(name) {

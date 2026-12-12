@@ -1,10 +1,10 @@
-# The gate's built-in rules (ADR-029). A project adds the places where a
+# The gate's built-in rules. A project adds the places where a
 # change needs the user's approval in package cage.project
 # (key_paths := {"docs/adr/**"}); it cannot take any away. Where only a
 # change to an existing file needs the user, it names the place in
-# key_paths_existing (ADR-043): a file there that the pull request adds
+# key_paths_existing: a file there that the pull request adds
 # does not need the user. It may also
-# set a limit on the size of the code a pull request changes (ADR-041):
+# set a limit on the size of the code a pull request changes:
 # max_code_lines := 400, and not_code := {"*_test.go", "**/*_test.go"}, the
 # globs of the files that are not code (a glob with "**/" does not match a
 # file at the root: give both).
@@ -12,8 +12,7 @@ package cage.gate
 
 # Changes here always need the user's approval: ghmint's policies,
 # workflows, and the like, CODEOWNERS wherever GitHub reads it, and the
-# repository's memory, which cage gives its agents
-# (ADR-083).
+# repository's memory, which cage gives its agents.
 builtin_key_paths := {".github/**", "CODEOWNERS", "docs/CODEOWNERS", "CLAUDE.md", ".claude/**"}
 
 key_paths := builtin_key_paths | {p | some p in data.cage.project.key_paths}
@@ -35,7 +34,7 @@ added(f) if {
 	c.status == "added"
 }
 
-# Only a change to an existing file needs the user (ADR-043): a modified,
+# Only a change to an existing file needs the user: a modified,
 # removed or renamed file, on both of a rename's paths.
 existing_change_files contains f if {
 	some f in input.files
@@ -86,7 +85,7 @@ needs_user if input.reviewer_requested_user
 missing contains "the pull request is a draft" if input.draft
 
 # A cage task's pull request passes only on the head its developer ended as
-# ready on, while the task is started (ADR-057): not a
+# ready on, while the task is started: not a
 # design question's, a revised or cancelled task's, nor a head pushed since.
 missing contains "the task is not started: it waits, waits for a design decision, or was cancelled" if {
 	input.cage_task
@@ -136,8 +135,7 @@ missing contains "the user opened this pull request from a tagpr-from-* branch, 
 
 # The user's +1 on the pull request's body, bound to this head, stands for
 # the user's approval, also of their own pull request (not of tagpr's
-# release pull request, above), and lifts the stops for this pull request
-# (ADR-065). Nothing else.
+# release pull request, above), and lifts the stops for this pull request. Nothing else.
 missing contains msg if {
 	needs_user
 	not input.release

@@ -43,14 +43,14 @@ func loadAgentConfig(env Env, path string) (agent.Config, error) {
 	return agent.LoadConfig(path)
 }
 
-// openStore opens the state store of the project c is for (ADR-036).
+// openStore opens the state store of the project c is for.
 func openStore(c agent.Config) (*state.Store, error) {
 	return state.Open(c.StateDir(), c.TaskClaims())
 }
 
 // openTaskStore opens the state store for cage task. With --config, it is
 // that agent.yaml's project's. Without, in a project directory, it is the
-// project's, where cage up keeps it (its runtime data, ADR-052): the same
+// project's, where cage up keeps it (its runtime data): the same
 // store as the data_dir of the agent configuration cage up writes. Anywhere
 // else, it is agent.yaml's in the current directory, as before.
 func openTaskStore(env Env, configPath string, explicit bool) (*state.Store, error) {
@@ -145,7 +145,7 @@ func terminator(fs *flag.FlagSet, args []string) (int, []string) {
 
 // runTask is cage task: the user's way to read and write the tasks. It
 // works while nothing else runs, and beside a running cage up, whose store
-// it is in a project directory (ADR-033, ADR-036).
+// it is in a project directory.
 func runTask(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	switch sub {
@@ -313,8 +313,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		}
 		fmt.Fprintf(env.Stdout, "%s\tcancelled\n", pos[0])
 	case "retry":
-		// cage review reads it at its next round, and the dispatcher at its
-		// (ADR-059).
+		// cage review reads it at its next round, and the dispatcher at its.
 		heads, forgot, err := s.Retry(ctx, pos[0])
 		if errors.Is(err, state.ErrNotGivenUp) {
 			return fmt.Errorf("cage review has not given up on %s (a task in %s is retried; a pull request with no task, with cage review retry OWNER/NAME#N)", pos[0], state.ReviewStuck)
@@ -343,7 +342,7 @@ func shortHeads(heads []string) string {
 
 // notATask is err, with a pointer to cage review when name is a review's:
 // a review task of before the review queue keeps its name
-// there (ADR-062).
+// there.
 func notATask(ctx context.Context, s *state.Store, name string, err error) error {
 	if !errors.Is(err, state.ErrNotFound) {
 		return err
@@ -377,7 +376,7 @@ func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error 
 		}
 		fmt.Fprintf(env.Stdout, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
 	}
-	// The planner's state, where the user looks (ADR-061):
+	// The planner's state, where the user looks:
 	// on stderr, so that the list stays one task a line.
 	p, err := s.PlannerState(ctx)
 	if err != nil {
@@ -386,14 +385,13 @@ func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error 
 	if line := plannerLine(p); line != "" {
 		fmt.Fprintln(env.Stderr, line)
 	}
-	// The hold of every agent for the Claude account's usage
-	// (ADR-091), as the dispatcher last decided it.
+	// The hold of every agent for the Claude account's usage, as the dispatcher last decided it.
 	if q, err := quota.Read(s.Dir()); err != nil {
 		fmt.Fprintf(env.Stderr, "usage: cannot read whether the agents are held: %v\n", err)
 	} else if line := q.Line(time.Now()); line != "" {
 		fmt.Fprintln(env.Stderr, line)
 	}
-	// The gate's stop commands that stop every pull request (ADR-064).
+	// The gate's stop commands that stop every pull request.
 	stops, err := s.GateStopResults(ctx)
 	if err != nil {
 		return err

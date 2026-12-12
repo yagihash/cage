@@ -13,7 +13,7 @@ import (
 )
 
 // safeGit runs git outside the sandbox on a clone the agent can write, or
-// has written, as ADR-028 and ADR-030 say: git is told where the repository
+// has written, guarded: git is told where the repository
 // is and looks nowhere else, reads neither the user's nor the system's
 // config, runs no hooks, fsmonitor or ssh command, and only goes to GitHub
 // over HTTPS.
@@ -27,7 +27,7 @@ type safeGit struct {
 }
 
 // newSafeGit prepares git for the clone at dir, which must still be a plain
-// clone (ADR-030): a broken .git would send git to the top of the clone, or
+// clone: a broken .git would send git to the top of the clone, or
 // to a repository above. With dir "", it prepares git for a command that
 // makes a clone, which has no repository yet.
 func newSafeGit(ctx context.Context, dir string) (*safeGit, error) {
@@ -35,7 +35,7 @@ func newSafeGit(ctx context.Context, dir string) (*safeGit, error) {
 }
 
 // newSafeGitBase is newSafeGit for a base clone, whose config also holds
-// the settings ADR-028 asks of it.
+// the settings cage gives a base clone.
 func newSafeGitBase(ctx context.Context, dir string) (*safeGit, error) {
 	return newSafeGitFor(ctx, dir, gitcheck.CheckBase, gitcheck.BaseCloneKey)
 }
@@ -66,7 +66,7 @@ func newSafeGitFor(ctx context.Context, dir string, check func(string) error, ke
 		// gc.auto=0 does not stop the maintenance git runs after a fetch
 		// (git 2.54 rewrites the commit-graph and repacks): in a base
 		// clone, that drops the commit-graph layers the tasks' clones
-		// chain onto through alternates (ADR-028).
+		// chain onto through alternates.
 		"-c", "maintenance.auto=false")
 	return g, nil
 }

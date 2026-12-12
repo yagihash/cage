@@ -222,7 +222,7 @@ func gitRepo(t *testing.T) string {
 }
 
 // The base clone cage up makes is one gitcheck takes as a base clone, with
-// the settings ADR-028 asks for, and nothing is left beside it.
+// the settings it needs, and nothing is left beside it.
 func TestCloneBaseMakesOne(t *testing.T) {
 	src := gitRepo(t)
 	old := baseRemote
@@ -341,8 +341,7 @@ func TestLockBase(t *testing.T) {
 	}
 }
 
-// cage up starts nothing unless every check holds: undecided too stops it
-// (ADR-055).
+// cage up starts nothing unless every check holds: undecided too stops it.
 func TestUpRefusesTheGitHubSide(t *testing.T) {
 	for _, s := range []project.State{project.Fails, project.Undecided} {
 		f, _ := stubUp(t, nil, nil, nil)
@@ -590,7 +589,7 @@ func TestRotatingLogFailures(t *testing.T) {
 }
 
 // cage up moves the state store of an older cage to its new name before
-// any part starts (ADR-066).
+// any part starts.
 func TestUpMovesTheOldStateStore(t *testing.T) {
 	stubUp(t, map[string]error{"gate": errors.New("boom")}, nil, nil)
 	data := t.TempDir()
@@ -612,7 +611,7 @@ func TestUpMovesTheOldStateStore(t *testing.T) {
 }
 
 // At a stop, the proxy stops last: the developers dispatch waits for reach
-// the network through it (ADR-067).
+// the network through it.
 func TestUpStopsTheProxyLast(t *testing.T) {
 	stubUp(t, nil, nil, nil)
 	var mu sync.Mutex

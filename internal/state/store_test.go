@@ -60,8 +60,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// ADR-036 (1): the store gives the number and the name, in the form of
-// ADR-035, and numbers run on from 1.
+// The store gives the number and the name, in the form
+// 00001-word-word, and numbers run on from 1.
 func TestAddGivesNumbersAndNames(t *testing.T) {
 	s, _, _ := open(t)
 	a, err := s.Add(ctx, "first", "text")
@@ -85,7 +85,7 @@ func TestAddGivesNumbersAndNames(t *testing.T) {
 	}
 }
 
-// ADR-036 (1): the claims made before the store keep their numbers, and the
+// The claims made before the store keep their numbers, and the
 // store goes on above the highest one.
 func TestOpenImportsTheClaims(t *testing.T) {
 	root := t.TempDir()
@@ -122,7 +122,7 @@ func TestOpenImportsTheClaims(t *testing.T) {
 	}
 }
 
-// ADR-036 (1): a number is not given again, also when its row is gone.
+// A number is not given again, also when its row is gone.
 func TestANumberIsNeverGivenAgain(t *testing.T) {
 	s, _, _ := open(t)
 	s.Add(ctx, "a", "")
@@ -137,7 +137,7 @@ func TestANumberIsNeverGivenAgain(t *testing.T) {
 	}
 }
 
-// The store's checks are in the write (ADR-033).
+// The store's checks are in the write.
 func TestAddChecksWhatGoesIn(t *testing.T) {
 	s, _, _ := open(t)
 	for name, tc := range map[string]struct{ title, body string }{
@@ -163,7 +163,7 @@ func TestAddChecksWhatGoesIn(t *testing.T) {
 	}
 }
 
-// ADR-036 (3): the moves, and who may not.
+// The moves, and who may not.
 func TestMoves(t *testing.T) {
 	s, _, _ := open(t)
 	mk := func() string { tk, _ := s.Add(ctx, "t", ""); return tk.Name }
@@ -219,7 +219,7 @@ func TestMoves(t *testing.T) {
 	}
 }
 
-// ADR-036 (3): of a cancel and a start made at once, one wins, and the task
+// Of a cancel and a start made at once, one wins, and the task
 // ends in the state of the one that won.
 func TestCancelAndStartRace(t *testing.T) {
 	s, state, claims := open(t)
@@ -248,7 +248,7 @@ func TestCancelAndStartRace(t *testing.T) {
 	}
 }
 
-// ADR-036 (1), ADR-033: many adding at once (each with its own handle, as
+// Many adding at once (each with its own handle, as
 // separate processes have) never get the same number.
 func TestConcurrentAddsAreDistinct(t *testing.T) {
 	_, state, claims := open(t)
@@ -289,7 +289,7 @@ func TestConcurrentAddsAreDistinct(t *testing.T) {
 	}
 }
 
-// ADR-033: two processes adding at once, each a process of its own.
+// Two processes adding at once, each a process of its own.
 func TestTwoProcessesAdd(t *testing.T) {
 	root := t.TempDir()
 	run := func() (*exec.Cmd, *strings.Builder) {
@@ -342,7 +342,7 @@ func TestTwoProcessesAdd(t *testing.T) {
 	}
 }
 
-// ADR-033: the database is where agents cannot reach, and only its owner can.
+// The database is where agents cannot reach, and only its owner can.
 func TestDatabaseIsPrivate(t *testing.T) {
 	s, state, _ := open(t)
 	s.Add(ctx, "t", "")
@@ -378,7 +378,7 @@ func TestNewerFormIsRefused(t *testing.T) {
 	}
 }
 
-// ADR-037: a task that waits for a design decision is not worked on until
+// A task that waits for a design decision is not worked on until
 // the decision is made, and the counts of wakes live in the store.
 func TestDesignQuestionAndWakes(t *testing.T) {
 	s, state, claims := open(t)
@@ -448,7 +448,7 @@ func TestDesignQuestionAndWakes(t *testing.T) {
 	}
 }
 
-// ADR-080: a run cage stopped is kept, and the wake
+// A run cage stopped is kept, and the wake
 // that goes on with it is not counted.
 func TestRecordStopped(t *testing.T) {
 	s, _, _ := open(t)
@@ -505,7 +505,7 @@ func TestRecordStopped(t *testing.T) {
 	}
 }
 
-// ADR-037: the session of a developer is kept on the task, and only a task
+// The session of a developer is kept on the task, and only a task
 // that is there takes one.
 func TestSetSession(t *testing.T) {
 	s, state, claims := open(t)
@@ -618,7 +618,7 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 }
 
-// Form 6 counted the wakes per cause; form 7 (ADR-057)
+// Form 6 counted the wakes per cause; form 7
 // counts them per task. A task keeps the largest of its counts, so that the
 // upgrade alone sends no task to the user, and the head is dropped, so that
 // the first wake after the upgrade is not taken for a repeat.
@@ -762,7 +762,7 @@ func TestRevise(t *testing.T) {
 	}
 }
 
-// ADR-057: the ready head is kept only for a started
+// The ready head is kept only for a started
 // task, and is forgotten when the developer works again, asks a question,
 // or the task is revised; the question is kept until the revision.
 func TestReadyHeadAndQuestion(t *testing.T) {
@@ -814,7 +814,7 @@ func TestReadyHeadAndQuestion(t *testing.T) {
 	}
 }
 
-// ADR-059: a dev task in review_stuck is retried by
+// A dev task in review_stuck is retried by
 // its own name: the give-up on its ready head is forgotten, and it is
 // pr_open again. A task that is not stuck is refused.
 func TestRetryADevTask(t *testing.T) {
@@ -849,7 +849,7 @@ func TestRetryADevTask(t *testing.T) {
 
 // A stack of pull requests has a ready head each, kept by number: an end
 // as ready replaces them all, a start forgets them all, and a retry forgets
-// the give-ups on every one (ADR-071).
+// the give-ups on every one.
 func TestReadyHeadsOfAStack(t *testing.T) {
 	s, _, _ := open(t)
 	d, _ := s.Add(ctx, "a", "")
@@ -891,7 +891,7 @@ func TestReadyHeadsOfAStack(t *testing.T) {
 
 // The heads a developer waits for CI on are kept with when it ended, in
 // place of the ready heads; a start, an end as ready, or a question
-// forgets them (ADR-081).
+// forgets them.
 func TestCIHeads(t *testing.T) {
 	s, _, _ := open(t)
 	d, _ := s.Add(ctx, "a", "")

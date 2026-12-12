@@ -1,6 +1,5 @@
 // Package remotehelper is git-remote-cage: git calls it for pushes, and it
-// replays the pushed commits through the GitHub API so that GitHub signs them
-// (ADR-008, ADR-013). It is a part: it must not import harness packages (ADR-015).
+// replays the pushed commits through the GitHub API so that GitHub signs them. It is a part: it must not import harness packages.
 //
 // It is used through url."cage::https://github.com/".pushInsteadOf: fetches
 // stay plain HTTPS, and only pushes come here. It supports pushing and
@@ -234,14 +233,14 @@ func (h *helper) pushOne(ctx context.Context, r *replayer, spec string, have []s
 // git runs it for every reference update, so it calls git-remote-cage
 // only when a remote-tracking ref was committed: after a fetch or a push.
 const HookScript = `#!/bin/sh
-# git-remote-cage: point remote-tracking refs at replayed commits (ADR-013).
+# git-remote-cage: point remote-tracking refs at replayed commits.
 [ "$1" = committed ] || exit 0
 in=$(cat)
 case "$in" in *" refs/remotes/"*) ;; *) exit 0 ;; esac
 printf '%s\n' "$in" | exec ` + Name + ` --hook reference-transaction committed
 `
 
-// Hook is the reference-transaction hook (ADR-013): after a push, git
+// Hook is the reference-transaction hook: after a push, git
 // points the remote-tracking branch at the local, pre-replay commit; this
 // moves it to the replayed one.
 func Hook(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) int {

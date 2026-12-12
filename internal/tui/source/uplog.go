@@ -1,5 +1,5 @@
 // Package source reads what the TUI shows, from files only: the state
-// store, up.log and the developers' streams (ADR-076).
+// store, up.log and the developers' streams.
 // It writes nothing, so that cage watch can run beside a cage up.
 package source
 

@@ -1,6 +1,6 @@
-// Package dispatch is the dispatcher (Phase 5-3, ADR-037): it starts
+// Package dispatch is the dispatcher (Phase 5-3): it starts
 // developers on the tasks that wait, and wakes a developer when its task is
-// the developer's turn (ADR-057). It is a loop over
+// the developer's turn. It is a loop over
 // the state store, with the context and the logger from the caller, so that
 // cage up can run it with the others.
 //
@@ -27,15 +27,14 @@ import (
 
 // MaxWakes is how many times a task's developer is woken over the task's
 // life, without the user, until the task goes to a design question
-// (ADR-057: per task, not per reason). A task that is
+// (per task, not per reason). A task that is
 // still the developer's after that is not mended by waking. A constant, not
-// a setting (ADR-037).
+// a setting.
 const MaxWakes = 10
 
 // CIWait is how long a developer that ended while CI runs waits for CI's
 // result before it is woken without one: CI that does not run (GitHub is
-// down, a workflow does not start) does not leave it asleep
-// (ADR-081). A constant, not a setting, as MaxWakes.
+// down, a workflow does not start) does not leave it asleep. A constant, not a setting, as MaxWakes.
 const CIWait = 10 * time.Minute
 
 // ErrNotStarted is a wake whose developer ended before it took the task.
@@ -76,8 +75,7 @@ type Dispatcher struct {
 	// Plan is the project's planner (NewPlan); nil when it has none.
 	Plan *PlanRunner
 	// Sessions is where the developers' streams are; each round reads the
-	// Claude account's usage from what was written there since the last
-	// (ADR-091), and keeps it in quota.File in
+	// Claude account's usage from what was written there since the last, and keeps it in quota.File in
 	// PullsDir. Empty reads none, and holds nothing.
 	Sessions string
 	// Now is the clock; nil is time.Now. A variable for tests.
@@ -167,7 +165,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// waits for a review or for the user has none, and counts for nothing.
 	// A task whose developer waits for CI counts as one that runs, and
 	// keeps that place for its wake: a short task is not kept waiting for
-	// a free developer each time CI ends (ADR-081).
+	// a free developer each time CI ends.
 	running, procs := 0, 0
 	idle, ciHeld := map[string]bool{}, map[string]bool{}
 	for i, t := range tasks {
@@ -228,7 +226,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			}
 		}
 	}
-	// The tasks that wait and may start (ADR-039), in the order of the queue.
+	// The tasks that wait and may start, in the order of the queue.
 	startable, err := d.Store.Startable(ctx)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
@@ -274,7 +272,7 @@ func (d *Dispatcher) look(ctx context.Context, t state.Task) (TaskSnapshot, Move
 }
 
 // one decides whose turn a task that has started, with no developer
-// running, is (ADR-057), and wakes the developer with
+// running, is, and wakes the developer with
 // the one goal when it is the developer's. It reports whether a developer
 // was woken.
 func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, error) {
@@ -322,8 +320,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	switch m {
 	case CI, Reviewer, User, Merge, Done:
-		// Someone else's turn. The count of wakes is never forgotten
-		// (ADR-049), but the head of the last wake is: the developer's turn
+		// Someone else's turn. The count of wakes is never forgotten, but the head of the last wake is: the developer's turn
 		// coming back on the same head is a new event, not a developer that
 		// ended without a push.
 		d.Log.Debug("someone else's turn", "task", t.Name, "turn", m, "why", why)
@@ -345,14 +342,14 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// or when the head has not moved since a wake in which the developer
 	// ran: it ended without a push, and would do the same again. A wake that
 	// goes on with a run cage stopped is not a new one: that run did not end
-	// of itself (ADR-080).
+	// of itself.
 	// It is held to the limit only once wakes in which the developer did
 	// not start have been counted after the stop.
 	// A wake for CI's result on the heads the developer waited for CI on
 	// is a new event, not a developer that ended without a push: the same
 	// head does not stop it. One for CI that passed moves the task on, and
 	// is neither counted nor held to the limit; one for CI that failed or
-	// gave no result is (ADR-081).
+	// gave no result is.
 	// A wake for CI that passed is counted after all when the heads have
 	// not moved since the last wake in which the developer ran: it ended
 	// to wait for CI again without a push, and would do so forever. Not
@@ -377,7 +374,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		return false, nil
 	}
 	// The developer works again: nothing of the task is ready, and it waits
-	// for CI on nothing, until it ends so again (ADR-057).
+	// for CI on nothing, until it ends so again.
 	if !d.DryRun && (len(t.ReadyHeads) > 0 || len(t.CIHeads) > 0) {
 		if err := d.Store.ForgetReadyHead(ctx, t.Name); err != nil {
 			return false, err
@@ -394,8 +391,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		// sends the task to the user. It does not touch the head, because
 		// the developer could not have pushed; one failure alone does not
 		// stop the waking. Any other failure (a lock wait that timed out: it
-		// may have started late) is not counted
-		// (ADR-057).
+		// may have started late) is not counted.
 		if errors.Is(err, ErrNotStarted) && !d.DryRun {
 			d.Log.Warn("the developer did not start; the wake is counted", "task", t.Name, "err", err)
 			if rerr := d.Store.RecordWakeNotStarted(context.WithoutCancel(ctx), t.Name); rerr != nil {
@@ -418,8 +414,7 @@ func started(st state.State) bool {
 	return st == state.Running || st == state.PROpen || st == state.ReviewStuck
 }
 
-// stick moves the task to review_stuck, and tells the user
-// (ADR-059).
+// stick moves the task to review_stuck, and tells the user.
 func (d *Dispatcher) stick(ctx context.Context, t state.Task, why string) error {
 	if err := d.Store.StuckOnReview(ctx, t.Name); err != nil {
 		return err
@@ -444,7 +439,7 @@ func (d *Dispatcher) escalate(ctx context.Context, t state.Task, why string) err
 }
 
 // sync keeps the states of the tasks that have started in step with their
-// pull requests, before the round decides what to start (ADR-042): a task
+// pull requests, before the round decides what to start: a task
 // whose pull request has merged or closed ends, and is cleaned as cage agent
 // clean does, so that what depends on it can start; a running task with an
 // open pull request becomes pr_open. A task in which a developer runs is left

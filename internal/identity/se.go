@@ -1,5 +1,4 @@
-// Package identity signs cage's ID tokens with a key in the Secure Enclave
-// (ADR-004). The key is used through the cage-se helper, so cage needs no
+// Package identity signs cage's ID tokens with a key in the Secure Enclave. The key is used through the cage-se helper, so cage needs no
 // cgo. Signer is a crypto.Signer: the rest of cage does not depend on where
 // the key lives.
 package identity
@@ -121,7 +120,7 @@ func Open(ctx context.Context, helper, blob string) (*Signer, error) {
 
 // checkBlob refuses a blob that is not a regular file of the user's that
 // others cannot read or write: whoever can read the blob can sign as this
-// machine (ADR-004).
+// machine.
 func checkBlob(blob string) error {
 	fi, err := os.Lstat(blob)
 	if err != nil {
@@ -158,7 +157,7 @@ func (s *Signer) Public() crypto.PublicKey { return s.pub }
 // ecdsa.PrivateKey does. The signature is verified against the public key
 // before it is returned, which catches a broken helper that signs with
 // another key than the one it reported. A swapped helper that reports its
-// own key is not caught here: its key is in no published JWKS (ADR-021).
+// own key is not caught here: its key is in no published JWKS.
 // It takes no context (crypto.Signer); the helper's time limit bounds it.
 func (s *Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if opts == nil || opts.HashFunc() != crypto.SHA256 {

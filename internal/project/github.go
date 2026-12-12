@@ -1,7 +1,7 @@
 // Package project gathers the facts a project's setup needs and checks the
-// GitHub side a project runs on (ADR-053). It reads only: the operator's
+// GitHub side a project runs on. It reads only: the operator's
 // skill writes the setup, with the user's identity, and cage up refuses a
-// repository that does not pass (ADR-019).
+// repository that does not pass.
 package project
 
 import (

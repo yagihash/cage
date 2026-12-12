@@ -1,7 +1,7 @@
 // Package token gets GitHub App installation tokens from ghmint for an
 // agent's role and target repository, and keeps them until shortly before
-// they expire (ADR-003). It is a part: it does not import harness packages
-// or other parts (ADR-015); the ID token comes from a function the caller
+// they expire. It is a part: it does not import harness packages
+// or other parts; the ID token comes from a function the caller
 // gives.
 //
 // Token values never appear in errors or logs.

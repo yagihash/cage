@@ -25,7 +25,7 @@ func dispatchFixture(t *testing.T, developers string) string {
 	return dir
 }
 
-// ADR-037: cage dispatch --once --dry-run says what it would do and
+// cage dispatch --once --dry-run says what it would do and
 // changes nothing, so it also runs beside a dispatcher.
 func TestDispatchOnceDryRun(t *testing.T) {
 	dir := dispatchFixture(t, "2")
@@ -94,7 +94,7 @@ func TestDispatchRefusesABadConfig(t *testing.T) {
 	}
 }
 
-// A developer runs in a task while its lock is held (ADR-035).
+// A developer runs in a task while its lock is held.
 func TestDeveloperRunsWhileTheTaskIsLocked(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))

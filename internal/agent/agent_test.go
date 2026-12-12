@@ -768,7 +768,7 @@ func TestTakeBackLeavesAnIgnoredSIGTTOUIgnored(t *testing.T) {
 	}
 }
 
-// ADR-060: allow_read names files as well as
+// Allow_read names files as well as
 // directories; a file's Read rule is the file alone, and what is not there
 // yet gets both.
 func TestAllowReadTakesFiles(t *testing.T) {
@@ -793,7 +793,7 @@ func TestAllowReadTakesFiles(t *testing.T) {
 }
 
 // Only a pausable agent (a task's developer) has the pause hook, after
-// every tool (ADR-080).
+// every tool.
 func TestPlanPauseHook(t *testing.T) {
 	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n")
 	for _, pausable := range []bool{false, true} {

@@ -17,7 +17,7 @@ const LockFile = "dispatch.lock"
 var ErrRunning = errors.New("another cage dispatch is running")
 
 // Lock is the dispatcher's lock: one dispatcher runs at a time, so that two
-// never start a developer on the same task (ADR-037).
+// never start a developer on the same task.
 type Lock struct{ f *os.File }
 
 // TakeLock takes the lock in stateDir until Release. It is the kernel's

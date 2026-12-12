@@ -1,5 +1,5 @@
 // Package review starts the reviewer agent on pull requests that wait for
-// its review (ADR-029). It decides nothing about merging: the gate does.
+// its review. It decides nothing about merging: the gate does.
 package review
 
 import (
@@ -27,7 +27,7 @@ type Target struct {
 	N    int
 	Head string
 	// Previous is the reviewer's latest verdict, if any: the next review
-	// looks at what changed since it (ADR-031).
+	// looks at what changed since it.
 	Previous    Previous
 	HasPrevious bool
 }
@@ -35,8 +35,7 @@ type Target struct {
 func (t Target) String() string { return fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N, t.Head) }
 
 // Watcher finds pull requests that wait for the reviewer and starts it on
-// them: up to Parallel at once, and never two on one pull request
-// (ADR-038).
+// them: up to Parallel at once, and never two on one pull request.
 type Watcher struct {
 	GitHub       Reader
 	Repositories []string
@@ -52,8 +51,7 @@ type Watcher struct {
 	Attempts int
 	// GaveUp reports whether cage review gave up on t's head; the reviewer
 	// is not started on it. GiveUp records that it gives up on t's head,
-	// where the user and the dispatcher read it
-	// (ADR-059). It is kept in the state store, not in
+	// where the user and the dispatcher read it. It is kept in the state store, not in
 	// the watcher: a restart does not forget it, and the user forgets it
 	// there (cage task retry). With GiveUp nil, the head waits for a new
 	// push.
@@ -61,7 +59,7 @@ type Watcher struct {
 	GiveUp func(ctx context.Context, t Target) error
 	// User is the user's login.
 	User string
-	// StopAfter is the safety catch (ADR-031): after the reviewer has
+	// StopAfter is the safety catch: after the reviewer has
 	// requested changes on that many head commits in a row, it is not
 	// started again, and the pull request is handed to the user until the
 	// user comments or reviews. 0 means 3.
@@ -79,13 +77,13 @@ type Watcher struct {
 	// or less than 1, means 1.
 	Parallel func() int
 	// Held reports whether every agent is held for the Claude account's
-	// usage, and why (ADR-091): no reviewer is
+	// usage, and why: no reviewer is
 	// started then. A reviewer that runs goes on to its end. Nil holds
 	// nothing.
 	Held func() (string, bool)
 	// Cleanup is called once for each repository whose open pull requests
 	// were read, to remove what a pull request that is no longer open left
-	// (its worktree, ADR-038). keep says which pull requests it must leave:
+	// (its worktree). keep says which pull requests it must leave:
 	// those that are open, and those a reviewer is running on.
 	Cleanup func(ctx context.Context, repo string, keep func(n int) bool)
 	Log     *slog.Logger

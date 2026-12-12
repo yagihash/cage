@@ -10,7 +10,7 @@ import (
 
 // A pull request has one open row at most; a row is found without the
 // case of the repository's name, ends as its pull request did, and a pull
-// request opened again gets a new row with a new name (ADR-062).
+// request opened again gets a new row with a new name.
 func TestReviewRows(t *testing.T) {
 	s, _, _ := open(t)
 	q := s.Reviews()
@@ -67,7 +67,7 @@ func TestReviewRows(t *testing.T) {
 }
 
 // cage review's give-up is kept on the open row, forgotten only for the
-// head it holds, and retried by the pull request (ADR-059).
+// head it holds, and retried by the pull request.
 func TestReviewGiveUp(t *testing.T) {
 	s, _, _ := open(t)
 	q := s.Reviews()
@@ -119,7 +119,7 @@ func TestReviewGiveUp(t *testing.T) {
 // Form 14 moves the review tasks to the review queue with their names and
 // give-ups: an ended one stays ended, a cancelled one goes, and of two open
 // ones of a pull request the older is closed. The dev tasks and their
-// numbers stay (ADR-062).
+// numbers stay.
 func TestReviewTasksMoveToTheQueue(t *testing.T) {
 	s, st, claims := open(t)
 	dev, _ := s.Add(ctx, "dev", "")

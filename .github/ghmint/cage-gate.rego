@@ -1,14 +1,14 @@
 package ghmint
 
-# The gate role of cage (ADR-009, ADR-029): cage gate on the user's Mac reads pull requests and reports the cage/gate check,
+# The gate role of cage: cage gate on the user's Mac reads pull requests and reports the cage/gate check,
 # which main's ruleset requires from this App only. The ID token is signed by cage with the Secure Enclave key of the machine
-# and verified against the JWKS published at the issuer (ADR-004, ADR-022).
+# and verified against the JWKS published at the issuer.
 issuer := "https://yagihash.github.io/cages"
 
 app := "yagihash-cage-gate"
 
 # Read the pull requests, their files, reviews and timeline, and the CI's check runs; write only check runs. Nothing that
-# changes code, pull requests or settings: the gate decides, GitHub's auto-merge merges (ADR-009).
+# changes code, pull requests or settings: the gate decides, GitHub's auto-merge merges.
 permissions := {
 	"checks": "write",
 	"pull_requests": "read",

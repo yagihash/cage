@@ -19,7 +19,7 @@ import (
 )
 
 // runDispatch is cage dispatch: a thin entry to internal/dispatch, which
-// has the loop (ADR-037). Like cage gate and cage review it runs until it is
+// has the loop. Like cage gate and cage review it runs until it is
 // stopped, and later cage up runs the same loop with the others.
 func runDispatch(ctx context.Context, env Env, args []string) error {
 	fs := newFlagSet(env, "dispatch", "cage dispatch", "usage: cage dispatch [--config dispatch.yaml] [--once] [--dry-run]")
@@ -145,7 +145,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 }
 
 // developerRuns reports whether a developer runs in the task: its lock is
-// held (ADR-035). A task with no claim directory has none. The look does not
+// held. A task with no claim directory has none. The look does not
 // make a developer that starts at the same time fail (agent.TaskLocked).
 func developerRuns(ac agent.Config, name string) (bool, error) {
 	if _, err := os.Lstat(filepath.Join(ac.TaskClaims(), name)); errors.Is(err, os.ErrNotExist) {

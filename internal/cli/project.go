@@ -21,7 +21,7 @@ import (
 var githubAPI = "https://api.github.com"
 
 // runProject is cage project info|check, run in a project directory: the
-// facts a setup fills in, and whether the GitHub side holds (ADR-053). Both
+// facts a setup fills in, and whether the GitHub side holds. Both
 // read with the user's gh login, except that check reads each role's App
 // with that role's token from ghmint; neither changes anything.
 func runProject(ctx context.Context, env Env, args []string) error {
@@ -131,7 +131,7 @@ func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 // .git directory, or for a linked worktree (what herdr makes) the common
 // directory its .git file points to. "" means root is not a git repository.
 // It only reads files: the cages repository is the user's own, not a place
-// an agent writes (ADR-030 is about an agent's worktree).
+// an agent writes (that is about an agent's worktree).
 func cagesGitDir(root string) (string, error) {
 	dotGit := filepath.Join(root, ".git")
 	fi, err := os.Lstat(dotGit)

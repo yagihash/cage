@@ -33,9 +33,8 @@ const (
 	EndClosed
 )
 
-// TaskEnd reads whether the task name has ended, by the one rule of
-// ADR-071, which the dispatcher and
-// cage agent clean both use:
+// TaskEnd reads whether the task name has ended, by the one rule that
+// the dispatcher and cage agent clean both use:
 //
 //   - with an open pull request on one of its branches, it has not;
 //   - else by the pull requests the developer last ended as ready on: all
