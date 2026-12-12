@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.18.10](https://github.com/yagihash/cage/compare/v0.18.9...v0.18.10) - 2026-12-12
+
+### Bug Fixes
+- fix(quota): take the usage report claude wrote last, so a reset window lifts the hold by @yagihash in https://github.com/yagihash/cage/pull/316
+### Other changes
+- ci: list uncategorized changes under Other changes by @yagihash in https://github.com/yagihash/cage/pull/314
+
 ## [v0.18.9](https://github.com/yagihash/cage/compare/v0.18.8...v0.18.9) - 2026-12-11
 
 ### Bug Fixes
