@@ -1,6 +1,6 @@
-// Package proxy is the MITM proxy that agents' traffic goes through (ADR-005).
+// Package proxy is the MITM proxy that agents' traffic goes through.
 // It is a part: it runs on its own with proxy.yaml and must not import
-// harness packages (ADR-015).
+// harness packages.
 package proxy
 
 import (
@@ -28,7 +28,7 @@ const (
 )
 
 // Server is an HTTP proxy. CONNECT tunnels are always decrypted: the proxy
-// never passes bytes it cannot read (ADR-017).
+// never passes bytes it cannot read.
 type Server struct {
 	CA *CA
 	// Transport sends requests upstream. It must not use a proxy itself, and
@@ -147,7 +147,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Plain http never gets a token; from an agent with a role, it does not
-	// carry the agent's own credentials to GitHub either (ADR-025).
+	// carry the agent's own credentials to GitHub either.
 	if host, _, err := net.SplitHostPort(target); err == nil && s.GitHub != nil && RoleFrom(r.Context()) != "" && isGitHubHost(strings.TrimSuffix(host, ".")) {
 		r.Header.Del("Authorization")
 	}
@@ -265,7 +265,7 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 }
 
 // refuseUpgrade refuses a protocol upgrade (WebSocket and the like): after
-// 101 the proxy could only pass bytes it cannot read (ADR-017, ADR-027).
+// 101 the proxy could only pass bytes it cannot read.
 // An offer of h2c alone, which a server may ignore (RFC 9110 7.8), is
 // dropped instead, and the request goes on as HTTP/1.1. It reports whether
 // it refused.
@@ -277,7 +277,7 @@ func (s *Server) refuseUpgrade(w http.ResponseWriter, r *http.Request, scheme, t
 		dropUpgrade(r.Header)
 		return false
 	}
-	// A fixed reason: the access log records no header (ADR-018).
+	// A fixed reason: the access log records no header.
 	const reason = "a protocol upgrade"
 	s.log().Warn("refused a request", "role", RoleFrom(r.Context()), "target", target, "reason", reason)
 	s.logRefused(r, scheme, target, http.StatusForbidden, reason)

@@ -14,7 +14,7 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// Config is the content of proxy.yaml, the proxy's own configuration (ADR-015).
+// Config is the content of proxy.yaml, the proxy's own configuration.
 type Config struct {
 	// Listen is an address to accept proxy connections on, for agents
 	// without a role: a loopback IP address and a port. No token is put
@@ -23,7 +23,7 @@ type Config struct {
 	// Roles maps a role (such as dev) to the address its agents connect to.
 	// The role of a request is the listener it came in on: nothing in the
 	// request can change it. That an agent cannot reach another role's port
-	// rests on its sandbox, which is still to be confirmed (ADR-023).
+	// rests on its sandbox, which is still to be confirmed.
 	Roles map[string]RoleConfig `yaml:"roles"`
 	// CADir holds the local CA. A relative path is relative to the config file,
 	// and a leading ~/ is the home directory (so are the other paths).
@@ -35,8 +35,7 @@ type Config struct {
 	AllowInternal []string `yaml:"allow_internal"`
 	// Log configures the access log. Without it, nothing is logged.
 	Log *LogConfig `yaml:"log"`
-	// GitHub puts GitHub App tokens into the requests of agents with a role
-	// (ADR-024). Without it, requests are relayed as they are.
+	// GitHub puts GitHub App tokens into the requests of agents with a role. Without it, requests are relayed as they are.
 	GitHub *GitHubConfig `yaml:"github"`
 }
 
@@ -67,7 +66,7 @@ type RoleConfig struct {
 	Policy string `yaml:"policy"`
 }
 
-// LogConfig configures the access log (ADR-018). The log keeps where each
+// LogConfig configures the access log. The log keeps where each
 // request went and how it ended; it keeps no queries, headers or bodies.
 type LogConfig struct {
 	// Path is the JSON Lines file. A relative path is relative to the config file.

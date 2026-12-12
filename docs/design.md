@@ -4,10 +4,6 @@ cage は、ローカルマシン上で AI エージェントに自律的にソ�
 
 この文書は、2026-11 時点で合意した設計をまとめたものである。未決の項目は末尾の「未決事項」に挙げる。
 
-あとの変更が守るべき個々の決定と、採用しなかった案は、[ADR](./adr/) に記録する。この文書と ADR が食い違うときは、ADR を正とする。ADR の書き方は [.claude/rules/adr.md](../.claude/rules/adr.md) にあり、CI で `regomark check` が検査する。
-
-ADR は、書くときは仮の ID（`YYYYMMDDTHHMMSSZ-xxxx`）で `docs/adr/draft/<ID>.md` に置き、リリースのときに `go run ./tools/adrnumber` が、ID の順に番号を振って `docs/adr/NNN.md` へ移し、参照も書き換える。
-
 ## 目的
 
 - ユーザー本人の identity でエージェントに PR を作らせると、ユーザーはその PR を自分で approve できない。また、ユーザーの権限をすべてエージェントに渡すことになる。
@@ -18,7 +14,7 @@ ADR は、書くときは仮の ID（`YYYYMMDDTHHMMSSZ-xxxx`）で `docs/adr/dra
 
 | 役割 | 担うこと | 実行主体 | GitHub App |
 |---|---|---|---|
-| planner | `goals.md` から次のタスクを積み、依存を付け、着手を待つタスクの順番を入れ替える | LLM エージェント | ghmint の既定の App（読み取りだけのポリシー。[ADR-061](./adr/061.md)） |
+| planner | `goals.md` から次のタスクを積み、依存を付け、着手を待つタスクの順番を入れ替える | LLM エージェント | ghmint の既定の App（読み取りだけのポリシー） |
 | dev | タスクを実装して、コミット、push、PR の作成をする | LLM エージェント | `yagihash-cage-developer` |
 | review | PR をレビューする。人の確認が必要かどうかを判断する | LLM エージェント | `yagihash-cage-reviewer` |
 | auditor | main に入ったコードや、main 全体をレビューしてタスクを作る | LLM エージェント | `yagihash-cage-reviewer`（共用） |
@@ -46,11 +42,11 @@ yagihash/cages/                   (git 管理)
     goals.md                      # ゴールと方針（planner が読む。ユーザーか operator が書き、cage のエージェントは書けない）
 
 ~/.local/share/cage/projects/rivus/   (git 管理外)
-  ca/ logs/ state/                # エージェントに見せない（state/ に状態 DB state.sqlite と、タスクごとのロック state/tasks/。ADR-036）
-  agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）。タスクのものは agent/<役割>/tasks/<タスク名>/（ADR-035）
+  ca/ logs/ state/                # エージェントに見せない（state/ に状態 DB state.sqlite と、タスクごとのロック state/tasks/）
+  agent/                          # エージェントが使う（git の設定と hooks、mise、キャッシュ）。タスクのものは agent/<役割>/tasks/<タスク名>/
   repos/<owner>/<repo>/           # base clone
-  worktrees/00042-brave-otter/    # タスクごとの作業場所（repos/ からの `git clone --shared`。ブランチは cage/00042-brave-otter。ADR-028、ADR-035）
-~/.local/share/cage/keys/             # マシン全体の Secure Enclave の鍵 blob（ADR-021）
+  worktrees/00042-brave-otter/    # タスクごとの作業場所（repos/ からの `git clone --shared`。ブランチは cage/00042-brave-otter）
+~/.local/share/cage/keys/             # マシン全体の Secure Enclave の鍵 blob
 ```
 
 - CA の秘密鍵、ログ、state、clone、worktree は、cages リポジトリに入れない。
@@ -61,7 +57,7 @@ yagihash/cages/                   (git 管理)
 
 ```
 $ cd cages && cage setup          # ユーザーが手で実行する
-$ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。Ctrl-C で、動いている developer をツールの区切りで一時停止させてから止まる。2 回目の Ctrl-C で developer をすぐに止める（ADR-067、[ADR-080](./adr/080.md)）
+$ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。Ctrl-C で、動いている developer をツールの区切りで一時停止させてから止まる。2 回目の Ctrl-C で developer をすぐに止める
 ```
 
 `cage setup` は、ユーザー本人の権限（gh の認証）で動き、proxy を通らない。次の作業を行う。
@@ -74,7 +70,7 @@ $ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。
 
 GitHub 側の設定を反映する方法（gh-infra への PR か、API での直接設定か）は差し替えられるようにする。
 
-`cage up` は、起動時に GitHub 側の設定を読み取って確かめる。条件を満たさないリポジトリには着手しない。条件は次のとおり（ADR-009、ADR-019）。
+`cage up` は、起動時に GitHub 側の設定を読み取って確かめる。条件を満たさないリポジトリには着手しない。条件は次のとおり。
 
 - main の ruleset で、gate の App が出す `cage/gate` が必須の check になっている。
 - 全部のブランチで、署名つきコミットが必須になっている。
@@ -86,31 +82,31 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 
 ### パーツを単体で使う
 
-パーツは、ハーネスの設定なしで動くサブコマンドとしても使える（[ADR-015](./adr/015.md)）。ハーネス（`cage up`）は、`cage.yaml` から各パーツの設定を作り、パーツを起動して組み合わせる。
+パーツは、ハーネスの設定なしで動くサブコマンドとしても使える。ハーネス（`cage up`）は、`cage.yaml` から各パーツの設定を作り、パーツを起動して組み合わせる。
 
 ```
 $ cage proxy --config proxy.yaml      # MITM proxy（ログ、トークンの差し込み）
 $ cage token github ...               # ID Token を作り、ghmint から installation token を取る
-$ cage agent run --config agent.yaml --role dev   # 役割の sandbox で Claude Code を起動する（ADR-026）
-$ cage agent run --config agent.yaml --role dev --task new      # タスクを作り（名前は cage が付ける）、その作業場所で起動する（ADR-035）
+$ cage agent run --config agent.yaml --role dev   # 役割の sandbox で Claude Code を起動する
+$ cage agent run --config agent.yaml --role dev --task new      # タスクを作り（名前は cage が付ける）、その作業場所で起動する
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
 $ cage agent clean --config agent.yaml                         # PR がすべて終わったタスクの作業場所と生成物（developer の stream-json も）を消し、タスクの状態に書く
-$ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける。ADR-036）
-$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ。ADR-062）
+$ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける）
+$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す
-$ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える（ADR-039）
-$ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある（ADR-039）
-$ cage task retry NAME                                         # cage review があきらめた head に、reviewer を起動し直す（ADR-059）
-$ cage review list [--all] [--json]                            # レビューのキューを読む（あきらめた head も出す。ADR-062）
-$ cage review retry OWNER/NAME#N                               # タスクのない PR で、同じことをする（ADR-062）
-$ cage agent run --config agent.yaml --role review --review NAME  # レビューのキューの行の作業場所で起動する（cage review が使う。ADR-062）
+$ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える
+$ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある
+$ cage task retry NAME                                         # cage review があきらめた head に、reviewer を起動し直す
+$ cage review list [--all] [--json]                            # レビューのキューを読む（あきらめた head も出す）
+$ cage review retry OWNER/NAME#N                               # タスクのない PR で、同じことをする
+$ cage agent run --config agent.yaml --role review --review NAME  # レビューのキューの行の作業場所で起動する（cage review が使う）
 $ cage jwks export                    # JWKS と OIDC discovery の文書を出す
 git-remote-cage                        # git が push のときに呼ぶ remote helper
 ```
 
 ## 配布とパッケージ構成
 
-- Go のバイナリは `cage` 1 つにする。`git-remote-cage` は `cage` への symlink で、起動されたときの名前で remote helper として動く。Secure Enclave の補助バイナリ `cage-se`（Swift）は別にする（[ADR-016](./adr/016.md)）。
+- Go のバイナリは `cage` 1 つにする。`git-remote-cage` は `cage` への symlink で、起動されたときの名前で remote helper として動く。Secure Enclave の補助バイナリ `cage-se`（Swift）は別にする。
 - Homebrew の formula を 1 つにし（yagihash/homebrew-tap）、3 つを一緒に入れる。
 
 ```
@@ -176,13 +172,13 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 有効期間は 5 分で、`nbf` は `iat` と同じにする。`jti` は毎回ランダムにする。1 回の ghmint とのやりとりのために発行して、使い捨てる。
 - `cage token id` で発行できる（`--issuer`、`--role`、`--repo`）。`aud` の既定値は `sts.yagihash.dev`（cage のトークンを引き換える ghmint。ghmint の audience はスキームのないホスト名）で、`--aud` で差し替えられる。issuer は cage に埋め込まず、渡す。公開リポジトリの ID は、認証なしの GitHub の API で調べる。private なリポジトリは `--repo-id` と `--owner-id` で渡す。
 - クレーム名は GitHub Actions の OIDC に合わせる。
-- `sub` は `cage:machine:<hex>` にする。`<hex>` は、マシンのハードウェア UUID（IOPlatformUUID）に `cage-machine:` を前に付けた文字列の SHA-256 である。UUID そのものは公開しない。`cage key show` が、このマシンの `sub` を出力する。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。`sub` は自己申告で、JWKS に複数のマシンの鍵が並ぶと、あるマシンがほかのマシンの UUID を書けてしまう（ADR-022）。
+- `sub` は `cage:machine:<hex>` にする。`<hex>` は、マシンのハードウェア UUID（IOPlatformUUID）に `cage-machine:` を前に付けた文字列の SHA-256 である。UUID そのものは公開しない。`cage key show` が、このマシンの `sub` を出力する。`sub` は「どのマシンから来たか」だけを示し、何のためのトークンかは `cage_role` や `repository` などのクレームで判断する。`sub` は自己申告で、JWKS に複数のマシンの鍵が並ぶと、あるマシンがほかのマシンの UUID を書けてしまう。
 - cage は通信ごとに宛先のリポジトリを判定して、リポジトリ単位のトークンを取る（REST の `/repos/{owner}/{repo}/…`、git の `github.com/{owner}/{repo}.git/…`）。
-- 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、`proxy.yaml` の `github.repositories` の最初のリポジトリのトークンを使う。トークンは、トンネルの宛先が GitHub のホストと完全に一致するときだけ付ける（[ADR-025](./adr/025.md)）。
+- 宛先のリポジトリを特定できない通信（GraphQL、`/user`、`/search` など）には、`proxy.yaml` の `github.repositories` の最初のリポジトリのトークンを使う。トークンは、トンネルの宛先が GitHub のホストと完全に一致するときだけ付ける。
 
 ### トークンの引き換えとキャッシュ
 
-- ghmint の `/token` を RFC 7523 の形で呼ぶ（`grant_type=jwt-bearer`、`assertion=<ID Token>`、`scope=<owner>/<repo>:<policy>`）。答えの `expires_in` から期限を決める（[ADR-024](./adr/024.md)）。
+- ghmint の `/token` を RFC 7523 の形で呼ぶ（`grant_type=jwt-bearer`、`assertion=<ID Token>`、`scope=<owner>/<repo>:<policy>`）。答えの `expires_in` から期限を決める。
 - トークンは cage のメモリの中だけに置き、ログ、エラー、端末に出さない。役割、リポジトリ、ポリシーの組ごとに 1 つ持ち、期限の 10 分前を過ぎたら取り直す。同じ組を同時に求められたら、ghmint には 1 回だけ問い合わせる。
 - `cage token mint` で、ghmint で引き換えられるかを確かめられる（トークンは出さず、期限だけを出す）。実装は `internal/token`。
 
@@ -190,7 +186,7 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 
 - GitHub Pages（cages リポジトリ）に、`/.well-known/openid-configuration` と `jwks.json` を静的ファイルとして置く。
 - 鍵の追加や入れ替えは PR で行う（`cage jwks export --issuer <URL> --out <dir>`）。すでにある `jwks.json` には、このマシンの鍵を足すだけで、ほかの鍵を消さない。鍵を入れ替えている間も、古い鍵で署名した ID Token を検証できるようにするためである。cage が作れない鍵（ES256 の P-256 でないもの、kid が thumbprint でないもの）が入っていれば、書き出さずに止める。
-- PR の前に、足した kid が `cage key show` の kid と同じかを確かめる（すり替えた `cage-se` の鍵を載せないため。ADR-021）。
+- PR の前に、足した kid が `cage key show` の kid と同じかを確かめる（すり替えた `cage-se` の鍵を載せないため）。
 
 ### Secure Enclave
 
@@ -202,32 +198,32 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - 再起動後、一度もログインしていない間は署名できない。これは受け入れる（`cage up` し直す運用）。
 - CryptoKit の `rawRepresentation` が、そのまま ES256 の r‖s（64 バイト）になる。
 - Go 側は `crypto.Signer` を境目にして、将来 Keychain 方式に移れるようにする。
-- `cage-se` は SHA-256 の digest に署名する（`create` / `public-key` / `sign`）。Go の側は、返った署名を公開鍵で検証してから使う。鍵は作り直さない（[ADR-021](./adr/021.md)）。
+- `cage-se` は SHA-256 の digest に署名する（`create` / `public-key` / `sign`）。Go の側は、返った署名を公開鍵で検証してから使う。鍵は作り直さない。
 - `cage key create` で鍵を作り、`cage key show` で公開鍵の JWK（kid は RFC 7638 の thumbprint）を出力する。鍵の blob は `~/.local/share/cage/keys/id-token.blob` に置く。
 - リスク: blob はコード署名に結び付かない。同じユーザーのプロセスなら、blob を読めれば署名できる（識別子の違う別のバイナリや、別の場所にコピーした blob でも署名できることを試作で確かめた）。そのため、エージェントの sandbox で blob の置き場所の読み取りを禁止する。
-- sandbox の中からは、blob を読める場所に置いても署名できなかった（Secure Enclave を仲介する `com.apple.ctkd.token-client` への接続を sandbox が拒否する）。この二重の守りを保つため、sandbox の分離を弱める設定は有効にしない（ADR-012）。
+- sandbox の中からは、blob を読める場所に置いても署名できなかった（Secure Enclave を仲介する `com.apple.ctkd.token-client` への接続を sandbox が拒否する）。この二重の守りを保つため、sandbox の分離を弱める設定は有効にしない。
 - 試作では、ad-hoc 署名だけのバイナリで鍵の生成と署名ができ、約 1 分の画面のロック中も署名できた。
 - Apple は、blob をファイルに保存する使い方を「文書化されていない実装の詳細」としている。将来の OS で動かなくなる可能性がある。
 
 ## proxy
 
 - 全 HTTPS 通信を、プロジェクトごとのローカル CA で MITM する。
-- WebSocket などの Upgrade は通さない。内側のアドレスは、IANA の特殊用途の範囲、IPv4 を埋め込んだ IPv6、この Mac のアドレスとリンクのプレフィックスまで含めて判定する（[ADR-027](./adr/027.md)）。
-- proxy は、宛先の許可と拒否のポリシーを持たない（[ADR-020](./adr/020.md)。試作は見送った）。止めるのは、内側のアドレスへの接続（ADR-017）と、宛先のすり替え（SNI と Host の食い違い）だけである。
-- エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する（[ADR-019](./adr/019.md)）。
-- アクセスログは JSON Lines で出力する（[ADR-018](./adr/018.md)）。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
+- WebSocket などの Upgrade は通さない。内側のアドレスは、IANA の特殊用途の範囲、IPv4 を埋め込んだ IPv6、この Mac のアドレスとリンクのプレフィックスまで含めて判定する。
+- proxy は、宛先の許可と拒否のポリシーを持たない（試作は見送った）。止めるのは、内側のアドレスへの接続と、宛先のすり替え（SNI と Host の食い違い）だけである。
+- エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する。
+- アクセスログは JSON Lines で出力する。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
 - GitHub が役割のレート制限（二次的な制限も含む）を使い切ったと答えたら、proxy は `up.log` に WARN を出す。役割、resource、いつまで続くかを書き、同じ制限はリセットまで 1 回だけにする。エージェントには 403 か 429 しか見えず、ユーザーにはタスクが遅いだけに見えるからである。
 - GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
-- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`。[ADR-023](./adr/023.md)）。役割のない `listen` のポートの通信には、トークンを差し込まない。
+- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`）。役割のない `listen` のポートの通信には、トークンを差し込まない。
 
 ### ポリシーの層
 
-cage の中で評価するポリシーには、gate、dispatch（A）、監視（D）がある（proxy の宛先のポリシーは見送った。ADR-020）。
+cage の中で評価するポリシーには、gate、dispatch（A）、監視（D）がある（proxy の宛先のポリシーは見送った）。
 
 1. **cage 本体に組み込む決まり**（設定で外せない）
-   - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く。ADR-017）。
-   - `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**` を変える PR には、ユーザーの approve を必須にする（gate。ADR-029）。
-   - マージ、check run と status の書き込み、素の git push、cages リポジトリへのアクセスは、本体ではなく GitHub の側で制限する（ADR-019）。
+   - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く）。
+   - `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**` を変える PR には、ユーザーの approve を必須にする（gate）。
+   - マージ、check run と status の書き込み、素の git push、cages リポジトリへのアクセスは、本体ではなく GitHub の側で制限する。
 2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
 
 1 で拒否したものは、2 で許可しても通らない。
@@ -235,82 +231,82 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 ## 閉じ込め
 
 - エージェントは Claude Code を headless（`claude -p --output-format stream-json`）で子プロセスとして起動する。sandbox を有効にする。
-- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json を生成し、決めた環境変数だけで Claude Code を起動する（`cage agent run`。[ADR-026](./adr/026.md)）。
-- エージェントには、ユーザーの環境を引き継がせない（[ADR-012](./adr/012.md)）。
-  - 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する（ADR-026）。ほかに読ませたい場所（ディレクトリかファイル）は、`cage.yaml` の `allow_read` に書く。ユーザーが mise で入れた jactionlint は、いつも読ませ、PATH にも置く（[ADR-060](./adr/060.md)）。
-  - エージェントのコマンドに渡す環境変数は、`cage.yaml` の `env`（プロジェクト全体）と `developer.env`・`reviewer.env`（役割ごと）で足せる。planner には渡さない。値は文字列で直接書き、cage が設定する名前と sandbox を外しうる名前は断る（[ADR-084](./adr/084.md)）。
-  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、ユーザーの CLAUDE.md、claude.ai のコネクターは読み込ませない。developer と reviewer には、対象リポジトリの一番上の `CLAUDE.md` と `.claude/rules/**/*.md` を、cage が既定のブランチ（土台の clone に fetch したもの）から読んで、`--append-system-prompt-file` で渡す。PR の head からは読まない。これらは gate の本体に組み込む大事な場所である（[ADR-083](./adr/083.md)）。skill は、cage が起動のたびに作る読み取り専用の plugin（`--plugin-dir`）で渡す。developer には cage の `pr` skill（ラベルの付け方）が既定で付き、プロジェクトの `skills/<役割>/<名前>/` で足したり、同じ名前で置き換えたりできる（[ADR-078](./adr/078.md)）。
+- 通信は全部 cage の proxy を通す（`sandbox.network.httpProxyPort`）。Claude Code 本体の通信も、起動時の `HTTPS_PROXY` と `NODE_EXTRA_CA_CERTS` で proxy を通す。cage は、そのための settings.json を生成し、決めた環境変数だけで Claude Code を起動する（`cage agent run`）。
+- エージェントには、ユーザーの環境を引き継がせない。
+  - 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する。ほかに読ませたい場所（ディレクトリかファイル）は、`cage.yaml` の `allow_read` に書く。ユーザーが mise で入れた jactionlint は、いつも読ませ、PATH にも置く。
+  - エージェントのコマンドに渡す環境変数は、`cage.yaml` の `env`（プロジェクト全体）と `developer.env`・`reviewer.env`（役割ごと）で足せる。planner には渡さない。値は文字列で直接書き、cage が設定する名前と sandbox を外しうる名前は断る。
+  - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、ユーザーの CLAUDE.md、claude.ai のコネクターは読み込ませない。developer と reviewer には、対象リポジトリの一番上の `CLAUDE.md` と `.claude/rules/**/*.md` を、cage が既定のブランチ（土台の clone に fetch したもの）から読んで、`--append-system-prompt-file` で渡す。PR の head からは読まない。これらは gate の本体に組み込む大事な場所である。skill は、cage が起動のたびに作る読み取り専用の plugin（`--plugin-dir`）で渡す。developer には cage の `pr` skill（ラベルの付け方）が既定で付き、プロジェクトの `skills/<役割>/<名前>/` で足したり、同じ名前で置き換えたりできる。
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
 - 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
-- タスクの作業場所は、土台の clone から `git clone --shared` で作る（[ADR-028](./adr/028.md)）。`.git` は作業場所の中にあり、土台の objects は読むだけで共有する。`git worktree` は使わない（common dir への書き込みを許すと、土台の `.git/config` を書かれ、sandbox の外の git で任意のコマンドが動くため）。土台では objects を消さない。タスクの名前、作業場所、ブランチは cage が決め、エージェントはブランチを選ばない（[ADR-035](./adr/035.md)）。
-- cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ（ADR-028）。
+- タスクの作業場所は、土台の clone から `git clone --shared` で作る。`.git` は作業場所の中にあり、土台の objects は読むだけで共有する。`git worktree` は使わない（common dir への書き込みを許すと、土台の `.git/config` を書かれ、sandbox の外の git で任意のコマンドが動くため）。土台では objects を消さない。タスクの名前、作業場所、ブランチは cage が決め、エージェントはブランチを選ばない。
+- cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
 - ツールチェーンは `cages/<project>/mise.toml` で決め、`MISE_DATA_DIR` をエージェント用のディレクトリに向けて入れる。cage が sandbox の外で読むのは、この設定だけにする。
-- ユーザーの環境にならって渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。gitleaks の hook は cage が書くもので、ユーザーの hook と違い、gitleaks がないときも commit を止める（[ADR-070](./adr/070.md)）。
+- ユーザーの環境にならって渡すもの: commit の前に gitleaks で秘密情報を検査する hook、秘密情報を含みうるファイルを無視する設定。gitleaks の hook は cage が書くもので、ユーザーの hook と違い、gitleaks がないときも commit を止める。
 - ユーザーの skills は渡さない。エージェント向けに作り直した skills を、`cages/<project>/` か、全プロジェクト共通の `_shared/` に置く。
 - ユーザーの permissions の拒否（`npx` などのパッケージマネージャー）は持ち込まない。sandbox で制御する。
-- エージェントは、ユーザーの Mac を取り切らないよう、macOS の `taskpolicy` の QoS の上限の下で動く（[ADR-090](./adr/090.md)）。上限は、エージェントが起動するもの（ビルド、テスト、git）にも引き継がれる。既定は `utility` で、`cage.yaml` の役ごとの `resources`（`qos: utility|background|maintenance|off`、`io: throttle`）で変えられる。上限は引き継がれる既定で、子が自分で付け直せば `utility` に戻せる。launchd を通して動くものには効かない。
+- エージェントは、ユーザーの Mac を取り切らないよう、macOS の `taskpolicy` の QoS の上限の下で動く。上限は、エージェントが起動するもの（ビルド、テスト、git）にも引き継がれる。既定は `utility` で、`cage.yaml` の役ごとの `resources`（`qos: utility|background|maintenance|off`、`io: throttle`）で変えられる。上限は引き継がれる既定で、子が自分で付け直せば `utility` に戻せる。launchd を通して動くものには効かない。
 
 ## コミット
 
-- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API でコミットを作り直して、GitHub に署名させる（[ADR-008](./adr/008.md)、[ADR-013](./adr/013.md)）。
+- コミットは Verified を必須にする。GitHub App は署名鍵を登録できないので、API でコミットを作り直して、GitHub に署名させる。
 - git の remote helper（`git-remote-cage`）を作り、`url."cage::https://github.com/".pushInsteadOf` で push だけを差し替える。fetch は通常の HTTPS のまま。
   - エージェントは普段どおり `git push` する（新しいブランチ、追加の push、force push、stacked PR を試作で確かめた）。
   - remote helper は、REST の Git Data API（blob、tree、commit）で、作者を指定せずにコミットを作り直す。作者を指定すると署名されない。
   - 作り直した tree の SHA が、手元の tree の SHA と一致することを確かめる。
-  - UTF-8 のテキストのファイルは、blob を 1 つずつ作らず、中身を tree の要求に入れて送る。レート制限で断られたら、GitHub が言うだけ待って送り直す（[ADR-085](./adr/085.md)）。
+  - UTF-8 のテキストのファイルは、blob を 1 つずつ作らず、中身を tree の要求に入れて送る。レート制限で断られたら、GitHub が言うだけ待って送り直す。
   - 作り直したコミットを fetch して、手元のブランチを付け替える。
   - git が push のあとに古い SHA で更新する追跡ブランチは、cage が用意する `reference-transaction` hook で向け直す。
   - 古い SHA と作り直した SHA の対応を `git rev-parse --git-common-dir` の下に残し、stacked PR の子を push するときに親を作り直さない。
-  - 通常の `git-receive-pack` で push した、Verified でないコミットは、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する（ADR-019）。
+  - 通常の `git-receive-pack` で push した、Verified でないコミットは、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する。
   - 扱えるのは、ブランチの push（新しいブランチ、追加、force push、stacked PR）、ブランチの削除、マージコミット（1 つ目の親の tree を土台に作り直し、親は全部、作り直した SHA に置き換える）である。タグ、根のコミット、サブモジュールは扱わず、push を失敗させる。
-  - remote helper はトークンを持たない。GitHub の API への通信は、cage の proxy が役割のトークンを差し込む（ADR-025）。proxy の外で使うときは `GH_TOKEN` を使う。
+  - remote helper はトークンを持たない。GitHub の API への通信は、cage の proxy が役割のトークンを差し込む。proxy の外で使うときは `GH_TOKEN` を使う。
 
 ## gate とマージ
 
-gate と reviewer は、Phase 5 より先に作る（[ADR-029](./adr/029.md)）。
+gate と reviewer は、Phase 5 より先に作る。
 
 - main の ruleset:
   - 必須の check は `cage/gate` で、出してよい App は `yagihash-cage-gate` だけにする。
   - 承認の数の要件は 0 にする。
   - bypass は、admin の PR からのマージ（ユーザーの名義で大事な場所を変える PR を、+1 を使わずに通すため）と、gh-infra の App に限る。
 - gate は、ユーザーの Mac の上で `cage gate` として動かし続け、開いている PR を決まった間隔で見る。
-- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く。[ADR-038](./adr/038.md)）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。tagpr のリリース PR には、reviewer を起動しない。reviewer が同じ head でレビューを出さずに決まった回数終わったら、`cage review` はその head をあきらめたことを、状態 DB のレビューのキューの、その PR の行に記録する（[ADR-062](./adr/062.md)）。レビューはタスクではなく、PR ごとの作業場所もこの行に属する。ユーザーが `cage task retry`（タスクのない PR なら `cage review retry`）で記録を消すか、新しい push が来るまで、その head には起動しない。dispatcher は、それをユーザーの番とし、developer のタスクを `review_stuck` にする（[ADR-059](./adr/059.md)）。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。ユーザーの Request changes が古いコミットに残ったまま reviewer が head を Approve したときも、依頼し直す（[ADR-077](./adr/077.md)）。
-- gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。通すときは、待たせていた run を `cancelled` で閉じて、`success` の run を新しく出す。待たせていた run を `success` に書き換えるだけでは、オートマージが動かなかった（[ADR-075](./adr/075.md)）。D が停止したら、開いている PR の check を failure に戻す。
+- reviewer のエージェントは、gate とは別のプロセスの `cage review` が起動する。draft でない PR で、reviewer の App のレビューがない最新のコミットを見つけたら、sandbox の中で起動する（同時に動かす数は `review.yaml` で決め、既定は 1 体。PR ごとの作業場所で動く）。gate は LLM を起動しない。draft の PR は作業中とみなし、reviewer も gate も扱わない。tagpr のリリース PR には、reviewer を起動しない。reviewer が同じ head でレビューを出さずに決まった回数終わったら、`cage review` はその head をあきらめたことを、状態 DB のレビューのキューの、その PR の行に記録する。レビューはタスクではなく、PR ごとの作業場所もこの行に属する。ユーザーが `cage task retry`（タスクのない PR なら `cage review retry`）で記録を消すか、新しい push が来るまで、その head には起動しない。dispatcher は、それをユーザーの番とし、developer のタスクを `review_stuck` にする。reviewer は、最新のコミットに Approve か Request changes のレビューを出す。大事な場所の変更なら、自分の Approve のあとで、ユーザーにレビューを依頼する。人に見てほしいときも依頼する。ユーザーの Request changes が古いコミットに残ったまま reviewer が head を Approve したときも、依頼し直す。
+- gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。通すときは、待たせていた run を `cancelled` で閉じて、`success` の run を新しく出す。待たせていた run を `success` に書き換えるだけでは、オートマージが動かなかった。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
-  - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない。[ADR-074](./adr/074.md)）。
+  - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない）。
   - CI の `ci-ok` が通っていること。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
-  - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く（[ADR-041](./adr/041.md)）。
-  - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる（[ADR-071](./adr/071.md)）。gate は状態 DB のタスクを読むだけで、読めないときは通さない（[ADR-057](./adr/057.md)）。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである（ADR-066）。
-- tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチの PR。作者は見ない）は、reviewer が見ない。gate は、reviewer の承認も、大事な場所のユーザーの承認も、コードの行数の上限も求めない。代わりに、変えたファイルによらず、ユーザーの GitHub の Approve を head について求める。+1 はその代わりにならない（[ADR-086](./adr/086.md)、[ADR-087](./adr/087.md)、[ADR-088](./adr/088.md)）。設定は要らない。`cage.yaml` に残った `gate.tagpr_app` は受け付けて、無視する。
-- gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない（ADR-029）。
-- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**`。プロジェクトの設定で足す（cage では `docs/adr/**` と gate 自身の判定のコードとポリシー）。
-  - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る（[ADR-043](./adr/043.md)）。
+  - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く。
+  - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる。gate は状態 DB のタスクを読むだけで、読めないときは通さない。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである。
+- tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチの PR。作者は見ない）は、reviewer が見ない。gate は、reviewer の承認も、大事な場所のユーザーの承認も、コードの行数の上限も求めない。代わりに、変えたファイルによらず、ユーザーの GitHub の Approve を head について求める。+1 はその代わりにならない。設定は要らない。`cage.yaml` に残った `gate.tagpr_app` は受け付けて、無視する。
+- gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない。
+- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**`。プロジェクトの設定で足す（cage では gate 自身の判定のコードとポリシー）。
+  - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る。
 - GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
-- ユーザーは、PR の説明に +1 を付けて、その head を承認できる（[ADR-065](./adr/065.md)）。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
-- ユーザーは、`cage.yaml` の `operator: {approve: true}` で、タスクの PR のレビューをオペレーターに任せられる（[ADR-089](./adr/089.md)）。オペレーターは、プロジェクトのディレクトリで `cage pr approve`（`cage pr request-changes`）を使い、ユーザーの gh で、読んだ head のコミットを名指ししてレビューを出す。コマンドは、設定がないとき、gh のログインが `github.user` でないとき、PR が開いていないとき、そのリポジトリの `cage/*` のブランチでないとき、developer の App が開いたものでないとき、head が読んだコミットでないときに断る。マージも +1 もしない。gate から見ると、それはユーザーの Approve である。
-- ユーザーは、`cage.yaml` の `gate.stops` に、止める信号を出すローカルのコマンドを書ける（[ADR-064](./adr/064.md)）。gate は、main が動いたとき、または決まった間隔で、main の checkout でそれを sandbox の外で回し、失敗している間（結果がまだないときも）、どの PR も通さない。結果は状態 DB の gate の表に置き、`cage task list` にも出す。
-- マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。ただし、auto-merge を付けても安全なのは、必須の check がある default branch に入る PR だけである。stacked PR の上の PR は、下の PR のブランチに入り、そこには必須の check がない。auto-merge が付いているとすぐにマージされるので、ワークフローは base が default branch の PR にだけ auto-merge を付け、ほかの base の PR では外す。tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチ）には付けず、push されるたびに外す。リリースを出すかはユーザーが決め、ユーザーがマージする（[ADR-082](./adr/082.md)）。上の PR には、下の PR がマージされて base が default branch に付け替わったとき（`edited`）に付ける。
-- マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。ただし PR は base だけを積み、GitHub の stacked PR（`gh stack`）ではつながない（[ADR-074](./adr/074.md)）。
+- ユーザーは、PR の説明に +1 を付けて、その head を承認できる。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
+- ユーザーは、`cage.yaml` の `operator: {approve: true}` で、タスクの PR のレビューをオペレーターに任せられる。オペレーターは、プロジェクトのディレクトリで `cage pr approve`（`cage pr request-changes`）を使い、ユーザーの gh で、読んだ head のコミットを名指ししてレビューを出す。コマンドは、設定がないとき、gh のログインが `github.user` でないとき、PR が開いていないとき、そのリポジトリの `cage/*` のブランチでないとき、developer の App が開いたものでないとき、head が読んだコミットでないときに断る。マージも +1 もしない。gate から見ると、それはユーザーの Approve である。
+- ユーザーは、`cage.yaml` の `gate.stops` に、止める信号を出すローカルのコマンドを書ける。gate は、main が動いたとき、または決まった間隔で、main の checkout でそれを sandbox の外で回し、失敗している間（結果がまだないときも）、どの PR も通さない。結果は状態 DB の gate の表に置き、`cage task list` にも出す。
+- マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。ただし、auto-merge を付けても安全なのは、必須の check がある default branch に入る PR だけである。stacked PR の上の PR は、下の PR のブランチに入り、そこには必須の check がない。auto-merge が付いているとすぐにマージされるので、ワークフローは base が default branch の PR にだけ auto-merge を付け、ほかの base の PR では外す。tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチ）には付けず、push されるたびに外す。リリースを出すかはユーザーが決め、ユーザーがマージする。上の PR には、下の PR がマージされて base が default branch に付け替わったとき（`edited`）に付ける。
+- マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。ただし PR は base だけを積み、GitHub の stacked PR（`gh stack`）ではつながない。
 
 ## 自律ループ
 
-- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する（[ADR-014](./adr/014.md)）。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする（[ADR-033](./adr/033.md)）。タスクの番号と名前と状態はこのデータベースが持ち、ユーザーは `cage task` で読み書きする（[ADR-036](./adr/036.md)。MCP サーバーはまだない）。タスクには全体で 1 つの順番と依存関係がある（[ADR-039](./adr/039.md)）。GitHub App を issue の assignee にできないことを、実機で確かめた。
+- **タスク**: GitHub の issue は使わず、cage のローカルなデータベース（`state/` の下）で管理する。SQLite に置き、エージェントは cage が渡す MCP サーバーで読み書きする。タスクの番号と名前と状態はこのデータベースが持ち、ユーザーは `cage task` で読み書きする（MCP サーバーはまだない）。タスクには全体で 1 つの順番と依存関係がある。GitHub App を issue の assignee にできないことを、実機で確かめた。
   - タスクを作れるのは、ユーザーと planner / auditor だけ。GitHub の issue からは着手しない。
   - エージェントはデータベースに直接触れず、cage が用意する口を通して読み書きする。
 - **A（dispatch）**: 着手できる状態のタスクから、dev を起動する。
   - タスクの依存関係と `Depends-On` を見て、着手の順番を決める。
   - コンフリクトした PR や、親 PR がマージされた子 PR があれば、dev をもう一度起動する。
-  - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため。[ADR-037](./adr/037.md)）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
-  - `cage dispatch` が、状態 DB を読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。着手したタスクは、見回りのたびに、タスクのブランチと、その開いている PR（積んだものも全部）を 1 回ずつ読み、PR ごとに誰の番か（developer、CI、reviewer、ユーザー、マージ、終わり）を決めてまとめる。どれかが developer の番なら developer の番、そうでなくどれかで `cage review` があきらめていれば `review_stuck` である。下の PR がマージされて base がそのブランチに残った PR も、developer の番にする（[ADR-071](./adr/071.md)）。ほかの者の番として並べたもの以外は、すべて developer の番である。ほかの者の番は、developer が ready で終えた head（PR ごとにタスクに記録する）の上でだけ成り立つ。developer が ready で終えたと見るのは、開いている PR がすべて ready for review のときだけである。developer は push したら CI を待たずに ci で終わり、dispatcher はそのときの開いている PR の head を「CI を待つ head」として記録する。その head では、draft かどうかより先に CI の結果で番を決める。結果がなければ CI の番で、決まった時間を過ぎても結果がなければ developer の番にする。落ちていれば developer の番、通っていれば developer を起こす（stack ではすべての CI を待ってから 1 回）。通ったことで起こすのは起こした回数に数えず、同じ head の決まりはどれにも当てない。CI を待つタスクは、developer が動いていなくても数に入れ、起こすときはその枠を使う（[ADR-081](./adr/081.md)）。developer の番なら、1 つのゴール（PR を ready for review にするか、ユーザーへの問いで終わる）と、読んだ事実を渡して起こす。developer は、構造化出力で終わり方を返す。起こした回数は、タスクごとに数え、dispatcher が戻さない。戻るのは、設計の相談待ちに答えてタスクを組み直したときだけである。上限の回数まで起こしても developer の番のとき、また、developer が動いた起こしのあとタスクのブランチの head がどれも動かず、まだ developer の番のときは、起こすのをやめ、タスクを設計の相談待ちにする。ほかの者の番のあいだは、最後に起こした head だけを忘れる（[ADR-057](./adr/057.md)、ADR-049）。設計の相談待ちには、タスクを組み直して答える（`cage task revise` で書き直す、`cage task cancel` で取り消す、`cage task add --depends-on` で分ける）。書き直したタスクは、待ちの列の元の場所に戻り、着手すると、記録された session を、書き直されたことを伝えて resume する（ADR-048）。起こしたときは、タスク、誰の番かの理由、PR の番号、head、続ける session（なければ新しい session）をログ（Info）に書く。
-  - 見回りの最初に、着手したタスク（`running`、`pr_open`、`review_stuck`）の状態を GitHub に合わせる（ADR-042 の続き）。開いている PR がなくなったタスクは、終わりを 1 つの規則で決める（`cage agent clean` も同じ規則を使う。[ADR-071](./adr/071.md)）。developer が最後に ready で終えた PR がすべてマージされていれば `merged`、1 つでもマージされずに閉じていれば `closed` にする。ready の記録がなければ、ブランチごとに最後の PR で同じように決める。終えたタスクの作業場所と生成物は、`cage agent clean` と同じコードで消す。これで、そのタスクに依存するタスクが同じ見回りで着手できる。開いている PR があって developer が動いていない `running` のタスクは、`pr_open` にする。developer が動いているタスクには触らない。GitHub の読み取りが失敗したタスクはそのままにして、ログに書き、ほかのタスクへ進む。`--dry-run` は、動かすはずのものをログに書くだけで、何も書かない。
-  - `pr_open` は、PR が開いていて、developer が動いていない（レビューやユーザーを待っている）状態である。developer の数は、状態ではなくタスクのロックで数える（ADR-037）ので、`pr_open` のタスクは数に入らない。ただし、CI を待つタスクは数に入る（ADR-081）。起こした developer が `cage agent run --task` で動くと `running` に戻り、次の見回りで、また動いていなければ `pr_open` になる。
-- **planner**（[ADR-061](./adr/061.md)）: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態は状態 DB に置き、`cage task list` に出す。
-- **利用枠**（[ADR-091](./adr/091.md)）: dispatcher は、見回りのたびに developer の stream の `rate_limit_event` から、Claude のアカウントの 5 時間と 7 日の窓の使用率を読み、状態ディレクトリの `usage.json` に置く。窓の使用率が `cages.yaml` の `usage` のしきい値（既定は 5 時間が 95%、7 日が 98%）以上になるか、claude が使い切ったと言ったら、その窓が戻るまで、developer を始めず起こさず、planner も始めない。`cage review` も同じファイルを読んで、reviewer を始めない。動いている run は最後まで続ける。判断はプロジェクトごとで、止めている間は `cage task list` の stderr に出す。
+  - 同時に動く developer の数に上限を設ける（設定、既定は 2。レビュー待ちとユーザー待ちは数えない）。1 日に着手するタスクの数の上限は設けない（できるだけ速く進めるため）。1 日に作るタスクの数の上限は、planner と auditor ができてから決める。上限に達したら TUI に表示する。
+  - `cage dispatch` が、状態 DB を読んで回るループとして動かす。待っているタスクは `Startable` の順に、`cage agent run --task` で背景に起動し、developer が終わったら、その session id をタスクに記録する（のちに起こすとき、`--resume` で続ける）。着手したタスクは、見回りのたびに、タスクのブランチと、その開いている PR（積んだものも全部）を 1 回ずつ読み、PR ごとに誰の番か（developer、CI、reviewer、ユーザー、マージ、終わり）を決めてまとめる。どれかが developer の番なら developer の番、そうでなくどれかで `cage review` があきらめていれば `review_stuck` である。下の PR がマージされて base がそのブランチに残った PR も、developer の番にする。ほかの者の番として並べたもの以外は、すべて developer の番である。ほかの者の番は、developer が ready で終えた head（PR ごとにタスクに記録する）の上でだけ成り立つ。developer が ready で終えたと見るのは、開いている PR がすべて ready for review のときだけである。developer は push したら CI を待たずに ci で終わり、dispatcher はそのときの開いている PR の head を「CI を待つ head」として記録する。その head では、draft かどうかより先に CI の結果で番を決める。結果がなければ CI の番で、決まった時間を過ぎても結果がなければ developer の番にする。落ちていれば developer の番、通っていれば developer を起こす（stack ではすべての CI を待ってから 1 回）。通ったことで起こすのは起こした回数に数えず、同じ head の決まりはどれにも当てない。CI を待つタスクは、developer が動いていなくても数に入れ、起こすときはその枠を使う。developer の番なら、1 つのゴール（PR を ready for review にするか、ユーザーへの問いで終わる）と、読んだ事実を渡して起こす。developer は、構造化出力で終わり方を返す。起こした回数は、タスクごとに数え、dispatcher が戻さない。戻るのは、設計の相談待ちに答えてタスクを組み直したときだけである。上限の回数まで起こしても developer の番のとき、また、developer が動いた起こしのあとタスクのブランチの head がどれも動かず、まだ developer の番のときは、起こすのをやめ、タスクを設計の相談待ちにする。ほかの者の番のあいだは、最後に起こした head だけを忘れる。設計の相談待ちには、タスクを組み直して答える（`cage task revise` で書き直す、`cage task cancel` で取り消す、`cage task add --depends-on` で分ける）。書き直したタスクは、待ちの列の元の場所に戻り、着手すると、記録された session を、書き直されたことを伝えて resume する。起こしたときは、タスク、誰の番かの理由、PR の番号、head、続ける session（なければ新しい session）をログ（Info）に書く。
+  - 見回りの最初に、着手したタスク（`running`、`pr_open`、`review_stuck`）の状態を GitHub に合わせる。開いている PR がなくなったタスクは、終わりを 1 つの規則で決める（`cage agent clean` も同じ規則を使う）。developer が最後に ready で終えた PR がすべてマージされていれば `merged`、1 つでもマージされずに閉じていれば `closed` にする。ready の記録がなければ、ブランチごとに最後の PR で同じように決める。終えたタスクの作業場所と生成物は、`cage agent clean` と同じコードで消す。これで、そのタスクに依存するタスクが同じ見回りで着手できる。開いている PR があって developer が動いていない `running` のタスクは、`pr_open` にする。developer が動いているタスクには触らない。GitHub の読み取りが失敗したタスクはそのままにして、ログに書き、ほかのタスクへ進む。`--dry-run` は、動かすはずのものをログに書くだけで、何も書かない。
+  - `pr_open` は、PR が開いていて、developer が動いていない（レビューやユーザーを待っている）状態である。developer の数は、状態ではなくタスクのロックで数えるので、`pr_open` のタスクは数に入らない。ただし、CI を待つタスクは数に入る。起こした developer が `cage agent run --task` で動くと `running` に戻り、次の見回りで、また動いていなければ `pr_open` になる。
+- **planner**: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態は状態 DB に置き、`cage task list` に出す。
+- **利用枠**: dispatcher は、見回りのたびに developer の stream の `rate_limit_event` から、Claude のアカウントの 5 時間と 7 日の窓の使用率を読み、状態ディレクトリの `usage.json` に置く。窓の使用率が `cages.yaml` の `usage` のしきい値（既定は 5 時間が 95%、7 日が 98%）以上になるか、claude が使い切ったと言ったら、その窓が戻るまで、developer を始めず起こさず、planner も始めない。`cage review` も同じファイルを読んで、reviewer を始めない。動いている run は最後まで続ける。判断はプロジェクトごとで、止めている間は `cage task list` の stderr に出す。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。
@@ -348,8 +344,8 @@ yagihash/.github（gh-infra）で管理するもの:
   - 画面を長時間ロックしたときに Secure Enclave で署名できるか（約 1 分のロックでは署名できた）
 - 確かめ終わったこと（2026-11-28）:
   - ruleset の必須 check で、出してよい App を指定できる。gate の App が出した `cage/gate` だけが認められ、同じ名前の status をリポジトリの管理者が出してもマージは拒否された（「was not set by the expected GitHub app」）。既存の `Required checks` の ruleset も、同じ仕組み（`integration_id`）で gh-infra から管理している。
-  - GitHub App は issue の assignee にできない（ADR-014）。
-- TUI（[ADR-076](./adr/076.md)）。画面は 1 つで、ファイル（状態 DB、`up.log`、developer の stream-json）だけから作り、`cage up` が端末で出し、`cage watch` が横から出す。最初の版は見るだけで、上に `cage up` が動いているか、左に終わっていないタスクの一覧（人の判断が要るものを先に）、右に選んだタスクの developer の最新の動き、右の列の上には、始まっているタスクの open な PR（draft も）を、リンクにして並べる。選んだタスクの PR には印を付けるが、並べ替えはしない。多いときは、選んだタスクの PR が見える所まで窓をずらす。dispatch が round ごとに書く `pulls.json` から読む（[ADR-079](./adr/079.md)）。下に `cage up` の部品ごとの最新の記録と最新の警告、キーの案内を出す。これから足したい機能:
+  - GitHub App は issue の assignee にできない。
+- TUI。画面は 1 つで、ファイル（状態 DB、`up.log`、developer の stream-json）だけから作り、`cage up` が端末で出し、`cage watch` が横から出す。最初の版は見るだけで、上に `cage up` が動いているか、左に終わっていないタスクの一覧（人の判断が要るものを先に）、右に選んだタスクの developer の最新の動き、右の列の上には、始まっているタスクの open な PR（draft も）を、リンクにして並べる。選んだタスクの PR には印を付けるが、並べ替えはしない。多いときは、選んだタスクの PR が見える所まで窓をずらす。dispatch が round ごとに書く `pulls.json` から読む。下に `cage up` の部品ごとの最新の記録と最新の警告、キーの案内を出す。これから足したい機能:
   - cage の設定を編集するための Claude Code のセッションを、cage の外（sandbox の外、ユーザーの権限）で、cages リポジトリのプロジェクトのディレクトリに立ち上げる。
   - 設定を読み直す。動いているエージェントの設定は起動したときのままで、次に起動するエージェントから効く。proxy のポートや役割が変わるときは、proxy を立て直す。
 - 動いているエージェントのセッションに、人が加わる方法（auditor との相談など）。案:

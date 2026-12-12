@@ -1,4 +1,4 @@
-// cage-se keeps cage's ID token signing key in the Secure Enclave (ADR-004).
+// cage-se keeps cage's ID token signing key in the Secure Enclave.
 //
 // The key is a CryptoKit SecureEnclave.P256.Signing.PrivateKey. Its blob
 // (dataRepresentation) is stored in a file: it is wrapped by the Secure

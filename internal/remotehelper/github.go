@@ -24,8 +24,7 @@ var apiBase = "https://api.github.com"
 var errNotFastForward = errors.New("non-fast-forward")
 
 // api talks to GitHub's Git Data API for one repository. In cage's sandbox
-// the request goes through cage's proxy, which puts in the role's token
-// (ADR-025); the helper holds no token. Elsewhere GH_TOKEN is used.
+// the request goes through cage's proxy, which puts in the role's token; the helper holds no token. Elsewhere GH_TOKEN is used.
 type api struct {
 	repo   string // owner/name
 	client *http.Client
@@ -231,7 +230,7 @@ func (a *api) createTree(ctx context.Context, base string, entries []treeEntry) 
 }
 
 // createCommit makes a commit with no author or committer, so that GitHub
-// makes it the App's and signs it (ADR-013).
+// makes it the App's and signs it.
 func (a *api) createCommit(ctx context.Context, message, tree string, parents []string) (string, error) {
 	var out shaOnly
 	_, err := a.do(ctx, http.MethodPost, "/git/commits", map[string]any{"message": message, "tree": tree, "parents": parents}, &out)

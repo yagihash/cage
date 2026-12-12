@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The review queue (ADR-062): one row per life of a pull
+// The review queue: one row per life of a pull
 // request that cage review reviews, apart from the tasks. A row has no
 // number in the tasks' sequence, no place in the order, no dependencies and
 // no task state: it is open while its pull request is, and ends merged or
@@ -30,12 +30,12 @@ const (
 type PullReview struct {
 	// Name names the row's worktree, generated files and lock, as a task's
 	// name does a task's: review-NNNNN, or the name of the review task it
-	// was before the queue (ADR-062).
+	// was before the queue.
 	Name   string      `json:"name"`
 	Repo   string      `json:"repo"`
 	Number int         `json:"number"`
 	State  ReviewState `json:"state"`
-	// GaveUpHead is the head cage review gave up on (ADR-059), or "".
+	// GaveUpHead is the head cage review gave up on, or "".
 	GaveUpHead string    `json:"gave_up_head,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -175,7 +175,7 @@ func (q Reviews) Abandon(ctx context.Context, name string) error {
 }
 
 // SetGaveUp keeps head as the head cage review gave up on, for the open
-// row name (ADR-059).
+// row name.
 func (q Reviews) SetGaveUp(ctx context.Context, name, head string) error {
 	if head == "" {
 		return errors.New("no head")
@@ -245,7 +245,7 @@ func oneRow(r sql.Result, name string) error {
 	return nil
 }
 
-// moveReviewTasks is form 14 (ADR-062): each review task
+// moveReviewTasks is form 14: each review task
 // becomes a row of the review queue, with its name, so that its worktree,
 // generated files and lock stay its own, and leaves the tasks. One never
 // started (cancelled) is dropped. One that has not ended is open, unless

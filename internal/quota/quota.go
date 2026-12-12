@@ -1,7 +1,6 @@
 // Package quota reads how much of the Claude account's rolling usage windows
 // (5 hours, 7 days) is used, from the rate_limit_event lines claude writes in
-// the developers' streams, and decides when cage holds its agents
-// (ADR-091).
+// the developers' streams, and decides when cage holds its agents.
 //
 // The usage is the account's, but cage only sees it in its own developers'
 // streams: each project decides from its own, and a project whose developers
@@ -112,8 +111,7 @@ func Name(w string) string {
 
 // form is the form of File this cage writes. One of an older form is read
 // as empty, and the streams are read again: its reports have the time of
-// their stream's file, which says nothing of which is newer
-// (ADR-093).
+// their stream's file, which says nothing of which is newer.
 const form = 1
 
 // State is what the dispatcher keeps in File.

@@ -9,7 +9,7 @@ import (
 )
 
 // PullsFile is where the dispatcher keeps the open pull requests of the
-// tasks, in the state directory, for the screen to read (ADR-076: the
+// tasks, in the state directory, for the screen to read (the
 // screen reads files only).
 const PullsFile = "pulls.json"
 

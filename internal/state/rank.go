@@ -2,7 +2,7 @@ package state
 
 import "fmt"
 
-// A rank is a string that orders the tasks (ADR-039). Ranks compare as bytes,
+// A rank is a string that orders the tasks. Ranks compare as bytes,
 // which is how SQLite compares text, and between any two ranks there is
 // another, so that moving a task writes only its own rank.
 //

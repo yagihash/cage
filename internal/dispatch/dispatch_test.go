@@ -148,7 +148,7 @@ func (r *rig) state(t *testing.T, name string) state.State {
 	return tk.State
 }
 
-// ADR-037 (2): the number of developers is the setting, and tasks that
+// The number of developers is the setting, and tasks that
 // wait for a review or for the user do not count; the setting is read again
 // each round.
 func TestStartsAsManyAsTheSettingAllows(t *testing.T) {
@@ -204,7 +204,7 @@ func TestBusyThatCannotBeToldTakesTheSlot(t *testing.T) {
 	}
 }
 
-// ADR-039: only the tasks Startable returns are started, in its order: one
+// Only the tasks Startable returns are started, in its order: one
 // that depends on a task not merged is held back.
 func TestRoundStartsOnlyWhatIsStartable(t *testing.T) {
 	r := newRig(t, 3)
@@ -223,7 +223,7 @@ func TestRoundStartsOnlyWhatIsStartable(t *testing.T) {
 	}
 }
 
-// ADR-057: the developer's turn wakes the developer
+// The developer's turn wakes the developer
 // once, with the one goal; someone else's turn wakes nobody.
 func TestWakeMessages(t *testing.T) {
 	conflict := &reasonOf{name: "conflict", on: map[string]bool{}}
@@ -264,7 +264,7 @@ func TestAWakeNeedsAFreeDeveloper(t *testing.T) {
 	}
 }
 
-// ADR-037 (4): a turn of the developer's that is not mended after MaxWakes wakes stops the
+// A turn of the developer's that is not mended after MaxWakes wakes stops the
 // waking, and the task waits for a design decision; the counts are in the
 // store, so a new dispatcher goes on from them.
 func TestAReasonThatIsNotMendedEndsAsADesignQuestion(t *testing.T) {
@@ -426,7 +426,7 @@ func TestConfigIsReadEachRound(t *testing.T) {
 	}
 }
 
-// ADR-037 (2): GitHub's rate limit makes the loop wait and log, not fail.
+// GitHub's rate limit makes the loop wait and log, not fail.
 func TestRunWaitsForTheRateLimit(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
@@ -541,7 +541,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-// ADR-037: a developer is woken once on a head commit. If it ends without a
+// A developer is woken once on a head commit. If it ends without a
 // push, it is still its turn on the same head, and the task goes
 // at once to waiting for a design decision; a push makes a new head, and the
 // developer is woken again, with the count going on.
@@ -576,7 +576,7 @@ func TestWakesOncePerHead(t *testing.T) {
 
 // A run cage stopped is gone on with on the same head, also at the limit
 // of wakes, and that wake is not counted; the wake after it is held to both
-// again (ADR-080).
+// again.
 func TestAStoppedRunIsGoneOnWith(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
 	r := newRig(t, 2, ci)
@@ -663,8 +663,7 @@ func TestSomeoneElsesTurnForgetsAStoppedRun(t *testing.T) {
 	}
 }
 
-// The count and the head are the task's, not a reason's
-// (ADR-057): a task still the developer's on the head
+// The count and the head are the task's, not a reason's: a task still the developer's on the head
 // it was woken at goes to a design question, whichever reason holds now.
 func TestOneReasonUnmovedStopsTheWake(t *testing.T) {
 	ci := &reasonOf{name: "ci", on: map[string]bool{}, head: "aaa"}
@@ -897,7 +896,7 @@ func TestAnUnknownTurnWakesTheDeveloper(t *testing.T) {
 	}
 }
 
-// ADR-059: a head cage review gave up on makes the
+// A head cage review gave up on makes the
 // task review_stuck once, and the user is told; nobody is woken. Once the
 // give-up is lifted, the task is pr_open again and its turn is decided.
 func TestAGiveUpMakesTheTaskReviewStuck(t *testing.T) {
@@ -952,7 +951,7 @@ func lookAs(m *Mover, h *string) func(context.Context, state.Task) (TaskSnapshot
 
 // A wake for CI that passed on the heads waited for CI on is not counted,
 // nor held to the limit; one for CI that failed is counted, and the same
-// head does not stop either (ADR-081).
+// head does not stop either.
 func TestWakesForCIOnTheHeadsWaitedOn(t *testing.T) {
 	r := newRig(t, 2)
 	name := r.add(t, state.PROpen)

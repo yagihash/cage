@@ -22,7 +22,7 @@ func stream(t *testing.T, dir string, u string, reset time.Time) {
 	}
 }
 
-// ADR-091: past a window's limit, no developer is
+// Past a window's limit, no developer is
 // started or woken, and the planner is not started, until the window
 // starts again; cage review and cage task list read the hold from the
 // state directory.

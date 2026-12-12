@@ -15,7 +15,7 @@ import (
 
 // Info is what a project's setup fills in: the values with one right
 // answer, which the operator's skill takes from cage rather than look up
-// or guess (ADR-053).
+// or guess.
 type Info struct {
 	Project string `json:"project"`
 	// Issuer and Audience are the ID tokens' iss and aud: a ghmint policy's
@@ -60,7 +60,7 @@ type RoleInfo struct {
 	// AppID is the App's ID: a ruleset's integration_id for its checks.
 	AppID int64 `json:"app_id"`
 	// ReadOnly says the role's policy gives read only: the planner's. Its
-	// App is empty: ghmint's default one (ADR-061).
+	// App is empty: ghmint's default one.
 	ReadOnly bool `json:"read_only,omitempty"`
 }
 

@@ -13,7 +13,7 @@ import (
 )
 
 // State is the answer of one check. A check that cannot decide says so,
-// and never passes for one that holds (ADR-053): cage up starts only when
+// and never passes for one that holds: cage up starts only when
 // every check holds.
 type State string
 
@@ -43,8 +43,7 @@ type Mint func(ctx context.Context, cageRole, repo, policy string) (string, erro
 // ErrRefused is ghmint refusing a token.
 var ErrRefused = errors.New("ghmint refused")
 
-// Check checks the GitHub side of info's project against ADR-009 and
-// ADR-019: what cage up refuses to start without.
+// Check checks the GitHub side of info's project: what cage up refuses to start without.
 func Check(ctx context.Context, gh *GitHub, info Info, mint Mint) []Result {
 	var rs []Result
 	// The Apps do not depend on the repository: they are read once, with
@@ -140,7 +139,7 @@ func checkAppIDs(ctx context.Context, gh *GitHub, info Info, tokens map[string]s
 }
 
 // checkGateRequired: the default branch requires cage/gate from the gate
-// App (ADR-009), as the rules in effect on it say, from every ruleset.
+// App, as the rules in effect on it say, from every ruleset.
 func checkGateRequired(ctx context.Context, gh *GitHub, info Info, r Repository, add addFunc) {
 	const check = "gate-required"
 	gate := roleOf(info, "gate")
@@ -168,7 +167,7 @@ func checkGateRequired(ctx context.Context, gh *GitHub, info Info, r Repository,
 				continue
 			}
 			// An agent's App that may bypass the ruleset could merge
-			// without the gate (ADR-009).
+			// without the gate.
 			rs, err := gh.Ruleset(ctx, r.FullName, rule.RulesetID)
 			if err != nil {
 				add(check, Undecided, "the ruleset that requires %s: %v", GateCheck, err)
@@ -185,7 +184,7 @@ func checkGateRequired(ctx context.Context, gh *GitHub, info Info, r Repository,
 	add(check, Fails, "%s does not require %s from %s (integration_id %d)", r.DefaultBranch, GateCheck, gate.App, gate.AppID)
 }
 
-// checkSignatures: every branch requires signed commits (ADR-019), and no
+// checkSignatures: every branch requires signed commits, and no
 // agent's App may bypass it. It holds when one active ruleset requires
 // them on ~ALL branches, with no exclusion, and lets no agent's App by.
 func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, add addFunc) {
@@ -216,7 +215,7 @@ func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, ad
 // checkPolicy evaluates the role's ghmint policy in repo as ghmint would,
 // for a token of this machine: it must take cages.yaml's issuer, give the
 // role's App, allow this machine, and give an agent's role no write on
-// checks or statuses (ADR-019).
+// checks or statuses.
 func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo RepositoryInfo, add addFunc) {
 	check := "ghmint-" + role.Policy
 	path := ".github/ghmint/" + role.Policy + ".rego"
@@ -281,7 +280,7 @@ func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo
 }
 
 // checkCagesRepository: the cages repository has no ghmint policy that
-// takes cage's ID tokens (ADR-019): an agent must not get a token for it.
+// takes cage's ID tokens: an agent must not get a token for it.
 func checkCagesRepository(ctx context.Context, gh *GitHub, info Info) Result {
 	r := Result{Repository: info.CagesRepository, Check: "cages-repository-closed"}
 	if info.CagesRepositoryError != "" {

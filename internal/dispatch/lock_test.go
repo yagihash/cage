@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ADR-037 (1): one dispatcher runs at a time.
+// One dispatcher runs at a time.
 func TestOnlyOneDispatcherHoldsTheLock(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
 	l, err := TakeLock(state)

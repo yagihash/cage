@@ -143,7 +143,7 @@ func TestFollowUpsReadsTheFileNotGitHub(t *testing.T) {
 
 func TestAgentKillsItsGroupBeforeReviewGivesUp(t *testing.T) {
 	if agent.KillAfter >= reviewWaitDelay {
-		t.Errorf("agent.KillAfter = %v must be shorter than cage review's WaitDelay %v (ADR-034)", agent.KillAfter, reviewWaitDelay)
+		t.Errorf("agent.KillAfter = %v must be shorter than cage review's WaitDelay %v", agent.KillAfter, reviewWaitDelay)
 	}
 }
 
@@ -227,7 +227,7 @@ func TestFollowUpsInAProjectDirectory(t *testing.T) {
 // cage review records the end of each pull request whose follow-ups still
 // say open, once GitHub says it is merged or closed (or does not find it),
 // only once, and records a reopened one as open again; one whose latest
-// review listed nothing is not read (ADR-068).
+// review listed nothing is not read.
 func TestEndFollowUps(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "f.jsonl")
 	t0 := time.Now().Add(-time.Hour).UTC()

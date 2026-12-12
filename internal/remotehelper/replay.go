@@ -46,7 +46,7 @@ func gitBytes(ctx context.Context, args ...string) ([]byte, error) {
 
 // mapFile is where replayed commits are recorded, one "old new" pair per
 // line: in the common git dir, so that every worktree of the repository
-// shares it (ADR-013).
+// shares it.
 const mapFile = "cage-replayed"
 
 func mapPath(ctx context.Context) (string, error) {

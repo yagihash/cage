@@ -2,7 +2,7 @@ package state
 
 import "testing"
 
-// ADR-061: the store keeps the planner's last answer
+// The store keeps the planner's last answer
 // and its failures in a row; an answer ends them, and failures on other
 // goals count anew.
 func TestPlannerState(t *testing.T) {

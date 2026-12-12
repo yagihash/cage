@@ -19,7 +19,7 @@ const (
 	OutcomeError   = "error"   // the proxy could not relay it, or the transfer did not finish
 )
 
-// Entry is one line of the access log (ADR-018). It holds only what is
+// Entry is one line of the access log. It holds only what is
 // needed to tell where an agent went and what it did there. Queries,
 // headers and bodies are never recorded: they can carry credentials, and no
 // redaction catches every form of one.

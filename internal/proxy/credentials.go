@@ -11,11 +11,10 @@ import (
 
 // TokenFunc returns a GitHub App token for role on repository (owner/name,
 // as listed in GitHub.Repositories). The proxy never shows it to anyone:
-// it goes into the request upstream and nowhere else (ADR-024).
+// it goes into the request upstream and nowhere else.
 type TokenFunc func(ctx context.Context, role, repository string) (string, error)
 
-// GitHub puts tokens into the requests of agents with a role (ADR-012,
-// ADR-023). Agents get only dummy credentials; whatever they send is
+// GitHub puts tokens into the requests of agents with a role. Agents get only dummy credentials; whatever they send is
 // replaced, or removed where no token applies.
 type GitHub struct {
 	// Repositories are the project's repositories, as owner/name. Tokens go

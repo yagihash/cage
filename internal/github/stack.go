@@ -17,8 +17,7 @@ import (
 const pageMax = 100
 
 // TaskBranches reads the heads of the task name's branches on GitHub, by
-// branch: those under cage/<name> that the one rule takes as the task's
-// (ADR-071).
+// branch: those under cage/<name> that the one rule takes as the task's.
 func (g *Client) TaskBranches(ctx context.Context, repo, name string) (map[string]string, error) {
 	if !agent.ValidTaskName(name) {
 		return nil, fmt.Errorf("%q is not a task's name", name)

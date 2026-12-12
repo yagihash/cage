@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ADR-036 decision 1: parallel is a setting; 1 when it is not given.
+// Parallel is a setting; 1 when it is not given.
 func TestParallelInTheConfig(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "review.yaml")
 	good := "github: {repositories: [o/r], issuer: https://example.com/i}\nreviewer: r\nuser: u\nagent: a.yaml\nprompt: p.md\nlog_dir: logs\n"

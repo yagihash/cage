@@ -22,7 +22,6 @@ jobs:
     outputs:
       workflows: ${{ steps.filter.outputs.workflows }}
       go: ${{ steps.filter.outputs.go }}
-      adr: ${{ steps.filter.outputs.adr }}
       swift: ${{ steps.filter.outputs.swift }}
       # The release pull request (tagpr-*) always builds the release archives, whatever it changes: a release cannot be
       # remade once published, and what cage links (and so its licenses) changes with any Go code.
@@ -84,14 +83,6 @@ jobs:
               - 'go.sum'
               - 'scripts/third-party-licenses.sh'
               - '.github/workflows/ci.yml'
-            # regomark: ADR とその検査のルール、CI 自身。ADR のリンク先が消えたり名前が変わったりしても ADR は壊れるので、どこかのファイルが消えたか名前が変わったときにも走らせる。
-            adr:
-              - 'docs/adr/**'
-              - '.regomark/**'
-              - '.regomark.yaml'
-              - '.claude/rules/adr.md'
-              - '.github/workflows/ci.yml'
-              - deleted|renamed: '**'
 
   check-actions-security:
     needs: changes
@@ -205,54 +196,7 @@ jobs:
           CAGE_REQUIRE_PORTS: "1"
         run: go test -race ./...
 
-  # Checks docs/adr against the ADR rules in .regomark/policy. Besides changes to the ADRs and their rules, it runs when any file is
-  # deleted or renamed: that can break a link in an ADR without touching the ADR.
-  regomark:
-    needs: changes
-    if: needs.changes.outputs.adr == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    env:
-      # renovate: datasource=go depName=github.com/babarot/regomark
-      REGOMARK_VERSION: v0.5.0
-
-    steps:
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # regomark publishes no attestations, so it is built with go install, which checks the module against the Go
-      # checksum database. The built binary is cached by version. Only runs on main save the cache, and pull requests only
-      # restore it: a pull request cannot put a binary of its own into what main runs.
-      - name: Restore regomark
-        id: regomark-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/regomark-bin
-          key: regomark-${{ runner.os }}-${{ runner.arch }}-${{ env.REGOMARK_VERSION }}
-
-      - name: Install regomark
-        if: steps.regomark-cache.outputs.cache-hit != 'true'
-        run: GOBIN="${RUNNER_TEMP}/regomark-bin" go install "github.com/babarot/regomark@${REGOMARK_VERSION}"
-
-      - name: Save regomark
-        if: steps.regomark-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/regomark-bin
-          key: regomark-${{ runner.os }}-${{ runner.arch }}-${{ env.REGOMARK_VERSION }}
-
-      - name: Add regomark to PATH
-        run: echo "${RUNNER_TEMP}/regomark-bin" >> "$GITHUB_PATH"
-
-      - name: Check the ADRs
-        run: regomark check --format github
-
-  # Builds cage-se, the Secure Enclave helper (ADR-004), on macOS. The runner is a virtual machine without a Secure Enclave, so
+  # Builds cage-se, the Secure Enclave helper, on macOS. The runner is a virtual machine without a Secure Enclave, so
   # signing is tested on a Mac by hand (CAGE_SE_TEST in internal/identity); here the helper must build and refuse cleanly.
   # cicd-sensor-action runs only on Linux runners, so this job goes without it.
   cage-se:
@@ -351,7 +295,7 @@ jobs:
   # after a merge only and holds nothing back.
   ci-ok:
     if: always()
-    needs: [changes, check-actions-security, regomark, go, cage-se, licenses, release-build]
+    needs: [changes, check-actions-security, go, cage-se, licenses, release-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -363,7 +307,6 @@ jobs:
           filter-outputs: |
             workflows
             go
-            adr
             swift
             licenses
             release

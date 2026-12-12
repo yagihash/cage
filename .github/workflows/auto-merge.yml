@@ -1,13 +1,13 @@
 name: auto-merge
 
 # Turns on auto-merge (merge commit) for every pull request that is not a draft and goes into the default branch, except
-# tagpr's release pull request (ADR-009, ADR-029). Turning it on guards nothing there: GitHub merges only when the required checks pass, cage/gate among them. A
+# tagpr's release pull request. Turning it on guards nothing there: GitHub merges only when the required checks pass, cage/gate among them. A
 # pull request that never passes the gate (the user's own that changes a key place) just waits; the user merges it with the
 # bypass.
 #
 # A pull request on top of another in a stack goes into the branch below, where no check is required: auto-merge would
 # merge it at once, unreviewed. Such a pull request has auto-merge turned off (also when its base moved there after it was
-# turned on), and gets it once its base becomes the default branch (edited), when the one below has merged (ADR-071).
+# turned on), and gets it once its base becomes the default branch (edited), when the one below has merged.
 #
 # A release pull request of tagpr (its head is a tagpr-from-* branch of this repository) never gets auto-merge, and has it
 # turned off: merging it publishes a release, which the user decides. With tagpr's pushes made by an App's token, its pull

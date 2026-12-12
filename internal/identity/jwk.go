@@ -21,7 +21,7 @@ type JWK struct {
 }
 
 // PublicJWK returns the JWK of a P-256 public key. Its kid is the RFC 7638
-// thumbprint (ADR-004).
+// thumbprint.
 func PublicJWK(pub *ecdsa.PublicKey) (JWK, error) {
 	if pub == nil || pub.Curve != elliptic.P256() {
 		return JWK{}, errors.New("identity: the key is not on P-256")

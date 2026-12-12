@@ -50,8 +50,7 @@ func (s *State) Scan(dir string, now time.Time) error {
 
 // merge is the report of a window to keep of old and w, whatever order
 // they were read in: the streams of developers that run at once
-// interleave. Of two reports with the times claude wrote, the newer stands
-// (ADR-093): the usage of a window can go down before
+// interleave. Of two reports with the times claude wrote, the newer stands: the usage of a window can go down before
 // it resets (the user can reset it). Of two written at the same time, the
 // one whose window resets later stands.
 //

@@ -23,7 +23,7 @@ import (
 )
 
 // StopCommand is one of the commands whose failure stops every pull
-// request (ADR-064): the user's, from cage.yaml.
+// request: the user's, from cage.yaml.
 type StopCommand struct {
 	Name string `yaml:"name" json:"name"`
 	// Command is the program and its arguments; no shell.
@@ -91,7 +91,7 @@ type StopRecords interface {
 	GateForgetStops(ctx context.Context, keep []string) error
 }
 
-// CommandStops is the StopSource of the stop commands (ADR-064). Each
+// CommandStops is the StopSource of the stop commands. Each
 // round it starts the commands that are due, in the background, one run of
 // a command at a time; a command stops every pull request while its last
 // result failed, or while it has none yet.

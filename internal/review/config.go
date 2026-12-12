@@ -24,8 +24,7 @@ type Config struct {
 	// request for the user's review), as in proxy.yaml; its repositories
 	// are the ones watched.
 	GitHub proxy.GitHubConfig `yaml:"github"`
-	// Reviewer is the reviewer App's slug, without [bot]
-	// (ADR-054).
+	// Reviewer is the reviewer App's slug, without [bot].
 	Reviewer string `yaml:"reviewer"`
 	// User is the user's login, whom the reviewer asks for a review.
 	User string `yaml:"user"`
@@ -56,12 +55,12 @@ type Config struct {
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
 	// Parallel is how many reviewers run at once, each on its own pull
-	// request (ADR-038). 0 means 1. cage review reads it again at every
+	// request. 0 means 1. cage review reads it again at every
 	// round.
 	Parallel int `yaml:"parallel"`
 	// Usage is the state directory where the dispatcher keeps the Claude
 	// account's usage (quota.File); while it holds the agents, no reviewer
-	// is started (ADR-091). Empty holds nothing.
+	// is started. Empty holds nothing.
 	Usage string `yaml:"usage,omitempty"`
 
 	timeout, interval time.Duration

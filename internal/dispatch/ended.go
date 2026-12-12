@@ -12,8 +12,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-// The ways a developer's run ends, as it says in its structured output
-// (ADR-057, ADR-081).
+// The ways a developer's run ends, as it says in its structured output.
 const (
 	// StatusReady: the pull request is ready for review. cage does not take
 	// its word for it: it reads the pull request.
@@ -22,7 +21,7 @@ const (
 	// why in the question.
 	StatusQuestion = "question"
 	// StatusCI: the developer pushed, and ended while CI runs; cage wakes it
-	// on CI's result (ADR-081).
+	// on CI's result.
 	StatusCI = "ci"
 )
 
@@ -34,18 +33,16 @@ type Outcome struct {
 	Question string
 }
 
-// Ended checks how the developer's run on the task ended, once it has
-// (ADR-057):
+// Ended checks how the developer's run on the task ended, once it has:
 //
 //   - a question, whatever the pull request is, sends the task to the user;
 //   - ready, with every open pull request of the task ready for review,
 //     makes their heads the task's ready heads, which are what the gate may
-//     pass (ADR-071). Both must hold: a run that
+//     pass. Both must hold: a run that
 //     said nothing (killed, crashed) may have left a half-done push on a
 //     pull request that was ready;
 //   - ci, with a pull request open, makes the heads of the open pull
-//     requests those it waits for CI on, from now
-//     (ADR-081);
+//     requests those it waits for CI on, from now;
 //   - anything else changes nothing: the next round finds it is still the
 //     developer's turn, and the count of wakes goes on.
 //
@@ -68,7 +65,7 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		if open, err := d.openPulls(ctx, name, &branches); err != nil {
 			d.Log.Warn("cannot read the task's pull requests", "task", name, "err", err)
 		} else if ready := readyOnes(open); len(ready) > 0 {
-			// The dispatcher does not write to GitHub (ADR-037): the user
+			// The dispatcher does not write to GitHub: the user
 			// is told, to put them back to draft if they must wait.
 			note = fmt.Sprintf(" Pull requests %s were left ready for review: put them back to draft (gh pr ready --undo) if they must not be reviewed or merged before the answer.", strings.Join(ready, ", "))
 		}
@@ -98,7 +95,7 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		return nil
 	}
 	// Ready is every open pull request of the task ready for review: one
-	// left a draft is not done (ADR-071).
+	// left a draft is not done.
 	if o.Status != StatusReady || len(open) == 0 || len(readyOnes(open)) < len(open) {
 		d.Log.Info("the developer ended, and the task is not ready", "task", name, "status", o.Status, "pulls", len(open), "ready", len(readyOnes(open)))
 		return nil

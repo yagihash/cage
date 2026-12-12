@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ADR-039: between two ranks there is always another, whichever way the
+// Between two ranks there is always another, whichever way the
 // ranks were made; and a rank made at the ends stays short.
 func TestRankBetweenAlwaysFits(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))

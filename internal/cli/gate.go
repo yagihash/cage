@@ -17,7 +17,7 @@ import (
 )
 
 // runGate is cage gate: it watches the repositories' open pull requests and
-// reports the cage/gate check on each (ADR-029).
+// reports the cage/gate check on each.
 func runGate(ctx context.Context, env Env, args []string) error {
 	fs := newFlagSet(env, "gate", "cage gate", "usage: cage gate [--config gate.yaml] [--once] [--dry-run]")
 	configPath := fs.String("config", "gate.yaml", "the gate configuration file")
@@ -78,8 +78,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 		Out:          env.Stdout,
 	}
 	if cfg.Tasks == "" && !*dryRun {
-		// The gate's records are in the state store
-		// (ADR-066): without one, it does not start.
+		// The gate's records are in the state store: without one, it does not start.
 		return errors.New("the gate needs the project's state store: set tasks in gate.yaml (cage up does)")
 	}
 	if cfg.Tasks != "" {
@@ -160,7 +159,7 @@ func gateTasks(ac agent.Config) func(ctx context.Context, repo, headRepo, branch
 func stopCheckouts(ac agent.Config) string { return filepath.Join(ac.StateDir(), "gate-stops") }
 
 // stopCheckout makes, for a stop command, a clone of main from the
-// project's base clone, at commit sha (ADR-064). It reads GitHub with the
+// project's base clone, at commit sha. It reads GitHub with the
 // user's gh login, as the planner's clone does: the commands run as the
 // user.
 func stopCheckout(ac agent.Config, tok func(context.Context, string) (string, error)) func(ctx context.Context, name, sha string) (string, func(), error) {

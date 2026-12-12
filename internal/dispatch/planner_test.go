@@ -59,7 +59,7 @@ func (r *rig) round(t *testing.T) {
 	r.d.WaitPlans()
 }
 
-// ADR-061: with fewer tasks under way than
+// With fewer tasks under way than
 // PlanBelow, the planner is started and its tasks are written; it is not
 // started again until what it read changes.
 func TestThePlannerStacksTasks(t *testing.T) {

@@ -43,7 +43,7 @@ func fakeClaude(t *testing.T) string {
 	return fake
 }
 
-// ADR-036 (2): add, list, show and cancel work with nothing else running,
+// Add, list, show and cancel work with nothing else running,
 // and say what they did in words for a person.
 func TestTaskCommands(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
@@ -105,7 +105,7 @@ func TestTaskCommands(t *testing.T) {
 	}
 }
 
-// ADR-036 (2): --json on list and show.
+// --json on list and show.
 func TestTaskJSON(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	out, _, code := cageTask(t, dir, "", "list", "--json")
@@ -136,7 +136,7 @@ func TestTaskJSON(t *testing.T) {
 	}
 }
 
-// ADR-036 (2): two cage task add at once do not give one number.
+// Two cage task add at once do not give one number.
 func TestTaskAddAtOnce(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
 	var wg sync.WaitGroup
@@ -161,7 +161,7 @@ func TestTaskAddAtOnce(t *testing.T) {
 	}
 }
 
-// ADR-036 (1): --task new makes a task in the store, running; a task that
+// --task new makes a task in the store, running; a task that
 // the user added waits, and --task NAME makes its worktree and starts it.
 func TestAgentRunUsesTheStore(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))
@@ -208,7 +208,7 @@ func TestAgentRunUsesTheStore(t *testing.T) {
 	}
 }
 
-// ADR-036 (3): a cancelled task is not started, and no worktree is made for
+// A cancelled task is not started, and no worktree is made for
 // it; a task the store does not have is not started either.
 func TestAgentRunRefusesWhatIsNotStartable(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))
@@ -234,7 +234,7 @@ func TestAgentRunRefusesWhatIsNotStartable(t *testing.T) {
 	}
 }
 
-// ADR-036 (3): a cancel and a start made at once leave one standing: the
+// A cancel and a start made at once leave one standing: the
 // task is cancelled with no worktree, or running with one.
 func TestCancelAgainstRun(t *testing.T) {
 	for range 4 {
@@ -259,7 +259,7 @@ func TestCancelAgainstRun(t *testing.T) {
 	}
 }
 
-// ADR-036 (3): cage agent clean tells the store how a task's pull request
+// cage agent clean tells the store how a task's pull request
 // ended; a task it keeps stays as it is.
 func TestAgentCleanMovesTheTask(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))
@@ -302,7 +302,7 @@ func TestAgentCleanMovesTheTask(t *testing.T) {
 	}
 }
 
-// ADR-039 (2): tasks are moved only relative to others; list shows the
+// Tasks are moved only relative to others; list shows the
 // position and no stored value.
 func TestTaskMove(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
@@ -355,7 +355,7 @@ func TestTaskMove(t *testing.T) {
 	}
 }
 
-// ADR-039 (3): dependencies by add --depends-on and by depend; a cycle is
+// Dependencies by add --depends-on and by depend; a cycle is
 // refused; a dependency that did not merge blocks and show says so.
 func TestTaskDepend(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))
@@ -410,7 +410,7 @@ func TestTaskDepend(t *testing.T) {
 	}
 }
 
-// ADR-039 (5): cage task move from several processes' worth of callers at
+// cage task move from several processes' worth of callers at
 // once keeps one rank to a task.
 func TestTaskMoveAtOnce(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
@@ -448,7 +448,7 @@ func TestTaskMoveAtOnce(t *testing.T) {
 	}
 }
 
-// ADR-044 (5): cage agent run --task new that cannot make the worktree
+// cage agent run --task new that cannot make the worktree
 // cancels its placeholder task, and does not leave it waiting.
 func TestAgentRunNewTaskCancelledWhenTheWorktreeFails(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))
@@ -552,7 +552,7 @@ func TestTaskReviseAndTheDesignQuestion(t *testing.T) {
 }
 
 // In a project directory, cage task works on the project's tasks without
-// --config: the store the agents cage up configures use (ADR-052).
+// --config: the store the agents cage up configures use.
 func TestTaskInAProjectDirectory(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	dir := writeProject(t)
@@ -618,7 +618,7 @@ func TestTaskWithBothConfigs(t *testing.T) {
 	}
 }
 
-// ADR-061: cage task list says how the planner
+// cage task list says how the planner
 // stands, on stderr, once it has run.
 func TestTaskListShowsThePlanner(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
@@ -678,7 +678,7 @@ func TestTaskListShowsStops(t *testing.T) {
 	}
 }
 
-// ADR-091: while the dispatcher holds every agent for
+// While the dispatcher holds every agent for
 // the usage, cage task list says so on stderr; once the window has started
 // again, it says nothing.
 func TestTaskListShowsTheUsageHold(t *testing.T) {

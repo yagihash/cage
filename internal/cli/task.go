@@ -19,10 +19,10 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-// taskBase is the branch a task's branch is cut from (ADR-035).
+// taskBase is the branch a task's branch is cut from.
 const taskBase = "main"
 
-// cloneArgs make the clone share the base clone's objects (ADR-028). A
+// cloneArgs make the clone share the base clone's objects. A
 // variable for tests: the sandbox's rules refuse a base clone in a temp
 // directory, where tests have to make one.
 var cloneArgs = []string{"--shared"}
@@ -39,11 +39,11 @@ var fetchBase = func(g *safeGit, repo, token string) error {
 }
 
 // createTask makes the worktree of the task name, which cage has claimed:
-// a git clone --shared of the base clone (ADR-028), on the task's first
-// branch, cut from origin/main (ADR-035): a task's stack starts on
-// cage/<name>/1 (ADR-071); a review's worktree is on
+// a git clone --shared of the base clone, on the task's first
+// branch, cut from origin/main: a task's stack starts on
+// cage/<name>/1; a review's worktree is on
 // cage/<name>, which no stack builds on. It is git run outside the sandbox, with
-// the guards of ADR-028 and ADR-030. Nothing is left of a failed try.
+// the guards of safeGit. Nothing is left of a failed try.
 func createTask(ctx context.Context, c agent.Config, name, branch string, token func(context.Context) (string, error)) error {
 	if !agent.ValidReviewName(name) { // a task's name, or a review's
 		return fmt.Errorf("%q is not a task name", name)
@@ -51,10 +51,8 @@ func createTask(ctx context.Context, c agent.Config, name, branch string, token 
 	return cloneOfMain(ctx, c.Tasks.Repository, c.Tasks.Base, c.TaskWorktree(name), branch, token)
 }
 
-// cloneOfMain makes dest a git clone --shared of the base clone of repo
-// (ADR-028), at origin/main as GitHub has it now: on a new branch, or
-// detached when branch is empty (the planner's,
-// ADR-061). Only the branch and origin/main are left
+// cloneOfMain makes dest a git clone --shared of the base clone of repo, at origin/main as GitHub has it now: on a new branch, or
+// detached when branch is empty (the planner's). Only the branch and origin/main are left
 // of the base clone's refs. Nothing is left of a failed try.
 func cloneOfMain(ctx context.Context, repo, base, dest, branch string, token func(context.Context) (string, error)) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -153,8 +151,8 @@ func cloneOfMain(ctx context.Context, repo, base, dest, branch string, token fun
 
 // runAgentClean is cage agent clean: it removes the worktree and the
 // generated files of each task whose pull request is merged or closed and
-// in which no agent runs (ADR-035). A task that opened no pull request is
-// kept. It runs no git: the worktree is not trusted (ADR-030).
+// in which no agent runs. A task that opened no pull request is
+// kept. It runs no git: the worktree is not trusted.
 func runAgentClean(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage agent clean [--config agent.yaml] [--task NAME] [--dry-run]"
 	fs := newFlagSet(env, "agent", "cage agent clean", usageLine)
@@ -232,7 +230,7 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *state.Store, 
 		return "", err
 	}
 	defer lock.Close()
-	// The rule of the dispatcher (ADR-071), read
+	// The rule of the dispatcher, read
 	// with the user's login.
 	gh := github.New(&gate.GitHub{
 		Base: "https://api.github.com", HTTPClient: env.httpClient(),

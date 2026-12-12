@@ -80,7 +80,7 @@ func (e Env) gh(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	// Like cage's other requests, never through a proxy from the
-	// environment, which may be cage's own (ADR-024).
+	// environment, which may be cage's own.
 	for _, kv := range os.Environ() {
 		switch k, _, _ := strings.Cut(kv, "="); strings.ToUpper(k) {
 		case "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY":
@@ -174,13 +174,13 @@ func init() {
 		"up":         {"run the harness for the project in the current directory", runUp},
 		"setup":      {"set up a new project in a cages repository", notYet("setup", "Phase 9")},
 		"proxy":      {"run the MITM proxy on its own", runProxy},
-		"gate":       {"watch pull requests and report the cage/gate check (ADR-029)", runGate},
-		"review":     {"start the reviewer agent on pull requests that wait for its review (ADR-029)", runReview},
-		"dispatch":   {"start developers on the tasks that wait, and wake them when a pull request needs them (ADR-037)", runDispatch},
+		"gate":       {"watch pull requests and report the cage/gate check", runGate},
+		"review":     {"start the reviewer agent on pull requests that wait for its review", runReview},
+		"dispatch":   {"start developers on the tasks that wait, and wake them when a pull request needs them", runDispatch},
 		"skill":      {"check that an operator's skill (its SKILL.md) goes with this cage (skill check)", runSkill},
-		"project":    {"print the facts a project's setup fills in (project info), or check its GitHub side (project check; ADR-053)", runProject},
+		"project":    {"print the facts a project's setup fills in (project info), or check its GitHub side (project check)", runProject},
 		"agent":      {"run Claude Code for a role in its sandbox (agent run)", runAgent},
-		"task":       {"add, list, show or cancel the project's tasks (ADR-036)", runTask},
+		"task":       {"add, list, show or cancel the project's tasks", runTask},
 		"pr":         {"review a cage task's pull request in the user's place, where cage.yaml lets the operator (pr approve, pr request-changes)", runPR},
 		"key":        {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":      {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
@@ -231,7 +231,7 @@ func subcommand(args []string) (sub string, rest []string) {
 }
 
 // Main runs cage with os-style arguments: args[0] is the program name. When
-// it is git-remote-cage, cage acts as the remote helper (ADR-016).
+// it is git-remote-cage, cage acts as the remote helper.
 func Main(ctx context.Context, args []string, env Env) int {
 	if len(args) > 0 && filepath.Base(args[0]) == remotehelper.Name {
 		return remotehelper.Main(args[1:], env.Stdin, env.Stdout, env.Stderr)
@@ -294,7 +294,7 @@ type exitCode int
 
 func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
-// runAgent runs Claude Code for a role inside its sandbox (ADR-026).
+// runAgent runs Claude Code for a role inside its sandbox.
 func runAgent(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--task new|NAME | --review NAME] [--dry-run] [-- claude arguments] | cage agent clean [--config agent.yaml] [--task NAME] [--dry-run] | cage agent check --worktree DIR"
 	sub, rest := subcommand(args)
@@ -311,9 +311,9 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	configPath := fs.String("config", "agent.yaml", "the agent configuration file")
 	role := fs.String("role", "", "the role, as in proxy.yaml (required)")
 	dryRun := fs.Bool("dry-run", false, "write the settings and show how the agent would start, without starting it")
-	task := fs.String("task", "", "\"new\" makes a task and runs the agent in it; a task's name runs it there again (ADR-035)")
-	rev := fs.String("review", "", "the name of an open review of the review queue, whose worktree cage review made: runs the agent there (ADR-062)")
-	pausable := fs.Bool("pausable", false, "with --task: the agent stops at the end of its tool when cage up pauses the developers (cage dispatch sets it; ADR-080)")
+	task := fs.String("task", "", "\"new\" makes a task and runs the agent in it; a task's name runs it there again")
+	rev := fs.String("review", "", "the name of an open review of the review queue, whose worktree cage review made: runs the agent there")
+	pausable := fs.Bool("pausable", false, "with --task: the agent stops at the end of its tool when cage up pauses the developers (cage dispatch sets it)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -364,7 +364,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	}
 	extra := fs.Args()
 	// An agent in a task or a review gets the repository's memory, from the
-	// default branch (ADR-083): the setting sources
+	// default branch: the setting sources
 	// that would bring it bring the repository's settings and hooks too.
 	if (*task != "" || *rev != "") && c.HasTasks() {
 		mem, err := memoryArgs(ctx, c.Tasks.Base, tmp)
@@ -400,8 +400,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintln(env.Stdout)
 		return nil
 	}
-	// The worktree must be a plain clone before and after the agent
-	// (ADR-030): git run there outside the sandbox must not act on what the
+	// The worktree must be a plain clone before and after the agent: git run there outside the sandbox must not act on what the
 	// agent left.
 	if err := gitcheck.Check(l.Worktree); err != nil {
 		os.RemoveAll(l.TmpDir)
@@ -422,7 +421,7 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 
 // openTask finds or makes the task for cage agent run --task, takes its
 // lock, makes its worktree if it has none, moves it to running, and returns
-// c as it is for the task (ADR-035, ADR-036). The name is the store's: the
+// c as it is for the task. The name is the store's: the
 // caller can only ask for a new task or name one the store has.
 func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.Config, *os.File, error) {
 	if !c.HasTasks() {
@@ -515,7 +514,7 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	return tc, lock, nil
 }
 
-// openReview takes the open review row name for an agent (ADR-062): its worktree, which cage review made, is the
+// openReview takes the open review row name for an agent: its worktree, which cage review made, is the
 // agent's, and its lock is held until the agent ends.
 func openReview(ctx context.Context, env Env, c agent.Config, name string) (agent.Config, *os.File, error) {
 	if !c.HasTasks() {
@@ -572,7 +571,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// runProxy runs the proxy on its own with proxy.yaml (ADR-015).
+// runProxy runs the proxy on its own with proxy.yaml.
 func runProxy(ctx context.Context, env Env, args []string) error {
 	fs := newFlagSet(env, "proxy", "cage proxy", "usage: cage proxy [--config proxy.yaml]")
 	configPath := fs.String("config", "proxy.yaml", "the proxy configuration file")
@@ -604,7 +603,7 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 	return proxy.Run(ctx, cfg, logger, gh)
 }
 
-// newGitHub wires the proxy's token injection (ADR-024, ADR-025).
+// newGitHub wires the proxy's token injection.
 func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, error) {
 	cache, err := newTokenCache(ctx, env, cfg.GitHub)
 	if err != nil {
@@ -623,8 +622,7 @@ func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, e
 }
 
 // newTokenCache mints GitHub App tokens for g's repositories: ID tokens
-// signed with the machine's key, exchanged at ghmint, cached in memory
-// (ADR-024). The repositories' IDs are looked up once, at start.
+// signed with the machine's key, exchanged at ghmint, cached in memory. The repositories' IDs are looked up once, at start.
 func newTokenCache(ctx context.Context, env Env, g *proxy.GitHubConfig) (*token.Cache, error) {
 	aud := g.Audience
 	if aud == "" {
@@ -736,7 +734,7 @@ func openKey(ctx context.Context, blob string) (*identity.Signer, identity.JWK, 
 }
 
 // runKey creates or shows the machine's Secure Enclave key and prints its
-// public JWK, whose kid is the RFC 7638 thumbprint (ADR-004).
+// public JWK, whose kid is the RFC 7638 thumbprint.
 func runKey(ctx context.Context, env Env, args []string) error {
 	const usageLine = "usage: cage key create|show [--blob path]"
 	sub, rest := subcommand(args)
@@ -773,7 +771,7 @@ func runKey(ctx context.Context, env Env, args []string) error {
 			}
 		}
 		// The blob signs as this machine: it must sit where only the user
-		// can read or replace it (ADR-021), for --blob as well.
+		// can read or replace it, for --blob as well.
 		if err := layout.CheckPrivateDir(filepath.Dir(blob)); err != nil {
 			return fmt.Errorf("the key blob must be in a private directory: %w", err)
 		}
@@ -1087,15 +1085,14 @@ func DefaultEnv() Env {
 	return Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getwd: os.Getwd}
 }
 
-// runAgentCheck is cage agent check: is the worktree still a plain clone
-// (ADR-030)? With --hook, it is the agent's PostToolUse hook: exit code 2
+// runAgentCheck is cage agent check: is the worktree still a plain clone? With --hook, it is the agent's PostToolUse hook: exit code 2
 // shows the agent what is wrong.
 func runAgentCheck(env Env, args []string) error {
 	usage := "usage: cage agent check [--hook] --worktree DIR | cage agent check --hook --pause-file FILE"
 	fs := newFlagSet(env, "agent", "cage agent check", usage)
 	worktree := fs.String("worktree", "", "the agent's worktree")
 	hook := fs.Bool("hook", false, "run as Claude Code's hook: exit code 2 on a finding")
-	pause := fs.String("pause-file", "", "with --hook: stop the agent at the end of its tool when this file is there (ADR-080)")
+	pause := fs.String("pause-file", "", "with --hook: stop the agent at the end of its tool when this file is there")
 	if err := parseAll(fs, args); err != nil {
 		return err
 	}
@@ -1105,8 +1102,7 @@ func runAgentCheck(env Env, args []string) error {
 	if *pause != "" {
 		// Not after the tool that gives the structured output: the run ends
 		// with it, and a stop there could drop the developer's ready or
-		// question. A question after a stop is taken as the stop itself
-		// (ADR-092).
+		// question. A question after a stop is taken as the stop itself.
 		var in struct {
 			Tool string `json:"tool_name"`
 		}

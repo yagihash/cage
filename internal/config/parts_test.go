@@ -30,9 +30,9 @@ func writePrompts(t *testing.T, dir string, files ...string) {
 	}
 }
 
-// Every file cage up writes is read back by its own part (ADR-015), with
+// Every file cage up writes is read back by its own part, with
 // the values of cages.yaml and cage.yaml in it. allow_read goes to both
-// roles after the defaults (ADR-060); env goes to both, under a role's own.
+// roles after the defaults; env goes to both, under a role's own.
 func TestWriteParts(t *testing.T) {
 	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nclaude: ~/bin/claude\nallow_read: [~/tools, /opt/x/tool.conf]\nenv: {A: project, B: project, V: \"3.10\"}\n"+
 		"developer: {port: 18201, model: m-dev, parallel: 3, env: {B: dev}}\nreviewer: {port: 18202, model: m-review, parallel: 2}\n"+who)
@@ -220,7 +220,7 @@ func TestWritePartsReplaces(t *testing.T) {
 	}
 }
 
-// ADR-061: with a planner, cage up writes its agent
+// With a planner, cage up writes its agent
 // configuration and its role on the proxy, and needs its prompt; without
 // one, neither is written.
 func TestWritePartsWithAPlanner(t *testing.T) {
@@ -269,8 +269,7 @@ func TestWritePartsWithAPlanner(t *testing.T) {
 	}
 }
 
-// cage.yaml's gate.stops go to gate.yaml, and a bad one is refused
-// (ADR-064).
+// cage.yaml's gate.stops go to gate.yaml, and a bad one is refused.
 func TestWritePartsWithStops(t *testing.T) {
 	stops := "gate:\n  stops:\n    - {name: main-ci, command: [gh, run, list], every: 10m, timeout: 1m}\n    - {name: regress, command: [make, regress], on_main: true}\n"
 	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+stops+agents)
@@ -340,7 +339,7 @@ func TestWritePartsWithResources(t *testing.T) {
 }
 
 // cages.yaml's usage goes to dispatch.yaml, and review.yaml says where the
-// dispatcher keeps the hold (ADR-091); a limit out of
+// dispatcher keeps the hold; a limit out of
 // 1 to 100, or for a window cage does not know, is refused.
 func TestWritePartsWithUsage(t *testing.T) {
 	dir := writeWorkspace(t, validRoot+"usage: {seven_day: 90}\n", "name: rivus\nrepositories: [yagihash/rivus]\n"+agents)

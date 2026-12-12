@@ -1,6 +1,6 @@
 // Package layout decides where a project's runtime data lives. Runtime data
-// stays out of git (ADR-010) and is split into what agents must not see and
-// what they use (ADR-012).
+// stays out of git and is split into what agents must not see and
+// what they use.
 package layout
 
 import (
@@ -33,7 +33,7 @@ func Root() (string, error) {
 }
 
 // Keys returns the directory of the machine's Secure Enclave key blobs. It is
-// hidden from agents (ADR-004).
+// hidden from agents.
 func Keys() (string, error) {
 	root, err := Root()
 	if err != nil {
@@ -64,7 +64,7 @@ func (l Layout) FollowUps() string { return filepath.Join(l.State(), "follow-ups
 func (l Layout) Agent() string { return filepath.Join(l.Base, "agent") }
 
 // The target repositories' base clones, and each task's working clone
-// (git clone --shared from the base; ADR-028), under Worktrees.
+// (git clone --shared from the base), under Worktrees.
 func (l Layout) Repos() string     { return filepath.Join(l.Base, "repos") }
 func (l Layout) Worktrees() string { return filepath.Join(l.Base, "worktrees") }
 

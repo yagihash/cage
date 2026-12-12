@@ -18,14 +18,12 @@ import (
 	"github.com/yagihash/cage/internal/review"
 )
 
-// The files in a project directory that the parts read, at fixed names
-// (ADR-052).
+// The files in a project directory that the parts read, at fixed names.
 const (
 	DeveloperPrompt = "prompts/developer.md"
 	ReviewerPrompt  = "prompts/reviewer.md"
 	// PlannerPrompt is required with a planner, and Goals is what it plans
-	// for: without it, the planner is not started
-	// (ADR-061). Only the user writes it.
+	// for: without it, the planner is not started. Only the user writes it.
 	PlannerPrompt = "prompts/planner.md"
 
 	// SkillsDir holds the project's skills for each agent: <role>/<name>/SKILL.md
@@ -44,7 +42,7 @@ const (
 	ReviewerRole  = "review"
 	GateRole      = "gate"
 	// PlannerRole has no App of cage's: its ghmint policy names none, and
-	// ghmint gives its default App, read only (ADR-061).
+	// ghmint gives its default App, read only.
 	PlannerRole = "plan"
 )
 
@@ -55,7 +53,7 @@ const (
 	reviewerPolicy  = "cage-reviewer"
 	gatePolicy      = "cage-gate"
 	// PlannerPolicy is the planner's: it names no App, and gives read
-	// only (ADR-061).
+	// only.
 	PlannerPolicy = "cage-planner"
 )
 
@@ -68,7 +66,7 @@ type Role struct {
 	// Policy is the ghmint policy of its tokens in a target repository.
 	Policy string
 	// Agent says whether the role is an agent's, which may not write
-	// checks or statuses (ADR-019): only the gate reports cage/gate.
+	// checks or statuses: only the gate reports cage/gate.
 	Agent bool
 }
 
@@ -93,7 +91,7 @@ func (a Apps) Of(role string) App {
 }
 
 // Parts are the parts' configuration files that cage up writes, in the
-// parts' own formats (ADR-015). The paths are absolute.
+// parts' own formats. The paths are absolute.
 type Parts struct {
 	Dir                                                string
 	Proxy, Developer, Reviewer, Gate, Review, Dispatch string
@@ -112,8 +110,7 @@ func AgentDataDir(l layout.Layout) string { return l.Base }
 func PartsDir(l layout.Layout) string { return filepath.Join(l.State(), "config") }
 
 // DefaultAllowRead is what the agents of every project may read besides
-// cage.yaml's allow_read, and DefaultPath what is put on their PATH
-// (ADR-060): the tools the agents are told to
+// cage.yaml's allow_read, and DefaultPath what is put on their PATH: the tools the agents are told to
 // run, installed by the user's mise outside the sandbox.
 var (
 	DefaultAllowRead = []string{"~/.local/share/mise/installs/jactionlint"}
@@ -131,8 +128,7 @@ const header = "# Written by cage up from cages.yaml and cage.yaml; edits are lo
 // part before WriteParts returns.
 func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	p := w.Project
-	// How tasks map to repositories is not decided yet
-	// (ADR-052): one repository until then.
+	// How tasks map to repositories is not decided yet: one repository until then.
 	if len(p.Repositories) != 1 {
 		return Parts{}, fmt.Errorf("%s: cage up runs a project with one repository for now; this one has %d", ProjectFile, len(p.Repositories))
 	}
@@ -238,7 +234,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 
 	if p.Planner != nil {
 		// No tasks: a planner's run is not a task, and has no task's
-		// worktree (ADR-061).
+		// worktree.
 		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model, Resources: p.Planner.Resources})
 		// env is for building and testing, which the planner does not do.
 		pc.Env = nil

@@ -5,8 +5,7 @@ import "context"
 type stopNowKey struct{}
 
 // WithStopNow gives ctx the channel that is closed at the second stop
-// signal: what waited for its children at the first stops them now
-// (ADR-067).
+// signal: what waited for its children at the first stops them now.
 func WithStopNow(ctx context.Context, now <-chan struct{}) context.Context {
 	return context.WithValue(ctx, stopNowKey{}, now)
 }

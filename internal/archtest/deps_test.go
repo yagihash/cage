@@ -1,4 +1,4 @@
-// Package archtest guards the package boundaries in ADR-015: parts run on
+// Package archtest guards the package boundaries: parts run on
 // their own and never import the harness.
 package archtest
 
@@ -74,8 +74,7 @@ func TestPartsDoNotImportHarness(t *testing.T) {
 	}
 }
 
-// The state store is touched through internal/state only (ADR-033,
-// ADR-036, ADR-066): every check of what goes in is there, in the transaction of the
+// The state store is touched through internal/state only: every check of what goes in is there, in the transaction of the
 // write. No other package, tests included, imports the SQL driver or
 // database/sql.
 func TestOnlyStateImportsTheSQLDriver(t *testing.T) {

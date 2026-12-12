@@ -51,7 +51,7 @@ func TestEachPullRequestHasItsOwnWorktree(t *testing.T) {
 		t.Errorf("both use %s", t1.Worktree)
 	}
 	// A pull request whose review ended (closed, then opened again) gets a
-	// new one: an ended review is not used again (ADR-062).
+	// new one: an ended review is not used again.
 	store, err := openStore(c)
 	if err != nil {
 		t.Fatal(err)
@@ -172,8 +172,7 @@ func TestEndedPullRequestsWorktreesAreRemoved(t *testing.T) {
 	}
 }
 
-// Decision 2: the reviewer is started in the pull request's review
-// (ADR-062), so that its generated files are the pull
+// Decision 2: the reviewer is started in the pull request's review, so that its generated files are the pull
 // request's own.
 func TestTheReviewerStartsInThePullRequestsTask(t *testing.T) {
 	dir := t.TempDir()
@@ -198,7 +197,7 @@ func TestTheReviewerStartsInThePullRequestsTask(t *testing.T) {
 }
 
 // A review whose worktree cannot be made is removed; a retry makes a new
-// one, under a new name (ADR-062).
+// one, under a new name.
 func TestReviewWhoseWorktreeFailsIsRemoved(t *testing.T) {
 	dir, _, _ := taskFixture(t, "claude")
 	c := loadTaskConfig(t, dir)

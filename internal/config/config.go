@@ -26,16 +26,14 @@ const (
 )
 
 // Root is the content of cages.yaml: the values every project in the cages
-// repository shares (ADR-052), and the defaults that
-// setting up a project copies into its cage.yaml
-// (ADR-054).
+// repository shares, and the defaults that
+// setting up a project copies into its cage.yaml.
 type Root struct {
 	Version int `yaml:"version"`
 	// GitHub is where the ID tokens come from.
 	GitHub RootGitHub `yaml:"github"`
 	// Usage is, by window of the Claude account's usage (five_hour,
-	// seven_day), the percent at which every project's agents are held
-	// (ADR-091). A window it leaves out takes cage's
+	// seven_day), the percent at which every project's agents are held. A window it leaves out takes cage's
 	// default (95 and 98).
 	Usage quota.Limits `yaml:"usage"`
 	// Defaults are copied into a new project's cage.yaml by the operator's
@@ -68,7 +66,7 @@ type Who struct {
 	Apps Apps `yaml:"apps"`
 }
 
-// App is one of cage's GitHub Apps (ADR-055).
+// App is one of cage's GitHub Apps.
 type App struct {
 	// Slug is the App's name, without [bot]. The parts tell the App's check
 	// runs and reviews by it.
@@ -84,7 +82,7 @@ type App struct {
 func (a *App) UnmarshalYAML(b []byte) error {
 	var slug string
 	if err := yaml.Unmarshal(b, &slug); err == nil {
-		return fmt.Errorf("an App is written {slug: %s, id: <the App's ID>} (ADR-055)", slug)
+		return fmt.Errorf("an App is written {slug: %s, id: <the App's ID>}", slug)
 	}
 	type plain App
 	var p plain
@@ -95,7 +93,7 @@ func (a *App) UnmarshalYAML(b []byte) error {
 	return nil
 }
 
-// Apps are cage's GitHub Apps (ADR-002).
+// Apps are cage's GitHub Apps.
 type Apps struct {
 	Developer App `yaml:"developer"`
 	Reviewer  App `yaml:"reviewer"`
@@ -110,14 +108,13 @@ type Project struct {
 	// Repositories are the GitHub repositories the project works on, as owner/name.
 	Repositories []string `yaml:"repositories"`
 	// GitHub are the user and the Apps of this project. Every part reads
-	// them from here (ADR-054).
+	// them from here.
 	GitHub Who `yaml:"github"`
 	// Claude is the claude executable the agents run. Empty means the one
 	// in PATH.
 	Claude string `yaml:"claude"`
 	// AllowRead are more places, directories or files, that the agents of
-	// both roles may read in the sandbox, besides DefaultAllowRead
-	// (ADR-060). Each is absolute, or starts with ~/.
+	// both roles may read in the sandbox, besides DefaultAllowRead. Each is absolute, or starts with ~/.
 	AllowRead []string `yaml:"allow_read"`
 	// Env are environment variables for the agents of both roles. A
 	// role's own env adds to it, and wins for a name in both.
@@ -125,7 +122,7 @@ type Project struct {
 	// Developer and Reviewer are how the agents of the two roles run.
 	Developer Agents `yaml:"developer"`
 	Reviewer  Agents `yaml:"reviewer"`
-	// Planner is how the planner runs (ADR-061). Nil
+	// Planner is how the planner runs. Nil
 	// means the project has no planner.
 	Planner *Planner `yaml:"planner"`
 	// Gate is what the gate does besides its checks.
@@ -146,7 +143,7 @@ type Operator struct {
 // Gate is the project's settings of the gate.
 type Gate struct {
 	// Stops are local commands whose failure stops every pull request
-	// until they pass (ADR-064). They run outside the sandbox, as the
+	// until they pass. They run outside the sandbox, as the
 	// user, on a checkout of main.
 	Stops []gate.StopCommand `yaml:"stops"`
 	// TagprApp is read and ignored: cage 0.18.3 and 0.18.4 told tagpr's

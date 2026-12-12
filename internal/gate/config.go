@@ -24,8 +24,7 @@ type Config struct {
 	GitHub proxy.GitHubConfig `yaml:"github"`
 	// User is the login of the user, whose approval key changes need.
 	User string `yaml:"user"`
-	// Reviewer is the reviewer App's slug, without [bot]
-	// (ADR-054).
+	// Reviewer is the reviewer App's slug, without [bot].
 	Reviewer string `yaml:"reviewer"`
 	// App is the gate App's slug: its check runs are the gate's.
 	App string `yaml:"app"`
@@ -41,15 +40,13 @@ type Config struct {
 	// none. A relative path is relative to gate.yaml.
 	Policy string `yaml:"policy"`
 	// Tasks is the agent.yaml of the project's developers, whose state store
-	// says which head of a task's pull request may pass
-	// (ADR-057). Empty reads no tasks. A relative path
+	// says which head of a task's pull request may pass. Empty reads no tasks. A relative path
 	// is relative to gate.yaml.
 	Tasks string `yaml:"tasks,omitempty"`
 	// Interval is the time between rounds, 60s by default. Reads that have
 	// not changed cost no rate limit (conditional requests).
 	Interval string `yaml:"interval"`
-	// Stops are the commands whose failure stops every pull request
-	// (ADR-064), from cage.yaml's gate.stops. They need Tasks: they run
+	// Stops are the commands whose failure stops every pull request, from cage.yaml's gate.stops. They need Tasks: they run
 	// on a checkout from the project's base clone.
 	Stops []StopCommand `yaml:"stops,omitempty"`
 
@@ -132,7 +129,7 @@ var (
 
 // CheckWho checks the user's login and the Apps' slugs (field name to
 // slug) of a part's configuration. The slugs are written without [bot], and
-// none has a default (ADR-054).
+// none has a default.
 func CheckWho(user string, apps map[string]string) []error {
 	var errs []error
 	if !loginPattern.MatchString(user) {

@@ -19,7 +19,7 @@ const (
 	Developer Mover = "developer"
 	// CIPassed: the developer is woken, as for Developer, because CI passed
 	// on the heads it waits for CI on: a wake that moves the task on, and
-	// is not counted (ADR-081).
+	// is not counted.
 	CIPassed Mover = "ci-passed"
 	// CI: the CI check on the head has no result yet.
 	CI Mover = "ci"
@@ -29,8 +29,7 @@ const (
 	// change request is on an older commit; only the user lifts it.
 	User Mover = "user"
 	// Stuck: cage review gave up on the head; the task is review_stuck
-	// until the user's cage task retry, or a new push
-	// (ADR-059).
+	// until the user's cage task retry, or a new push.
 	Stuck Mover = "review-stuck"
 	// Merge: the reviewer approved the head; the gate and the merge (or the
 	// user's approval, which the gate asks for) are next.
@@ -40,8 +39,7 @@ const (
 	Done Mover = "done"
 )
 
-// Turn decides whose move a started task waits for, from its snapshot
-// (ADR-057). It lists only the others' turns, each
+// Turn decides whose move a started task waits for, from its snapshot. It lists only the others' turns, each
 // while they can still act: whatever it does not list is the developer's,
 // so that a state nobody thought of wakes the developer instead of
 // stalling. why says what decided it, for the log.
@@ -59,8 +57,7 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 		return Developer, "the pull request below it has ended, and its base is still that branch"
 	case waitsForCI(t, s.Pull):
 		// The developer ended while CI runs on this head: CI's result
-		// decides, before whether it is a draft
-		// (ADR-081). A conflict comes first: GitHub
+		// decides, before whether it is a draft. A conflict comes first: GitHub
 		// does not run a pull request's CI while it conflicts.
 		switch {
 		case s.Conflict:
@@ -115,7 +112,7 @@ func waitsForCI(t state.Task, p github.OpenPull) bool {
 }
 
 // TaskTurn decides whose move a started task waits for, from the turns of
-// its open pull requests (ADR-071):
+// its open pull requests:
 // the developer's if it is any one's; review_stuck if cage review gave up on
 // any; else the others' turn of the first. With none open, it is the
 // developer's, unless the task's pull requests have ended.
@@ -152,7 +149,7 @@ func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why
 		return Stuck, stuck
 	case ci != "":
 		// CI that passed on one pull request waits for the others' CI:
-		// the developer is woken once for a stack (ADR-081).
+		// the developer is woken once for a stack.
 		return CI, ci
 	case len(passed) > 0:
 		return CIPassed, strings.Join(passed, "; ")
@@ -160,8 +157,7 @@ func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why
 	return m, why
 }
 
-// Goal is the one message that wakes a developer
-// (ADR-057): the goal, in every wake, so that it is
+// Goal is the one message that wakes a developer: the goal, in every wake, so that it is
 // not lost to a long session's compaction, and the facts cage read, which
 // are not instructions. why is what made it the developer's turn.
 func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, user string) string {

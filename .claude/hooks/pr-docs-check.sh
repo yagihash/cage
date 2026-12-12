@@ -21,7 +21,6 @@ reason='Before opening this pull request, check whether its change needs updates
 - skills/ (cage-ops-init, cage-ops-setup, cage-ops-usage): commands, flags, configuration, operator workflows, and behaviour the operator relies on.
 - README.md: configuration (cage.yaml and the generated files), commands, setup.
 - docs/design.md and docs/roadmap.md (in Japanese): the design as built, and what is done.
-- docs/adr: a new decision needs an ADR draft (docs/adr/draft, in Japanese); a replaced one needs its Status line.
 - Help and usage strings, and shell completion (internal/cli/completion.go).
 Then run the same command again, starting with CAGE_DOCS_CHECKED=1 (as its first word).'
 jq -n --arg r "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'

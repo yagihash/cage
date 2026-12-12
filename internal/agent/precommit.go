@@ -1,13 +1,12 @@
 package agent
 
-// preCommitHook is the agents' pre-commit hook (ADR-012,
-// ADR-070): gitleaks scans the staged changes, and
+// preCommitHook is the agents' pre-commit hook: gitleaks scans the staged changes, and
 // a secret it finds stops the commit. Without gitleaks the commit stops
 // too: nothing is committed unscanned. It catches mistakes, not an agent
 // that means to leak: git commit --no-verify skips it. gitleaks reads the
 // repository's own .gitleaks.toml and .gitleaksignore, as for the user.
 const preCommitHook = `#!/bin/sh
-# cage: scan the staged changes for secrets (ADR-070).
+# cage: scan the staged changes for secrets.
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "cage: gitleaks (8.19 or later) is not on the agent's PATH, so nothing can be committed: tell the user" >&2
   exit 1

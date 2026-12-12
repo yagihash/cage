@@ -77,7 +77,7 @@ func js(v any) string {
 	return string(b)
 }
 
-// goodRoutes is a repository set up as ADR-009 and ADR-019 ask.
+// goodRoutes is a repository set up as cage asks.
 func goodRoutes() map[string]string {
 	return map[string]string{
 		"repos/o/r": js(map[string]any{"id": 10, "full_name": "o/r", "default_branch": "main", "allow_auto_merge": true, "owner": map[string]any{"id": 20}}),
@@ -293,7 +293,7 @@ func TestCheckCagesRepository(t *testing.T) {
 	}
 }
 
-// ADR-061: the planner's policy names no App, so that
+// The planner's policy names no App, so that
 // ghmint gives its default one, and gives read only; its App has no ID to
 // check.
 func TestCheckThePlanner(t *testing.T) {

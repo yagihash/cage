@@ -1,5 +1,5 @@
 // Package gate decides whether a pull request may be merged, and says what
-// is missing when it may not (ADR-009, ADR-029). It turns what GitHub says
+// is missing when it may not. It turns what GitHub says
 // about a pull request into facts, and leaves the decision to Rego: the
 // built-in rules in gate.rego, and the places a project adds.
 package gate
@@ -105,7 +105,7 @@ type PullRequest struct {
 	Requests   []ReviewRequest
 	Dismissals []Dismissal
 	// Talk is the reviews and comments in the timeline, in order: what
-	// cage review reads to tell how the review is going (ADR-031). The
+	// cage review reads to tell how the review is going. The
 	// gate does not decide on it.
 	Talk []Talk
 	// ChangedFiles is GitHub's count of changed files: Files must hold at
@@ -126,7 +126,7 @@ type PullRequest struct {
 	PlusOne, PlusOneLooked bool
 }
 
-// TaskState is what the gate reads of a cage task (ADR-057).
+// TaskState is what the gate reads of a cage task.
 type TaskState struct {
 	// Started: the task is running or pr_open, the states in which its
 	// pull request may be passed.
@@ -271,7 +271,7 @@ type input struct {
 	Stops                  []stop   `json:"stops"`
 }
 
-// change is one element of input.changes (ADR-041).
+// change is one element of input.changes.
 type change struct {
 	Path         string `json:"path"`
 	PreviousPath string `json:"previous_path"`
