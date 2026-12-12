@@ -113,7 +113,7 @@ func Name(w string) string {
 // form is the form of File this cage writes. One of an older form is read
 // as empty, and the streams are read again: its reports have the time of
 // their stream's file, which says nothing of which is newer
-// (ADR-20261212T182804Z-fc56e9b1).
+// (ADR-093).
 const form = 1
 
 // State is what the dispatcher keeps in File.
