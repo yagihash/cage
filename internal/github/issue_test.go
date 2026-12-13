@@ -94,3 +94,23 @@ func TestPublishIssueCreatesAndReportsAPinFailure(t *testing.T) {
 		t.Error("a body GitHub refuses was sent")
 	}
 }
+
+// A full page without the report is an error, not a second issue; a body that
+// differs only in line endings is not written again.
+func TestPublishIssueFullPageAndLineEndings(t *testing.T) {
+	testenv.NeedsPorts(t)
+	f := &fakeIssues{canPin: true, pinned: true}
+	for i := range pageMax {
+		f.issues = append(f.issues, map[string]any{"number": 100 + i, "title": "t", "node_id": "N"})
+	}
+	srv := httptest.NewServer(f.handler(t))
+	defer srv.Close()
+	g := ciGitHub(t, srv)
+	if _, err := g.PublishIssue(t.Context(), repo, "bot[bot]", "report", "b"); err == nil || f.created != 0 {
+		t.Errorf("err = %v, created %d", err, f.created)
+	}
+	f.issues = []map[string]any{{"number": 3, "title": "report ", "html_url": "u", "body": "a\r\nb", "node_id": "N3"}}
+	if is, err := g.PublishIssue(t.Context(), repo, "bot[bot]", "report", "a\nb\n"); err != nil || is.Number != 3 || len(f.patched) != 0 || f.pinCalls != 0 {
+		t.Errorf("issue = %+v, %v; %+v", is, err, f)
+	}
+}

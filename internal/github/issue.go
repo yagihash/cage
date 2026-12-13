@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // MaxIssueBody is what GitHub keeps of an issue's body: 65536 characters.
@@ -35,7 +36,8 @@ func (e *PinError) Unwrap() error { return e.Err }
 // its title and its author together, so that another person's issue of the
 // same title is never written over; an issue that was closed is not
 // reopened, and a new one is opened (the closed one is the user's way to
-// start again). The pin is tried on the issue each time, as the user may
+// start again). Two publishes at once may each open one: the caller runs
+// one at a time. The pin is tried on the issue each time, as the user may
 // have unpinned it; its failure comes back as a *PinError, with the Issue.
 func (g *Client) PublishIssue(ctx context.Context, repo, author, title, body string) (Issue, error) {
 	if len([]rune(body)) > MaxIssueBody {
@@ -49,7 +51,7 @@ func (g *Client) PublishIssue(ctx context.Context, repo, author, title, body str
 		NodeID string `json:"node_id"`
 		PR     any    `json:"pull_request"`
 	}
-	q := url.Values{"state": {"open"}, "creator": {author}, "per_page": {strconv.Itoa(pageMax)}}
+	q := url.Values{"state": {"open"}, "creator": {author}, "sort": {"created"}, "direction": {"asc"}, "per_page": {strconv.Itoa(pageMax)}}
 	if err := g.Do(ctx, repo, http.MethodGet, "/repos/"+repo+"/issues?"+q.Encode(), nil, &found); err != nil {
 		return Issue{}, err
 	}
@@ -58,10 +60,15 @@ func (g *Client) PublishIssue(ctx context.Context, repo, author, title, body str
 	var have string
 	var ok bool
 	for _, f := range found {
-		if f.PR == nil && f.Title == title {
+		if f.PR == nil && strings.TrimSpace(f.Title) == strings.TrimSpace(title) {
 			is, node, have, ok = Issue{Number: f.Number, URL: f.URL}, f.NodeID, f.Body, true
 			break
 		}
+	}
+	if !ok && len(found) >= pageMax {
+		// Oldest first, so the report is on the first page unless the
+		// author has that many older issues: not found is then not known.
+		return Issue{}, fmt.Errorf("%s has %d open issues or pull requests by %s, and none is %q", repo, pageMax, author, title)
 	}
 	switch {
 	case !ok:
@@ -74,7 +81,7 @@ func (g *Client) PublishIssue(ctx context.Context, repo, author, title, body str
 			return Issue{}, err
 		}
 		is, node = Issue{Number: made.Number, URL: made.URL}, made.NodeID
-	case have != body:
+	case normalize(have) != normalize(body):
 		if err := g.Do(ctx, repo, http.MethodPatch, "/repos/"+repo+"/issues/"+strconv.Itoa(is.Number), map[string]string{"body": body}, nil); err != nil {
 			return is, err
 		}
@@ -118,4 +125,10 @@ func (g *Client) pinIssue(ctx context.Context, repo, node string) error {
 		return errors.New(out.Errors[0].Message)
 	}
 	return nil
+}
+
+// normalize makes a body comparable with what GitHub keeps: its line
+// endings are LF or CRLF as the last edit made them.
+func normalize(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
 }
