@@ -86,6 +86,9 @@ type Dispatcher struct {
 	Probe func(ctx context.Context, dir string) error
 	// Now is the clock; nil is time.Now. A variable for tests.
 	Now func() time.Time
+	// Events, when set, runs a round as soon as GitHub tells that a pull
+	// request of a started task changed. The interval stays.
+	Events *Events
 
 	usage     *quota.State // what was read of the usage; nil until the first round
 	usageHold string       // the hold last logged, to log each one once
@@ -101,6 +104,11 @@ type Dispatcher struct {
 // logged and tried again; GitHub's rate limit makes the loop wait for the
 // limit to reset. It fails only if the config cannot be read at the start.
 func (d *Dispatcher) Run(ctx context.Context) error {
+	var wake <-chan struct{}
+	if d.Events != nil {
+		wake = d.Events.Wake()
+		defer d.Events.Close()
+	}
 	for {
 		err := d.Round(ctx)
 		if d.last == nil {
@@ -121,9 +129,35 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(wait):
+		case <-wakeOf(wake, err):
+			// A change comes with others (a check suite, a review): the
+			// round waits for them, and takes them all.
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(eventGap):
+			}
+			select {
+			case <-wake:
+			default:
+			}
 		}
 	}
 }
+
+// wakeOf is the channel of events, but none while GitHub's rate limit holds
+// the loop: an event must not run a round inside the window.
+func wakeOf(wake <-chan struct{}, err error) <-chan struct{} {
+	var limit *gate.RateLimitError
+	if errors.As(err, &limit) {
+		return nil
+	}
+	return wake
+}
+
+// eventGap is how long a round waits after an event, for the events that
+// follow it.
+const eventGap = 2 * time.Second
 
 // config reads the config of this round. Of what it says, only developers
 // and interval take effect without a restart: the reviewer and the user
@@ -621,6 +655,13 @@ func (d *Dispatcher) recordPulls(ctx context.Context, tasks []state.Task) {
 		for _, p := range open {
 			out = append(out, state.OpenPull{Task: t.Name, Number: p.Number, Title: p.Title, Draft: p.Draft, URL: p.URL})
 		}
+	}
+	if d.Events != nil && !stale { // a task not read keeps its subscriptions
+		var numbers []int
+		for _, p := range out {
+			numbers = append(numbers, p.Number)
+		}
+		d.Events.Sync(ctx, numbers)
 	}
 	at := time.Now()
 	if stale && !old.At.IsZero() {
