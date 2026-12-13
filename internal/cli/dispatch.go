@@ -117,6 +117,9 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Log:      log,
 		DryRun:   *dryRun,
 	}
+	if cfg.EventsOn() && !*dryRun {
+		d.Events = &dispatch.Events{Source: ghEvents{env: env}, Repo: cfg.Repository, Log: log}
+	}
 	if a, ok := actor.(*AgentActor); ok {
 		a.Ended = d.Ended
 		// A pause file left by a cage that died as it stopped would pause

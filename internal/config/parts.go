@@ -198,7 +198,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	dispatchCfg := dispatch.Config{
 		Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
 		Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
-		Usage: w.Root.Usage,
+		Usage: w.Root.Usage, Events: p.Events,
 	}
 	if p.Planner != nil {
 		ps.Planner = filepath.Join(dir, "agent-planner.yaml")

@@ -132,6 +132,11 @@ type Project struct {
 	Report *Report `yaml:"report"`
 	// Gate is what the gate does besides its checks.
 	Gate Gate `yaml:"gate"`
+	// Events is whether dispatch runs a round at once when GitHub tells
+	// that a pull request of a task changed (GitHub's event subscriptions,
+	// a preview; dispatch makes them with the user's gh login). Nil means
+	// yes; false leaves it to the interval alone.
+	Events *bool `yaml:"events"`
 	// Operator is what the user lets the operator do in their place.
 	Operator Operator `yaml:"operator"`
 }

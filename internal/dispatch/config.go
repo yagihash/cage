@@ -31,6 +31,7 @@ const DefaultDevelopers = 2
 //	user: yagihash             # the user's GitHub login
 //	developers: 2              # optional; how many developers run at once
 //	interval: 60s              # optional; the time between rounds
+//	events: true               # optional; run a round at once when GitHub tells a task's pull request changed (set at start)
 //	usage: {five_hour: 95, seven_day: 98}   # optional; the percent of a window at which every agent is held
 //
 // The file is read again each round. Of what it says, developers,
@@ -55,6 +56,10 @@ type Config struct {
 	Developers *int `yaml:"developers"`
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
+	// Events turns on GitHub's event subscriptions (a preview): dispatch
+	// runs a round as soon as a pull request of a task changes, besides the
+	// interval. Nil means on. It is what the dispatcher started with.
+	Events *bool `yaml:"events,omitempty"`
 	// Usage is, by window of the Claude account's usage, the percent at
 	// which the agents are held. A window it
 	// leaves out takes quota.DefaultLimits.
@@ -179,6 +184,9 @@ func (c Config) MaxDevelopers() int {
 	}
 	return *c.Developers
 }
+
+// EventsOn reports whether the event subscriptions are used.
+func (c Config) EventsOn() bool { return c.Events == nil || *c.Events }
 
 // IntervalDuration is Interval, parsed.
 func (c Config) IntervalDuration() time.Duration { return c.interval }

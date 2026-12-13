@@ -447,3 +447,30 @@ func TestWritePartsWithAReport(t *testing.T) {
 		t.Errorf("report = %+v, %v", r, err)
 	}
 }
+
+// cage.yaml's events goes to dispatch.yaml; it is on when cage.yaml says nothing.
+func TestWritePartsWithEvents(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{{"", true}, {"events: false\n", false}, {"events: true\n", true}} {
+		dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+tc.line+agents)
+		writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+		w, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmp, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := dispatch.LoadConfig(ps.Dispatch)
+		if err != nil || d.EventsOn() != tc.want {
+			t.Errorf("%q: events on = %v, %v", tc.line, d.EventsOn(), err)
+		}
+	}
+}

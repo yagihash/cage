@@ -129,6 +129,7 @@ gate:                                # optional (see below)
     - {name: main-ci, command: [scripts/main-ci-ok.sh], every: 10m}
     - {name: regress, command: [make, regress], on_main: true, timeout: 1h}
   user_review: guards                # optional: ask you only for ghmint's policies and the CI workflow (see below)
+events: false                       # optional: no GitHub event subscriptions; dispatch reads on the interval alone (on by default; needs gh)
 operator: {approve: true}            # optional: the operator reviews cage's pull requests in your place (see below)
 ```
 
