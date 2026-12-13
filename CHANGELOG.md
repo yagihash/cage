@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.4](https://github.com/yagihash/cage/compare/v0.19.3...v0.19.4) - 2026-12-13
+
+### Bug Fixes
+- fix(dispatch): read a question left in the report by @yagihash in https://github.com/yagihash/cage/pull/343
+
 ## [v0.19.3](https://github.com/yagihash/cage/compare/v0.19.2...v0.19.3) - 2026-12-13
 
 ### Features
