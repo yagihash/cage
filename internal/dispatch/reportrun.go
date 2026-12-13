@@ -74,7 +74,7 @@ func (d *Dispatcher) ArmReport(ctx context.Context) error {
 		return nil
 	}
 	r := d.Report
-	if r == nil {
+	if r == nil || r.Every <= 0 {
 		return d.Store.DropTimers(ctx, "", KindReport)
 	}
 	tm, ok, err := d.Store.TimerOf(ctx, KindReport, "")
@@ -86,7 +86,11 @@ func (d *Dispatcher) ArmReport(ctx context.Context) error {
 	}
 	due := d.now().Add(firstReportDelay)
 	if ok && !tm.Due.IsZero() {
+		// A shorter interval is not kept waiting for the old time.
 		due = tm.Due
+		if soon := d.now().Add(r.Every); soon.Before(due) {
+			due = soon
+		}
 	}
 	_, err = d.Store.SetTimer(ctx, state.Timer{Kind: KindReport, Due: due, Every: r.Every})
 	return err
@@ -155,7 +159,13 @@ func (d *Dispatcher) report(ctx context.Context) error {
 			in.Analysis = &a
 		}
 	}
-	issue, err := r.Publisher.Publish(ctx, r.Title, RenderReport(in))
+	body := RenderReport(in)
+	if rs := []rune(body); len(rs) > github.MaxIssueBody {
+		// Past what GitHub keeps of an issue: the lists are capped, so this
+		// is the last resort, and cuts the end.
+		body = string(rs[:github.MaxIssueBody-100]) + "\n\n… (cut: too long for an issue)"
+	}
+	issue, err := r.Publisher.Publish(ctx, r.Title, body)
 	var pin *github.PinError
 	if errors.As(err, &pin) {
 		d.Log.Warn("the report issue is not pinned: pin it by hand once, or give the token the right to", "issue", issue.URL, "err", pin)
@@ -167,6 +177,9 @@ func (d *Dispatcher) report(ctx context.Context) error {
 }
 
 func readMark(dir string) time.Time {
+	if dir == "" {
+		return time.Time{}
+	}
 	b, err := os.ReadFile(filepath.Join(dir, markFile))
 	if err != nil {
 		return time.Time{}

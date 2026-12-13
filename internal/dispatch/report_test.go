@@ -25,7 +25,7 @@ func TestRenderReport(t *testing.T) {
 	a := &Analysis{
 		Summary: "On track.",
 		Goals: []GoalLine{
-			{Goal: "ship A", Tasks: []string{"t-run", "invented"}, PRs: []int{9}, Note: "going well"},
+			{Goal: "ship A", Tasks: []string{"t-run", "invented"}, PRs: []int{9, 99999, -3}, Note: "going well ![x](u) `c` #1"},
 			{Goal: "ship B"},
 		},
 		OffGoal: []OffGoal{{Task: "t-wait", Why: "cleanup"}, {Task: "t-merged", Why: "ended"}},
@@ -35,7 +35,7 @@ func TestRenderReport(t *testing.T) {
 		"## Needs you", "- `t-q` asks: design question: which way?", "- `t-stuck` stuck: review stuck", "o/r#9",
 		"- `t-run` runs: running", "waiting, number 1 in the queue", "waiting, blocked by",
 		"- `t-new` new merge @\u200beveryone (o/r#5)",
-		"- ship A: toward it: `t-run`, o/r#9", "  - going well",
+		"- ship A: toward it: `t-run`, o/r#9", "  - going well !(x)(u) 'c' #\u200b1",
 		"- ship B: **no task or pull request goes toward it**",
 		"- `t-wait`: cleanup", "- `t-lost`: the judgment did not place it",
 	} {
@@ -43,7 +43,7 @@ func TestRenderReport(t *testing.T) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
 	}
-	for _, not := range []string{"old merge", "invented", "t-gone", "t-merged"} {
+	for _, not := range []string{"old merge", "invented", "99999", "#-3", "t-gone", "t-merged"} {
 		if strings.Contains(got, not) {
 			t.Errorf("%q is in:\n%s", not, got)
 		}

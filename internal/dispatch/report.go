@@ -69,8 +69,13 @@ func clean(s string) string {
 	if utf8.RuneCountInString(s) > reportMaxText {
 		s = string([]rune(s)[:reportMaxText]) + "…"
 	}
-	return strings.ReplaceAll(s, "@", "@\u200b")
+	// Nothing in it is Markdown, a link, a mention or a reference to another
+	// issue: the text is the model's or an agent's, and a report is read
+	// where all of those act.
+	return markdownless.Replace(s)
 }
+
+var markdownless = strings.NewReplacer("@", "@\u200b", "#", "#\u200b", "`", "'", "<", "‹", ">", "›", "[", "(", "]", ")")
 
 func prs(repo string, t state.Task) string {
 	var out []string
@@ -171,6 +176,12 @@ func RenderReport(in ReportInput) string {
 			known[t.Name] = true
 		}
 		placed := map[string]bool{}
+		ours := map[int]bool{}
+		for _, t := range in.Tasks {
+			for n := range t.ReadyHeads {
+				ours[n] = true
+			}
+		}
 		line("\n## Goals")
 		for _, g := range a.Goals[:min(len(a.Goals), reportMaxLines)] {
 			var refs []string
@@ -181,8 +192,14 @@ func RenderReport(in ReportInput) string {
 					placed[n] = true
 				}
 			}
+			// Nor is a pull request number that no task has.
 			for _, n := range g.PRs {
-				refs = append(refs, fmt.Sprintf("%s#%d", in.Repo, n))
+				if ours[n] {
+					refs = append(refs, fmt.Sprintf("%s#%d", in.Repo, n))
+				}
+			}
+			if len(refs) > reportMaxLines {
+				refs = append(refs[:reportMaxLines], "…")
 			}
 			status := "toward it: " + strings.Join(refs, ", ")
 			if len(refs) == 0 {
@@ -193,24 +210,27 @@ func RenderReport(in ReportInput) string {
 				line("  - %s", clean(g.Note))
 			}
 		}
+		more(len(a.Goals))
 		line("\n## Tasks that go toward no goal")
-		var off int
+		var off []string
 		for _, o := range a.OffGoal {
 			if known[o.Task] && !placed[o.Task] {
-				off++
 				placed[o.Task] = true
-				line("- `%s`: %s", o.Task, clean(o.Why))
+				off = append(off, fmt.Sprintf("- `%s`: %s", o.Task, clean(o.Why)))
 			}
 		}
 		for _, t := range slices.Concat(attention, live) {
 			if !placed[t.Name] {
-				off++
-				line("- `%s`: the judgment did not place it", t.Name)
+				off = append(off, fmt.Sprintf("- `%s`: the judgment did not place it", t.Name))
 			}
 		}
-		if off == 0 {
+		if len(off) == 0 {
 			line("None.")
 		}
+		for _, l := range off[:min(len(off), reportMaxLines)] {
+			line("%s", l)
+		}
+		more(len(off))
 	}
 	return b.String()
 }
