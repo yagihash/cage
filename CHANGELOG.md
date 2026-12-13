@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.3](https://github.com/yagihash/cage/compare/v0.19.2...v0.19.3) - 2026-12-13
+
+### Features
+- feat(notice): user_review notices when a PR waits for the user by @yagihash in https://github.com/yagihash/cage/pull/341
+
 ## [v0.19.2](https://github.com/yagihash/cage/compare/v0.19.1...v0.19.2) - 2026-12-13
 
 ### Features
