@@ -635,6 +635,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 		// Back to form 15: the ready head was the task's.
 		// Back to form 16: no stop of a run was kept.
 		"ALTER TABLE tasks DROP COLUMN ci_since",
+		"DROP TABLE timers",
 		"ALTER TABLE task_pulls DROP COLUMN ci_head",
 		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
@@ -976,6 +977,7 @@ func TestUpgradeKeepsTheReadyHead(t *testing.T) {
 	for _, q := range []string{
 		// Back to form 16: no stop of a run was kept.
 		"ALTER TABLE tasks DROP COLUMN ci_since",
+		"DROP TABLE timers",
 		"ALTER TABLE task_pulls DROP COLUMN ci_head",
 		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
@@ -1314,6 +1316,7 @@ func TestTheStoreKeepsTheCageVersion(t *testing.T) {
 		// Back to form 15: the ready head was the task's.
 		// Back to form 16: no stop of a run was kept.
 		"ALTER TABLE tasks DROP COLUMN ci_since",
+		"DROP TABLE timers",
 		"ALTER TABLE task_pulls DROP COLUMN ci_head",
 		"ALTER TABLE wakes DROP COLUMN stopped",
 		"DROP TABLE task_pulls",
