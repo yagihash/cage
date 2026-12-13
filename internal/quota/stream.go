@@ -125,6 +125,21 @@ func lineTime(line []byte) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// ProbeFile is the stream of the last usage probe (dispatch.KindUsageProbe),
+// in the directory of the developers' streams, which Scan reads with them.
+// It does not match a task's stream (<task>-<time>.jsonl), so no task shows
+// it as its run.
+const ProbeFile = "usage-probe.jsonl"
+
+// Reports returns the last report of each window in the stream at path.
+func Reports(path string) (map[string]Window, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	return readStream(path, fi.ModTime())
+}
+
 // readStream returns the last report of each window in the stream at path.
 // A report has the time claude wrote it: its line's written_at, else the
 // time of the last line before it that has one. Without either, it has mod,

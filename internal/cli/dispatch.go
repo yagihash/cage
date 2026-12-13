@@ -110,6 +110,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Pulls:    gh,
 		PullsDir: ac.StateDir(),
 		Sessions: filepath.Join(ac.StateDir(), "sessions"),
+		Probe:    usageProbe(cfg.Agent),
 		Cleaner:  taskCleaner{agent: ac, store: store},
 		GitHub:   gh,
 		Repo:     cfg.Repository,

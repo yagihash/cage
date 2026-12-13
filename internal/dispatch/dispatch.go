@@ -81,6 +81,11 @@ type Dispatcher struct {
 	// Claude account's usage from what was written there since the last, and keeps it in quota.File in
 	// PullsDir. Empty reads none, and holds nothing.
 	Sessions string
+	// Probe asks claude for one small answer, and writes its stream as
+	// usage-probe.jsonl in dir (the Sessions), where the usage is read
+	// from. It runs while the agents are held for the usage, every
+	// UsageProbeEvery (KindUsageProbe). Nil probes nothing.
+	Probe func(ctx context.Context, dir string) error
 	// Now is the clock; nil is time.Now. A variable for tests.
 	Now func() time.Time
 
@@ -88,6 +93,7 @@ type Dispatcher struct {
 	usageHold string       // the hold last logged, to log each one once
 
 	timersLeft bool // a timer stayed due after the last round's timers
+	usageHeld  bool // the last round held every agent for the account's usage
 
 	last   *Config   // the last config that was read well
 	first  [9]string // what the first one fixed (Config.fixed)
@@ -170,7 +176,8 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// While the account's usage is past a limit, no agent starts: no
 	// developer is started or woken, and the planner is not started. A
 	// developer that runs goes on to its end.
-	held := d.checkUsage(cfg)
+	held := d.checkUsage(ctx, cfg)
+	d.usageHeld = held
 	// What is shown on the screen is read after the round's work, and a
 	// failure of it (the rate limit too) never stops the round.
 	defer d.recordPulls(ctx, tasks)

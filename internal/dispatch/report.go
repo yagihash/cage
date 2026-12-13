@@ -45,6 +45,8 @@ type OffGoal struct {
 const (
 	reportMaxLines = 40
 	reportMaxText  = 300
+	// reportMaxSummary is longer: it is the one thing the user is asked to read.
+	reportMaxSummary = 1500
 )
 
 // ReportInput is what a report is made of.
@@ -64,10 +66,13 @@ type ReportInput struct {
 
 // clean makes a line of text that is not the reader's to trust safe to put
 // in the body: one line, short, and no @ that would notify someone.
-func clean(s string) string {
+func clean(s string) string { return cleanTo(s, reportMaxText) }
+
+// cleanTo is clean with the length that the text may have.
+func cleanTo(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) > reportMaxText {
-		s = string([]rune(s)[:reportMaxText]) + "…"
+	if utf8.RuneCountInString(s) > n {
+		s = string([]rune(s)[:n]) + "…"
 	}
 	// Nothing in it is Markdown, a link, a mention or a reference to another
 	// issue: the text is the model's or an agent's, and a report is read
@@ -75,16 +80,31 @@ func clean(s string) string {
 	return markdownless.Replace(s)
 }
 
-var markdownless = strings.NewReplacer("@", "@\u200b", "#", "#\u200b", "`", "'", "<", "‹", ">", "›", "[", "(", "]", ")")
+var markdownless = strings.NewReplacer("@", "@\u200b", "#", "#\u200b", "`", "'", "<", "‹", ">", "›", "[", "(", "]", ")",
+	"://", ":\u200b//", "www.", "www\u200b.", "*", "\\*", "_", "\\_", "~", "\\~", "|", "\\|")
 
-func prs(repo string, t state.Task) string {
-	var out []string
-	for n := range t.ReadyHeads {
-		if n > 0 {
-			out = append(out, fmt.Sprintf("%s#%d", repo, n))
+// pullNumbers are the pull requests the task has shown: those it ended as
+// ready on, and those it waits for CI on.
+func pullNumbers(t state.Task) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, m := range []map[int]string{t.ReadyHeads, t.CIHeads} {
+		for n := range m {
+			if n > 0 && !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+func prs(repo string, t state.Task) string {
+	var out []string
+	for _, n := range pullNumbers(t) {
+		out = append(out, fmt.Sprintf("%s#%d", repo, n))
+	}
 	if len(out) == 0 {
 		return ""
 	}
@@ -100,10 +120,10 @@ func RenderReport(in ReportInput) string {
 			line("- … and %d more", n-reportMaxLines)
 		}
 	}
-	line("_Updated %s by cage; it is written again every %s. Do not edit: the next run replaces this text._\n", in.Now.UTC().Format("2006-01-02 15:04 MST"), in.Every)
+	line("_Updated %s by cage; it is written again every %s. Do not edit: the next run replaces this text._\n", in.Now.UTC().Format("2006-01-02 15:04 MST"), every(in.Every))
 
 	if in.Analysis != nil && in.Analysis.Summary != "" {
-		line("%s\n", clean(in.Analysis.Summary))
+		line("%s\n", cleanTo(in.Analysis.Summary, reportMaxSummary))
 	}
 	if in.Failed != "" {
 		line("> The judgment against the goals is missing this time: %s\n", clean(in.Failed))
@@ -178,7 +198,7 @@ func RenderReport(in ReportInput) string {
 		placed := map[string]bool{}
 		ours := map[int]bool{}
 		for _, t := range in.Tasks {
-			for n := range t.ReadyHeads {
+			for _, n := range pullNumbers(t) {
 				ours[n] = true
 			}
 		}
@@ -233,4 +253,16 @@ func RenderReport(in ReportInput) string {
 		more(len(off))
 	}
 	return b.String()
+}
+
+// every writes an interval as a person would: 6h, not 6h0m0s.
+func every(d time.Duration) string {
+	s := d.String()
+	if t, ok := strings.CutSuffix(s, "m0s"); ok {
+		s = t + "m"
+	}
+	if t, ok := strings.CutSuffix(s, "h0m"); ok {
+		s = t + "h"
+	}
+	return s
 }

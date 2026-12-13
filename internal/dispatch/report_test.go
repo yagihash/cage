@@ -58,3 +58,21 @@ func TestRenderReportWithoutAnalysis(t *testing.T) {
 		t.Errorf("report:\n%s", got)
 	}
 }
+
+func TestEveryIsWrittenAsAPersonWould(t *testing.T) {
+	for d, want := range map[time.Duration]string{6 * time.Hour: "6h", 10 * time.Minute: "10m", 90 * time.Minute: "1h30m", 24 * time.Hour: "24h"} {
+		if got := every(d); got != want {
+			t.Errorf("every(%s) = %s, want %s", d, got, want)
+		}
+	}
+}
+
+// Text from an agent or the model cannot become a link, a mention or a style.
+func TestCleanDefusesWhatGitHubRenders(t *testing.T) {
+	got := clean("see https://evil.example/x www.evil.example *b* _i_ ~s~ a|b @all #1 [x](u) <b>")
+	for _, bad := range []string{"https://", "www.", "@all", "#1", "](", "<b>"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q is in %q", bad, got)
+		}
+	}
+}

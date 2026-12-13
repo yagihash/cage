@@ -96,7 +96,7 @@ func TestAReportWithoutJudgmentIsStillWritten(t *testing.T) {
 	*clock = clock.Add(time.Minute)
 	r.round(t)
 	r.d.WaitReports()
-	if len(pub.bodies) != 1 || !strings.Contains(pub.bodies[0], "missing this time: no answer") {
+	if len(pub.bodies) != 1 || !strings.Contains(pub.bodies[0], "missing this time: the model's run gave no answer") {
 		t.Fatalf("bodies %q", pub.bodies)
 	}
 	if readMark(r.d.Report.Dir).IsZero() {
@@ -125,5 +125,36 @@ func TestArmReportDropsTheTimerWhenReportIsOff(t *testing.T) {
 	}
 	if _, ok, _ := r.store.TimerOf(ctx, KindReport, ""); ok {
 		t.Error("the timer stayed")
+	}
+}
+
+// A dry run leaves the timer; a hold on the account's usage asks the model for
+// nothing, and the report says so; what went wrong stays out of the issue.
+func TestReportUnderADryRunAndAHold(t *testing.T) {
+	r, rep, pub, clock := reportRig(t)
+	runner := r.d.Report
+	*clock = clock.Add(firstReportDelay)
+	r.d.Report = nil
+	r.d.DryRun = true
+	r.round(t)
+	r.d.DryRun = false
+	if _, ok, _ := r.store.TimerOf(ctx, KindReport, ""); !ok {
+		t.Fatal("a dry run dropped the timer")
+	}
+	r.d.Report = runner
+	if err := r.d.report(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	<-pub.done
+	if rep.tasks != 0 || !strings.Contains(pub.bodies[0], "usage is held") {
+		t.Errorf("reporter %+v, body %q", rep, pub.bodies[0])
+	}
+	rep.err = errors.New("/Users/me/secret failed")
+	if err := r.d.report(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	<-pub.done
+	if b := pub.bodies[1]; strings.Contains(b, "/Users/me") || !strings.Contains(b, "gave no answer") {
+		t.Errorf("body %q", b)
 	}
 }
