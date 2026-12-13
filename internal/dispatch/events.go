@@ -3,19 +3,26 @@ package dispatch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/yagihash/cage/internal/gate"
 )
 
-// EventSource is GitHub's event subscriptions (gate.GitHub).
+// EventSource is GitHub's event subscriptions (a preview), as far as
+// dispatch needs them. cli's ghEvents is its one implementation, which runs
+// gh: GitHub opens the preview to the GitHub CLI's own requests only. The
+// first one, over REST and SSE with gate.GitHub, is in the history of the
+// branch that added this (feat/event-subscriptions), for the day cage's own
+// client is let in.
 type EventSource interface {
-	Subscribe(ctx context.Context, repo string, n int) (gate.Subscription, error)
-	Unsubscribe(ctx context.Context, repo, id string) error
-	Stream(ctx context.Context, repo, eventsURL string, fn func(gate.Event)) error
+	// Subscribe makes the subscription of pull request n of repo, or gets
+	// the one that exists, and returns its ID.
+	Subscribe(ctx context.Context, repo string, n int) (id string, err error)
+	// Listen calls fn for each event of the subscription until ctx is done,
+	// or the stream ends (the subscription ran out) or fails.
+	Listen(ctx context.Context, id string, fn func()) error
+	// Unsubscribe deletes the subscription.
+	Unsubscribe(ctx context.Context, id string) error
 }
 
 // Events lets GitHub tell dispatch that a pull request changed, so a round
@@ -32,7 +39,8 @@ type Events struct {
 	Repo   string
 	Log    *slog.Logger
 	// Retry is how long to wait after a failure of a subscription or its
-	// stream; zero means 1 minute.
+	// stream (GitHub refuses one that is not allowed, or past the limit of
+	// 100); zero means 5 minutes.
 	Retry time.Duration
 
 	wake chan struct{}
@@ -101,36 +109,49 @@ func (e *Events) retry() time.Duration {
 	if e.Retry > 0 {
 		return e.Retry
 	}
-	return time.Minute
+	return 5 * time.Minute
 }
 
 // keep holds the subscription of pull request n until ctx is done: it
-// subscribes, reads the stream, and subscribes again when the stream ends or
-// the subscription runs out.
+// subscribes, listens, and does so again when the listening ends (the
+// subscription lasts 24 hours). A failure is logged once, and tried again
+// after Retry: the interval serves the pull request meanwhile.
 func (e *Events) keep(ctx context.Context, n int) {
 	log := e.Log.With("pull", n)
 	var failed string // what was last logged, to log each failure once
 	first := true
 	for ctx.Err() == nil {
-		sub, err := e.Source.Subscribe(ctx, e.Repo, n)
+		id, err := e.Source.Subscribe(ctx, e.Repo, n)
 		if err == nil {
-			if failed != "" {
-				log.Info("the event subscription works again")
-				failed = ""
+			if !first {
+				// A change may have come while nothing listened: a round reads it.
+				e.signal()
 			}
-			var expired bool
-			expired, err = e.read(ctx, sub, !first)
 			first = false
-			e.drop(n, sub)
-			if err == nil && !expired && ctx.Err() == nil && !sleep(ctx, streamGap) {
-				return // a stream that ends at once is not asked again at once
+			start := time.Now()
+			err = e.Source.Listen(ctx, id, e.signal)
+			e.drop(n, id)
+			switch {
+			case ctx.Err() != nil:
+			case time.Since(start) < minListen:
+				// A listening that ends at once (or fails) is not started again
+				// at once, and does not count as working.
+				if err == nil {
+					err = errors.New("the listening ended at once")
+				}
+			default:
+				if failed != "" {
+					log.Info("the event subscription works again")
+					failed = ""
+				}
+				err = nil
 			}
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			if msg := errMsg(err); msg != failed {
+			if msg := err.Error(); msg != failed {
 				failed = msg
 				log.Warn("no event subscription; the interval serves the pull request until it works", "err", err)
 			}
@@ -141,36 +162,8 @@ func (e *Events) keep(ctx context.Context, n int) {
 	}
 }
 
-func errMsg(err error) string {
-	var se *gate.SubscribeError
-	if errors.As(err, &se) {
-		return fmt.Sprint(se.Status)
-	}
-	return err.Error()
-}
-
-// read reads the stream of sub until it ends or sub expires (a little
-// before, so that none is missed).
-func (e *Events) read(ctx context.Context, sub gate.Subscription, again bool) (expired bool, err error) {
-	rctx := ctx
-	if !sub.ExpiresAt.IsZero() {
-		var cancel context.CancelFunc
-		rctx, cancel = context.WithDeadline(ctx, sub.ExpiresAt.Add(-5*time.Minute))
-		defer cancel()
-	}
-	if again {
-		// A change may have come while there was no stream: a round reads it.
-		e.signal()
-	}
-	err = e.Source.Stream(rctx, e.Repo, sub.EventsURL, func(gate.Event) { e.signal() })
-	if rctx.Err() != nil && ctx.Err() == nil {
-		return true, nil // it ran out: subscribe again
-	}
-	return false, err
-}
-
-// streamGap is the wait after a stream that ended without a failure.
-const streamGap = 5 * time.Second
+// minListen is how long a listening must last to count as working.
+const minListen = time.Minute
 
 func (e *Events) signal() {
 	select {
@@ -181,7 +174,7 @@ func (e *Events) signal() {
 
 // drop deletes the subscription of a pull request that is no more watched.
 // One that stays for a stream that only ended is the same when it is made again.
-func (e *Events) drop(n int, sub gate.Subscription) {
+func (e *Events) drop(n int, id string) {
 	e.mu.Lock()
 	_, kept := e.subs[n]
 	e.mu.Unlock()
@@ -190,7 +183,7 @@ func (e *Events) drop(n int, sub gate.Subscription) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := e.Source.Unsubscribe(ctx, e.Repo, sub.ID); err != nil {
+	if err := e.Source.Unsubscribe(ctx, id); err != nil {
 		e.Log.Warn("cannot delete the event subscription", "pull", n, "err", err)
 	}
 }

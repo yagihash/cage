@@ -75,11 +75,10 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	stderr := &lockedWriter{w: env.Stderr}
 	log := newLogger(stderr).With("component", "dispatch")
 	busy := func(name string) (bool, error) { return developerRuns(ac, name) }
-	raw := &gate.GitHub{
+	gh := github.New(&gate.GitHub{
 		Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
 		CIApp: "github-actions", CICheck: "ci-ok", Log: log,
-	}
-	gh := github.New(raw)
+	})
 	var actor dispatch.Actor = dispatch.LogActor{Log: log}
 	dispatchBusy := busy
 	if !*dryRun {
@@ -119,9 +118,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		DryRun:   *dryRun,
 	}
 	if cfg.EventsOn() && !*dryRun {
-		// The user's gh login makes the subscriptions here, in dispatch,
-		// which runs outside the sandbox: no agent gets the token.
-		d.Events = &dispatch.Events{Source: raw, Repo: cfg.Repository, Log: log}
+		d.Events = &dispatch.Events{Source: ghEvents{env: env}, Repo: cfg.Repository, Log: log}
 	}
 	if a, ok := actor.(*AgentActor); ok {
 		a.Ended = d.Ended

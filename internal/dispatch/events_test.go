@@ -17,41 +17,41 @@ type fakeSource struct {
 	subbed   []int
 	unsubbed []string
 	refuse   bool
-	streams  map[string]chan gate.Event
+	streams  map[string]chan struct{}
 }
 
-func (f *fakeSource) Subscribe(_ context.Context, _ string, n int) (gate.Subscription, error) {
+func (f *fakeSource) Subscribe(_ context.Context, _ string, n int) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.refuse {
-		return gate.Subscription{}, &gate.SubscribeError{Status: 422}
+		return "", errors.New("HTTP 403: not enabled for this account")
 	}
 	f.subbed = append(f.subbed, n)
 	id := string(rune('a' + n))
 	if f.streams == nil {
-		f.streams = map[string]chan gate.Event{}
+		f.streams = map[string]chan struct{}{}
 	}
-	f.streams[id] = make(chan gate.Event, 4)
-	return gate.Subscription{ID: id, EventsURL: id, ExpiresAt: time.Now().Add(24 * time.Hour)}, nil
+	f.streams[id] = make(chan struct{}, 4)
+	return id, nil
 }
 
-func (f *fakeSource) Unsubscribe(_ context.Context, _, id string) error {
+func (f *fakeSource) Unsubscribe(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.unsubbed = append(f.unsubbed, id)
 	return nil
 }
 
-func (f *fakeSource) Stream(ctx context.Context, _, url string, fn func(gate.Event)) error {
+func (f *fakeSource) Listen(ctx context.Context, id string, fn func()) error {
 	f.mu.Lock()
-	ch := f.streams[url]
+	ch := f.streams[id]
 	f.mu.Unlock()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case e := <-ch:
-			fn(e)
+		case <-ch:
+			fn()
 		}
 	}
 }
@@ -91,7 +91,7 @@ func TestEventsWakeAndUnsubscribe(t *testing.T) {
 	default:
 	}
 	src.mu.Lock()
-	src.streams["b"] <- gate.Event{Type: "x"}
+	src.streams["b"] <- struct{}{}
 	src.mu.Unlock()
 	select {
 	case <-wake:
@@ -123,8 +123,34 @@ func TestEventsRefusedIsRetried(t *testing.T) {
 	e.Close()
 }
 
-func TestErrMsg(t *testing.T) {
-	if errMsg(&gate.SubscribeError{Status: 422}) != "422" || errMsg(errors.New("x")) != "x" {
-		t.Fatal("errMsg")
+type shortSource struct{ fakeSource }
+
+func (s *shortSource) Listen(context.Context, string, func()) error { return nil }
+
+// A listening that ends at once is not started again at once, and wakes nothing.
+func TestEventsShortListeningBacksOff(t *testing.T) {
+	src := &shortSource{}
+	e := newEvents(src)
+	e.Retry = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wake := e.Wake()
+	e.Sync(ctx, []int{1})
+	time.Sleep(100 * time.Millisecond)
+	if s, _ := src.counts(); s != 1 {
+		t.Errorf("subscribed %d times", s)
+	}
+	select {
+	case <-wake:
+		t.Error("woken by a listening that did nothing")
+	default:
+	}
+	e.Close()
+}
+
+func TestWakeOfRateLimit(t *testing.T) {
+	w := make(chan struct{})
+	if wakeOf(w, nil) == nil || wakeOf(w, &gate.RateLimitError{}) != nil {
+		t.Fatal("wakeOf")
 	}
 }

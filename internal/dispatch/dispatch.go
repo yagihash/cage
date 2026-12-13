@@ -129,7 +129,7 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(wait):
-		case <-wake:
+		case <-wakeOf(wake, err):
 			// A change comes with others (a check suite, a review): the
 			// round waits for them, and takes them all.
 			select {
@@ -143,6 +143,16 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// wakeOf is the channel of events, but none while GitHub's rate limit holds
+// the loop: an event must not run a round inside the window.
+func wakeOf(wake <-chan struct{}, err error) <-chan struct{} {
+	var limit *gate.RateLimitError
+	if errors.As(err, &limit) {
+		return nil
+	}
+	return wake
 }
 
 // eventGap is how long a round waits after an event, for the events that
@@ -610,7 +620,7 @@ func (d *Dispatcher) recordPulls(ctx context.Context, tasks []state.Task) {
 			out = append(out, state.OpenPull{Task: t.Name, Number: p.Number, Title: p.Title, Draft: p.Draft, URL: p.URL})
 		}
 	}
-	if d.Events != nil {
+	if d.Events != nil && !stale { // a task not read keeps its subscriptions
 		var numbers []int
 		for _, p := range out {
 			numbers = append(numbers, p.Number)
