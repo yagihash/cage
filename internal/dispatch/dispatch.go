@@ -95,12 +95,13 @@ type Dispatcher struct {
 	usage     *quota.State // what was read of the usage; nil until the first round
 	usageHold string       // the hold last logged, to log each one once
 
-	timersLeft bool // a timer stayed due after the last round's timers
-	usageHeld  bool // the last round held every agent for the account's usage
+	timersLeft bool      // a timer stayed due after the last round's timers
+	timersAt   time.Time // the time those timers were read at
+	usageHeld  bool      // the last round held every agent for the account's usage
 
-	last   *Config   // the last config that was read well
-	first  [9]string // what the first one fixed (Config.fixed)
-	warned [9]string // what a change was last warned of
+	last   *Config    // the last config that was read well
+	first  [10]string // what the first one fixed (Config.fixed)
+	warned [10]string // what a change was last warned of
 }
 
 // Run does a round every interval until ctx is done. A round that fails is
@@ -181,7 +182,7 @@ func (d *Dispatcher) config() (Config, error) {
 		d.warned = f // back to the start values: a new change is warned of again
 	} else if f != d.warned {
 		d.warned = f
-		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, user, the planner's, the report's); restart to apply it")
+		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, user, the planner's, the report's, events); restart to apply it")
 	}
 	d.last = &cfg
 	return cfg, nil

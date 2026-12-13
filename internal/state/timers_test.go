@@ -68,7 +68,7 @@ func TestSetTimerMovesTheTimerOfAKindAndTask(t *testing.T) {
 
 func TestDueTimersAndNextDue(t *testing.T) {
 	s, _, _ := open(t)
-	if _, ok, _ := s.NextDue(ctx); ok {
+	if _, ok, _ := s.NextDue(ctx, time.Time{}); ok {
 		t.Error("a next time of no timers")
 	}
 	s.SetTimer(ctx, Timer{Kind: "late", Due: t0.Add(2 * time.Hour)})
@@ -82,8 +82,15 @@ func TestDueTimersAndNextDue(t *testing.T) {
 	if len(got) != 2 || got[0].Kind != "soon" || got[1].Kind != "late" {
 		t.Errorf("due: %+v", got)
 	}
-	if d, ok, err := s.NextDue(ctx); err != nil || !ok || !d.Equal(t0.Add(time.Hour)) {
+	if d, ok, err := s.NextDue(ctx, time.Time{}); err != nil || !ok || !d.Equal(t0.Add(time.Hour)) {
 		t.Errorf("next due %v %v %v", d, ok, err)
+	}
+	// After a time: the timers due by then are passed over.
+	if d, ok, err := s.NextDue(ctx, t0.Add(time.Hour)); err != nil || !ok || !d.Equal(t0.Add(2*time.Hour)) {
+		t.Errorf("next due after the soon one %v %v %v", d, ok, err)
+	}
+	if _, ok, _ := s.NextDue(ctx, t0.Add(2*time.Hour)); ok {
+		t.Error("a next time after the last timer")
 	}
 }
 

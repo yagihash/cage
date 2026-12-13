@@ -45,7 +45,7 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 		return fmt.Errorf("timers: %w", err)
 	}
 	var errs []error
-	d.timersLeft = false
+	d.timersLeft, d.timersAt = false, now
 	for _, tm := range due {
 		switch tm.Kind {
 		case KindReviewRetry:
@@ -142,11 +142,18 @@ func (d *Dispatcher) armReviewRetry(ctx context.Context, t state.Task, force boo
 // waitFor is how long Run waits before the next round: the interval, or
 // less when a timer comes due sooner.
 func (d *Dispatcher) waitFor(ctx context.Context, interval time.Duration) time.Duration {
-	due, ok, err := d.Store.NextDue(ctx)
-	// A timer that stayed due (a dry run, a failure) is tried at the next
-	// round, not in a loop.
-	if err != nil || !ok || d.timersLeft {
+	now := d.now()
+	// A timer that stayed due (a dry run, a failure, a wake that waits
+	// for its round) is tried at the next round, not in a loop; a timer
+	// that came due after the timers were read (during the round, too)
+	// still shortens the wait.
+	var after time.Time
+	if d.timersLeft {
+		after = d.timersAt
+	}
+	due, ok, err := d.Store.NextDue(ctx, after)
+	if err != nil || !ok {
 		return interval
 	}
-	return min(interval, max(due.Sub(d.now()), minTimerWait))
+	return min(interval, max(due.Sub(now), minTimerWait))
 }

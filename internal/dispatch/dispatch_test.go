@@ -751,6 +751,14 @@ func TestWarnsAgainAfterTheConfigWentBack(t *testing.T) {
 			t.Errorf("step %d: warned = %v", i, got)
 		}
 	}
+	// events is read when cage up starts: turning it off is warned of too.
+	off := false
+	e := a
+	e.Events = &off
+	round(e)
+	if !strings.Contains(r.logs.String(), "what is fixed at start") {
+		t.Error("a change of events was not warned of")
+	}
 }
 
 // A reason that went away and comes back on the same head is a new event:
