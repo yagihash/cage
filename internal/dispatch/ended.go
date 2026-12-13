@@ -24,6 +24,10 @@ const (
 	// StatusCI: the developer pushed, and ended while CI runs; cage wakes it
 	// on CI's result.
 	StatusCI = "ci"
+	// StatusWait: the developer waits for something outside the task (a
+	// release, a change in another repository, a slow external job), and
+	// asks to be woken at a time.
+	StatusWait = "wait"
 )
 
 // Outcome is how a developer's run ended, as its structured output says.
@@ -32,6 +36,11 @@ const (
 type Outcome struct {
 	Status   string
 	Question string
+	// With StatusWait: what it waits for, and when to wake it: a time in
+	// RFC 3339 or minutes from now.
+	WaitReason  string
+	WakeAt      string
+	WaitMinutes int
 }
 
 // Ended checks how the developer's run on the task ended, once it has:
@@ -44,6 +53,8 @@ type Outcome struct {
 //     pull request that was ready;
 //   - ci, with a pull request open, makes the heads of the open pull
 //     requests those it waits for CI on, from now;
+//   - wait keeps a wake timer, whatever the pull requests are (see
+//     endWait);
 //   - anything else changes nothing: the next round finds it is still the
 //     developer's turn, and the count of wakes goes on.
 //
@@ -79,6 +90,9 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 	open, err := d.openPulls(ctx, name, &branches)
 	if err != nil {
 		return err
+	}
+	if o.Status == StatusWait {
+		return d.endWait(ctx, name, o, TaskSnapshot{Branches: branches}.Heads())
 	}
 	if o.Status == StatusCI && len(open) > 0 {
 		pulls := make([]state.Pull, len(open))

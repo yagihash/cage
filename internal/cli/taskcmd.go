@@ -17,6 +17,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
@@ -267,6 +268,14 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			fmt.Fprintf(env.Stderr, "cannot read the timers of the task: %v\n", err)
 		} else {
 			for _, tm := range timers {
+				if tm.Kind == dispatch.KindWake && t.State != state.Running && t.State != state.PROpen {
+					continue // the task has ended: the timer goes at its time
+				}
+				if tm.Kind == dispatch.KindWake {
+					// The developer ended to wait: it holds no developer place.
+					fmt.Fprintf(env.Stdout, "waits until %s, then the developer is woken (or earlier by a push or a request for changes): %s\n", tm.Due.Format("2006-01-02 15:04:05Z"), printable(dispatch.WaitReason(tm)))
+					continue
+				}
 				fmt.Fprintf(env.Stdout, "next %s: %s", tm.Kind, tm.Due.Format("2006-01-02 15:04:05Z"))
 				if tm.N > 0 {
 					fmt.Fprintf(env.Stdout, " (fired %d times)", tm.N)

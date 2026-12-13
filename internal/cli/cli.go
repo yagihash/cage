@@ -61,6 +61,10 @@ type Env struct {
 	// GH runs the gh command with args and returns its standard output.
 	// Nil means the gh in PATH.
 	GH func(ctx context.Context, args ...string) ([]byte, error)
+	// GHStream runs the gh command with args and calls line for each line
+	// of its standard output as it comes, until it ends. Nil means the gh
+	// in PATH.
+	GHStream func(ctx context.Context, line func(string), args ...string) error
 	// Cage is the cage binary that cage dispatch runs to start a developer
 	// or the planner. Empty means this one (self).
 	Cage string
@@ -78,16 +82,7 @@ func (e Env) gh(ctx context.Context, args ...string) ([]byte, error) {
 	if e.GH != nil {
 		return e.GH(ctx, args...)
 	}
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	// Like cage's other requests, never through a proxy from the
-	// environment, which may be cage's own.
-	for _, kv := range os.Environ() {
-		switch k, _, _ := strings.Cut(kv, "="); strings.ToUpper(k) {
-		case "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY":
-		default:
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
+	cmd := ghCommand(ctx, args...)
 	var out, errb limitedBuffer
 	out.max, errb.max = 1<<20, 4<<10
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -101,6 +96,20 @@ func (e Env) gh(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, errors.New("gh's answer is too long")
 	}
 	return out.Bytes(), nil
+}
+
+// ghCommand is the gh in PATH with args. Like cage's other requests, it
+// never goes through a proxy from the environment, which may be cage's own.
+func ghCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	for _, kv := range os.Environ() {
+		switch k, _, _ := strings.Cut(kv, "="); strings.ToUpper(k) {
+		case "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY":
+		default:
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	return cmd
 }
 
 // limitedBuffer keeps up to max bytes and notes whether more came.
