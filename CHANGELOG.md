@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.19.1](https://github.com/yagihash/cage/compare/v0.19.0...v0.19.1) - 2026-12-13
+
+### Bug Fixes
+- docs(skills): cage-ops-remove says a settings tool may leave an environment by @yagihash in https://github.com/yagihash/cage/pull/338
+### Other changes
+- chore: stop managing yagihash/cage with cage by @yagihash in https://github.com/yagihash/cage/pull/336
+
 ## [v0.19.0](https://github.com/yagihash/cage/compare/v0.18.10...v0.19.0) - 2026-12-13
 
 ### Features
