@@ -50,6 +50,8 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 		switch tm.Kind {
 		case KindReviewRetry:
 			err = d.fireReviewRetry(ctx, tm)
+		case KindReport:
+			err = d.fireReport(ctx, tm)
 		case KindUsageProbe:
 			err = d.fireUsageProbe(ctx, tm)
 		default:
