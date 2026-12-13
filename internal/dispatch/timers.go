@@ -50,6 +50,8 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 		switch tm.Kind {
 		case KindReviewRetry:
 			err = d.fireReviewRetry(ctx, tm)
+		case KindWake:
+			err = d.fireWake(ctx, tm)
 		default:
 			// A timer of a newer cage (a kind this one does not know)
 			// stays as it is.

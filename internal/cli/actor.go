@@ -267,7 +267,10 @@ func (a *AgentActor) resumeArgs(session, message string) []string {
 // its run ends. claude holds the developer's
 // last answer to it, and puts it in the result's structured_output.
 const endSchema = `{"type":"object","properties":{` +
-	`"status":{"type":"string","enum":["ci","ready","question"],"description":"ci: you pushed, every pull request the task needs is open, and CI runs; cage wakes you on its result. ready: every pull request the task needs is open (all of a stack's), and each is ready for review (CI passed, gh pr ready). question: you cannot go on without the user."},` +
+	`"status":{"type":"string","enum":["ci","ready","wait","question"],"description":"ci: you pushed, every pull request the task needs is open, and CI runs; cage wakes you on its result. ready: every pull request the task needs is open (all of a stack's), and each is ready for review (CI passed, gh pr ready). wait: you wait for something outside the task (a release, a change in another repository, a slow external job) and give wait_reason and wake_at or wait_minutes; cage wakes you then, or earlier if the pull request gets a push or a request for changes. question: you cannot go on without the user."},` +
+	`"wait_reason":{"type":"string","description":"With status wait: what you wait for, in a line; it is in the message that wakes you."},` +
+	`"wake_at":{"type":"string","description":"With status wait: when to wake you, a time in RFC 3339 with its zone (or give wait_minutes). Between 5 minutes and 7 days from now: a time outside is moved into them."},` +
+	`"wait_minutes":{"type":"integer","description":"With status wait: minutes from now to wake you (or give wake_at)."},` +
 	`"question":{"type":"string","description":"With status question: the question for the user, the options, and the one you recommend."},` +
 	`"report":{"type":"string","description":"What you did, and what you left out."}` +
 	`},"required":["status","report"]}`
@@ -282,8 +285,11 @@ type result struct {
 	Errors    json.RawMessage `json:"errors"`
 	// Structured is the developer's answer to endSchema.
 	Structured *struct {
-		Status   string `json:"status"`
-		Question string `json:"question"`
+		Status      string `json:"status"`
+		Question    string `json:"question"`
+		WaitReason  string `json:"wait_reason"`
+		WakeAt      string `json:"wake_at"`
+		WaitMinutes int    `json:"wait_minutes"`
 	} `json:"structured_output"`
 	// stoppedBefore says that a result event before this one ended with no
 	// structured output: the pause hook stopped the run there, and claude
@@ -632,7 +638,8 @@ func (a *AgentActor) ended(name, path string) {
 	}
 	var o dispatch.Outcome
 	if r.Structured != nil {
-		o = dispatch.Outcome{Status: r.Structured.Status, Question: r.Structured.Question}
+		s := r.Structured
+		o = dispatch.Outcome{Status: s.Status, Question: s.Question, WaitReason: s.WaitReason, WakeAt: s.WakeAt, WaitMinutes: s.WaitMinutes}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

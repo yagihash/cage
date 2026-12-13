@@ -15,6 +15,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
@@ -719,6 +720,27 @@ func TestTaskShowSaysItWaitsForCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, _, code := cageTask(t, dir, "", "show", tk.Name); code != 0 || !strings.Contains(out, "waits for CI on #7: abc123 (since 2026-12-06 14:00:00Z)\n") {
+		t.Errorf("show: %d %q", code, out)
+	}
+}
+
+// show says that a developer waits until a time, and for what.
+func TestTaskShowSaysWhatTheDeveloperWaitsFor(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	s, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tk, _ := s.Add(ctx0, "waits", "")
+	s.Start(ctx0, tk.Name)
+	due := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	ref := `{"heads":"h1","reason":"the release of o/dep"}`
+	if _, err := s.SetTimer(ctx0, state.Timer{Kind: dispatch.KindWake, Task: tk.Name, Due: due, Ref: ref}); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := cageTask(t, dir, "", "show", tk.Name)
+	if want := "waits until 2026-12-06 14:00:00Z, then the developer is woken"; code != 0 || !strings.Contains(out, want) || !strings.Contains(out, ": the release of o/dep\n") {
 		t.Errorf("show: %d %q", code, out)
 	}
 }
