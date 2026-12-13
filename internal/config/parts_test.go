@@ -387,3 +387,37 @@ func TestEveryRoleHasASkillsDirectoryAndOnlyTheDeveloperHasDefaults(t *testing.T
 		t.Errorf("DeveloperSkills = %v", DeveloperSkills)
 	}
 }
+
+// cage.yaml's gate.user_review and gate.ci_workflow go to gate.yaml, and
+// user_review to review.yaml; a bad one is refused.
+func TestWritePartsWithUserReview(t *testing.T) {
+	body := "gate: {user_review: guards, ci_workflow: .github/workflows/test.yml}\n"
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+body+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := gate.LoadConfig(ps.Gate)
+	if err != nil || g.UserReview != "guards" || g.CIWorkflow != ".github/workflows/test.yml" {
+		t.Errorf("gate = %+v, %v", g, err)
+	}
+	r, err := review.LoadConfig(ps.Review)
+	if err != nil || r.UserReview != "guards" {
+		t.Errorf("review = %+v, %v", r, err)
+	}
+	for _, bad := range []string{"gate: {user_review: some}\n", "gate: {ci_workflow: .github/workflows/test.yml}\n"} {
+		d := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+bad+agents)
+		if _, err := Load(d); err == nil || !strings.Contains(err.Error(), "gate.") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

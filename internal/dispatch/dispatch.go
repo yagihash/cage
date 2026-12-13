@@ -21,6 +21,7 @@ import (
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
 )
@@ -440,7 +441,7 @@ func (d *Dispatcher) stick(ctx context.Context, t state.Task, why string) error 
 	} else {
 		msg += fmt.Sprintf("; cage retried it %d times and does not any more", len(ReviewRetryDelays))
 	}
-	d.Notify.Notify(ctx, t, msg)
+	d.Notify.Notify(ctx, t, notice.ReviewStuck, msg)
 	return armErr
 }
 
@@ -455,7 +456,7 @@ func (d *Dispatcher) escalate(ctx context.Context, t state.Task, why string) err
 	if err := d.Store.AskDesign(ctx, t.Name, why+"."); err != nil {
 		return err
 	}
-	d.Notify.Notify(ctx, t, why+"; the task waits for a design decision")
+	d.Notify.Notify(ctx, t, notice.DesignQuestion, why+"; the task waits for a design decision")
 	return nil
 }
 

@@ -498,3 +498,85 @@ func TestIsRelease(t *testing.T) {
 		t.Error("a pull request of an unknown repository is one")
 	}
 }
+
+// The guards mode asks the user only for ghmint's policies, the CI workflow
+// and the project's own key places.
+func TestGuardsMode(t *testing.T) {
+	proj := &policy.Module{Name: "cage.rego", Source: `package cage.project
+
+key_paths := {"docs/adr/**"}
+key_paths_existing := {"CHANGELOG.md"}
+`}
+	guards := func(ci string) *Gate {
+		g, err := New(context.Background(), Who{User: user, Reviewer: reviewer}, proj, WithUserReview(UserReviewGuards, ci))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	for name, c := range map[string]struct {
+		ci     string
+		change func(*PullRequest)
+		pass   bool
+		needs  bool
+	}{
+		"ghmint's policy":                  {"", func(p *PullRequest) { p.Files = []string{".github/ghmint/cage-developer.rego"} }, false, true},
+		"the CI workflow":                  {"", func(p *PullRequest) { p.Files = []string{".github/workflows/ci.yml"} }, false, true},
+		"a CI workflow of another name":    {".github/workflows/test.yml", func(p *PullRequest) { p.Files = []string{".github/workflows/test.yml"} }, false, true},
+		"the default CI name, once moved":  {".github/workflows/test.yml", func(p *PullRequest) { p.Files = []string{".github/workflows/ci.yml"} }, true, false},
+		"auto-merge.yml":                   {"", func(p *PullRequest) { p.Files = []string{".github/workflows/auto-merge.yml"} }, true, false},
+		"tagpr's workflow":                 {"", func(p *PullRequest) { p.Files = []string{".github/workflows/tagpr.yml"} }, true, false},
+		"CLAUDE.md":                        {"", func(p *PullRequest) { p.Files = []string{"CLAUDE.md", ".claude/rules/a.md", "CODEOWNERS"} }, true, false},
+		"the project's key_paths":          {"", func(p *PullRequest) { p.Files = []string{"docs/adr/1.md"} }, false, true},
+		"the project's key_paths_existing": {"", func(p *PullRequest) { p.Files = []string{"CHANGELOG.md"} }, false, true},
+		"the reviewer asks for the user": {"", func(p *PullRequest) {
+			p.Requests = []ReviewRequest{{Actor: reviewer, Requested: user}}
+		}, true, false},
+	} {
+		pr := ready()
+		c.change(&pr)
+		d := decide(t, guards(c.ci), pr)
+		if d.Pass != c.pass || d.NeedsUser != c.needs {
+			t.Errorf("%s: pass %v needs_user %v (%q)", name, d.Pass, d.NeedsUser, d.Missing)
+		}
+	}
+	// The default mode is as it was.
+	pr := ready()
+	pr.Requests = []ReviewRequest{{Actor: reviewer, Requested: user}}
+	if d := decide(t, newGate(t, proj), pr); d.Pass || !d.NeedsUser {
+		t.Errorf("default mode: the reviewer's request needs the user: %+v", d)
+	}
+	// A release passes on CI alone: no approval of the user is asked, and
+	// it is still not reviewed.
+	rel := release()
+	rel.Reviews = nil
+	if d := decide(t, guards(""), rel); !d.Pass || len(d.Missing) > 0 {
+		t.Errorf("release in guards mode: %+v", d)
+	}
+	// ...unless it changes a guard.
+	rel.Files = []string{".github/ghmint/cage-developer.rego"}
+	rel.Changes = []FileChange{{Path: rel.Files[0], Status: "modified"}}
+	if d := decide(t, guards(""), rel); d.Pass || !d.NeedsUser {
+		t.Errorf("release that changes a guard: %+v", d)
+	}
+	rel = release()
+	rel.Reviews = nil
+	rel.CIOK = false
+	if d := decide(t, guards(""), rel); d.Pass {
+		t.Errorf("release without CI passed: %+v", d)
+	}
+}
+
+func TestValidateUserReview(t *testing.T) {
+	for _, c := range []struct {
+		mode, ci string
+		ok       bool
+	}{
+		{"", "", true}, {"all", "", true}, {"guards", "", true}, {"guards", ".github/workflows/test.yml", true},
+		{"some", "", false}, {"all", ".github/workflows/ci.yml", false}, {"guards", "/ci.yml", false}, {"guards", "./ci.yml", false}, {"guards", ".github/ci/", false},
+	} {
+		if err := ValidateUserReview(c.mode, c.ci); (err == nil) != c.ok {
+			t.Errorf("%q %q: %v", c.mode, c.ci, err)
+		}
+	}
+}

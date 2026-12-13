@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -212,13 +213,56 @@ func Stops(ctx context.Context, sources ...StopSource) []Stop {
 
 // Gate decides with the built-in rules and a project's policy.
 type Gate struct {
-	who Who
-	q   *policy.Query
+	who  Who
+	q    *policy.Query
+	mode string
+	ci   string
+}
+
+// Option changes how the gate decides.
+type Option func(*Gate)
+
+// User review modes (cage.yaml's gate.user_review).
+const (
+	// UserReviewAll is the default: key places, the reviewer's request and
+	// tagpr's release pull request need the user's approval.
+	UserReviewAll = "all"
+	// UserReviewGuards asks the user only for a change to ghmint's policies
+	// and the CI workflow (and the project's own key places).
+	UserReviewGuards = "guards"
+	// DefaultCIWorkflow is the CI workflow the guards mode guards.
+	DefaultCIWorkflow = ".github/workflows/ci.yml"
+)
+
+// ValidateUserReview checks gate.user_review and gate.ci_workflow.
+func ValidateUserReview(mode, ciWorkflow string) error {
+	switch mode {
+	case "", UserReviewAll, UserReviewGuards:
+	default:
+		return fmt.Errorf("user_review %q must be %q or %q", mode, UserReviewAll, UserReviewGuards)
+	}
+	if ciWorkflow != "" && mode != UserReviewGuards {
+		return errors.New("ci_workflow needs user_review: guards")
+	}
+	// The value is a glob matched against the paths GitHub lists: a form
+	// that never matches one would switch the guard off.
+	if ciWorkflow != path.Clean(ciWorkflow) && ciWorkflow != "" || strings.HasPrefix(ciWorkflow, "/") || strings.HasPrefix(ciWorkflow, "../") || strings.Contains(ciWorkflow, `\`) || strings.TrimSpace(ciWorkflow) != ciWorkflow {
+		return fmt.Errorf("ci_workflow %q must be a clean path in the repository (no leading / or ./, no trailing /, no ..)", ciWorkflow)
+	}
+	return nil
+}
+
+// WithUserReview sets the user review mode and, for the guards mode, the
+// CI workflow it guards (a glob; empty means DefaultCIWorkflow).
+func WithUserReview(mode, ciWorkflow string) Option {
+	return func(g *Gate) {
+		g.mode, g.ci = mode, ciWorkflow
+	}
 }
 
 // New prepares the gate. project is the project's policy (package
 // cage.project), or nil for none.
-func New(ctx context.Context, who Who, project *policy.Module) (*Gate, error) {
+func New(ctx context.Context, who Who, project *policy.Module, opts ...Option) (*Gate, error) {
 	if who.User == "" || who.Reviewer == "" {
 		return nil, errors.New("gate: the user and the reviewer App must be named")
 	}
@@ -235,16 +279,30 @@ func New(ctx context.Context, who Who, project *policy.Module) (*Gate, error) {
 		}
 		modules = append(modules, *project)
 	}
+	g := &Gate{who: who, mode: UserReviewAll, ci: DefaultCIWorkflow}
+	for _, o := range opts {
+		o(g)
+	}
+	if err := ValidateUserReview(g.mode, ""); err != nil {
+		return nil, fmt.Errorf("gate: %w", err)
+	}
+	if g.mode == "" {
+		g.mode = UserReviewAll
+	}
+	if g.ci == "" {
+		g.ci = DefaultCIWorkflow
+	}
 	q, err := policy.Prepare(ctx, "data.cage.gate.decision", modules...)
 	if err != nil {
 		return nil, fmt.Errorf("gate: %w", err)
 	}
 	// Patterns are checked only when they are matched: match each once now,
 	// so that a bad one fails here and not in every decision.
-	if _, err := q.Eval(ctx, input{Files: []string{"x"}, Changes: []change{{Path: "x"}}, UnmergedDependencies: []int{}, UnreadableDependencies: []string{}, Stops: []stop{}}); err != nil {
+	if _, err := q.Eval(ctx, input{Files: []string{"x"}, Changes: []change{{Path: "x"}}, UnmergedDependencies: []int{}, UnreadableDependencies: []string{}, Stops: []stop{}, UserReview: g.mode, CIWorkflow: g.ci}); err != nil {
 		return nil, fmt.Errorf("gate: a trial decision failed (the project's policy, its key_paths or key_paths_existing patterns?): %w", err)
 	}
-	return &Gate{who: who, q: q}, nil
+	g.q = q
+	return g, nil
 }
 
 // input is what gate.rego reads.
@@ -269,6 +327,8 @@ type input struct {
 	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
 	UnreadableDependencies []string `json:"unreadable_dependencies"`
 	Stops                  []stop   `json:"stops"`
+	UserReview             string   `json:"user_review"`
+	CIWorkflow             string   `json:"ci_workflow"`
 }
 
 // change is one element of input.changes.
@@ -323,6 +383,8 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		UnmergedDependencies:   []int{},
 		UnreadableDependencies: []string{},
 		Stops:                  []stop{},
+		UserReview:             g.mode,
+		CIWorkflow:             g.ci,
 	}
 	for _, c := range pr.Changes {
 		in.Changes = append(in.Changes, change{c.Path, c.Previous, c.Status, c.Additions, c.Deletions})
