@@ -75,6 +75,8 @@ type Dispatcher struct {
 	DryRun bool
 	// Plan is the project's planner (NewPlan); nil when it has none.
 	Plan *PlanRunner
+	// Report is the progress report (NewReport); nil when there is none.
+	Report *ReportRunner
 	// Sessions is where the developers' streams are; each round reads the
 	// Claude account's usage from what was written there since the last, and keeps it in quota.File in
 	// PullsDir. Empty reads none, and holds nothing.
