@@ -423,6 +423,28 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 	return d, nil
 }
 
+// WaitsForUser reports whether pr's head, decided d, waits for the user:
+// the user's approval is needed and not given (by a review of the head or
+// a +1 that stands for it), and the rest is done that the user would
+// review after: the pull request is ready (not a draft, and a cage task's
+// developer ended as ready on the head), CI passed on the head, and the
+// reviewer approved it (tagpr's release pull request is not reviewed by the
+// reviewer). A pull request that waits for the developer or the reviewer
+// does not, so that the user is not asked about a head that will move.
+func (g *Gate) WaitsForUser(pr PullRequest, d Decision) bool {
+	// The +1 does not stand for the approval of tagpr's release pull request.
+	if d.Pass || !d.NeedsUser || pr.Draft || !pr.CIOK || pr.HeadSHA == "" || pr.PlusOne && !IsRelease(pr) {
+		return false
+	}
+	if pr.Task != nil && (!pr.Task.Started || pr.Task.ReadyHead != pr.HeadSHA) {
+		return false
+	}
+	if ApprovedOn(pr.Reviews, g.who.User, pr.HeadSHA) {
+		return false
+	}
+	return IsRelease(pr) || ApprovedOn(pr.Reviews, g.who.Reviewer, pr.HeadSHA)
+}
+
 func toDecision(v any) (Decision, error) {
 	m, ok := v.(map[string]any)
 	if !ok {

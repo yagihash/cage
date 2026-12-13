@@ -32,6 +32,10 @@ type Runner struct {
 	// DryRun prints the decisions to Out instead of reporting them.
 	DryRun bool
 	Out    io.Writer
+	// Notify is told, after the check is reported, of each pull request
+	// that waits for the user (Gate.WaitsForUser), at every round it does:
+	// it writes the notice once per head. Nil tells nothing.
+	Notify func(ctx context.Context, repo string, pr PullRequest, d Decision)
 }
 
 // Run does rounds until ctx is done. A round that fails is logged, and the
@@ -222,6 +226,9 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 	}
 	if changed {
 		r.Log.Info("reported", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "pass", d.Pass, "missing", d.Missing)
+	}
+	if r.Notify != nil && r.Gate.WaitsForUser(pr, d) {
+		r.Notify(ctx, repo, pr, d)
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package notice
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -207,6 +208,114 @@ func TestWriteTimesRise(t *testing.T) {
 	wg.Wait()
 	got, _ = Read(path, time.Time{})
 	if len(got) != 50 {
+		t.Fatalf("got %d notices", len(got))
+	}
+	for k := 1; k < len(got); k++ {
+		if got[k].Time.Before(got[k-1].Time) {
+			t.Fatalf("notice %d at %v is before %v", k, got[k].Time, got[k-1].Time)
+		}
+	}
+}
+
+// WriteOnce writes a key once, across a rotation and across writers.
+func TestWriteOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	n := Notice{Task: "t", Kind: UserReview, Text: "x", Key: "o/r#1@abc"}
+	if wrote, err := WriteOnce(path, time.Now, n); err != nil || !wrote {
+		t.Fatalf("first: %v %v", wrote, err)
+	}
+	if wrote, err := WriteOnce(path, time.Now, n); err != nil || wrote {
+		t.Fatalf("again: %v %v", wrote, err)
+	}
+	other := n
+	other.Key = "o/r#1@def"
+	if wrote, _ := WriteOnce(path, time.Now, other); !wrote {
+		t.Error("another head was not written")
+	}
+	os.Rename(path, path+".1")
+	if wrote, _ := WriteOnce(path, time.Now, n); wrote {
+		t.Error("written again after a rotation")
+	}
+	if _, err := WriteOnce(path, time.Now, Notice{Task: "t", Kind: UserReview}); err == nil {
+		t.Error("no key was taken")
+	}
+	got, _ := Read(path, time.Time{})
+	if len(got) != 2 || got[0].Key != n.Key {
+		t.Errorf("Read = %v", got)
+	}
+}
+
+// helperEnv makes the test binary, run again, a writer of its own.
+const helperEnv = "CAGE_NOTICE_HELPER"
+
+// TestHelperWriter is a writer in another process: it writes the notices
+// its environment asks for, then exits.
+func TestHelperWriter(t *testing.T) {
+	path := os.Getenv(helperEnv)
+	if path == "" {
+		t.Skip("run by the tests below")
+	}
+	clock := time.Now
+	if s := os.Getenv(helperEnv + "_AT"); s != "" {
+		at, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clock = func() time.Time { return at }
+	}
+	for range 20 {
+		if err := Write(path, clock, Notice{Task: "child", Kind: UserReview, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := WriteOnce(path, clock, Notice{Task: "child", Kind: UserReview, Text: "once", Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writer(t *testing.T, path, at string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperWriter$")
+	cmd.Env = append(os.Environ(), helperEnv+"="+path, helperEnv+"_AT="+at)
+	return cmd
+}
+
+// Times rise in file order across processes: one whose clock is behind
+// takes the last notice's time, and writers at once take turns; a key is
+// written once whichever process gets there first.
+func TestWriteTimesRiseAcrossProcesses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	if err := Write(path, func() time.Time { return at(5) }, Notice{Task: "t", Kind: ReviewStuck, Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := writer(t, path, at(3).Format(time.RFC3339)).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	got, _ := Read(path, time.Time{})
+	if len(got) != 22 || !got[21].Time.Equal(at(5)) {
+		t.Fatalf("a clock behind: %d notices, last at %v", len(got), got[len(got)-1].Time)
+	}
+
+	path = filepath.Join(t.TempDir(), File)
+	var cmds []*exec.Cmd
+	for range 4 {
+		c := writer(t, path, "")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		cmds = append(cmds, c)
+	}
+	for range 20 {
+		if err := Write(path, time.Now, Notice{Task: "parent", Kind: ReviewStuck, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range cmds {
+		if err := c.Wait(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ = Read(path, time.Time{})
+	if len(got) != 5*20+1 {
 		t.Fatalf("got %d notices", len(got))
 	}
 	for k := 1; k < len(got); k++ {

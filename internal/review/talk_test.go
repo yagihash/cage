@@ -50,11 +50,15 @@ func TestFollowUps(t *testing.T) {
 }
 
 func TestTheSafetyCatchHandsOverAndWaits(t *testing.T) {
-	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}}}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", HeadRepo: "o/r", HeadRef: "cage/00001-keen-otter", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}}}
 	handed, launched := 0, 0
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: "yagihash", Log: quiet(),
 		HandOver: func(_ context.Context, tg Target) error {
 			handed++
+			// Where the head is, to name the task in the user's notice.
+			if tg.HeadRepo != "o/r" || tg.Branch != "cage/00001-keen-otter" {
+				t.Errorf("handed over %+v", tg)
+			}
 			pr := f.pulls[1]
 			pr.Talk = append(pr.Talk, gate.Talk{Login: reviewer, State: "COMMENTED", CommitID: tg.Head, Body: AskUserMarker})
 			f.pulls[1] = pr

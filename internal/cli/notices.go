@@ -19,9 +19,10 @@ var noticePoll = 500 * time.Millisecond
 // it sees, to print the ones that follow it in the same call.
 var noticeSettle = 300 * time.Millisecond
 
-// runNotices is cage notices: what cage dispatch told the operator (a
-// design question, a review that gave up, the planner's stop or its "goals
-// reached"), one line each. With --follow it goes on, and prints each new
+// runNotices is cage notices: what cage told the operator (from dispatch:
+// a design question, a review that gave up, the planner's stop or its
+// "goals reached"; from the gate and cage review: a pull request that waits
+// for the user's review), one line each. With --follow it goes on, and prints each new
 // one as it is written; --next waits for one notice and exits, which is
 // how the operator's background command wakes its session when a design
 // question comes, at once and not at its next look.

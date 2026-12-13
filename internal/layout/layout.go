@@ -62,7 +62,7 @@ func (l Layout) State() string { return filepath.Join(l.Base, "state") }
 // reviewer's follow-ups. It is under State(), so hidden from agents.
 func (l Layout) FollowUps() string { return filepath.Join(l.State(), "follow-ups.jsonl") }
 
-// Notices is the file (JSON lines) where cage dispatch appends what the
+// Notices is the file (JSON lines) where cage dispatch, gate and review append what the
 // operator is to be told. It is under State(), so hidden from agents.
 func (l Layout) Notices() string { return filepath.Join(l.State(), notice.File) }
 
