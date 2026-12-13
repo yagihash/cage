@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -158,7 +159,7 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks [
 	}
 	d.Log.Info("the planner answered", "answer", answer, "tasks", len(plan.Tasks), "report", report)
 	if answer == state.PlanReached {
-		d.Notify.Notify(ctx, state.Task{Name: "planner"}, "the planner says the goals are reached: "+report)
+		d.Notify.Notify(ctx, state.Task{Name: "planner"}, notice.GoalsReached, "the planner says the goals are reached: "+report)
 	}
 }
 
@@ -170,7 +171,7 @@ func (d *Dispatcher) failedPlan(ctx context.Context, hash, seen string, err erro
 	}
 	d.Log.Warn("the planner gave no answer cage could write", "failures", n, "err", err)
 	if n == state.MaxPlanFailures {
-		d.Notify.Notify(ctx, state.Task{Name: "planner"}, "the planner is stopped until goals.md changes: it gave no answer cage could write, "+
+		d.Notify.Notify(ctx, state.Task{Name: "planner"}, notice.PlannerStopped, "the planner is stopped until goals.md changes: it gave no answer cage could write, "+
 			"several times in a row; the last: "+err.Error())
 	}
 }

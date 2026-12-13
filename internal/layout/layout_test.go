@@ -154,3 +154,10 @@ func TestFollowUpsIsUnderState(t *testing.T) {
 		t.Errorf("FollowUps = %q", got)
 	}
 }
+
+func TestNoticesIsUnderState(t *testing.T) {
+	l := Layout{Base: "/b"}
+	if got := l.Notices(); got != filepath.Join(l.State(), "notices.jsonl") {
+		t.Errorf("Notices = %q", got)
+	}
+}

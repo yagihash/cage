@@ -16,6 +16,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -44,7 +45,7 @@ func (a *fakeActor) Wake(_ context.Context, w Wake) error {
 
 type fakeNotifier struct{ told, what []string }
 
-func (n *fakeNotifier) Notify(_ context.Context, t state.Task, what string) {
+func (n *fakeNotifier) Notify(_ context.Context, t state.Task, _ notice.Kind, what string) {
 	n.told = append(n.told, t.Name)
 	n.what = append(n.what, what)
 }
