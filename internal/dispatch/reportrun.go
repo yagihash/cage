@@ -101,13 +101,14 @@ func (d *Dispatcher) ArmReport(ctx context.Context) error {
 // once, so a report that fails is made again at the next time, not in a
 // loop.
 func (d *Dispatcher) fireReport(ctx context.Context, tm state.Timer) error {
+	if d.DryRun {
+		// A dry run changes nothing, the timer least of all.
+		d.Log.Info("would make the progress report")
+		return nil
+	}
 	r := d.Report
 	if r == nil {
 		return d.Store.DropTimers(ctx, "", KindReport)
-	}
-	if d.DryRun {
-		d.Log.Info("would make the progress report")
-		return nil
 	}
 	if err := d.Store.FinishTimer(ctx, tm.ID, d.now()); err != nil {
 		return err
@@ -118,10 +119,11 @@ func (d *Dispatcher) fireReport(ctx context.Context, tm state.Timer) error {
 		return nil // one is made
 	}
 	r.wg.Add(1)
+	held := d.usageHeld
 	go func() {
 		defer r.wg.Done()
 		defer func() { <-r.running }()
-		if err := d.report(ctx); err != nil && ctx.Err() == nil {
+		if err := d.report(ctx, held); err != nil && ctx.Err() == nil {
 			d.Log.Warn("the progress report was not written; it is made again at the next time", "err", err)
 		}
 	}()
@@ -130,7 +132,7 @@ func (d *Dispatcher) fireReport(ctx context.Context, tm state.Timer) error {
 
 // report makes the report and writes it. A judgment that is missing does
 // not stop it: the rest is still what the user wants to read.
-func (d *Dispatcher) report(ctx context.Context) error {
+func (d *Dispatcher) report(ctx context.Context, held bool) error {
 	r := d.Report
 	tasks, err := d.Store.List(ctx)
 	if err != nil {
@@ -143,6 +145,9 @@ func (d *Dispatcher) report(ctx context.Context) error {
 		in.Failed = "there is no goals.md"
 	case err != nil:
 		return err
+	case held:
+		// The hold spares the account's usage: no model run is started.
+		in.Failed = "the Claude account's usage is held, so no judgment was asked for"
 	default:
 		d.Log.Info("making the progress report")
 		a, err := r.Reporter.Report(ctx, string(goals), tasks)
@@ -150,7 +155,9 @@ func (d *Dispatcher) report(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if err != nil {
-			in.Failed = err.Error()
+			// The issue may be public: what went wrong (paths, git's
+			// words) is for the log, not for it.
+			in.Failed = "the model's run gave no answer; cage's log has why"
 			if errors.Is(err, ErrPlannerRuns) {
 				in.Failed = "the planner was running"
 			}

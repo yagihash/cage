@@ -88,6 +88,7 @@ type Dispatcher struct {
 	usageHold string       // the hold last logged, to log each one once
 
 	timersLeft bool // a timer stayed due after the last round's timers
+	usageHeld  bool // the last round held every agent for the account's usage
 
 	last   *Config   // the last config that was read well
 	first  [8]string // what the first one fixed (Config.fixed)
@@ -171,6 +172,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// developer is started or woken, and the planner is not started. A
 	// developer that runs goes on to its end.
 	held := d.checkUsage(cfg)
+	d.usageHeld = held
 	// What is shown on the screen is read after the round's work, and a
 	// failure of it (the rate limit too) never stops the round.
 	defer d.recordPulls(ctx, tasks)
