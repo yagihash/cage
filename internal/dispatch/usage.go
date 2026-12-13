@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"context"
 	"time"
 
 	"github.com/yagihash/cage/internal/quota"
@@ -11,7 +12,7 @@ import (
 // list, and reports whether they are held now. What cannot be read is
 // logged, and the round goes on with what was read before: a stream that
 // cannot be read does not stop the project.
-func (d *Dispatcher) checkUsage(cfg Config) bool {
+func (d *Dispatcher) checkUsage(ctx context.Context, cfg Config) bool {
 	if d.Sessions == "" {
 		return false
 	}
@@ -48,5 +49,6 @@ func (d *Dispatcher) checkUsage(cfg Config) bool {
 		d.Log.Info("the agents are no longer held for the usage", "was", d.usageHold)
 		d.usageHold = ""
 	}
+	d.armUsageProbe(ctx, held)
 	return held
 }

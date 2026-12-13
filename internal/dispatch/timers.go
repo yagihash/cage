@@ -50,6 +50,8 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 		switch tm.Kind {
 		case KindReviewRetry:
 			err = d.fireReviewRetry(ctx, tm)
+		case KindUsageProbe:
+			err = d.fireUsageProbe(ctx, tm)
 		default:
 			// A timer of a newer cage (a kind this one does not know)
 			// stays as it is.
@@ -61,7 +63,7 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 			d.timersLeft = true
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("timer %s of %s: %w", tm.Kind, tm.Task, err))
+			errs = append(errs, fmt.Errorf("timer %s%s: %w", tm.Kind, map[bool]string{true: " of " + tm.Task}[tm.Task != ""], err))
 		}
 	}
 	return errors.Join(errs...)
