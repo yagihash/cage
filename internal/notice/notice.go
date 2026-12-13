@@ -1,7 +1,7 @@
 // Package notice is the file where cage dispatch puts what the user (the
 // operator) has to be told: a design question, a review that gave up, a
 // planner that says the goals are reached or is stopped. The operator reads
-// it with cage notices, and with --follow gets each new one at once, where
+// it with cage notices, and with --next or --follow gets each new one at once, where
 // the log is only read at a fixed interval.
 //
 // The file is JSON lines, appended to by one process (cage dispatch) and
@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -51,10 +52,98 @@ type Notice struct {
 	Text string    `json:"text"`
 }
 
-// Line is the notice as one line, for a person or a Monitor to read: the
+// Line is the notice as one line, for a person or a background command to read: the
 // time, the kind, the task, and the text with its line breaks folded.
 func (n Notice) Line() string {
 	return fmt.Sprintf("%s %s %s: %s", n.Time.Local().Format(time.RFC3339), n.Kind, n.Task, strings.Join(strings.Fields(n.Text), " "))
+}
+
+// Cursor points at one notice in the file: its time, and which of the
+// notices with that time (in file order, from 1) it is, so that notices
+// written in the same instant tell apart. The zero Cursor is before all.
+// Notices are told apart by time, so a clock that goes back can hide a
+// notice from a reader that holds a later cursor.
+type Cursor struct {
+	Time time.Time
+	N    int
+}
+
+// String is the cursor as one word that ParseCursor reads back, safe in a
+// shell: the time in UTC with nanoseconds, an underscore, the number.
+func (c Cursor) String() string {
+	return c.Time.UTC().Format(time.RFC3339Nano) + "_" + strconv.Itoa(c.N)
+}
+
+// ParseCursor reads what Cursor.String wrote.
+func ParseCursor(s string) (Cursor, error) {
+	i := strings.LastIndexByte(s, '_')
+	if i < 0 {
+		return Cursor{}, fmt.Errorf("cursor %q: want TIME_NUMBER, as cage notices --next prints it", s)
+	}
+	t, err := time.Parse(time.RFC3339Nano, s[:i])
+	if err != nil {
+		return Cursor{}, fmt.Errorf("cursor %q: %w", s, err)
+	}
+	n, err := strconv.Atoi(s[i+1:])
+	if err != nil || n < 1 {
+		return Cursor{}, fmt.Errorf("cursor %q: the number after _ must be 1 or more", s)
+	}
+	return Cursor{Time: t, N: n}, nil
+}
+
+// after reports whether c is after o.
+func (c Cursor) after(o Cursor) bool {
+	if !c.Time.Equal(o.Time) {
+		return c.Time.After(o.Time)
+	}
+	return c.N > o.N
+}
+
+// Stamped is a notice with its cursor.
+type Stamped struct {
+	Notice
+	Cursor Cursor
+}
+
+// Stamp gives each of the notices (oldest first, as Read returns them) its
+// cursor.
+func Stamp(ns []Notice) []Stamped {
+	seen := map[int64]int{}
+	out := make([]Stamped, len(ns))
+	for i, n := range ns {
+		k := n.Time.UnixNano()
+		seen[k]++
+		out[i] = Stamped{Notice: n, Cursor: Cursor{Time: n.Time, N: seen[k]}}
+	}
+	return out
+}
+
+// After returns the stamped notices whose cursor is after c, in order.
+func After(all []Stamped, c Cursor) []Stamped {
+	var out []Stamped
+	for _, s := range all {
+		if s.Cursor.after(c) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Last returns the cursor of the newest notice at path: the point from
+// which cage notices --next waits when it is given none. A file with no
+// notice gives the zero Cursor.
+func Last(path string) (Cursor, error) {
+	ns, err := Read(path, time.Time{})
+	if err != nil {
+		return Cursor{}, err
+	}
+	var last Cursor
+	for _, s := range Stamp(ns) {
+		if s.Cursor.after(last) {
+			last = s.Cursor
+		}
+	}
+	return last, nil
 }
 
 // Append writes n at the end of the file at path, rotating it first when it

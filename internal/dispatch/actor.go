@@ -59,7 +59,7 @@ func (n LogNotifier) Notify(_ context.Context, t state.Task, kind notice.Kind, m
 }
 
 // FileNotifier tells the user in the log, and in the notices file, which
-// the operator follows (cage notices --follow) to hear of it at once. A
+// the operator follows (cage notices --next, in the background) to hear of it at once. A
 // notice that cannot be written is said in the log: the log has it either way.
 type FileNotifier struct {
 	LogNotifier

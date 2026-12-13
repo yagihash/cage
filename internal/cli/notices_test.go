@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -79,5 +80,114 @@ func TestNoticesFollowPrintsOnlyNewOnes(t *testing.T) {
 	}
 	if got := out.String(); strings.Contains(got, "before") || strings.Count(got, "\n") != 1 || !strings.Contains(got, "design_question after: now") {
 		t.Errorf("out = %q", got)
+	}
+}
+
+// runNext runs cage notices --next with args and returns its output, the
+// exit code and whether it ended within the time.
+func runNext(t *testing.T, dir string, wait time.Duration, args ...string) (string, int, bool) {
+	t.Helper()
+	env, _, _ := testEnv(dir)
+	out := &safeBuf{}
+	env.Stdout = out
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- Main(ctx, append([]string{"cage", "notices", "--next"}, args...), env) }()
+	select {
+	case code := <-done:
+		return out.String(), code, true
+	case <-time.After(wait):
+		cancel()
+		<-done
+		return out.String(), 0, false
+	}
+}
+
+func fastNotices(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	p, s := noticePoll, noticeSettle
+	noticePoll, noticeSettle = 5*time.Millisecond, 30*time.Millisecond
+	t.Cleanup(func() { noticePoll, noticeSettle = p, s })
+}
+
+func TestNoticesNextPrintsWhatIsAfterTheCursorAtOnce(t *testing.T) {
+	fastNotices(t)
+	dir := writeProject(t)
+	l, _ := layout.For("rivus")
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	for _, task := range []string{"a", "b", "c"} {
+		notice.Append(l.Notices(), notice.Notice{Time: t0, Task: task, Kind: notice.ReviewStuck, Text: "x"})
+	}
+	notice.Append(l.Notices(), notice.Notice{Time: t0.Add(time.Second), Task: "d", Kind: notice.DesignQuestion, Text: "q"})
+	cur := notice.Cursor{Time: t0, N: 2}.String()
+	out, code, ended := runNext(t, dir, 5*time.Second, "--after", cur)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if !ended || code != 0 || len(lines) != 2 ||
+		!strings.HasPrefix(lines[0], "[2026-12-13T10:00:00Z_3] ") || !strings.Contains(lines[0], "review_stuck c: x") ||
+		!strings.HasPrefix(lines[1], "[2026-12-13T10:00:01Z_1] ") || !strings.Contains(lines[1], "design_question d: q") {
+		t.Fatalf("ended %v, code %d, out %q", ended, code, out)
+	}
+	// Its last cursor takes up where it ended: nothing is left, so it waits.
+	last := lines[1][1:strings.Index(lines[1], "]")]
+	if out, _, ended := runNext(t, dir, 100*time.Millisecond, "--after", last); ended || out != "" {
+		t.Errorf("with the last cursor: ended %v, out %q", ended, out)
+	}
+}
+
+func TestNoticesNextWaitsForANewOneAndBatchesABurst(t *testing.T) {
+	fastNotices(t)
+	dir := writeProject(t)
+	l, _ := layout.For("rivus")
+	notice.Append(l.Notices(), notice.Notice{Time: time.Now(), Task: "before", Kind: notice.ReviewStuck, Text: "old"})
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		now := time.Now()
+		notice.Append(l.Notices(), notice.Notice{Time: now, Task: "one", Kind: notice.DesignQuestion, Text: "1"})
+		notice.Append(l.Notices(), notice.Notice{Time: now, Task: "two", Kind: notice.DesignQuestion, Text: "2"})
+	}()
+	out, code, ended := runNext(t, dir, 5*time.Second)
+	if !ended || code != 0 || strings.Contains(out, "before") || strings.Count(out, "\n") != 2 ||
+		!strings.Contains(out, "one: 1") || !strings.Contains(out, "two: 2") ||
+		!strings.Contains(out, "_1] ") || !strings.Contains(out, "_2] ") {
+		t.Errorf("ended %v, code %d, out %q", ended, code, out)
+	}
+}
+
+func TestNoticesNextFileMissingOrRotated(t *testing.T) {
+	fastNotices(t)
+	dir := writeProject(t)
+	l, _ := layout.For("rivus")
+	// No file yet: it waits, and a notice that makes the file ends it.
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		notice.Append(l.Notices(), notice.Notice{Time: time.Now(), Task: "first", Kind: notice.PlannerStopped, Text: "x"})
+	}()
+	if out, _, ended := runNext(t, dir, 5*time.Second); !ended || !strings.Contains(out, "planner_stopped first: x") {
+		t.Fatalf("no file: ended %v, out %q", ended, out)
+	}
+	// The file is rotated while it waits: the notice in the new file comes.
+	cur := notice.Cursor{Time: time.Now(), N: 1}.String()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		os.Rename(l.Notices(), l.Notices()+".1")
+		notice.Append(l.Notices(), notice.Notice{Time: time.Now().Add(time.Minute), Task: "after-rotation", Kind: notice.GoalsReached, Text: "y"})
+	}()
+	if out, _, ended := runNext(t, dir, 5*time.Second, "--after", cur); !ended || !strings.Contains(out, "goals_reached after-rotation: y") || strings.Count(out, "\n") != 1 {
+		t.Errorf("rotated: ended %v, out %q", ended, out)
+	}
+}
+
+func TestNoticesNextFlags(t *testing.T) {
+	fastNotices(t)
+	dir := writeProject(t)
+	for _, args := range [][]string{
+		{"--next", "--follow"}, {"--next", "--since", "1h"}, {"--after", "2026-12-13T10:00:00Z_1"}, {"--next", "--after", "bogus"},
+	} {
+		env, _, errb := testEnv(dir)
+		if code := Main(context.Background(), append([]string{"cage", "notices"}, args...), env); code == 0 || errb.Len() == 0 {
+			t.Errorf("%v: exit code %d, stderr %q", args, code, errb.String())
+		}
 	}
 }
