@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -172,5 +173,45 @@ func TestCursorAcrossRotation(t *testing.T) {
 	ns, _ = Read(path, time.Time{})
 	if got := After(Stamp(ns), seen); len(got) != 1 || got[0].Task != "c" {
 		t.Errorf("after the old file went: %v", got)
+	}
+}
+
+// Write's times rise in file order, even when the clock goes back and when
+// goroutines write at once: a reader that holds a cursor misses none.
+func TestWriteTimesRise(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	clock := []time.Time{at(5), at(3), at(7)}
+	i := 0
+	now := func() time.Time { i++; return clock[i-1] }
+	for range clock {
+		if err := Write(path, now, Notice{Task: "t", Kind: ReviewStuck, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := Read(path, time.Time{})
+	if len(got) != 3 || !got[1].Time.Equal(at(5)) || !got[2].Time.Equal(at(7)) {
+		t.Fatalf("clock back: %v", got)
+	}
+
+	path = filepath.Join(t.TempDir(), File)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := Write(path, time.Now, Notice{Task: "t", Kind: ReviewStuck, Text: "x"}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	got, _ = Read(path, time.Time{})
+	if len(got) != 50 {
+		t.Fatalf("got %d notices", len(got))
+	}
+	for k := 1; k < len(got); k++ {
+		if got[k].Time.Before(got[k-1].Time) {
+			t.Fatalf("notice %d at %v is before %v", k, got[k].Time, got[k-1].Time)
+		}
 	}
 }

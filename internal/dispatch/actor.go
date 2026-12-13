@@ -73,7 +73,7 @@ func (n FileNotifier) Notify(ctx context.Context, t state.Task, kind notice.Kind
 	if n.Now != nil {
 		now = n.Now
 	}
-	if err := notice.Append(n.Path, notice.Notice{Time: now(), Task: t.Name, Kind: kind, Text: msg}); err != nil {
+	if err := notice.Write(n.Path, now, notice.Notice{Task: t.Name, Kind: kind, Text: msg}); err != nil {
 		n.Log.Warn("cannot write the notice to its file", "path", n.Path, "err", err)
 	}
 }

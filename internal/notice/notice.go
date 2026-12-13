@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -61,8 +62,10 @@ func (n Notice) Line() string {
 // Cursor points at one notice in the file: its time, and which of the
 // notices with that time (in file order, from 1) it is, so that notices
 // written in the same instant tell apart. The zero Cursor is before all.
-// Notices are told apart by time, so a clock that goes back can hide a
-// notice from a reader that holds a later cursor.
+// Notices are told apart by time: cage dispatch writes them with Write,
+// whose times rise in file order, so a reader that holds a cursor sees each
+// later one. (Another process that appends with a clock behind could still
+// hide its notice from such a reader.)
 type Cursor struct {
 	Time time.Time
 	N    int
@@ -150,6 +153,40 @@ func Last(path string) (Cursor, error) {
 // is past MaxSize. The record goes out in one write to a file opened for
 // appending, so that a reader never sees half a line.
 func Append(path string, n Notice) error {
+	appendMu.Lock()
+	defer appendMu.Unlock()
+	return appendLocked(path, n)
+}
+
+var (
+	// appendMu orders this process's writes, so that the notices' times
+	// rise in file order (see Write).
+	appendMu sync.Mutex
+	// lastTime is the latest time Write gave a notice, by path.
+	lastTime = map[string]time.Time{}
+)
+
+// Write appends n to the file at path with its time set to now(), taken
+// under the same lock as the write: notices from goroutines at once land in
+// the file in the order of their times, and a time never goes back (if the
+// clock does, the notice keeps the last time and so the same instant), so a
+// reader that holds a cursor never misses one. cage dispatch writes with
+// it; Append, which keeps n.Time, is for tests and imports.
+func Write(path string, now func() time.Time, n Notice) error {
+	appendMu.Lock()
+	defer appendMu.Unlock()
+	n.Time = now()
+	if last := lastTime[path]; n.Time.Before(last) {
+		n.Time = last
+	}
+	if err := appendLocked(path, n); err != nil {
+		return err
+	}
+	lastTime[path] = n.Time
+	return nil
+}
+
+func appendLocked(path string, n Notice) error {
 	// A line is read back with a bounded buffer: a text longer than this
 	// (a question that quotes a log) is cut.
 	if len(n.Text) > MaxText {
