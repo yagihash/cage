@@ -233,6 +233,13 @@ func TestRoundReportsEachPullRequest(t *testing.T) {
 	f, g := newFake(t, head)
 	var out strings.Builder
 	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Out: &out}
+	var told []Decision
+	r.Notify = func(_ context.Context, rp string, pr PullRequest, d Decision) {
+		if rp != repo || pr.Number != 7 || pr.HeadSHA != head {
+			t.Errorf("told of %s#%d@%s", rp, pr.Number, pr.HeadSHA)
+		}
+		told = append(told, d)
+	}
 	if err := r.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -240,9 +247,15 @@ func TestRoundReportsEachPullRequest(t *testing.T) {
 	if len(f.runs) != 1 || f.runs[0]["status"] != "in_progress" {
 		t.Errorf("runs = %v", f.runs)
 	}
+	if len(told) != 1 || !told[0].NeedsUser || len(told[0].KeyFiles) == 0 {
+		t.Errorf("told %v", told)
+	}
 	r.DryRun, f.runs = true, nil
 	if err := r.Round(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if len(told) != 1 {
+		t.Errorf("a dry run told: %v", told)
 	}
 	if len(f.runs) != 0 || !strings.Contains(out.String(), "o/r#7") || !strings.Contains(out.String(), "user has not approved") {
 		t.Errorf("dry run: runs %v, out %q", f.runs, out.String())

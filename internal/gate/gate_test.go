@@ -580,3 +580,51 @@ func TestValidateUserReview(t *testing.T) {
 		}
 	}
 }
+
+// The gate tells of a head that waits for the user only: one the user must
+// approve, and that waits for nobody before them.
+func TestWaitsForUser(t *testing.T) {
+	g := newGate(t, project)
+	key := func(pr *PullRequest) { pr.Files = []string{"docs/adr/1.md"} }
+	for name, c := range map[string]struct {
+		change func(*PullRequest)
+		want   bool
+	}{
+		"a key file":  {key, true},
+		"no key file": {func(*PullRequest) {}, false},
+		"the user approved": {func(pr *PullRequest) {
+			key(pr)
+			pr.Reviews = append(pr.Reviews, Review{Login: user, State: "APPROVED", CommitID: head})
+		}, false},
+		"the user +1'd":                 {func(pr *PullRequest) { key(pr); pr.PlusOne = true }, false},
+		"a draft":                       {func(pr *PullRequest) { key(pr); pr.Draft = true }, false},
+		"CI has not passed":             {func(pr *PullRequest) { key(pr); pr.CIOK = false }, false},
+		"the reviewer has not approved": {func(pr *PullRequest) { key(pr); pr.Reviews = nil }, false},
+		"the reviewer approved an older head": {func(pr *PullRequest) {
+			key(pr)
+			pr.Reviews = []Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}
+		}, false},
+		"a task ready on the head":     {func(pr *PullRequest) { key(pr); pr.Task = &TaskState{Started: true, ReadyHead: head} }, true},
+		"a task not ready on the head": {func(pr *PullRequest) { key(pr); pr.Task = &TaskState{Started: true, ReadyHead: "old"} }, false},
+		"a task not started":           {func(pr *PullRequest) { key(pr); pr.Task = &TaskState{ReadyHead: head} }, false},
+		"the reviewer asked for the user": {func(pr *PullRequest) {
+			pr.Requests = []ReviewRequest{{Actor: reviewer, Requested: user}}
+		}, true},
+		"tagpr's release, not reviewed by the reviewer": {func(pr *PullRequest) {
+			pr.HeadRef, pr.HeadRepo, pr.Reviews = "tagpr-from-v1.0.0", "o/r", nil
+		}, true},
+		"tagpr's release, +1'd: no approval there": {func(pr *PullRequest) {
+			pr.HeadRef, pr.HeadRepo, pr.Reviews, pr.PlusOne = "tagpr-from-v1.0.0", "o/r", nil, true
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pr := ready()
+			pr.Repo, pr.HeadRepo = "o/r", "o/r"
+			c.change(&pr)
+			d := decide(t, g, pr)
+			if got := g.WaitsForUser(pr, d); got != c.want {
+				t.Errorf("WaitsForUser = %v, want %v (decision %+v)", got, c.want, d)
+			}
+		})
+	}
+}

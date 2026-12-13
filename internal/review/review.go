@@ -26,6 +26,9 @@ type Target struct {
 	Repo string
 	N    int
 	Head string
+	// HeadRepo and Branch are where Head is (the pull request's head
+	// repository and branch), to tell a cage task's pull request.
+	HeadRepo, Branch string
 	// Previous is the reviewer's latest verdict, if any: the next review
 	// looks at what changed since it.
 	Previous    Previous
@@ -226,7 +229,7 @@ func (w *Watcher) round(ctx context.Context) error {
 				w.Log.Warn("cannot read", "repo", repo, "pr", n, "err", err)
 				continue
 			}
-			key := Target{Repo: repo, N: n, Head: pr.HeadSHA}
+			key := Target{Repo: repo, N: n, Head: pr.HeadSHA, HeadRepo: pr.HeadRepo, Branch: pr.HeadRef}
 			current[key] = true
 			t := key
 			if gate.IsRelease(pr) {

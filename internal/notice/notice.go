@@ -1,11 +1,14 @@
-// Package notice is the file where cage dispatch puts what the user (the
-// operator) has to be told: a design question, a review that gave up, a
-// planner that says the goals are reached or is stopped. The operator reads
+// Package notice is the file where cage puts what the user (the operator)
+// has to be told: a design question, a review that gave up, a planner that
+// says the goals are reached or is stopped (cage dispatch), a pull request
+// that waits for the user's review (cage gate and cage review). The operator reads
 // it with cage notices, and with --next or --follow gets each new one at once, where
 // the log is only read at a fixed interval.
 //
-// The file is JSON lines, appended to by one process (cage dispatch) and
-// read by any number. It is kept small: past MaxSize it becomes
+// The file is JSON lines, appended to by several processes (or, under cage
+// up, goroutines of one) and read by any number. A writer holds a lock on
+// notices.jsonl.lock, beside it, for its write: the writes, and the
+// rotations, take turns. It is kept small: past MaxSize it becomes
 // notices.jsonl.1, and the one before that is dropped.
 package notice
 
@@ -20,7 +23,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -43,6 +45,9 @@ const (
 	ReviewStuck    Kind = "review_stuck"
 	GoalsReached   Kind = "goals_reached"
 	PlannerStopped Kind = "planner_stopped"
+	// UserReview is a pull request that waits for the user to review or
+	// approve its head.
+	UserReview Kind = "user_review"
 )
 
 // Notice is one line of the file.
@@ -51,6 +56,9 @@ type Notice struct {
 	Task string    `json:"task"`
 	Kind Kind      `json:"kind"`
 	Text string    `json:"text"`
+	// Key, when set, names what the notice is about (a pull request's
+	// head), for WriteOnce: a notice with the same key is written once.
+	Key string `json:"key,omitempty"`
 }
 
 // Line is the notice as one line, for a person or a background command to read: the
@@ -62,10 +70,9 @@ func (n Notice) Line() string {
 // Cursor points at one notice in the file: its time, and which of the
 // notices with that time (in file order, from 1) it is, so that notices
 // written in the same instant tell apart. The zero Cursor is before all.
-// Notices are told apart by time: cage dispatch writes them with Write,
-// whose times rise in file order, so a reader that holds a cursor sees each
-// later one. (Another process that appends with a clock behind could still
-// hide its notice from such a reader.)
+// Notices are told apart by time: cage writes them with Write, whose times
+// rise in file order across processes, so a reader that holds a cursor sees
+// each later one.
 type Cursor struct {
 	Time time.Time
 	N    int
@@ -151,39 +158,90 @@ func Last(path string) (Cursor, error) {
 
 // Append writes n at the end of the file at path, rotating it first when it
 // is past MaxSize. The record goes out in one write to a file opened for
-// appending, so that a reader never sees half a line.
+// appending, so that a reader never sees half a line. It keeps n.Time: it
+// is for tests and imports; cage writes with Write.
 func Append(path string, n Notice) error {
-	appendMu.Lock()
-	defer appendMu.Unlock()
+	unlock, err := lock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return appendLocked(path, n)
 }
 
-var (
-	// appendMu orders this process's writes, so that the notices' times
-	// rise in file order (see Write).
-	appendMu sync.Mutex
-	// lastTime is the latest time Write gave a notice, by path.
-	lastTime = map[string]time.Time{}
-)
-
 // Write appends n to the file at path with its time set to now(), taken
-// under the same lock as the write: notices from goroutines at once land in
-// the file in the order of their times, and a time never goes back (if the
-// clock does, the notice keeps the last time and so the same instant), so a
-// reader that holds a cursor never misses one. cage dispatch writes with
-// it; Append, which keeps n.Time, is for tests and imports.
+// under the lock of the write: notices written at once, from goroutines or
+// processes, land in the file in the order of their times. A time never
+// goes back: when now() is before the last notice in the file (a clock
+// behind, or gone back), the notice takes that notice's time, and so the
+// same instant. A reader that holds a cursor never misses one.
 func Write(path string, now func() time.Time, n Notice) error {
-	appendMu.Lock()
-	defer appendMu.Unlock()
+	_, err := write(path, now, n, false)
+	return err
+}
+
+// WriteOnce writes n as Write does, unless a notice with n's Key is in the
+// file already (or in the rotated one): it reports whether it wrote. The
+// file is read under the lock, so two writers at once, in any process,
+// write it once, and a restarted one does not write it again.
+func WriteOnce(path string, now func() time.Time, n Notice) (bool, error) {
+	if n.Key == "" {
+		return false, errors.New("notice: WriteOnce needs a key")
+	}
+	return write(path, now, n, true)
+}
+
+func write(path string, now func() time.Time, n Notice, once bool) (bool, error) {
+	unlock, err := lock(path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	ns, err := Read(path, time.Time{})
+	if err != nil {
+		return false, err
+	}
+	var last time.Time
+	for _, o := range ns {
+		if once && o.Key == n.Key {
+			return false, nil
+		}
+		if o.Time.After(last) {
+			last = o.Time
+		}
+	}
 	n.Time = now()
-	if last := lastTime[path]; n.Time.Before(last) {
+	if n.Time.Before(last) {
 		n.Time = last
 	}
 	if err := appendLocked(path, n); err != nil {
-		return err
+		return false, err
 	}
-	lastTime[path] = n.Time
-	return nil
+	return true, nil
+}
+
+// lock takes the lock of the file at path: an flock on path.lock, which
+// rotation leaves where it is. The flock is per open file, so goroutines of
+// one process take turns as processes do. It returns the unlock.
+func lock(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("notice: lock %s.lock: %w", path, err)
+	}
+	return func() { f.Close() }, nil
 }
 
 func appendLocked(path string, n Notice) error {
@@ -194,9 +252,6 @@ func appendLocked(path string, n Notice) error {
 	}
 	b, err := json.Marshal(n)
 	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	if fi, err := os.Stat(path); err == nil && fi.Size() >= MaxSize {
