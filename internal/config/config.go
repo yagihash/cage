@@ -146,6 +146,14 @@ type Gate struct {
 	// until they pass. They run outside the sandbox, as the
 	// user, on a checkout of main.
 	Stops []gate.StopCommand `yaml:"stops"`
+	// UserReview is what needs the user's approval: "all" (the default,
+	// key places, the reviewer's request and tagpr's release pull request)
+	// or "guards" (only ghmint's policies, the CI workflow and the
+	// project's own key places).
+	UserReview string `yaml:"user_review,omitempty"`
+	// CIWorkflow is the CI workflow the guards mode asks the user for. Empty
+	// means .github/workflows/ci.yml.
+	CIWorkflow string `yaml:"ci_workflow,omitempty"`
 	// TagprApp is read and ignored: cage 0.18.3 and 0.18.4 told tagpr's
 	// release pull request by this App, and a cage.yaml written for them
 	// still loads. The branch alone tells it now (gate.IsRelease).
@@ -314,6 +322,9 @@ func (w *Workspace) validate() error {
 	}
 	if err := gate.ValidateStops(p.Gate.Stops); err != nil {
 		errs = append(errs, fmt.Errorf("%s: gate.stops: %w", ProjectFile, err))
+	}
+	if err := gate.ValidateUserReview(p.Gate.UserReview, p.Gate.CIWorkflow); err != nil {
+		errs = append(errs, fmt.Errorf("%s: gate.%w", ProjectFile, err))
 	}
 	if pl := p.Planner; pl != nil {
 		switch {

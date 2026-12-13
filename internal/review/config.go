@@ -62,6 +62,11 @@ type Config struct {
 	// account's usage (quota.File); while it holds the agents, no reviewer
 	// is started. Empty holds nothing.
 	Usage string `yaml:"usage,omitempty"`
+	// UserReview is gate.user_review of cage.yaml. With "guards" the
+	// reviewer decides by itself and does not request the user's review.
+	UserReview string `yaml:"user_review,omitempty"`
+	// CIWorkflow is gate.ci_workflow; empty means gate.DefaultCIWorkflow.
+	CIWorkflow string `yaml:"ci_workflow,omitempty"`
 
 	timeout, interval time.Duration
 }
@@ -157,6 +162,13 @@ func (c Config) IntervalDuration() time.Duration { return c.interval }
 func (c Config) Task(t Target, blocking []gate.LineComment) string {
 	task := fmt.Sprintf("Review pull request %d of %s (https://github.com/%s/pull/%d). Its head commit, %s, is checked out in the working directory. The user's login is %s.",
 		t.N, t.Repo, t.Repo, t.N, t.Head, c.User)
+	if c.UserReview == gate.UserReviewGuards {
+		ci := c.CIWorkflow
+		if ci == "" {
+			ci = gate.DefaultCIWorkflow
+		}
+		task += fmt.Sprintf(" The gate asks the user only for a change to ghmint's policies (.github/ghmint/) or the CI workflow (%s), or to a place the project section names as needing the user: decide everything else by yourself, Approve or Request changes. After an Approve, request the user's review (`gh pr edit --add-reviewer`) only for those places; for anything else never request it, whatever the prompt says about it, and skip the ask-user escalation too.", ci)
+	}
 	if !t.HasPrevious {
 		return task + "\n\nThis is the first review of this pull request: review all of it."
 	}

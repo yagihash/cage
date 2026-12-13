@@ -190,7 +190,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	reviewCfg := review.Config{
 		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
 		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
-		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(), Usage: l.State(),
+		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(), Usage: l.State(), UserReview: p.Gate.UserReview, CIWorkflow: p.Gate.CIWorkflow,
 	}
 	if p.Reviewer.Parallel != nil {
 		reviewCfg.Parallel = *p.Reviewer.Parallel
@@ -226,7 +226,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		{ps.Reviewer, agentFor(ReviewerRole, p.Reviewer), func(s string) error { _, err := agent.LoadConfig(s); return err }},
 		{ps.Gate, gate.Config{
 			GitHub: gh, User: who.User, Reviewer: who.Apps.Reviewer.Slug, App: who.Apps.Gate.Slug, TokenPolicy: gatePolicy, Policy: policyPath,
-			Tasks: ps.Developer, Stops: p.Gate.Stops,
+			Tasks: ps.Developer, Stops: p.Gate.Stops, UserReview: p.Gate.UserReview, CIWorkflow: p.Gate.CIWorkflow,
 		}, func(s string) error { _, err := gate.LoadConfig(s); return err }},
 		{ps.Review, reviewCfg, func(s string) error { _, err := review.LoadConfig(s); return err }},
 		{ps.Dispatch, dispatchCfg, func(s string) error { _, err := dispatch.LoadConfig(s); return err }},
