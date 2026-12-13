@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/quota"
 )
@@ -125,6 +127,9 @@ type Project struct {
 	// Planner is how the planner runs. Nil
 	// means the project has no planner.
 	Planner *Planner `yaml:"planner"`
+	// Report is the progress report: an issue that cage writes every
+	// Interval. Nil means there is none; it needs the planner.
+	Report *Report `yaml:"report"`
 	// Gate is what the gate does besides its checks.
 	Gate Gate `yaml:"gate"`
 	// Events is whether dispatch runs a round at once when GitHub tells
@@ -134,6 +139,20 @@ type Project struct {
 	Events *bool `yaml:"events"`
 	// Operator is what the user lets the operator do in their place.
 	Operator Operator `yaml:"operator"`
+}
+
+// Report is how the project's progress report is written: one issue that
+// cage rewrites, which the user reads in the browser or the GitHub app.
+type Report struct {
+	// Interval is the time between reports, such as 6h; 10m or more.
+	Interval string `yaml:"interval"`
+	// Repository is where the issue is. Empty means the project's first
+	// repository. The developer App writes it: another repository needs the
+	// developer's ghmint policy (.github/ghmint/cage-developer.rego) with
+	// issues: write, and the App installed there.
+	Repository string `yaml:"repository"`
+	// Title is the issue's title. Empty means "cage progress report: <name>".
+	Title string `yaml:"title"`
 }
 
 // Operator is what the user lets the operator do in their place, with the
@@ -331,6 +350,9 @@ func (w *Workspace) validate() error {
 	if err := gate.ValidateUserReview(p.Gate.UserReview, p.Gate.CIWorkflow); err != nil {
 		errs = append(errs, fmt.Errorf("%s: gate.%w", ProjectFile, err))
 	}
+	if r := p.Report; r != nil {
+		errs = append(errs, r.check(p)...)
+	}
 	if pl := p.Planner; pl != nil {
 		switch {
 		case pl.Port < 1024 || pl.Port > 65535:
@@ -388,4 +410,21 @@ func decodeFile(path string, v any) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil
+}
+
+func (r Report) check(p Project) []error {
+	var errs []error
+	if p.Planner == nil {
+		errs = append(errs, fmt.Errorf("%s: report needs a planner: its agent judges the goals", ProjectFile))
+	}
+	if d, err := time.ParseDuration(r.Interval); err != nil || d < dispatch.MinReportInterval {
+		errs = append(errs, fmt.Errorf("%s: report.interval %q must be a duration of %s or more", ProjectFile, r.Interval, dispatch.MinReportInterval))
+	}
+	if r.Repository != "" && !repoPattern.MatchString(r.Repository) {
+		errs = append(errs, fmt.Errorf("%s: report.repository %q must be owner/name", ProjectFile, r.Repository))
+	}
+	if strings.ContainsAny(r.Title, "\r\n") || len([]rune(r.Title)) > 200 {
+		errs = append(errs, fmt.Errorf("%s: report.title must be one line of 200 characters or less", ProjectFile))
+	}
+	return errs
 }

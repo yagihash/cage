@@ -103,9 +103,13 @@ func TestRunPlannerGuards(t *testing.T) {
 		return p
 	}
 	env, _, _ := testEnv(dir)
+	prompt := filepath.Join(dir, "prompt.md")
+	if err := os.WriteFile(prompt, []byte("p"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	keep := filepath.Join(dir, "dev")
 	os.MkdirAll(keep, 0o700)
-	if _, _, err := runPlanner(ctx0, "cage", write("dev.yaml", "dev"), "o/r", dir, "p", "m", dir, nil, env); err == nil || !strings.Contains(err.Error(), "not a planner's") {
+	if _, _, err := runPlanner(ctx0, "cage", write("dev.yaml", "dev"), "o/r", dir, prompt, "m", dir, nil, env); err == nil || !strings.Contains(err.Error(), "not a planner's") {
 		t.Errorf("another role's config: %v", err)
 	}
 	if _, err := os.Stat(keep); err != nil {
@@ -120,7 +124,7 @@ func TestRunPlannerGuards(t *testing.T) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runPlanner(ctx0, "cage", plan, "o/r", dir, "p", "m", dir, nil, env); !errors.Is(err, ErrPlannerRuns) {
+	if _, _, err := runPlanner(ctx0, "cage", plan, "o/r", dir, prompt, "m", dir, nil, env); !errors.Is(err, ErrPlannerRuns) {
 		t.Errorf("with the lock held: %v", err)
 	}
 }
