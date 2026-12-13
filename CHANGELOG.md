@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.2](https://github.com/yagihash/cage/compare/v0.19.1...v0.19.2) - 2026-12-13
+
+### Features
+- feat(notices): add --next and --after for a background wake-up by @yagihash in https://github.com/yagihash/cage/pull/339
+
 ## [v0.19.1](https://github.com/yagihash/cage/compare/v0.19.0...v0.19.1) - 2026-12-13
 
 ### Bug Fixes
