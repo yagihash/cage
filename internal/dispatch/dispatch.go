@@ -297,6 +297,25 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		// changes on a guess.
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
+	// A developer that ended to wait is woken at its time, or earlier by
+	// news; until then its turn is not the developer's for what the wait
+	// itself leaves (waiting).
+	var wakeTimer *state.Timer
+	timedOut := false // the wake is for the time the developer asked for
+	if tm, ok, err := d.Store.TimerOf(ctx, KindWake, t.Name); err != nil {
+		return false, err
+	} else if ok && !tm.Due.IsZero() && started(t.State) {
+		if tm, err = d.markWait(ctx, tm, s); err != nil {
+			return false, err
+		}
+		var wake, skip bool
+		if m, why, wake, timedOut, skip = d.waiting(tm, s, m, why); skip {
+			d.Log.Debug("the developer waits", "task", t.Name, "until", tm.Due, "reason", WaitReason(tm))
+			return false, nil
+		} else if wake {
+			wakeTimer = &tm
+		}
+	}
 	if s.Unsettled() && (m == CI || m == Reviewer || m == User || m == Merge || m == Done || m == Stuck) {
 		// GitHub has not worked out whether it conflicts: the turn may be
 		// the developer's. Nothing is changed until it says.
@@ -375,8 +394,12 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// to wait for CI again without a push, and would do so forever. Not
 	// counted, it is held to the limit, as a stopped run is, only once
 	// wakes in which the developer did not start have gone past it.
-	waited := len(t.CIHeads) > 0
-	counted := m != CIPassed || w.Head != "" && w.Head == head
+	// A wake for the time the developer asked for is what it asked for:
+	// it is not counted, and is not a developer that ended without a
+	// push, however often it waits on the same heads (the least wait keeps
+	// it from being a loop). A wake that cancels the wait is counted as any.
+	waited := len(t.CIHeads) > 0 || timedOut
+	counted := !timedOut && (m != CIPassed || w.Head != "" && w.Head == head)
 	switch {
 	case (w.Stopped || !counted) && w.N <= MaxWakes:
 		if w.Stopped {
@@ -405,7 +428,20 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		pull = s.Pulls[0].Pull.Number
 	}
 	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.User)}
+	// The wait is over once the developer is woken: its timer goes before
+	// the developer runs, which may end with a wait of its own at once. A
+	// wake that fails puts it back.
+	if wakeTimer != nil && !d.DryRun {
+		if err := d.Store.DropTimers(ctx, t.Name, KindWake); err != nil {
+			return false, err
+		}
+	}
 	if err := d.Actor.Wake(ctx, wake); err != nil {
+		if wakeTimer != nil && !d.DryRun {
+			if _, serr := d.Store.SetTimer(context.WithoutCancel(ctx), *wakeTimer); serr != nil {
+				err = errors.Join(err, serr)
+			}
+		}
 		// A developer that ended before it took the task (claude not found)
 		// is counted: it would fail the same way every round, and the count
 		// sends the task to the user. It does not touch the head, because

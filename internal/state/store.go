@@ -1691,6 +1691,11 @@ func (s *Store) AskDesign(ctx context.Context, name, question string) error {
 		if err := forgetReady(ctx, tx, name); err != nil {
 			return err
 		}
+		// A wait the developer asked for ends with the question: the
+		// task is the user's now (a revise or a cancel only follows it).
+		if _, err := tx.ExecContext(ctx, "DELETE FROM timers WHERE task = ?", name); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name)
 		return err
 	})

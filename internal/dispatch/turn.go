@@ -163,9 +163,10 @@ func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why
 func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, user string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are woken for task %s: %s.\n\n", t.Name, why)
-	b.WriteString("Check where the task stands, then end in one of three ways:\n" +
+	b.WriteString("Check where the task stands, then end in one of four ways:\n" +
 		"- ci: you pushed, every pull request the task needs is open (drafts are fine), and CI runs on them; do not wait for it: cage wakes you when CI has a result, or has had none for a while;\n" +
 		"- ready: every pull request the task needs is open (all of a stack's: the task ends when its open ones merge), and each is ready for review (CI passed on your last push to each, and you ran gh pr ready);\n" +
+		"- wait: what is left is outside the task (a release, a change in another repository, a slow external job) and takes a while: give wait_reason, and wake_at (RFC 3339) or wait_minutes, between 5 minutes and 7 days from now; cage wakes you then, with the reason, or earlier if the pull request gets a push or a request for changes. Waiting holds no developer place. Do not poll in a loop, and do not use wait for CI (end as ci);\n" +
 		"- question: you cannot go on without the user; put the pull requests back to draft, and ask.\n" +
 		"How to get there is yours to decide. The facts below are what cage read; they may be out of date or incomplete, so check them.\n")
 	var facts []string
