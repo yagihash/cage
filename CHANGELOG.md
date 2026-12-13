@@ -1,5 +1,26 @@
 # Changelog
 
+## [v0.19.0](https://github.com/yagihash/cage/compare/v0.18.10...v0.19.0) - 2026-12-13
+
+### Features
+- feat(gate): add gate.user_review: guards by @yagihash in https://github.com/yagihash/cage/pull/320
+- feat: tell the operator at once of design questions and other notices by @yagihash in https://github.com/yagihash/cage/pull/321
+- feat(dispatch): timers, and the automatic retry of a review_stuck task by @yagihash in https://github.com/yagihash/cage/pull/322
+- feat(dispatch): probe the Claude usage while the agents are held by @yagihash in https://github.com/yagihash/cage/pull/324
+- feat(dispatch): let a developer end by waiting until a time by @yagihash in https://github.com/yagihash/cage/pull/326
+- feat(dispatch): wake rounds from gh event subscriptions by @yagihash in https://github.com/yagihash/cage/pull/332
+- feat(github): publish an issue that cage keeps up to date by @yagihash in https://github.com/yagihash/cage/pull/323
+- feat(dispatch): render the progress report as Markdown by @yagihash in https://github.com/yagihash/cage/pull/329
+- feat(dispatch): make the progress report on a timer and write it as an issue by @yagihash in https://github.com/yagihash/cage/pull/330
+- feat: write the progress report to a pinned issue (cage.yaml report) by @yagihash in https://github.com/yagihash/cage/pull/327
+- Add the cage-ops-remove skill by @yagihash in https://github.com/yagihash/cage/pull/334
+- feat(skills): setup writes from templates; remove handles a repository with no project by @yagihash in https://github.com/yagihash/cage/pull/335
+### Bug Fixes
+- fix(agent): turn off Claude Code's auto memory for every agent by @yagihash in https://github.com/yagihash/cage/pull/317
+- fix(dispatch): later timers are not held back by one that stayed due; warn on an events change by @yagihash in https://github.com/yagihash/cage/pull/333
+### Other changes
+- chore: stop keeping ADRs and remove them with every reference by @yagihash in https://github.com/yagihash/cage/pull/318
+
 ## [v0.18.10](https://github.com/yagihash/cage/compare/v0.18.9...v0.18.10) - 2026-12-12
 
 ### Bug Fixes
