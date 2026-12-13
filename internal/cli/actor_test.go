@@ -501,9 +501,10 @@ func TestAgentActorTellsHowTheRunEnded(t *testing.T) {
 		out  string
 		want dispatch.Outcome
 	}{
-		"question": {`{"type":"result","session_id":"s","structured_output":{"status":"question","question":"A or B?","report":"r"}}`, dispatch.Outcome{Status: "question", Question: "A or B?"}},
-		"ready":    {`{"type":"result","session_id":"s","structured_output":{"status":"ready","report":"r"}}`, dispatch.Outcome{Status: "ready"}},
-		"nothing":  {`{"type":"result","session_id":"s","result":"done"}`, dispatch.Outcome{}},
+		"question":            {`{"type":"result","session_id":"s","structured_output":{"status":"question","question":"A or B?","report":"r"}}`, dispatch.Outcome{Status: "question", Question: "A or B?", Report: "r"}},
+		"ready":               {`{"type":"result","session_id":"s","structured_output":{"status":"ready","report":"r"}}`, dispatch.Outcome{Status: "ready", Report: "r"}},
+		"report not a string": {`{"type":"result","session_id":"s","structured_output":{"status":"question","question":"A or B?","report":{"x":1}}}`, dispatch.Outcome{Status: "question", Question: "A or B?"}},
+		"nothing":             {`{"type":"result","session_id":"s","result":"done"}`, dispatch.Outcome{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newActorRig(t, "echo '"+c.out+"'", true)

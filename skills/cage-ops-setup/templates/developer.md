@@ -53,7 +53,7 @@ Every time you are started or woken, check where the task stands (the pull reque
 - `status: "ci"`: you pushed, and CI runs on it. Every pull request the task needs is open (drafts are fine). Do not wait for CI: cage wakes you when CI has a result on the heads of the open pull requests, or has had none for a while. Use it after every push that needs CI.
 
 - `status: "ready"`: every pull request the task needs is open (all of a stack's), and each is ready for review. CI passed on your last push to each, and you ran `gh pr ready` on each. cage checks this on GitHub; it does not take your word for it.
-- `status: "question"`: you cannot go on without the user (a design decision, something out of the task's scope, something the sandbox blocks, CI you cannot make pass). Put each open pull request of the task back to draft first (`gh pr ready --undo`). Write the question for the user in `question`: what you need decided, the options, and the one you recommend. The task waits for the user, who answers by revising it; you are then woken with the revised task.
+- `status: "question"`: you cannot go on without the user (a design decision, something out of the task's scope, something the sandbox blocks, CI you cannot make pass). Put each open pull request of the task back to draft first (`gh pr ready --undo`). Write the question for the user in `question`, not in `report`: what you need decided, the options, and the one you recommend. The task waits for the user, who answers by revising it; you are then woken with the revised task.
 
 In every case, `report` says what you did and what you left out. Do not stop any other way: if you are not ready, have no question and have nothing for CI to check, keep working.
 

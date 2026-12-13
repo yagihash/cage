@@ -91,6 +91,36 @@ func TestEndedQuestionAsksTheUser(t *testing.T) {
 	}
 }
 
+// A question with no text in its question field is read from the report;
+// one with text keeps it; with neither, the user is told to see the
+// session.
+func TestEndedQuestionFallsBackToTheReport(t *testing.T) {
+	const none = "(the developer asked a question with no text: see its session)"
+	for name, c := range map[string]struct {
+		question, report, want string
+	}{
+		"report only": {" \n\t", "  A or B?\n", "A or B?"},
+		"both":        {"A or B?", "I did X.", "A or B?"},
+		"neither":     {"", " ", none},
+		"no question": {"", "C or D?", "C or D?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := endedRig(t, `[]`)
+			n := r.add(t, state.PROpen)
+			if err := r.d.Ended(ctx, n, Outcome{Status: StatusQuestion, Question: c.question, Report: c.report}); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := r.store.Get(ctx, n)
+			if got.State != state.DesignQuestion || got.Question != c.want {
+				t.Errorf("task = %s, question %q; want %q", got.State, got.Question, c.want)
+			}
+			if len(r.notify.what) != 1 || !strings.HasSuffix(r.notify.what[0], "\n\n"+c.want) {
+				t.Errorf("the user was told %q", r.notify.what)
+			}
+		})
+	}
+}
+
 // A task that is no longer started (ended, cancelled, asked) is left alone.
 func TestEndedLeavesATaskNotStarted(t *testing.T) {
 	r := endedRig(t, `[]`)
