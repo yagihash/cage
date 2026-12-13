@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,10 +193,12 @@ func (c Config) EventsOn() bool { return c.Events == nil || *c.Events }
 func (c Config) IntervalDuration() time.Duration { return c.interval }
 
 // fixed is what a change of the file does not change until a restart.
-func (c Config) fixed() [9]string {
+// Events is among them: cage up starts the event subscriptions or not
+// when it starts.
+func (c Config) fixed() [10]string {
 	report := ""
 	if c.Report != nil {
 		report = fmt.Sprintf("%+v", *c.Report)
 	}
-	return [9]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User, c.Planner, c.PlannerPrompt, c.Goals, report}
+	return [10]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User, c.Planner, c.PlannerPrompt, c.Goals, report, strconv.FormatBool(c.EventsOn())}
 }

@@ -133,10 +133,11 @@ func (s *Store) TaskTimers(ctx context.Context, task string) ([]Timer, error) {
 	return s.timers(ctx, "task = ? AND due_at <> ''", task)
 }
 
-// NextDue is the time of the earliest timer; ok is false when none has one.
-func (s *Store) NextDue(ctx context.Context) (due time.Time, ok bool, err error) {
+// NextDue is the time of the earliest timer due after after (any timer
+// with a time, when after is zero); ok is false when none is.
+func (s *Store) NextDue(ctx context.Context, after time.Time) (due time.Time, ok bool, err error) {
 	var d sql.NullString
-	if err := s.db.QueryRowContext(ctx, "SELECT MIN(due_at) FROM timers WHERE due_at <> ''").Scan(&d); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT MIN(due_at) FROM timers WHERE due_at <> '' AND due_at > ?", stampOrEmpty(after)).Scan(&d); err != nil {
 		return time.Time{}, false, err
 	}
 	if !d.Valid {

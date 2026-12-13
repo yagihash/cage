@@ -171,6 +171,30 @@ func TestRunWaitsForTheNextTimer(t *testing.T) {
 	_ = n
 }
 
+// A timer that stayed due (here: a wake that waits for its round) does not
+// make the wait a loop, nor hide a timer that comes due later.
+func TestRunWaitsPastATimerThatStayedDue(t *testing.T) {
+	r, _, _, clock := stuckRig(t)
+	r.round(t)
+	*clock = clock.Add(ReviewRetryDelays[0])
+	r.d.timersLeft, r.d.timersAt = true, *clock // the retry timer is due and stays so
+	if got := r.d.waitFor(context.Background(), time.Hour); got != time.Hour {
+		t.Errorf("wait %s with only a timer that stayed due", got)
+	}
+	if _, err := r.store.SetTimer(ctx, state.Timer{Kind: "later", Due: clock.Add(5 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.d.waitFor(context.Background(), time.Hour); got != 5*time.Minute {
+		t.Errorf("wait %s, want the later timer's 5m", got)
+	}
+	// One that came due while the round ran (after the timers were read)
+	// is not hidden: the wait is the shortest.
+	*clock = clock.Add(10 * time.Minute)
+	if got := r.d.waitFor(context.Background(), time.Hour); got != minTimerWait {
+		t.Errorf("wait %s for a timer that came due during the round", got)
+	}
+}
+
 // A push after an automatic retry is a new give-up: the count starts again,
 // and a task that ended has no timers.
 func TestANewHeadStartsTheRetriesAgain(t *testing.T) {
