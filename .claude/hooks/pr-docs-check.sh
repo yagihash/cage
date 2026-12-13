@@ -18,7 +18,7 @@ case "$cmd" in
 "CAGE_DOCS_CHECKED=1 "*) exit 0 ;;
 esac
 reason='Before opening this pull request, check whether its change needs updates elsewhere in this repository, and make them in the same pull request (or say in its body why none are needed):
-- skills/ (cage-ops-init, cage-ops-setup, cage-ops-usage): commands, flags, configuration, operator workflows, and behaviour the operator relies on.
+- skills/ (cage-ops-init, cage-ops-setup, cage-ops-usage, cage-ops-remove): commands, flags, configuration, operator workflows, and behaviour the operator relies on.
 - README.md: configuration (cage.yaml and the generated files), commands, setup.
 - docs/design.md and docs/roadmap.md (in Japanese): the design as built, and what is done.
 - Help and usage strings, and shell completion (internal/cli/completion.go).
