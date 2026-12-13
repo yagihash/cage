@@ -32,7 +32,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - cages root: `cages.yaml` (issuer; `defaults` copied into new projects).
 - Project directory `<cages root>/<project>/`: `cage.yaml`, `prompts/developer.md`, `prompts/reviewer.md`, `prompts/planner.md` and `goals.md` (with a planner), `skills/<developer|reviewer|planner>/<name>/SKILL.md` (optional: skills for that agent; the developer also gets cage's `pr` skill, and a skill of the same name here replaces it), `policy/gate.rego` (optional). Run cage commands here.
-- Runtime data `~/.local/share/cage/projects/<project>/`: `state/` (the state store `state/state.sqlite`, and `state/config/` that cage up writes; never edit it. A store of an older cage, `task-store.sqlite`, is moved to it by `cage up`, which keeps `task-store.sqlite.bak` and does not start while another cage process has the old store open), `state/sessions/` (each developer run's stream, `<task>-<time>.jsonl`: what it wrote and which tools it called; the newest name is the latest run), `logs/` (`up.log`: everything cage up logged, the newest at the end; `access.jsonl`: the agents' requests through the proxy), `repos/` (base clone), `worktrees/` (one per task).
+- Runtime data `~/.local/share/cage/projects/<project>/`: `state/` (the state store `state/state.sqlite`, and `state/config/` that cage up writes; never edit it. A store of an older cage, `task-store.sqlite`, is moved to it by `cage up`, which keeps `task-store.sqlite.bak` and does not start while another cage process has the old store open), `state/notices.jsonl` (what dispatch told the operator, JSON lines, kept small; read it with `cage notices`), `state/sessions/` (each developer run's stream, `<task>-<time>.jsonl`: what it wrote and which tools it called; the newest name is the latest run), `logs/` (`up.log`: everything cage up logged, the newest at the end; `access.jsonl`: the agents' requests through the proxy), `repos/` (base clone), `worktrees/` (one per task).
 
 ## Commands
 
@@ -40,6 +40,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 - `cage project check [--json]`: each GitHub-side condition as holds, fails or undecided.
 - `cage task add|list|show|cancel|move|depend|revise|retry`: the project's tasks. `retry` takes a task in `review_stuck` and starts the reviewer on its heads again. A task may have a stack of pull requests, on `cage/<name>/1`, `/2`, … (a task from before stacks has the one branch `cage/<name>`): it is ready when all of them are, and it ends when none is open, `merged` if all the developer ended as ready on merged, `closed` if one of them closed without a merge; `cage task show` lists the ready head of each. Tasks are the developers' work only: reviews are not tasks. `cage review list` shows the reviews under way and the heads cage review gave up on; `cage review retry OWNER/NAME#N` starts the reviewer again for a pull request that has no task (the user's own, for example). Never touch the store's files.
 - `cage pr approve|request-changes [-R owner/name] PR HEAD BODY_FILE`: only with `operator: {approve: true}` in `cage.yaml`, review a task's PR in the user's place (see "Reviewing in the user's place").
+- `cage notices [--follow] [--since DURATION]`: what dispatch told the operator, one line each: `<time> <kind> <task>: <text>`, the kind being `design_question`, `review_stuck`, `goals_reached` or `planner_stopped`. Alone it prints what is kept (`--since 2h` the last two hours); with `--follow` it keeps running and prints each new one as it is written, none of the old ones.
 - `cage up`: runs the project in the foreground until Ctrl-C (or SIGINT/SIGTERM to its PID). The first stop pauses the running developers at the end of their current tool (a long command such as a test run goes to its end first; a task that waits for CI has no developer running) and logs which it waits for; a second stop ends them now. Their tasks resume at the next `cage up`, and the stopped run does not count against the task. While it waits, a new `cage up` fails on the dispatch lock.
 
 ## What you do without asking
@@ -50,6 +51,15 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 - Commit, push and open pull requests in the cages repository (the project's configuration, prompts and goals). Report what you did; do not ask first.
 
 Still ask for what is the user's to decide, and see "Never" below.
+
+## Listen for notices
+
+At the start of the session, in the project directory, start `cage notices --follow` under the Monitor tool (a persistent monitor, so that each line reaches you as it is written), unless one runs already. It needs no `cage up` at the time: it waits for the next one. Restart it when it ends. Each line is a notice that waits for you now, not at the next run of the jobs below; act on it at once:
+- `design_question`: the developer needs a decision. Read `cage task show NAME`. Answer it yourself with `cage task revise NAME --body FILE` when `goals.md` and what the user settled decide it; otherwise take it to the user with the question, your options and a recommendation. Say what you did in a line.
+- `review_stuck`: look at the PR and the reviewer ("Why is it stuck?"); `cage task retry NAME` when it was a one-off, and the user's when it was not.
+- `goals_reached` and `planner_stopped`: do what the progress job does with them (see below and "When to stop the jobs"); a stopped planner is yours to fix.
+
+After a restart of the session, notices from before are not printed again; run `cage notices --since 6h` once to see what you missed. The jobs below remain: they catch what a notice does not.
 
 ## Recurring jobs
 

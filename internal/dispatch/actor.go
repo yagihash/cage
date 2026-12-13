@@ -3,7 +3,9 @@ package dispatch
 import (
 	"context"
 	"log/slog"
+	"time"
 
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -30,10 +32,10 @@ type Cleaner interface {
 	Clean(ctx context.Context, t state.Task, to state.State) (done bool, err error)
 }
 
-// Notifier tells the user that a task needs a decision. Until the auditor
-// exists it is the log.
+// Notifier tells the user that a task needs a decision. kind says what
+// it is about, for whoever acts on it.
 type Notifier interface {
-	Notify(ctx context.Context, t state.Task, msg string)
+	Notify(ctx context.Context, t state.Task, kind notice.Kind, msg string)
 }
 
 // LogActor only logs what it would do.
@@ -52,6 +54,26 @@ func (a LogActor) Wake(_ context.Context, w Wake) error {
 // LogNotifier tells the user in the log.
 type LogNotifier struct{ Log *slog.Logger }
 
-func (n LogNotifier) Notify(_ context.Context, t state.Task, msg string) {
-	n.Log.Error("the user is needed", "task", t.Name, "title", t.Title, "msg", msg)
+func (n LogNotifier) Notify(_ context.Context, t state.Task, kind notice.Kind, msg string) {
+	n.Log.Error("the user is needed", "task", t.Name, "title", t.Title, "kind", string(kind), "msg", msg)
+}
+
+// FileNotifier tells the user in the log, and in the notices file, which
+// the operator follows (cage notices --follow) to hear of it at once. A
+// notice that cannot be written is said in the log: the log has it either way.
+type FileNotifier struct {
+	LogNotifier
+	Path string
+	Now  func() time.Time
+}
+
+func (n FileNotifier) Notify(ctx context.Context, t state.Task, kind notice.Kind, msg string) {
+	n.LogNotifier.Notify(ctx, t, kind, msg)
+	now := time.Now
+	if n.Now != nil {
+		now = n.Now
+	}
+	if err := notice.Append(n.Path, notice.Notice{Time: now(), Task: t.Name, Kind: kind, Text: msg}); err != nil {
+		n.Log.Warn("cannot write the notice to its file", "path", n.Path, "err", err)
+	}
 }

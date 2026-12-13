@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yagihash/cage/internal/github"
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -72,7 +73,7 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		if err := d.Store.AskDesign(ctx, name, q); err != nil {
 			return err
 		}
-		d.Notify.Notify(ctx, t, "the developer asked a design question:"+note+"\n\n"+q)
+		d.Notify.Notify(ctx, t, notice.DesignQuestion, "the developer asked a design question:"+note+"\n\n"+q)
 		return nil
 	}
 	open, err := d.openPulls(ctx, name, &branches)
