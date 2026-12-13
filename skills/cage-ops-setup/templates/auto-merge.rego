@@ -1,0 +1,21 @@
+package ghmint
+
+# Turns on auto-merge for pull requests: .github/workflows/auto-merge.yml runs `gh pr merge --auto`. Turning
+# auto-merge on guards nothing: the required cage/gate check decides whether GitHub merges. The default App, not one of cage's:
+# cage's Apps take no part in merging. Not GITHUB_TOKEN: a merge by GITHUB_TOKEN starts no other workflow, so tagpr
+# would not run on the merge.
+issuer := "https://token.actions.githubusercontent.com"
+
+# Enabling auto-merge needs write access to the contents; GitHub then merges as this App.
+# A pull request from a tagpr-from-* branch skips the reviewer, whoever opened it: auto-merge.yml must
+# only pass a pull request's number to gh pr merge, and never push a branch or open a pull request with this token.
+permissions := {"contents": "write", "pull_requests": "write"}
+
+# Only that workflow, as defined on main (pull_request_target runs the default branch's definition, which a pull request
+# cannot change), in its own environment, which only main may use. The owner and repository IDs are pinned (immutable subject
+# claims), so a recycled name cannot satisfy the rule.
+allow if {
+	input.sub == "repo:{{owner}}@{{owner_id}}/{{name}}@{{repo_id}}:environment:auto-merge"
+	input.event_name == "pull_request_target"
+	input.job_workflow_ref == "{{owner}}/{{name}}/.github/workflows/auto-merge.yml@refs/heads/{{default_branch}}"
+}
