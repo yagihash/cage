@@ -21,12 +21,21 @@ For any command's flags, run `cage <command> --help`.
 
 ## 1. Where things stand
 
-1. Ask which project (the name of a directory of the cages repository) and so which target repository. In the project directory, run `cage project info` and keep its JSON: the repository, the roles with their `ghmint_policy` names, and the cages repository. If the cages repository is not at hand, ask the user where it is and which repository manages the target's settings (yagihash's is `yagihash/.github`, with gh-infra under `repos/`), and read its conventions (`CLAUDE.md`, `README.md`, the comments in its files).
-2. Is `cage up` running for the project? `cage task list` and `logs/up.log` under `~/.local/share/cage/projects/<project>/` tell (read them; never edit that directory). `pgrep -fl "cage up"` shows the process.
-3. What is open: `cage task list`, and `gh pr list -R <owner/name> --state open --json number,title,headRefName,author` for the `cage/*` branches and the `tagpr-from-*` ones.
-4. Tell the user the order below, and that the project stops working at step 2: from then on cage starts nothing and `cage/gate` reports nothing.
+1. Ask which repository (`owner/name`) and whether a project of the cages repository manages it. If one does (a directory of the cages repository), run `cage project info` in the project directory and keep its JSON: the repository, the roles with their `ghmint_policy` names, and the cages repository. If the cages repository is not at hand, ask the user where it is and which repository manages the target's settings (yagihash's is `yagihash/.github`, with gh-infra under `repos/`), and read its conventions (`CLAUDE.md`, `README.md`, the comments in its files).
+   - **No project** (the user already removed it, there never was one, or the repository is cage itself, yagihash/cage): there is no `cage project info`, so read what is left from the target repository alone, with `gh` as the user, and take the names from it:
+     - `gh api repos/<owner>/<name>/contents/.github/ghmint -q '.[].name'`: the policies (a 404 means none are left: go on to the rulesets). A `cage-*.rego` whose `input.cage_role` is `dev`, `review`, `gate` or `plan` is a cage role's policy; read it to be sure (its `issuer` is the cages repository's, and it names the machine in `sub`). `auto-merge.rego` goes with `.github/workflows/auto-merge.yml`; `tagpr.rego` is tagpr's. Their names stand in for `roles`' `ghmint_policy` below.
+     - `gh api repos/<owner>/<name>/rulesets` (then `.../rulesets/<id>`): a required `cage/gate` status check with its `integration_id`, the signed-commits ruleset, and bypass actors that are cage's Apps (the Apps named in the `cage-*.rego` policies' `app`).
+     - the settings repository's entry for the repository, as in step 3.
+     - `gh api repos/<owner>/<name>/branches --paginate -q '.[].name | select(startswith("cage/"))'` and `gh pr list -R <owner>/<name> --state open --json number,title,headRefName,author`: the `cage/*` branches and pull requests, and the `tagpr-from-*` ones.
+     - the top `CLAUDE.md` and `.claude/`, as in step 4.
+     - A repository such as yagihash/cage may keep these files for another reason: they are the live setup of the repository, or what the cage-ops-setup skill's templates were copied from. Ask the user, for each file, whether it goes, and delete it only with their yes.
+2. Is `cage up` running for the project? `cage task list` and `logs/up.log` under `~/.local/share/cage/projects/<project>/` tell (read them; never edit that directory). `pgrep -fl "cage up"` shows the process. With no project there is no `cage up` and no task to look at: go on.
+3. What is open: `cage task list` (with a project), and `gh pr list -R <owner/name> --state open --json number,title,headRefName,author` for the `cage/*` branches and the `tagpr-from-*` ones.
+4. Tell the user the order below, and that the project stops working at step 2: from then on cage starts nothing and `cage/gate` reports nothing. With no project, say that step 2's items 1 to 3 and step 5 are skipped, and that only what is on GitHub changes.
 
 ## 2. Stop the project
+
+With no project, skip items 1 to 3 (no `cage up`, no recurring jobs, no tasks) and do item 4 for the open `cage/*` pull requests with `gh` alone (ignore what it says of the task store): close or hand over each with the user's yes, and turn auto-merge off on each one handed over (`gh pr merge --disable-auto`) before step 3, then item 5.
 
 1. Stop `cage up`. If you started it, send SIGINT to its PID, and wait for it to end: the first stop pauses the running developers at the end of their current tool, and says which it waits for. If you did not start it, ask the user to press Ctrl-C in its terminal. Never kill a process you did not start.
 2. If you are the operator, delete your recurring jobs for the project (the follow-ups triage, the progress watch) and end the `cage notices --follow` monitor.
@@ -56,7 +65,7 @@ Ask the user to review and merge it. Go on after it is merged.
 
 One pull request on the target repository (`gh` as the user), from a branch of your own (not `cage/*`), with these changes. Check each file against the repository before you remove it.
 
-- **ghmint policies for cage's roles**: delete `.github/ghmint/<ghmint_policy>.rego` for each role in `roles` (`cage-developer`, `cage-reviewer`, `cage-gate`, and `cage-planner` when there was a planner). With them gone, ghmint hands cage no token for the repository.
+- **ghmint policies for cage's roles**: delete `.github/ghmint/<ghmint_policy>.rego` for each role in `roles`, or with no project for each cage role policy found in step 1 (usually `cage-developer`, `cage-reviewer`, `cage-gate`, and `cage-planner` when there was a planner); a `cage-*.rego` that fits no role is listed for the user, not deleted. With them gone, ghmint hands cage no token for the repository.
 - **auto-merge**: the workflow `.github/workflows/auto-merge.yml` and its policy `.github/ghmint/auto-merge.rego` exist for cage's `cage/gate` flow. Ask the user whether they go or stay (recommend: delete both). Say what staying means: the workflow turns auto-merge on for every pull request into the default branch (not tagpr's release one), which then merges as soon as the repository's own rulesets are satisfied. When the workflow goes, remove its entries in `.github/jactionlint.yaml` and `.github/jactionlint-baseline.json` as well (the one `dangerous-triggers` entry; delete both files when nothing else is in them).
 - **tagpr**: leave it. `.github/workflows/tagpr.yml`, `.github/ghmint/tagpr.rego` and `.tagpr` stay: tagpr keeps running on ghmint's token. What cage did with tagpr's release pull request (the gate's rule for `tagpr-from-*`, the auto-merge workflow leaving it alone) goes with the gate and the auto-merge workflow.
 - **ci-ok**: it is the user's CI. Leave it, and the workflow that makes it.
@@ -68,6 +77,8 @@ The title says what it does (such as `Stop managing this repository with cage`),
 Once it is merged, and if the settings repository keeps the `auto-merge` environment, open a small pull request there that deletes it (read the live environments first, as above).
 
 ## 5. The cages repository's pull request
+
+With no project, skip this step: there is no directory to delete. (If `cages.yaml` or the pins still name the repository, list that for the user.)
 
 In the cages repository, open a pull request (the operator does so without asking and reports it; any other agent asks the user first):
 
@@ -82,10 +93,10 @@ This does not wait for the pull requests above, but do the reads of steps 6 and 
 Tell the user, in one list at the end, what is left for them (offer each; do not do it):
 
 - **GitHub Apps**: remove the target repository from the Apps' installations (developer, reviewer, gate, and ghmint's default App if only cage used it for the planner). An App that still serves another project stays installed there. Delete an App only when no project uses it.
-- **The progress report's issue** (only with `report:` in cage.yaml): unpin it and close it. Its title is `cage progress report: <project>` unless `report.title` says another.
+- **The progress report's issue** (only with `report:` in cage.yaml; with no project, look for a pinned issue titled `cage progress report: ...`): unpin it and close it. Its title is `cage progress report: <project>` unless `report.title` says another.
 - **Event subscriptions**: dispatch deletes each when its pull request closes, and they end after 24 hours. Check `gh event subscription list` and delete what is left with `gh event subscription delete ID`.
 - **Branches**: the `cage/*` branches that closed or merged pull requests left (`gh api repos/<owner>/<name>/branches --paginate -q '.[].name | select(startswith("cage/"))'` lists them).
-- **Runtime data**: `~/.local/share/cage/projects/<project>/` (the store, the logs, the base clone, the worktrees) holds the project's history; delete it by hand when it is no longer wanted. cage never deletes it, and neither do you.
+- **Runtime data** (with a project, or one that was removed before): `~/.local/share/cage/projects/<project>/` (the store, the logs, the base clone, the worktrees) holds the project's history; delete it by hand when it is no longer wanted. cage never deletes it, and neither do you.
 - **Settings by hand**: any repository setting or ruleset the user manages outside code.
 - **Machine and cage**: the machine's key (`cage key create`), the JWKS on GitHub Pages and the `brew` package stay for other projects; they are the user's to remove when they leave cage altogether.
 
@@ -96,7 +107,7 @@ After the pull requests are merged, read these (read only):
 - `gh api repos/<owner>/<name>/rules/branches/<default branch>` has no `cage/gate` among the required status checks, and `gh api repos/<owner>/<name>/rulesets` (then `.../rulesets/<id>`, for `bypass_actors`) shows none of cage's Apps among a ruleset's bypass actors. A new pull request on the repository shows no `cage/gate` check.
 - `gh api repos/<owner>/<name>/contents/.github/ghmint` lists none of cage's policies, so ghmint mints no token for a cage role (and, if you removed it, none for auto-merge; `tagpr.rego` stays).
 - the open pull requests (`gh pr list --state open --json number,headRefName`, the names starting with `cage/`) are only those the user handed over; a task's state in `cage task list` that lags behind its pull request is expected (step 2), and `cage up` is not running.
-- `cage project check` fails now, which is right: the project no longer holds its conditions, so `cage up` refuses to start for it.
+- `cage project check` fails now, which is right (with a project; without one there is nothing to run): the project no longer holds its conditions, so `cage up` refuses to start for it.
 
 Report each, and what is still open from step 6.
 
