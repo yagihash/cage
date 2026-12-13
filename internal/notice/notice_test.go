@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -111,5 +112,106 @@ func TestLongTextIsCutAndFollowStartsAtALine(t *testing.T) {
 	h.Close()
 	if got, _ := f.Next(); len(got) != 1 || got[0].Task != "half" {
 		t.Errorf("a line being written: %v", got)
+	}
+}
+
+func TestCursorsTellSameInstantApart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	for _, task := range []string{"a", "b", "c"} {
+		Append(path, Notice{Time: at(1), Task: task, Kind: ReviewStuck, Text: "x"})
+	}
+	Append(path, Notice{Time: at(2), Task: "d", Kind: ReviewStuck, Text: "x"})
+	ns, _ := Read(path, time.Time{})
+	all := Stamp(ns)
+	if all[1].Cursor.N != 2 || all[3].Cursor.N != 1 {
+		t.Fatalf("stamps = %v", all)
+	}
+	// After the second of three at one instant: the third, then the next instant's.
+	got := After(all, all[1].Cursor)
+	if len(got) != 2 || got[0].Task != "c" || got[1].Task != "d" {
+		t.Errorf("After = %v", got)
+	}
+	if got := After(all, all[3].Cursor); len(got) != 0 {
+		t.Errorf("after the last: %v", got)
+	}
+	if got := After(all, Cursor{}); len(got) != 4 {
+		t.Errorf("after the zero cursor: %v", got)
+	}
+	// The cursor survives its text form, with nanoseconds.
+	c := Cursor{Time: at(1).Add(123456789), N: 3}
+	back, err := ParseCursor(c.String())
+	if err != nil || !back.Time.Equal(c.Time) || back.N != 3 {
+		t.Errorf("ParseCursor(%q) = %v, %v", c.String(), back, err)
+	}
+	for _, bad := range []string{"", "x", "2026-12-13T10:00:00Z", "2026-12-13T10:00:00Z_0", "nope_1"} {
+		if _, err := ParseCursor(bad); err == nil {
+			t.Errorf("ParseCursor(%q) did not fail", bad)
+		}
+	}
+	if c, err := Last(path); err != nil || c != all[3].Cursor {
+		t.Errorf("Last = %v, %v", c, err)
+	}
+	if c, err := Last(filepath.Join(t.TempDir(), "no")); err != nil || c != (Cursor{}) {
+		t.Errorf("Last of a missing file = %v, %v", c, err)
+	}
+}
+
+func TestCursorAcrossRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	Append(path, Notice{Time: at(1), Task: "a", Kind: ReviewStuck, Text: "x"})
+	Append(path, Notice{Time: at(1), Task: "b", Kind: ReviewStuck, Text: "x"})
+	ns, _ := Read(path, time.Time{})
+	seen := Stamp(ns)[1].Cursor
+	os.Rename(path, path+".1")
+	Append(path, Notice{Time: at(2), Task: "c", Kind: ReviewStuck, Text: "x"})
+	ns, _ = Read(path, time.Time{})
+	if got := After(Stamp(ns), seen); len(got) != 1 || got[0].Task != "c" {
+		t.Errorf("after a rotation: %v", got)
+	}
+	// The old file dropped: the cursor still orders by time.
+	os.Remove(path + ".1")
+	ns, _ = Read(path, time.Time{})
+	if got := After(Stamp(ns), seen); len(got) != 1 || got[0].Task != "c" {
+		t.Errorf("after the old file went: %v", got)
+	}
+}
+
+// Write's times rise in file order, even when the clock goes back and when
+// goroutines write at once: a reader that holds a cursor misses none.
+func TestWriteTimesRise(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	clock := []time.Time{at(5), at(3), at(7)}
+	i := 0
+	now := func() time.Time { i++; return clock[i-1] }
+	for range clock {
+		if err := Write(path, now, Notice{Task: "t", Kind: ReviewStuck, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := Read(path, time.Time{})
+	if len(got) != 3 || !got[1].Time.Equal(at(5)) || !got[2].Time.Equal(at(7)) {
+		t.Fatalf("clock back: %v", got)
+	}
+
+	path = filepath.Join(t.TempDir(), File)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := Write(path, time.Now, Notice{Task: "t", Kind: ReviewStuck, Text: "x"}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	got, _ = Read(path, time.Time{})
+	if len(got) != 50 {
+		t.Fatalf("got %d notices", len(got))
+	}
+	for k := 1; k < len(got); k++ {
+		if got[k].Time.Before(got[k-1].Time) {
+			t.Fatalf("notice %d at %v is before %v", k, got[k].Time, got[k-1].Time)
+		}
 	}
 }

@@ -70,6 +70,7 @@ cage task add "Write the README" --body task.md   # queue a task; see --help for
 cage up                                            # runs in the foreground, showing the screen on a terminal; Ctrl-C stops it
 cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
 cage notices --follow                              # prints each design question, stuck review and planner stop as dispatch raises it
+cage notices --next [--after CURSOR]               # waits for the next one, prints it with a cursor for the next call, and exits
 ```
 
 Ctrl-C (or SIGINT, SIGTERM) pauses the developers that run at the end of their current tool, and stops `cage up` once they have paused; it logs which it waits for. A second Ctrl-C (or a SIGHUP, when the terminal goes away) stops them now. Either way their tasks stay running, and their sessions are resumed at the next `cage up`; a run cage stopped is not counted against the task. The proxy stops last, so that the developers it waits for keep their network.
