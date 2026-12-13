@@ -134,6 +134,19 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		// store is closed.
 		defer d.WaitPlans()
 	}
+	if cfg.Report != nil && !*dryRun {
+		// The report's timer is set from the settings; a dry run changes
+		// nothing, and starts no report.
+		if d.Report, err = newReport(ctx, env, cfg, ac.Tasks.Base, ac.StateDir(), log); err != nil {
+			return err
+		}
+		defer d.WaitReports()
+	}
+	if !*dryRun {
+		if err := d.ArmReport(ctx); err != nil {
+			return err
+		}
+	}
 	if a, ok := actor.(*AgentActor); ok {
 		// The developers started or woken end, and their sessions are
 		// kept, before the store is closed; at a second stop signal, they

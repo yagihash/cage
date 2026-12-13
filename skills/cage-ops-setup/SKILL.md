@@ -30,6 +30,7 @@ To re-set up a project whose `cage up` refuses to start, go straight to "The Git
    developer: {port: <port>, model: <model>, parallel: <n>}
    reviewer:  {port: <port>, model: <model>, parallel: <n>}
    # planner: {port: <port>, model: <model>}   # optional, see below
+   # report: {interval: 6h}   # optional: the progress report in a pinned issue; needs the planner (README, "report")
    ```
    - Ports: 1024–65535, different from each other and from every other project's ports (read the other `*/cage.yaml`). Suggest the next free pair from 18201.
    - Models: offer the aliases that `claude --help` names under `--model` (such as `fable`, `opus`, `sonnet`), with your recommendation for each role. Run the chosen alias once, `claude -p --model <alias> --max-turns 1 --output-format json "Reply with: ok"`, and tell the user the model it resolved to (the key of `modelUsage`), noting that an alias follows the latest model. Write the alias the user confirms.

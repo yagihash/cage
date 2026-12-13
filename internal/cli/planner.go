@@ -157,45 +157,61 @@ func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []state.Task) 
 // runPlanner starts the planner of the agent configuration at config on a
 // fresh clone of repo's main (from its base clone), with the prompt file
 // and the message, and returns its answer and where its output is kept, in
-// logDir. The clone is made anew for every run, so that nothing a run
-// wrote is read by the next; a lock next to it lets one planner run at a
-// time (ErrPlannerRuns).
+// logDir.
 func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, logDir string, token func(context.Context) (string, error), env Env) (a PlanAnswer, logPath string, err error) {
-	c, err := agent.LoadConfig(config)
-	if err != nil {
-		return a, "", err
-	}
-	// What is removed below must be the planner's own clone, and nothing
-	// a task or another role works in.
-	if filepath.Base(c.Worktree) != cfgpkg.PlannerRole || c.HasTasks() {
-		return a, "", fmt.Errorf("%s is not a planner's configuration", config)
-	}
-	lock, err := os.OpenFile(c.Worktree+".lock", os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return a, "", err
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
-		return a, "", ErrPlannerRuns
-	} else if err != nil {
-		return a, "", err
-	}
-	if err := agent.RemoveAll(c.Worktree); err != nil {
-		return a, "", err
-	}
-	if err := cloneOfMain(ctx, repo, base, c.Worktree, "", token); err != nil {
-		return a, "", fmt.Errorf("the planner's clone of main: %w", err)
-	}
 	p, err := os.ReadFile(prompt)
 	if err != nil {
 		return a, "", err
 	}
-	if err := os.MkdirAll(logDir, 0o700); err != nil {
-		return a, "", err
-	}
-	out, err := os.CreateTemp(logDir, "plan-"+time.Now().UTC().Format("20060102T150405Z")+"-*.json")
+	logPath, err = runReadOnly(ctx, self, config, repo, base, string(p), message, planSchema, "plan", logDir, token, env)
 	if err != nil {
-		return a, "", err
+		return a, logPath, err
+	}
+	if a, err = readPlan(logPath); err != nil {
+		err = fmt.Errorf("%w: %w", dispatch.ErrNoAnswer, err)
+	}
+	return a, logPath, err
+}
+
+// runReadOnly starts the planner's agent (the configuration at config: read
+// only) on a fresh clone of repo's main, with the system prompt and the
+// message, and returns where its JSON output is kept, a file of logDir that
+// starts with kind. The clone is made anew for every run, so that nothing a
+// run wrote is read by the next; a lock next to it lets one run at a time
+// (ErrPlannerRuns): the planner's runs and the report's share it, as they
+// share the agent.
+func runReadOnly(ctx context.Context, self, config, repo, base, prompt, message, schema, kind, logDir string, token func(context.Context) (string, error), env Env) (logPath string, err error) {
+	c, err := agent.LoadConfig(config)
+	if err != nil {
+		return "", err
+	}
+	// What is removed below must be the planner's own clone, and nothing
+	// a task or another role works in.
+	if filepath.Base(c.Worktree) != cfgpkg.PlannerRole || c.HasTasks() {
+		return "", fmt.Errorf("%s is not a planner's configuration", config)
+	}
+	lock, err := os.OpenFile(c.Worktree+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		return "", ErrPlannerRuns
+	} else if err != nil {
+		return "", err
+	}
+	if err := agent.RemoveAll(c.Worktree); err != nil {
+		return "", err
+	}
+	if err := cloneOfMain(ctx, repo, base, c.Worktree, "", token); err != nil {
+		return "", fmt.Errorf("the %s's clone of main: %w", kind, err)
+	}
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return "", err
+	}
+	out, err := os.CreateTemp(logDir, kind+"-"+time.Now().UTC().Format("20060102T150405Z")+"-*.json")
+	if err != nil {
+		return "", err
 	}
 	defer out.Close()
 	logPath = out.Name()
@@ -205,14 +221,14 @@ func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, 
 	// The message goes on stdin: it holds every task, and would outgrow
 	// what one argument may hold. claude takes stdin with -p.
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", config, "--role", cfgpkg.PlannerRole, "--",
-		"--append-system-prompt", string(p), "--output-format", "json", "--json-schema", planSchema,
-		"-p", "Plan the next tasks, as cage's input with this message asks.")
+		"--append-system-prompt", prompt, "--output-format", "json", "--json-schema", schema,
+		"-p", "Answer as cage's input with this message asks.")
 	cmd.Stdin = strings.NewReader(message)
 	// As the reviewer's: its own process group, ended with the run.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = reviewWaitDelay
-	lines := newLineLog(newLogger(env.Stderr).With("component", "planner", "stream", "stderr"))
+	lines := newLineLog(newLogger(env.Stderr).With("component", kind, "stream", "stderr"))
 	defer lines.Close()
 	cmd.Stdout, cmd.Stderr = out, lines
 	err = cmd.Run()
@@ -221,14 +237,11 @@ func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, 
 	}
 	if err != nil {
 		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return a, logPath, fmt.Errorf("the planner took longer than %s: %w: %w", plannerTimeout, dispatch.ErrNoAnswer, err)
+			return logPath, fmt.Errorf("the %s took longer than %s: %w: %w", kind, plannerTimeout, dispatch.ErrNoAnswer, err)
 		}
-		return a, logPath, err
+		return logPath, err
 	}
-	if a, err = readPlan(logPath); err != nil {
-		err = fmt.Errorf("%w: %w", dispatch.ErrNoAnswer, err)
-	}
-	return a, logPath, err
+	return logPath, nil
 }
 
 // readPlan reads the planner's answer from its JSON output.

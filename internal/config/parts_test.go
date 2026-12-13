@@ -421,3 +421,29 @@ func TestWritePartsWithUserReview(t *testing.T) {
 		}
 	}
 }
+
+// A report is written to dispatch.yaml with the developer App as its
+// author, the developer's policy, the project's repository and a title
+// that names the project, unless cage.yaml says another.
+func TestWritePartsWithAReport(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18203}\nreport: {interval: 6h}\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt, PlannerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc, err := dispatch.LoadConfig(ps.Dispatch)
+	r := dc.Report
+	if err != nil || r == nil || r.Every() != 6*time.Hour || r.Repository != "yagihash/rivus" || r.Title != "cage progress report: rivus" ||
+		r.Author != "a-dev[bot]" || r.TokenPolicy != "cage-developer" || len(r.GitHub.Repositories) != 1 || r.GitHub.Repositories[0] != "yagihash/rivus" {
+		t.Errorf("report = %+v, %v", r, err)
+	}
+}
