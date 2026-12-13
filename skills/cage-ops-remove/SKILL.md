@@ -74,7 +74,7 @@ One pull request on the target repository (`gh` as the user), from a branch of y
 
 The title says what it does (such as `Stop managing this repository with cage`), and the description lists each change and what it leaves, with the reason. Ask the user to review and merge it, and go on after.
 
-Once it is merged, and if the settings repository keeps the `auto-merge` environment, open a small pull request there that deletes it (read the live environments first, as above).
+Once it is merged, and if the settings repository keeps the `auto-merge` environment, open a small pull request there that takes it out (read the live environments first, as above). Read whether the settings tool deletes an environment that leaves the manifest: some do not (gh-infra, yagihash's, leaves it). If it does not, the live environment stays after the apply: add it to step 6 for the user to delete by hand, and say so in the pull request.
 
 ## 5. The cages repository's pull request
 
@@ -98,6 +98,7 @@ Tell the user, in one list at the end, what is left for them (offer each; do not
 - **Branches**: the `cage/*` branches that closed or merged pull requests left (`gh api repos/<owner>/<name>/branches --paginate -q '.[].name | select(startswith("cage/"))'` lists them).
 - **Runtime data** (with a project, or one that was removed before): `~/.local/share/cage/projects/<project>/` (the store, the logs, the base clone, the worktrees) holds the project's history; delete it by hand when it is no longer wanted. cage never deletes it, and neither do you.
 - **Settings by hand**: any repository setting or ruleset the user manages outside code.
+- **Environments the settings tool leaves**: the `auto-merge` environment, when the tool does not delete what leaves its manifest (step 4): Settings → Environments, or `gh api -X DELETE repos/<owner>/<name>/environments/auto-merge`.
 - **Machine and cage**: the machine's key (`cage key create`), the JWKS on GitHub Pages and the `brew` package stay for other projects; they are the user's to remove when they leave cage altogether.
 
 ## 7. Check it is done
