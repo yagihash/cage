@@ -31,11 +31,14 @@ const (
 )
 
 // Outcome is how a developer's run ended, as its structured output says.
-// Both fields are empty when it said nothing that could be read (a crash, a
+// Every field is empty when it said nothing that could be read (a crash, a
 // kill).
 type Outcome struct {
 	Status   string
 	Question string
+	// Report is what the developer did. A question with no text in
+	// Question is read from it: a developer may write its question there.
+	Report string
 	// With StatusWait: what it waits for, and when to wake it: a time in
 	// RFC 3339 or minutes from now.
 	WaitReason  string
@@ -70,6 +73,9 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 	var branches map[string]string
 	if o.Status == StatusQuestion {
 		q := state.Question(o.Question)
+		if q == "" {
+			q = state.Question(o.Report)
+		}
 		if q == "" {
 			q = "(the developer asked a question with no text: see its session)"
 		}

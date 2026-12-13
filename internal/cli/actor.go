@@ -271,7 +271,7 @@ const endSchema = `{"type":"object","properties":{` +
 	`"wait_reason":{"type":"string","description":"With status wait: what you wait for, in a line; it is in the message that wakes you."},` +
 	`"wake_at":{"type":"string","description":"With status wait: when to wake you, a time in RFC 3339 with its zone (or give wait_minutes). Between 5 minutes and 7 days from now: a time outside is moved into them."},` +
 	`"wait_minutes":{"type":"integer","description":"With status wait: minutes from now to wake you (or give wake_at)."},` +
-	`"question":{"type":"string","description":"With status question: the question for the user, the options, and the one you recommend."},` +
+	`"question":{"type":"string","description":"With status question: the question for the user, the options, and the one you recommend. Always write the question here, not in report."},` +
 	`"report":{"type":"string","description":"What you did, and what you left out."}` +
 	`},"required":["status","report"]}`
 
@@ -285,11 +285,14 @@ type result struct {
 	Errors    json.RawMessage `json:"errors"`
 	// Structured is the developer's answer to endSchema.
 	Structured *struct {
-		Status      string `json:"status"`
-		Question    string `json:"question"`
-		WaitReason  string `json:"wait_reason"`
-		WakeAt      string `json:"wake_at"`
-		WaitMinutes int    `json:"wait_minutes"`
+		Status   string `json:"status"`
+		Question string `json:"question"`
+		// Report is raw: a report that is not a string must not make
+		// the whole result unreadable (see reportText).
+		Report      json.RawMessage `json:"report"`
+		WaitReason  string          `json:"wait_reason"`
+		WakeAt      string          `json:"wake_at"`
+		WaitMinutes int             `json:"wait_minutes"`
 	} `json:"structured_output"`
 	// stoppedBefore says that a result event before this one ended with no
 	// structured output: the pause hook stopped the run there, and claude
@@ -639,13 +642,23 @@ func (a *AgentActor) ended(name, path string) {
 	var o dispatch.Outcome
 	if r.Structured != nil {
 		s := r.Structured
-		o = dispatch.Outcome{Status: s.Status, Question: s.Question, WaitReason: s.WaitReason, WakeAt: s.WakeAt, WaitMinutes: s.WaitMinutes}
+		o = dispatch.Outcome{Status: s.Status, Question: s.Question, Report: reportText(s.Report), WaitReason: s.WaitReason, WakeAt: s.WakeAt, WaitMinutes: s.WaitMinutes}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := a.Ended(ctx, name, o); err != nil {
 		a.Log.Warn("cannot check how the developer ended", "task", name, "result", path, "err", err)
 	}
+}
+
+// reportText is the developer's report as text, or "" when it is not a
+// string: it is only read for a question left out of the question field.
+func reportText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
 }
 
 // Wait waits for the developers started to end and their sessions to be
