@@ -263,6 +263,17 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			}
 			fmt.Fprintf(env.Stdout, "cage review gave up on one of them (cage task retry %s starts the reviewer on it again)\n", t.Name)
 		}
+		if timers, err := s.TaskTimers(ctx, t.Name); err != nil {
+			fmt.Fprintf(env.Stderr, "cannot read the timers of the task: %v\n", err)
+		} else {
+			for _, tm := range timers {
+				fmt.Fprintf(env.Stdout, "next %s: %s", tm.Kind, tm.Due.Format("2006-01-02 15:04:05Z"))
+				if tm.N > 0 {
+					fmt.Fprintf(env.Stdout, " (fired %d times)", tm.N)
+				}
+				fmt.Fprintln(env.Stdout)
+			}
+		}
 		if t.State == state.DesignQuestion && t.Question != "" {
 			fmt.Fprintf(env.Stdout, "question:\n%s\n", indent(printable(t.Question)))
 		}

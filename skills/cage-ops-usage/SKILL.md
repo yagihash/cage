@@ -87,7 +87,7 @@ Stop both jobs too, whatever the queue, while cage holds the agents for the usag
 
 ## Task states
 
-`waiting` (queued; starts when its dependencies are merged and a developer is free) · `running` · `pr_open` (waits for review, CI or the user) · `design_question` (the developer needs a decision: answer with `cage task revise NAME --body FILE`, which puts it back in the queue) · `review_stuck` (cage review gave up on the head: the reviewer ended without a review as often as it may; `cage task retry NAME` starts it again, and a new push does too) · `merged` · `closed` · `cancelled`.
+`waiting` (queued; starts when its dependencies are merged and a developer is free) · `running` · `pr_open` (waits for review, CI or the user) · `design_question` (the developer needs a decision: answer with `cage task revise NAME --body FILE`, which puts it back in the queue) · `review_stuck` (cage review gave up on the head: the reviewer ended without a review as often as it may; `cage task retry NAME` starts it again, and a new push does too. Without either, the dispatcher retries it itself, as `cage task retry` does, after 30 minutes, then 1, 2 and 4 hours, each wait counted from the task being stuck again; `cage task show NAME` shows the next retry. After the 4th retry it waits for you as before. A push or your own retry starts the count again) · `merged` · `closed` · `cancelled`.
 
 ## Why is it stuck?
 

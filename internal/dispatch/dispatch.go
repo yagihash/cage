@@ -84,6 +84,8 @@ type Dispatcher struct {
 	usage     *quota.State // what was read of the usage; nil until the first round
 	usageHold string       // the hold last logged, to log each one once
 
+	timersLeft bool // a timer stayed due after the last round's timers
+
 	last   *Config   // the last config that was read well
 	first  [8]string // what the first one fixed (Config.fixed)
 	warned [8]string // what a change was last warned of
@@ -106,6 +108,8 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 		if errors.As(err, &limit) {
 			d.Log.Warn("waiting for GitHub's rate limit", "until", limit.Reset)
 			wait = time.Until(limit.Reset)
+		} else {
+			wait = d.waitFor(ctx, wait)
 		}
 		select {
 		case <-ctx.Done():
@@ -150,9 +154,15 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	if err := d.sync(ctx); err != nil {
 		return err // GitHub's rate limit: nothing more can be read
 	}
+	// The timers that are due are handled before the tasks are read: a
+	// retry of the reviewer is a change of a task's state.
+	var errs []error
+	if err := d.fireTimers(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	tasks, err := d.Store.List(ctx)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	// While the account's usage is past a limit, no agent starts: no
 	// developer is started or woken, and the planner is not started. A
@@ -202,7 +212,6 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	slots := cfg.MaxDevelopers() - running
 	d.Log.Debug("round", "tasks", len(tasks), "developers_running", running, "developers_max", cfg.MaxDevelopers())
 
-	var errs []error
 	// The tasks that have started come first: they are nearer the end.
 	for _, t := range tasks {
 		if !idle[t.Name] {
@@ -302,7 +311,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 			return false, err
 		}
 		if t.State == state.ReviewStuck {
-			return false, nil
+			// Stuck before timers were kept: it gets its first now.
+			_, _, err := d.armReviewRetry(ctx, t, false)
+			return false, err
 		}
 		return false, d.stick(ctx, t, why)
 	case t.State == state.ReviewStuck:
@@ -312,6 +323,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		if d.DryRun {
 			d.Log.Info("would move the task", "task", t.Name, "from", t.State, "to", state.PROpen)
 		} else if err := d.Store.PROpened(ctx, t.Name); err != nil && !errors.Is(err, state.ErrMove) {
+			return false, err
+		} else if err := d.Store.DropTimers(ctx, t.Name, KindReviewRetry); err != nil {
+			// A push: the retries start again if the new head is given up on.
 			return false, err
 		} else {
 			d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", state.PROpen, "turn", m)
@@ -419,8 +433,15 @@ func (d *Dispatcher) stick(ctx context.Context, t state.Task, why string) error 
 	if err := d.Store.StuckOnReview(ctx, t.Name); err != nil {
 		return err
 	}
-	d.Notify.Notify(ctx, t, why+"; the task is "+string(state.ReviewStuck)+": cage task retry "+t.Name+" starts the reviewer on the head again")
-	return nil
+	n, delay, armErr := d.armReviewRetry(ctx, t, true)
+	msg := why + "; the task is " + string(state.ReviewStuck) + ": cage task retry " + t.Name + " starts the reviewer on the head again"
+	if delay > 0 {
+		msg += fmt.Sprintf("; cage retries it in %s (retry %d of %d) if you do not", delay, n+1, len(ReviewRetryDelays))
+	} else {
+		msg += fmt.Sprintf("; cage retried it %d times and does not any more", len(ReviewRetryDelays))
+	}
+	d.Notify.Notify(ctx, t, msg)
+	return armErr
 }
 
 // escalate stops the waking of a task that waking does not mend: the task
@@ -509,6 +530,12 @@ func (d *Dispatcher) move(ctx context.Context, t state.Task, to state.State) {
 		return
 	}
 	d.Log.Info("moved the task", "task", t.Name, "from", t.State, "to", to)
+	if to == state.PROpen {
+		return
+	}
+	if err := d.Store.DropTimers(ctx, t.Name); err != nil {
+		d.Log.Warn("cannot drop the timers of the ended task", "task", t.Name, "err", err)
+	}
 }
 
 // recordPulls keeps the open pull requests of the started tasks in the

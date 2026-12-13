@@ -398,7 +398,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 18
+const schemaVersion = 19
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form: a cage too old
@@ -830,6 +830,14 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
 				}
+			}
+		}
+		if v < 19 {
+			// Form 19 keeps the timers: what the dispatcher does at a
+			// time (see Timer). A task that is review_stuck from before
+			// has none; the dispatcher makes its first.
+			if _, err := tx.ExecContext(ctx, timersTable); err != nil {
+				return err
 			}
 		}
 		// Written only on an upgrade: a store opened at its form keeps who
@@ -1590,6 +1598,18 @@ func (s *Store) StuckOnReview(ctx context.Context, name string) error {
 // forgotten, and none means the heads had moved already. A pull request
 // with no task is retried with Reviews.Retry.
 func (s *Store) Retry(ctx context.Context, name string) (heads []string, forgot int, err error) {
+	return s.retry(ctx, name, true)
+}
+
+// RetryByTimer is Retry for the dispatcher's own retry, which keeps the
+// task's timers: they count the retries made without the user.
+func (s *Store) RetryByTimer(ctx context.Context, name string) (heads []string, forgot int, err error) {
+	return s.retry(ctx, name, false)
+}
+
+// retry is Retry. The user's retry (dropTimers) starts the count of the
+// automatic ones again.
+func (s *Store) retry(ctx context.Context, name string, dropTimers bool) (heads []string, forgot int, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		var st State
 		err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", name).Scan(&st)
@@ -1609,6 +1629,11 @@ func (s *Store) Retry(ctx context.Context, name string) (heads []string, forgot 
 		now := stamp(time.Now())
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", PROpen, now, name); err != nil {
 			return err
+		}
+		if dropTimers {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM timers WHERE task = ?", name); err != nil {
+				return err
+			}
 		}
 		for _, n := range slices.Sorted(maps.Keys(ready)) {
 			heads = append(heads, ready[n])
