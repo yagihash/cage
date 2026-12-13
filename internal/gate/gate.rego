@@ -15,7 +15,43 @@ package cage.gate
 # repository's memory, which cage gives its agents.
 builtin_key_paths := {".github/**", "CODEOWNERS", "docs/CODEOWNERS", "CLAUDE.md", ".claude/**"}
 
-key_paths := builtin_key_paths | {p | some p in data.cage.project.key_paths}
+# The guards mode (cage.yaml's gate.user_review: guards) asks the user for
+# fewer things: only a change to what decides what the agents' tokens may do
+# (ghmint's policies) or what checks them (the CI workflow, input.ci_workflow).
+# The rest of .github/ (auto-merge.yml, tagpr's workflow), CLAUDE.md, .claude/
+# and CODEOWNERS no longer need the user, since a token reaches no further
+# than the ghmint policy lets it. The project's own key_paths stay.
+guards if input.user_review == "guards"
+
+guard_paths contains ".github/ghmint/**"
+
+guard_paths contains input.ci_workflow
+
+key_paths contains p if {
+	not guards
+	some p in builtin_key_paths
+}
+
+key_paths contains p if {
+	guards
+	some p in guard_paths
+}
+
+# A changed file in a guard place.
+guard_files contains f if {
+	some f in input.files
+	some p in guard_paths
+	glob.match(p, ["/"], f)
+}
+
+# tagpr's release pull request asks the user's approval, in the guards mode,
+# only when it changes a guard (any pull request from a tagpr-from-* branch
+# is taken as one, whoever pushed it).
+release_needs_user if not guards
+
+release_needs_user if count(guard_files) > 0
+
+key_paths contains p if some p in data.cage.project.key_paths
 
 key_paths_existing := {p | some p in data.cage.project.key_paths_existing}
 
@@ -80,7 +116,12 @@ missing contains msg if {
 	msg := sprintf("the code changes %d lines; the limit is %d", [code_lines, limit])
 }
 
-needs_user if input.reviewer_requested_user
+# In the guards mode the reviewer decides by itself: its request for the
+# user's review asks nothing of the gate.
+needs_user if {
+	not guards
+	input.reviewer_requested_user
+}
 
 missing contains "the pull request is a draft" if input.draft
 
@@ -119,17 +160,25 @@ missing contains "the reviewer has not approved the head commit" if {
 # the user gives with a GitHub review. The +1 on its description does
 # not stand for that approval, and neither the key places nor the size
 # of the code ask anything more of it. One the user opened cannot pass:
-# the user cannot approve it.
-needs_user if input.release
+# the user cannot approve it. In the guards mode the gate asks no approval
+# of it unless it changes a guard: it passes on CI, and the release is still
+# the user's to merge, because the auto-merge workflow never turns auto-merge
+# on for it.
+needs_user if {
+	release_needs_user
+	input.release
+}
 
 missing contains "the user has not approved the head commit of tagpr's release pull request" if {
 	input.release
+	release_needs_user
 	not input.author_is_user
 	not input.user_approved
 }
 
 missing contains "the user opened this pull request from a tagpr-from-* branch, and cannot approve it: let tagpr open the release pull request" if {
 	input.release
+	release_needs_user
 	input.author_is_user
 }
 

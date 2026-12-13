@@ -49,6 +49,11 @@ type Config struct {
 	// Stops are the commands whose failure stops every pull request, from cage.yaml's gate.stops. They need Tasks: they run
 	// on a checkout from the project's base clone.
 	Stops []StopCommand `yaml:"stops,omitempty"`
+	// UserReview is "all" (the default) or "guards": see UserReviewGuards.
+	UserReview string `yaml:"user_review,omitempty"`
+	// CIWorkflow is the CI workflow the guards mode asks the user for; empty
+	// means DefaultCIWorkflow.
+	CIWorkflow string `yaml:"ci_workflow,omitempty"`
 
 	interval time.Duration
 }
@@ -96,6 +101,9 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, fmt.Errorf("interval %q must be a duration of 5s or more", c.Interval))
 	}
 	if err := ValidateStops(c.Stops); err != nil {
+		errs = append(errs, err)
+	}
+	if err := ValidateUserReview(c.UserReview, c.CIWorkflow); err != nil {
 		errs = append(errs, err)
 	}
 	if len(c.Stops) > 0 && c.Tasks == "" {

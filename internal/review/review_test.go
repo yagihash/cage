@@ -154,6 +154,14 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("task = %q", task)
 	}
 	later := Target{Repo: "o/r", N: 7, Head: "abc", HasPrevious: true, Previous: Previous{CommitID: "p01", State: "CHANGES_REQUESTED", Body: "fix the loop"}}
+	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}, nil); strings.Contains(task, "ghmint's policies") {
+		t.Errorf("the default mode forbids the request: %q", task)
+	}
+	guards := c
+	guards.UserReview = gate.UserReviewGuards
+	if task := guards.Task(Target{Repo: "o/r", N: 7, Head: "abc"}, nil); !strings.Contains(task, "ghmint's policies") || !strings.Contains(task, gate.DefaultCIWorkflow) {
+		t.Errorf("the guards mode task = %q", task)
+	}
 	task := c.Task(later, []gate.LineComment{{Path: "a.go", Line: 3, Body: "off by one"}})
 	for _, want := range []string{"later review", "git diff p01 HEAD", "compare/p01...abc", "fix the loop", `path="a.go" line="3"`, "off by one"} {
 		if !strings.Contains(task, want) {

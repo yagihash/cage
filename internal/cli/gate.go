@@ -42,7 +42,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	g, err := gate.New(ctx, gate.Who{User: cfg.User, Reviewer: cfg.ReviewerLogin()}, project)
+	g, err := gate.New(ctx, gate.Who{User: cfg.User, Reviewer: cfg.ReviewerLogin()}, project, gate.WithUserReview(cfg.UserReview, cfg.CIWorkflow))
 	if err != nil {
 		return err
 	}
