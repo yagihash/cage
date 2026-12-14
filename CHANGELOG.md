@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.19.5](https://github.com/yagihash/cage/compare/v0.19.4...v0.19.5) - 2026-12-14
+
+### Bug Fixes
+- fix(dispatch): let CI that is queued or running wait up to 2 hours by @yagihash in https://github.com/yagihash/cage/pull/345
+- fix(dispatch): read the CI check, App and workflow from the config by @yagihash in https://github.com/yagihash/cage/pull/347
+
 ## [v0.19.4](https://github.com/yagihash/cage/compare/v0.19.3...v0.19.4) - 2026-12-13
 
 ### Bug Fixes
