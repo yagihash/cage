@@ -89,6 +89,11 @@ func (g *Client) CI(ctx context.Context, repo, sha string) (CIResult, error) {
 	if err != nil || ci.State != CIPending || ci.Running || g.CIWorkflow == "" {
 		return ci, err
 	}
+	workflow, err := gate.CIWorkflowGlob(g.CIWorkflow)
+	if err != nil {
+		g.Logger().Warn("cannot match the CI workflow's runs: CI with no result is taken as not made", "repo", repo, "sha", sha, "err", err)
+		return ci, nil
+	}
 	var got struct {
 		Runs []struct {
 			Path   string `json:"path"`
@@ -103,7 +108,7 @@ func (g *Client) CI(ctx context.Context, repo, sha string) (CIResult, error) {
 	for _, r := range got.Runs {
 		// A run's path may end in @ref (a reusable or dynamic workflow).
 		p, _, _ := strings.Cut(r.Path, "@")
-		if p == g.CIWorkflow && r.Status != "completed" {
+		if workflow.Match(p) && r.Status != "completed" {
 			ci.Running = true
 			break
 		}

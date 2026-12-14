@@ -121,6 +121,11 @@ func TestWriteParts(t *testing.T) {
 		d.Developers == nil || *d.Developers != 3 {
 		t.Errorf("dispatch = %+v", d)
 	}
+	// No gate.ci_workflow: dispatch reads the default CI workflow, and the
+	// gate's CI check.
+	if d.CIWorkflowPath() != gate.DefaultCIWorkflow || d.CI != g.CI {
+		t.Errorf("dispatch's CI = %+v, %q; gate's %+v", d.CI, d.CIWorkflowPath(), g.CI)
+	}
 }
 
 func TestWritePartsDefaults(t *testing.T) {
@@ -413,6 +418,11 @@ func TestWritePartsWithUserReview(t *testing.T) {
 	r, err := review.LoadConfig(ps.Review)
 	if err != nil || r.UserReview != "guards" {
 		t.Errorf("review = %+v, %v", r, err)
+	}
+	// dispatch reads the same CI workflow, and the same CI check as the gate.
+	d, err := dispatch.LoadConfig(ps.Dispatch)
+	if err != nil || d.CIWorkflowPath() != ".github/workflows/test.yml" || d.CI != g.CI {
+		t.Errorf("dispatch = %+v, %v; gate's CI %+v", d, err, g.CI)
 	}
 	for _, bad := range []string{"gate: {user_review: some}\n", "gate: {ci_workflow: .github/workflows/test.yml}\n"} {
 		d := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+bad+agents)

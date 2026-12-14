@@ -34,10 +34,13 @@ const DefaultDevelopers = 2
 //	interval: 60s              # optional; the time between rounds
 //	events: true               # optional; run a round at once when GitHub tells a task's pull request changed (set at start)
 //	usage: {five_hour: 95, seven_day: 98}   # optional; the percent of a window at which every agent is held
+//	ci: {check: ci-ok, app: github-actions} # optional; the CI check and its App, as in gate.yaml
+//	ci_workflow: .github/workflows/ci.yml   # optional; the workflow that makes the CI check, gate.ci_workflow
 //
 // The file is read again each round. Of what it says, developers,
-// interval and usage take effect at once; the rest (reviewer and user too) is what the dispatcher started
-// with, and a change of it is logged and takes effect after a restart.
+// interval and usage take effect at once; the rest (reviewer, user and
+// the CI's too) is what the dispatcher started with, and a change of it is
+// logged and takes effect after a restart.
 type Config struct {
 	// Agent is the developer's agent.yaml.
 	Agent string `yaml:"agent"`
@@ -76,6 +79,18 @@ type Config struct {
 	// planner (its agent judges the goals), and is what the dispatcher
 	// started with.
 	Report *Report `yaml:"report,omitempty"`
+	// CI is the check run whose result decides CI's turn, and the App that
+	// reports it, as in gate.yaml and review.yaml (gate.DefaultCICheck and
+	// gate.DefaultCIApp when it names none). It is what the dispatcher
+	// started with.
+	CI gate.CI `yaml:"ci"`
+	// CIWorkflow is the workflow that makes the CI check, gate.ci_workflow
+	// of cage.yaml: while a run of it on a head is queued or in progress,
+	// CI's turn lasts longer. It is a glob, as for the gate: one that matches
+	// more than CI (.github/workflows/*.yml) makes CI's turn last longer
+	// for those runs too. Empty means gate.DefaultCIWorkflow. It is what
+	// the dispatcher started with.
+	CIWorkflow string `yaml:"ci_workflow,omitempty"`
 
 	interval time.Duration
 }
@@ -140,7 +155,11 @@ func LoadConfig(path string) (Config, error) {
 	if c.Interval == "" {
 		c.Interval = "60s"
 	}
+	c.CI.SetDefaults()
 	var errs []error
+	if _, err := gate.CIWorkflowGlob(c.CIWorkflow); err != nil {
+		errs = append(errs, err)
+	}
 	if c.interval, err = time.ParseDuration(c.Interval); err != nil || c.interval < 5*time.Second {
 		errs = append(errs, fmt.Errorf("interval %q must be a duration of 5s or more", c.Interval))
 	}
@@ -194,11 +213,20 @@ func (c Config) IntervalDuration() time.Duration { return c.interval }
 
 // fixed is what a change of the file does not change until a restart.
 // Events is among them: cage up starts the event subscriptions or not
-// when it starts.
-func (c Config) fixed() [10]string {
+// when it starts. So are the CI's: the GitHub client that reads CI is made
+// at start.
+func (c Config) fixed() [12]string {
 	report := ""
 	if c.Report != nil {
 		report = fmt.Sprintf("%+v", *c.Report)
 	}
-	return [10]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User, c.Planner, c.PlannerPrompt, c.Goals, report, strconv.FormatBool(c.EventsOn())}
+	return [12]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User, c.Planner, c.PlannerPrompt, c.Goals, report, strconv.FormatBool(c.EventsOn()), fmt.Sprintf("%+v", c.CI), c.CIWorkflowPath()}
+}
+
+// CIWorkflowPath is CIWorkflow, or gate.DefaultCIWorkflow when it is empty.
+func (c Config) CIWorkflowPath() string {
+	if c.CIWorkflow == "" {
+		return gate.DefaultCIWorkflow
+	}
+	return c.CIWorkflow
 }

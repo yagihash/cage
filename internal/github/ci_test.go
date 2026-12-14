@@ -183,3 +183,33 @@ func TestCheckRunsPaged(t *testing.T) {
 		}
 	}
 }
+
+// The CI workflow is gate.ci_workflow, a glob matched as the gate matches
+// it: * does not cross a /.
+func TestCIRunningWorkflowGlob(t *testing.T) {
+	testenv.NeedsPorts(t)
+	for name, c := range map[string]struct {
+		workflow, path string
+		running        bool
+	}{
+		"the path":          {".github/workflows/test.yml", ".github/workflows/test.yml", true},
+		"not the default":   {".github/workflows/test.yml", ".github/workflows/ci.yml", false},
+		"a glob":            {".github/workflows/ci-*.yml", ".github/workflows/ci-go.yml", true},
+		"a glob, not a dir": {".github/workflows/*.yml", ".github/workflows/x/ci.yml", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/runs") {
+				json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []map[string]any{{"path": c.path, "status": "queued"}}})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"check_runs": []map[string]any{}})
+		}))
+		g := ciGitHub(t, srv)
+		g.CIWorkflow = c.workflow
+		got, err := g.CI(context.Background(), repo, head)
+		srv.Close()
+		if err != nil || got.Running != c.running {
+			t.Errorf("%s: %+v, %v; want running %v", name, got, err, c.running)
+		}
+	}
+}

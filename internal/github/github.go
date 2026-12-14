@@ -13,9 +13,9 @@ import "github.com/yagihash/cage/internal/gate"
 // here.
 type Client struct {
 	*gate.GitHub
-	// CIWorkflow is the path of the workflow that makes the CI check
-	// (.github/workflows/ci.yml): CI reads whether its runs on a head are
-	// still queued or in progress. Empty reads none.
+	// CIWorkflow is the workflow that makes the CI check, gate.ci_workflow
+	// (a glob, matched as gate.CIWorkflowGlob does): CI reads whether its
+	// runs on a head are still queued or in progress. Empty reads none.
 	CIWorkflow string
 }
 

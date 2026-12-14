@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yagihash/cage/internal/gate"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -28,6 +30,27 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 	if want := filepath.Join(filepath.Dir(p), "prompts", "developer.md"); c.Prompt != want {
 		t.Errorf("Prompt = %s, want %s", c.Prompt, want)
+	}
+	// With no ci and ci_workflow, the CI is the gate's defaults.
+	if c.CI.Check != gate.DefaultCICheck || c.CI.App != gate.DefaultCIApp || c.CIWorkflowPath() != gate.DefaultCIWorkflow {
+		t.Errorf("CI = %+v, workflow %q", c.CI, c.CIWorkflowPath())
+	}
+}
+
+// The CI that dispatch.yaml names is the one used: the check, its App and
+// the workflow that makes it.
+func TestLoadConfigCI(t *testing.T) {
+	c, err := LoadConfig(writeConfig(t, base+"ci: {check: test-ok, app: buildkite}\nci_workflow: .github/workflows/test.yml\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.CI.Check != "test-ok" || c.CI.App != "buildkite" || c.CIWorkflowPath() != ".github/workflows/test.yml" {
+		t.Errorf("CI = %+v, workflow %q", c.CI, c.CIWorkflowPath())
+	}
+	// One of the two left out takes its default.
+	c, err = LoadConfig(writeConfig(t, base+"ci: {check: test-ok}\n"))
+	if err != nil || c.CI.Check != "test-ok" || c.CI.App != gate.DefaultCIApp {
+		t.Errorf("CI = %+v, %v", c.CI, err)
 	}
 }
 
@@ -54,6 +77,7 @@ func TestLoadConfigRefuses(t *testing.T) {
 		"report alone":           {base + "report: {interval: 1h, repository: o/r, title: t, author: \"a[bot]\", token_policy: p}\n", "report needs the planner"},
 		"report too often":       {base + "planner: pl.yaml\nplanner_prompt: pp.md\ngoals: g.md\nreport: {interval: 1m, repository: o/r, title: t, author: \"a[bot]\", token_policy: p}\n", "report.interval"},
 		"report without a title": {base + "planner: pl.yaml\nplanner_prompt: pp.md\ngoals: g.md\nreport: {interval: 1h, repository: o/r, author: \"a[bot]\", token_policy: p}\n", "report needs"},
+		"a bad ci_workflow":      {base + "ci_workflow: \".github/workflows/{ci\"\n", "ci_workflow"},
 		"an unknown setting":     {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndaily_limit: 3\n", "daily_limit"},
 	} {
 		if _, err := LoadConfig(writeConfig(t, tc.body)); err == nil || !strings.Contains(err.Error(), tc.want) {

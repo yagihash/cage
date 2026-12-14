@@ -48,10 +48,7 @@ type Config struct {
 	Timeout string `yaml:"timeout"`
 	// CI is the check run that must pass before a review, and the App that
 	// reports it, as in gate.yaml.
-	CI struct {
-		Check string `yaml:"check"`
-		App   string `yaml:"app"`
-	} `yaml:"ci"`
+	CI gate.CI `yaml:"ci"`
 	// Interval is the time between rounds. Empty means 60s.
 	Interval string `yaml:"interval"`
 	// Parallel is how many reviewers run at once, each on its own pull
@@ -109,12 +106,7 @@ func LoadConfig(path string) (Config, error) {
 	if c.TokenPolicy == "" {
 		c.TokenPolicy = "cage-reviewer"
 	}
-	if c.CI.Check == "" {
-		c.CI.Check = "ci-ok"
-	}
-	if c.CI.App == "" {
-		c.CI.App = "github-actions"
-	}
+	c.CI.SetDefaults()
 	if c.Timeout == "" {
 		c.Timeout = "30m"
 	}

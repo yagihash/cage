@@ -77,9 +77,10 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	busy := func(name string) (bool, error) { return developerRuns(ac, name) }
 	gh := github.New(&gate.GitHub{
 		Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
-		CIApp: "github-actions", CICheck: "ci-ok", Log: log,
+		CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Log: log,
 	})
-	gh.CIWorkflow = gate.DefaultCIWorkflow
+	// The CI's settings are fixed at start (dispatch.Config's fixed).
+	gh.CIWorkflow = cfg.CIWorkflowPath()
 	var actor dispatch.Actor = dispatch.LogActor{Log: log}
 	dispatchBusy := busy
 	if !*dryRun {

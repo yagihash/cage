@@ -759,6 +759,21 @@ func TestWarnsAgainAfterTheConfigWentBack(t *testing.T) {
 	if !strings.Contains(r.logs.String(), "what is fixed at start") {
 		t.Error("a change of events was not warned of")
 	}
+	// The GitHub client that reads CI is made at start: a change of the
+	// CI's settings is warned of too.
+	for name, c := range map[string]func(*Config){
+		"ci.check":    func(c *Config) { c.CI.Check = "other" },
+		"ci.app":      func(c *Config) { c.CI.App = "other" },
+		"ci_workflow": func(c *Config) { c.CIWorkflow = ".github/workflows/other.yml" },
+	} {
+		round(a)
+		ci := a
+		c(&ci)
+		round(ci)
+		if !strings.Contains(r.logs.String(), "what is fixed at start") {
+			t.Errorf("a change of %s was not warned of", name)
+		}
+	}
 }
 
 // A reason that went away and comes back on the same head is a new event:
