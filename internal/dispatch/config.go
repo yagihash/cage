@@ -54,6 +54,11 @@ type Config struct {
 	// default.
 	Reviewer string `yaml:"reviewer"`
 	User     string `yaml:"user"`
+	// Developer is the developer App's slug, without [bot]: its comments
+	// that start with review.RereviewMarker ask the reviewer to read a head
+	// again, which makes it the reviewer's turn. Empty reads no such ask (a
+	// dispatch.yaml from an older cage).
+	Developer string `yaml:"developer,omitempty"`
 	// Developers is how many developers run at once. Tasks that wait for a
 	// review or for the user do not count. 0 starts nobody (a pause). Nil
 	// means DefaultDevelopers.
@@ -126,6 +131,15 @@ var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$
 // ReviewerLogin is the reviewer App's login, as reviews name their author.
 func (c Config) ReviewerLogin() string { return gate.BotLogin(c.Reviewer) }
 
+// DeveloperLogin is the developer App's login, or "" when Developer is
+// empty.
+func (c Config) DeveloperLogin() string {
+	if c.Developer == "" {
+		return ""
+	}
+	return gate.BotLogin(c.Developer)
+}
+
 // LoadConfig reads dispatch.yaml. Relative paths are relative to it.
 func LoadConfig(path string) (Config, error) {
 	var c Config
@@ -172,7 +186,11 @@ func LoadConfig(path string) (Config, error) {
 	if !repoPattern.MatchString(c.Repository) {
 		errs = append(errs, fmt.Errorf("repository %q must be owner/name", c.Repository))
 	}
-	errs = append(errs, gate.CheckWho(c.User, map[string]string{"reviewer": c.Reviewer})...)
+	apps := map[string]string{"reviewer": c.Reviewer}
+	if c.Developer != "" {
+		apps["developer"] = c.Developer
+	}
+	errs = append(errs, gate.CheckWho(c.User, apps)...)
 	for name, v := range map[string]string{"agent": c.Agent, "prompt": c.Prompt} {
 		if v == "" {
 			errs = append(errs, fmt.Errorf("%s is required", name))
@@ -215,12 +233,12 @@ func (c Config) IntervalDuration() time.Duration { return c.interval }
 // Events is among them: cage up starts the event subscriptions or not
 // when it starts. So are the CI's: the GitHub client that reads CI is made
 // at start.
-func (c Config) fixed() [12]string {
+func (c Config) fixed() [13]string {
 	report := ""
 	if c.Report != nil {
 		report = fmt.Sprintf("%+v", *c.Report)
 	}
-	return [12]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.User, c.Planner, c.PlannerPrompt, c.Goals, report, strconv.FormatBool(c.EventsOn()), fmt.Sprintf("%+v", c.CI), c.CIWorkflowPath()}
+	return [13]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.Developer, c.User, c.Planner, c.PlannerPrompt, c.Goals, report, strconv.FormatBool(c.EventsOn()), fmt.Sprintf("%+v", c.CI), c.CIWorkflowPath()}
 }
 
 // CIWorkflowPath is CIWorkflow, or gate.DefaultCIWorkflow when it is empty.

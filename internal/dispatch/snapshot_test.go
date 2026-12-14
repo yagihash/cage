@@ -167,10 +167,10 @@ func TestSnapshotOfAStackWhoseBaseEnded(t *testing.T) {
 	if err != nil || len(ts.Pulls) != 1 || !ts.Pulls[0].BaseEnded || ts.Heads() != b1+"=h1 "+b2+"=h2" {
 		t.Fatalf("snapshot = %+v, %v", ts, err)
 	}
-	if m, why := TaskTurn(tk, ts, "rev[bot]", "usr"); m != Developer || !strings.Contains(why, "#8") {
+	if m, why := TaskTurn(tk, ts, "rev[bot]", "dev[bot]", "usr"); m != Developer || !strings.Contains(why, "#8") {
 		t.Errorf("turn = %s (%s)", m, why)
 	}
-	if g := Goal(tk, ts, "x", "o/r", "rev[bot]", "usr"); !strings.Contains(g, "gh pr edit 8 --base") {
+	if g := Goal(tk, ts, "x", "o/r", "rev[bot]", "dev[bot]", "usr"); !strings.Contains(g, "gh pr edit 8 --base") {
 		t.Errorf("goal:\n%s", g)
 	}
 	// Closed without a merge (to be opened again) leaves the base as it is.

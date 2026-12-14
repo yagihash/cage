@@ -109,7 +109,7 @@ func TestWriteParts(t *testing.T) {
 		t.Fatalf("review: %v", err)
 	}
 	if r.Agent != ps.Reviewer || r.Role != "review" || r.Prompt != filepath.Join(dir, ReviewerPrompt) ||
-		r.Parallel != 2 || r.FollowUps != l.FollowUps() || r.Reviewer != "a-review" || r.User != "alice" {
+		r.Parallel != 2 || r.FollowUps != l.FollowUps() || r.Reviewer != "a-review" || r.User != "alice" || r.DeveloperLogin() != "a-dev[bot]" {
 		t.Errorf("review = %+v", r)
 	}
 
@@ -117,7 +117,7 @@ func TestWriteParts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	if d.Agent != ps.Developer || d.Prompt != filepath.Join(dir, DeveloperPrompt) || d.Repository != "yagihash/rivus" || d.Reviewer != "a-review" || d.User != "alice" ||
+	if d.Agent != ps.Developer || d.Prompt != filepath.Join(dir, DeveloperPrompt) || d.Repository != "yagihash/rivus" || d.Reviewer != "a-review" || d.User != "alice" || d.DeveloperLogin() != "a-dev[bot]" ||
 		d.Developers == nil || *d.Developers != 3 {
 		t.Errorf("dispatch = %+v", d)
 	}

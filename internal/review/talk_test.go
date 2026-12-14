@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestProgressOf(t *testing.T) {
 		"and the user spoke":                        {[]gate.Talk{cr("a"), {Login: reviewer, State: "COMMENTED", Body: AskUserMarker}, {Login: "YAGIHASH", Body: "ok"}}, Progress{}},
 		"someone else's marker":                     {[]gate.Talk{{Login: "yagihash-cage-developer[bot]", Body: AskUserMarker}}, Progress{}},
 	} {
-		if got := ProgressOf(gate.PullRequest{Talk: c.talk}, reviewer, user); got != c.want {
+		if got := ProgressOf(gate.PullRequest{Talk: c.talk}, reviewer, developer, user); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, c.want)
 		}
 	}

@@ -65,7 +65,7 @@ func TestWaits(t *testing.T) {
 		"reviewed an older head":   {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}}, true},
 		"reviewed by someone else": {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: "yagihash", State: "APPROVED", CommitID: "h"}}}, true},
 	} {
-		if got := Waits(c.pr, reviewer); got != c.want {
+		if got := Waits(c.pr, reviewer, developer); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
@@ -173,12 +173,13 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("after an Approve: %q", task)
 	}
 	for name, body := range map[string]string{
-		"no agent":            strings.Replace(good, "agent: agent-review.yaml\n", "", 1),
-		"reviewer with [bot]": strings.Replace(good, "reviewer: r", "reviewer: r[bot]", 1),
-		"a bot user":          strings.Replace(good, "user: u", "user: u[bot]", 1),
-		"too short":           good + "timeout: 10s\n",
-		"unknown field":       good + "merge: yes\n",
-		"no repositories":     strings.Replace(good, "repositories: [o/r], ", "", 1),
+		"no agent":             strings.Replace(good, "agent: agent-review.yaml\n", "", 1),
+		"reviewer with [bot]":  strings.Replace(good, "reviewer: r", "reviewer: r[bot]", 1),
+		"developer with [bot]": good + "developer: d[bot]\n",
+		"a bot user":           strings.Replace(good, "user: u", "user: u[bot]", 1),
+		"too short":            good + "timeout: 10s\n",
+		"unknown field":        good + "merge: yes\n",
+		"no repositories":      strings.Replace(good, "repositories: [o/r], ", "", 1),
 	} {
 		os.WriteFile(p, []byte(body), 0o600)
 		if _, err := LoadConfig(p); err == nil {

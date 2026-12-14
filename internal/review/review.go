@@ -29,10 +29,19 @@ type Target struct {
 	// HeadRepo and Branch are where Head is (the pull request's head
 	// repository and branch), to tell a cage task's pull request.
 	HeadRepo, Branch string
+	// Reread is, when the developer asked the reviewer to read Head again
+	// (Progress.Rereview), the number of the reviewer's change requests on
+	// Head so far; else 0. Each reading of a head is a target of its own, with
+	// its own tries.
+	Reread int
 	// Previous is the reviewer's latest verdict, if any: the next review
 	// looks at what changed since it.
 	Previous    Previous
 	HasPrevious bool
+	// Replies is, with Reread, the developer's comments that ask for it
+	// (Progress.Replies), oldest first, each starting with RereviewMarker,
+	// split by a line of three dashes.
+	Replies string
 }
 
 func (t Target) String() string { return fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N, t.Head) }
@@ -44,6 +53,9 @@ type Watcher struct {
 	Repositories []string
 	// Reviewer is the reviewer App's login.
 	Reviewer string
+	// Developer is the developer App's login: its comments that start with
+	// RereviewMarker ask the reviewer to read a head again. Empty reads none.
+	Developer string
 	// Launch runs the reviewer on t and returns when it has finished.
 	// started says whether the reviewer itself ran: a failure before it
 	// (a fetch) is tried again next round without counting.
@@ -63,8 +75,9 @@ type Watcher struct {
 	// User is the user's login.
 	User string
 	// StopAfter is the safety catch: after the reviewer has
-	// requested changes on that many head commits in a row, it is not
-	// started again, and the pull request is handed to the user until the
+	// requested changes that many times in a row (Progress.Rounds: on
+	// new head commits, or again on a head the developer asked it to read
+	// again), it is not started again, and the pull request is handed to the user until the
 	// user comments or reviews. 0 means 3.
 	StopAfter int
 	// HandOver posts, on t's head, a review starting with AskUserMarker
@@ -238,13 +251,18 @@ func (w *Watcher) round(ctx context.Context) error {
 				}
 				continue // the gate asks for no review of it
 			}
-			if !Waits(pr, w.Reviewer) {
+			if !Waits(pr, w.Reviewer, w.Developer) {
 				w.askUser(ctx, pr, t)
 				continue
 			}
-			progress := ProgressOf(pr, w.Reviewer, w.User)
+			progress := ProgressOf(pr, w.Reviewer, w.Developer, w.User)
 			if progress.WaitsForUser {
 				continue // the user's word starts the reviewer again
+			}
+			if progress.Rereview {
+				key.Reread = changesOn(pr, w.Reviewer)
+				current[key] = true
+				t = key
 			}
 			stopAfter := w.StopAfter
 			if stopAfter == 0 {
@@ -337,6 +355,9 @@ func (w *Watcher) round(ctx context.Context) error {
 				continue
 			}
 			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
+			if progress.Rereview {
+				t.Replies = strings.Join(progress.Replies, "\n\n---\n\n")
+			}
 			w.mu.Lock()
 			w.running[pull] = true
 			attempt := w.tried[key] + 1
@@ -447,18 +468,32 @@ func (w *Watcher) askUser(ctx context.Context, pr gate.PullRequest, t Target) {
 // closed pull request is not reviewed, and an unread state is not open),
 // not a draft, CI passed
 // on its head, and no verdict of the reviewer's (Approve or Request
-// changes) on its head. A comment alone, or a review that was dismissed,
+// changes) on its head, unless the developer (its App's login) has asked
+// since a change request on it that the reviewer read it again
+// (Progress.Rereview). A comment alone, or a review that was dismissed,
 // is no verdict.
-func Waits(pr gate.PullRequest, reviewer string) bool {
+func Waits(pr gate.PullRequest, reviewer, developer string) bool {
 	if pr.State != gate.StateOpen || pr.Draft || !pr.CIOK || pr.HeadSHA == "" {
 		return false
 	}
 	for _, r := range pr.Reviews {
 		if strings.EqualFold(r.Login, reviewer) && r.CommitID == pr.HeadSHA && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") {
-			return false
+			// The user's word does not change whether the developer asked.
+			return ProgressOf(pr, reviewer, developer, "").Rereview
 		}
 	}
 	return true
+}
+
+// changesOn is the number of the reviewer's change requests on pr's head.
+func changesOn(pr gate.PullRequest, reviewer string) int {
+	n := 0
+	for _, t := range pr.Talk {
+		if strings.EqualFold(t.Login, reviewer) && t.State == "CHANGES_REQUESTED" && t.CommitID == pr.HeadSHA {
+			n++
+		}
+	}
+	return n
 }
 
 // waitForRoom returns when fewer than parallel reviewers run, or false when

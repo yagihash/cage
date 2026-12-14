@@ -111,6 +111,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		GitHub:       gh,
 		Repositories: cfg.GitHub.Repositories,
 		Reviewer:     cfg.ReviewerLogin(),
+		Developer:    cfg.DeveloperLogin(),
 		User:         cfg.User,
 		GaveUp: func(ctx context.Context, t review.Target) (bool, error) {
 			return gaveUp(ctx, ac, t, *dryRun)
@@ -203,7 +204,7 @@ type userAsker interface {
 // notice for the operator.
 func handOver(gh userAsker, user string, users *userReviews, log *slog.Logger) func(context.Context, review.Target) error {
 	return func(ctx context.Context, t review.Target) error {
-		if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes on several head commits in a row, so cage review has stopped it on this pull request. The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for.\n\n🤖 Posted by cage review"); err != nil {
+		if err := gh.Comment(ctx, t.Repo, t.N, t.Head, review.AskUserMarker+"\nThe reviewer requested changes several times in a row (on new head commits, or again on a head the developer answered without a new commit), so cage review has stopped it on this pull request. The user decides how to go on: a comment or a review of the user's starts the reviewer again. Since the user's review is requested, the gate also waits for the user's approval of the head, as for any review the reviewer asks the user for.\n\n🤖 Posted by cage review"); err != nil {
 			return err
 		}
 		// The user's own pull request cannot be asked about; the
@@ -211,7 +212,13 @@ func handOver(gh userAsker, user string, users *userReviews, log *slog.Logger) f
 		if err := gh.RequestReview(ctx, t.Repo, t.N, user); err != nil {
 			log.Warn("cannot ask the user for a review", "pr", t.String(), "err", err)
 		}
-		users.notify(t.Repo, t.HeadRepo, t.Branch, t.N, t.Head, askHandOver, handedOver)
+		// A head read again at the developer's ask may be handed over
+		// again after the user's word: each reading is told.
+		ask := askHandOver
+		if t.Reread > 0 {
+			ask = fmt.Sprintf("%s-%d", askHandOver, t.Reread)
+		}
+		users.notify(t.Repo, t.HeadRepo, t.Branch, t.N, t.Head, ask, handedOver)
 		return nil
 	}
 }
@@ -230,7 +237,7 @@ func askUserAgain(gh userAsker, user string, users *userReviews) func(context.Co
 
 // Why cage review hands a pull request to the user (user_review notices).
 const (
-	handedOver = "the reviewer requested changes on several head commits in a row, and cage review handed the pull request to the user: review it, or comment, which starts the reviewer again"
+	handedOver = "the reviewer requested changes several times in a row, and cage review handed the pull request to the user: review it, or comment, which starts the reviewer again"
 	askedAgain = "the reviewer approved the head, and the user's change request on an older commit still stands: look at the head again, and approve it or dismiss the change request"
 )
 
