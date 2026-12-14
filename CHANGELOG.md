@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.7](https://github.com/yagihash/cage/compare/v0.19.6...v0.19.7) - 2026-12-14
+
+### Features
+- review: read a head again on the developer's rereview comment by @yagihash in https://github.com/yagihash/cage/pull/352
+
 ## [v0.19.6](https://github.com/yagihash/cage/compare/v0.19.5...v0.19.6) - 2026-12-14
 
 ### Features
