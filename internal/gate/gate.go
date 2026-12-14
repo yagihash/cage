@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gobwas/glob"
+
 	"github.com/yagihash/cage/internal/policy"
 )
 
@@ -250,6 +252,20 @@ func ValidateUserReview(mode, ciWorkflow string) error {
 		return fmt.Errorf("ci_workflow %q must be a clean path in the repository (no leading / or ./, no trailing /, no ..)", ciWorkflow)
 	}
 	return nil
+}
+
+// CIWorkflowGlob compiles a ci_workflow (empty means DefaultCIWorkflow) as
+// gate.rego matches it, glob.match with "/" as the delimiter, for the reads
+// outside the gate that look for the CI workflow's runs.
+func CIWorkflowGlob(ciWorkflow string) (*glob.Pattern, error) {
+	if ciWorkflow == "" {
+		ciWorkflow = DefaultCIWorkflow
+	}
+	g, err := glob.Compile(ciWorkflow, '/')
+	if err != nil {
+		return nil, fmt.Errorf("ci_workflow %q: %w", ciWorkflow, err)
+	}
+	return g, nil
 }
 
 // WithUserReview sets the user review mode and, for the guards mode, the

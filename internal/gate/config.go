@@ -32,10 +32,7 @@ type Config struct {
 	// (cage-gate).
 	TokenPolicy string `yaml:"token_policy"`
 	// CI is the check run that must pass, and the App that reports it.
-	CI struct {
-		Check string `yaml:"check"`
-		App   string `yaml:"app"`
-	} `yaml:"ci"`
+	CI CI `yaml:"ci"`
 	// Policy is the project's policy (package cage.project). Empty means
 	// none. A relative path is relative to gate.yaml.
 	Policy string `yaml:"policy"`
@@ -87,12 +84,7 @@ func LoadConfig(path string) (Config, error) {
 	if c.TokenPolicy == "" {
 		c.TokenPolicy = "cage-gate"
 	}
-	if c.CI.Check == "" {
-		c.CI.Check = "ci-ok"
-	}
-	if c.CI.App == "" {
-		c.CI.App = "github-actions"
-	}
+	c.CI.SetDefaults()
 	if c.Interval == "" {
 		c.Interval = "60s"
 	}
@@ -120,6 +112,30 @@ func LoadConfig(path string) (Config, error) {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
+}
+
+// Default CI check and App, which gate.yaml, review.yaml and dispatch.yaml
+// take when they name none.
+const (
+	DefaultCICheck = "ci-ok"
+	DefaultCIApp   = "github-actions"
+)
+
+// CI is the ci section of gate.yaml, review.yaml and dispatch.yaml: the
+// check run that must pass, and the App that reports it.
+type CI struct {
+	Check string `yaml:"check"`
+	App   string `yaml:"app"`
+}
+
+// SetDefaults fills in DefaultCICheck and DefaultCIApp where c names none.
+func (c *CI) SetDefaults() {
+	if c.Check == "" {
+		c.Check = DefaultCICheck
+	}
+	if c.App == "" {
+		c.App = DefaultCIApp
+	}
 }
 
 // ReviewerLogin is the reviewer App's login, as reviews name their author.
