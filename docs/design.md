@@ -70,6 +70,8 @@ $ cd cages/rivus && cage up       # 前面で TUI を表示して稼働する。
 
 GitHub 側の設定を反映する方法（gh-infra への PR か、API での直接設定か）は差し替えられるようにする。
 
+`cage setup` はまだない（Phase 9）。今は、operator（ユーザーの identity で cages リポジトリで動く Claude Code）が、cage の skill（`cage-ops-init`、`cage-ops-setup`）に沿って同じことを行い、`cage project check` が結果を確かめる。
+
 `cage up` は、起動時に GitHub 側の設定を読み取って確かめる。条件を満たさないリポジトリには着手しない。条件は次のとおり。
 
 - main の ruleset で、gate の App が出す `cage/gate` が必須の check になっている。
@@ -222,7 +224,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 
 1. **cage 本体に組み込む決まり**（設定で外せない）
    - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く）。
-   - `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**` を変える PR には、ユーザーの approve を必須にする（gate）。
+   - `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**` を変える PR には、ユーザーの approve を必須にする（gate）。`cage.yaml` の `gate.user_review: guards` では、ghmint のポリシー（`.github/ghmint/**`）と CI の workflow（`gate.ci_workflow`）だけにする（下の「gate とマージ」）。
    - マージ、check run と status の書き込み、素の git push、cages リポジトリへのアクセスは、本体ではなく GitHub の側で制限する。
 2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
 
@@ -282,9 +284,10 @@ gate と reviewer は、Phase 5 より先に作る。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
   - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く。
   - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる。gate は状態 DB のタスクを読むだけで、読めないときは通さない。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである。
-- tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチの PR。作者は見ない）は、reviewer が見ない。gate は、reviewer の承認も、大事な場所のユーザーの承認も、コードの行数の上限も求めない。代わりに、変えたファイルによらず、ユーザーの GitHub の Approve を head について求める。+1 はその代わりにならない。設定は要らない。`cage.yaml` に残った `gate.tagpr_app` は受け付けて、無視する。
+- tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチの PR。作者は見ない）は、reviewer が見ない。gate は、reviewer の承認も、大事な場所のユーザーの承認も、コードの行数の上限も求めない。代わりに、変えたファイルによらず、`gate.user_review` が `all` でも `guards` でも、ユーザーの GitHub の Approve を head について求める。+1 はその代わりにならない。設定は要らない。`cage.yaml` に残った `gate.tagpr_app` は受け付けて、無視する。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない。
-- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**`。プロジェクトの設定で足す（cage では gate 自身の判定のコードとポリシー）。
+- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS（`docs/CODEOWNERS` も）、一番上の `CLAUDE.md`、`.claude/**`。プロジェクトの設定（`policy/gate.rego` の `key_paths`）で足す。
+  - `cage.yaml` の `gate.user_review: guards` では、本体に組み込む大事な場所を、エージェントのトークンができることを決める ghmint のポリシー（`.github/ghmint/**`）と、マージを止める CI の workflow（`gate.ci_workflow`。既定は `.github/workflows/ci.yml`）だけにする。プロジェクトの `key_paths` は残る。ほかの `.github/`（auto-merge や tagpr の workflow）、`CLAUDE.md`、`.claude/` は、reviewer の承認だけで入る。トークンは ghmint のポリシーが許す先にしか届かないからである。reviewer は自分で Approve か Request changes を決め、ユーザーにレビューを頼むのは、それらの場所だけにする。tagpr のリリース PR は、どちらでもユーザーの承認が要る（上）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る。
 - GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
 - ユーザーは、PR の説明に +1 を付けて、その head を承認できる。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
@@ -310,6 +313,8 @@ gate と reviewer は、Phase 5 より先に作る。
 - **planner**: `cage.yaml` に `planner` があり、`goals.md` があるプロジェクトで、dispatcher が見回りのたびに起動するかを決める。着手できるタスクと着手したタスクが決まった数より少なく、前の答えのあとで `goals.md` かタスクが変わったときに、バックグラウンドで 1 つだけ起動する。planner は、毎回作り直す main の clone の上で、読み取りだけのトークンで動き、構造化出力で「積む」「待つ」「届いた」のどれかを返す。cage がそれを確かめて、タスクの追加、依存、着手を待つタスクの並べ直しを 1 つのトランザクションで書く。答えを書けない回が続いたら、`goals.md` が変わるまで止める。planner の状態は状態 DB に置き、`cage task list` に出す。
 - **進み具合の報告**: `cage.yaml` に `report` があるプロジェクトで、dispatcher が timer（種類 `report`、`every_s` で繰り返す）で間隔ごとに報告を作り、ピン留めした issue 1 つの本文を書き換える。ユーザーはブラウザかスマホの GitHub アプリで読む。報告の事実（利用者が見るべきタスク、動いている・待っているタスク、前回からマージされたタスク）は状態 DB から Go が書き、ゴールとの対応（goals.md の項目ごとに向かうタスクと PR、どの項目にも向かわないタスク）だけをモデルが判断する。モデルは planner の答えに足さず、planner のエージェントで別の run にする。planner はタスクが少なくなったとき、変化があったときだけ動くが、報告は時間で動くので、時計が違う。また、planner は答えを書けない回が続くと止まるので、報告の失敗がそれに数えられてはならない。同じ読み取りだけの役割、clone、ロックを使うので、新しい App、ポート、ghmint のポリシーは要らず、報告の run が planner の run と並ぶこともない。モデルが挙げたタスク名と PR 番号は状態 DB にあるものだけを残し、文は Markdown、リンク、メンション、他の issue への参照を外し、一覧の長さに上限を置く。モデルの答えが無くても、報告は書き、その旨を書く。前回の報告の時刻は状態ディレクトリのファイル（`report-mark`）に置く（状態 DB の形は変えない）。issue は開発者の App（ghmint の `cage-developer`、`issues: write` が既にある）の token で、タイトルと作者で見つけて書く。ピン留めは GraphQL で、App の token に許されるかは GitHub が決める。できなければ URL をログに出し、書き込みの失敗にはしない。
 - **利用枠**: dispatcher は、見回りのたびに developer の stream の `rate_limit_event` から、Claude のアカウントの 5 時間と 7 日の窓の使用率を読み、状態ディレクトリの `usage.json` に置く。窓の使用率が `cages.yaml` の `usage` のしきい値（既定は 5 時間が 95%、7 日が 98%）以上になるか、claude が使い切ったと言ったら、その窓が戻るまで、developer を始めず起こさず、planner も始めない。`cage review` も同じファイルを読んで、reviewer を始めない。動いている run は最後まで続ける。判断はプロジェクトごとで、止めている間は `cage task list` の stderr に出す。止めている間は developer が動かず、新しい `rate_limit_event` が来ないので、30 分ごとの繰り返しの timer（`usage_probe`）で、ごく小さな `claude -p`（最小のモデル、ツールなし、developer と同じ login、auto memory なし）を 1 回走らせ、その stream（`sessions/usage-probe.jsonl`）を、developer のものと同じ規則で読む。利用者が窓をリセットしたり使用率が下がったりすれば、その見回りで止めるのをやめ、timer を消す。確かめは sandbox にも proxy にも通さない（ツールがなく、読むものも渡すものもないので、囲うものがない）。結果は `cage up` のログに出す。
+- **通知**: operator に今すぐ伝えることは、状態ディレクトリの `notices.jsonl`（JSON Lines）に書く。書くのは、dispatcher（設計の相談待ち、`review_stuck`、planner の「届いた」と停止）、gate（ユーザーの承認を待つ head）、`cage review`（ユーザーへの引き渡しと、ユーザーの古い Request changes が残ったままの Approve での依頼し直し）である。書き手は複数のプロセスなので、`notices.jsonl.lock` の flock を取って順に書き、時刻はそのロックの下で、ファイルの最後の通知より前にならないように付ける。ユーザーを待つ通知は、head と頼みごとごとに 1 回だけ書き、ファイルに残る記録で、再起動しても繰り返さない。大きくなったら `notices.jsonl.1` に回す。operator は `cage notices --next` を背景のコマンドとして動かし、通知が来るとそれが終わって起こされる。各行にカーソルが付き、次の `--next --after <カーソル>` は、その間に来たものをすぐに出すので、失うことも 2 回出すこともない。
+- **イベント**: dispatcher は、間隔の見回りに加えて、着手したタスクの開いている PR ごとに GitHub の event subscription（プレビュー）を作り、その PR が変わった（レビュー、push、CI の結果、マージ、コンフリクト）と知らされたら、すぐに見回る。プレビューは GitHub CLI の要求にだけ開かれているので、sandbox の外の dispatch が、ユーザーの gh のログインで `gh event` を使う。エージェントにはトークンを渡さない。イベントは合図で、見回りはいつもどおり GitHub を読み直す。購読は 24 時間で切れ、聞いていないあいだのイベントは届かないので、間隔の見回りを網として残す。断られた PR（権限がない、購読の数の上限）は、5 分ごとに作り直しを試みる。PR が閉じたら購読を消す。`cage.yaml` の `events: false` で切る。gate と `cage review` は、今も間隔で見回る。
 - **auditor**: main をレビューしてタスクを作る。作ったタスクは、すべて自動で着手の対象にする。
 - **D（監視）**:
   - 止める条件: main の CI の失敗、指標の劣化（カバレッジ、ベンチマーク、静的解析など）、ゴールからのズレ（LLM が判定し、ユーザーが確認して再開する）。そのほか、プロジェクトごとの条件。

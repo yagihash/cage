@@ -110,9 +110,9 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
   - 5-3 の着手（`AgentActor`、`internal/cli/actor.go`）: 待っているタスクのうち `Startable` が返すものを、空きの数だけ、キューの順に、`cage agent run --task NAME`（developer のプロンプトと、タスクのタイトルと本文）で背景で起動する。developer がタスクのロックを取ったら `Start` は戻る。developer が終わると、JSON の結果を `state/sessions/` に残し、`session_id` をタスクに記録する（データベースの形 4）。いまは、結果の代わりに stream-json の流れを残し、最後の `result` のイベントから読む。`--dry-run` はデータベースを作らず、上げず、読むだけ。`Ready` のフックはなくした。
   - 5-3 の起こす（`AgentActor.Wake`）: 記録した session を、起こすメッセージ（見つかった理由すべて）つきで `--resume` する。session がない、`--resume` が session なしで終わる、または session が見つからないと言うときは、タスクのタイトルと本文、PR（番号と URL）、起こすメッセージで新しい session を始め、記録する（ログに書く）。session が長すぎるときの作り直しは、まだ。`cage dispatch --once` は、起こした developer も終わるまで待つ。
   - 5-3 の見回りごとの状態合わせ: 着手したタスクの PR を読み、マージ済み・閉じたものを `merged`・`closed` にして作業場所を消し（`cage agent clean` と同じコード。先にデータベースに書き、あとでファイルを消す。#90 のレビュー）、開いている PR のあるタスクを `pr_open` にする。`--dry-run` は何も書かない。
-  - 5-3 の残り（1 つずつ小さな PR で差す）: 起こす理由（main とのコンフリクト、`ci-ok` の失敗、reviewer の止める指摘、設計の問いへの答え、親 PR のマージ）、長くなった会話の作り直し（session が消えたかを判定するところに足す）。
+  - 5-3 の残り（1 つずつ小さな PR で差す）: ~~起こす理由（main とのコンフリクト、`ci-ok` の失敗、reviewer の止める指摘、設計の問いへの答え、親 PR のマージ）~~ 済み（見回りごとに PR ごとの誰の番かを決める。design.md の「A（dispatch）」）。残り: 長くなった会話の作り直し（session が消えたかを判定するところに足す）。
   - 5-3 の残りがそろって dispatcher が実際に developer を起動し、起こすようになったら、利用者がその振る舞いをしっかりレビューする（何を着手し、いつ何の理由で起こし、いつ止めて相談待ちにしたか。ログと状態 DB で追う）。それまでは、`cage/task.sh` と利用者のセッションの見回りを残し、developer の同時の数も上げない。レビューで出た直しは、5-3 の続きとして積む。
-  - developer の最後の報告から、自分ではできないことや決めてほしいことを書いた節（印を付ける。reviewer の止めない指摘と同じ形）を読み取り、タスクを設計の相談待ちにする（MCP のサーバーができるまでの差し戻しの口）。今は、報告を読むのが利用者のセッションだけで、dispatcher に任せると誰にも読まれない。
+  - ~~developer の最後の報告から、自分ではできないことや決めてほしいことを書いた節（印を付ける。reviewer の止めない指摘と同じ形）を読み取り、タスクを設計の相談待ちにする（MCP のサーバーができるまでの差し戻しの口）。~~ 済み: developer は構造化出力の `status: question` で終わり、dispatcher がタスクを設計の相談待ちにして、operator に通知（`design_question`）を出す。
   - 5-4: 済み。タスクの全体で 1 つの順番（`cage task move`）と、依存関係（`cage task depend`）。`internal/state`（当時は `internal/task`） が、着手してよいタスクを順番に返す。
 - reviewer の止めない指摘（`<!-- cage:follow-ups -->`）を、状態 DB に積む処理に組み込む（仕分けは auditor。Phase 7）。それまでは、利用者のセッションが `cage review follow-ups` を見て、cage の代わりに仕分ける。
 - base clone と、タスクごとの worktree を管理する。
@@ -143,15 +143,17 @@ Phase 4 のあとは、Phase 6（gate）と Phase 7 のうちの review（B）�
 進み具合:
 - 判定（`internal/gate`、`internal/policy`）: 済み（#54）。
 - `cage gate`（PR を見回り、`cage/gate` の check を出す。`--once`、`--dry-run`）と、gate の App の ghmint のポリシー（#55）、auto-merge のワークフロー（#56）: 済み。
-- `cage review`（reviewer を sandbox の中で起動する）と、reviewer の App の ghmint のポリシー（`.github/ghmint/cage-reviewer.rego`）。
+- `cage review`（reviewer を sandbox の中で起動する）と、reviewer の App の ghmint のポリシー（`.github/ghmint/cage-reviewer.rego`）: 済み。
 - yagihash/.github の ruleset: main で `cage/gate`（gate の App に限る）と `ci-ok` を必須にし、承認の数の要件を 0 にした（yagihash/.github#132）。大事な場所に触らない PR は、reviewer の Approve で gate が通すと、auto-merge で入る。
-- 残り: 止める信号の出どころ（Mac のテスト、scheduled workflow）。見回りをイベントに置き換えることは、下の「GitHub のイベントで動かす」でする。
+- 止める信号の出どころ: 済み（Mac のローカルのコマンド。`cage.yaml` の `gate.stops`。main の CI を見るコマンドもここに書く）。見回りをイベントに置き換えることは、下の「GitHub のイベントで動かす」でする。
 - PR の大きさ: 済み。コード（テストと docs を除く）の行数を、プロジェクトのポリシーの上限（cage 自身は 400）で止める。
   - 残り: 行数に加えて、コードの複雑さの増え方を見る。変えた関数の複雑さ（cognitive complexity など）を CI で測って gate に渡し、上限を超えたら止める。行数はレビューの手間を、複雑さは保守のしにくさを測るので、置き換えずに両方を見る（利用者と決めた方向、2026-11-29）。
 
 ## GitHub のイベントで動かす
 
 Phase 5 の dispatcher のあとに作る。決めた方向（2026-11-29）:
+
+済み（一部、v0.19.0）: dispatcher だけを、webhook ではなく GitHub の event subscription（プレビュー。`gh event`、ユーザーの gh のログイン）で起こす。間隔の見回りは網として残す（design.md の「イベント」）。developer は push したら CI を待たずに `ci` で終わる。残り: gate と `cage review` をイベントで起こすこと。寝ているあいだのイベントも残す、下の Cloudflare の形は、まだ作っていない。
 
 - gate、review、dispatcher の見回りを、GitHub の webhook のイベントで起こす形に置き換える。
   - gate: PR の更新、レビュー、check の完了で判定し直す。
@@ -189,6 +191,8 @@ Phase 5 の dispatcher のあとに作る。決めた方向（2026-11-29）:
 完了条件: ゴールの文書だけを与えれば開発が進み、日報で状況を確認できる。
 
 ## Phase 9: `cage setup`
+
+今は、operator の skill（`cage-ops-init`、`cage-ops-setup`、外すときは `cage-ops-remove`）が代わりを担う。operator が設定と prompts を書き、GitHub 側は PR で入れ、`cage project check` が確かめる。
 
 - 対象リポジトリの選定、`cages/<project>/` の作成、yagihash/.github と各対象リポジトリへの PR を自動化する。
 - 手動で行う作業の一覧を出す。

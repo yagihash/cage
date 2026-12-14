@@ -499,8 +499,8 @@ func TestIsRelease(t *testing.T) {
 	}
 }
 
-// The guards mode asks the user only for ghmint's policies, the CI workflow
-// and the project's own key places.
+// The guards mode asks the user only for ghmint's policies, the CI workflow,
+// the project's own key places and tagpr's release pull request.
 func TestGuardsMode(t *testing.T) {
 	proj := &policy.Module{Name: "cage.rego", Source: `package cage.project
 
@@ -546,17 +546,39 @@ key_paths_existing := {"CHANGELOG.md"}
 	if d := decide(t, newGate(t, proj), pr); d.Pass || !d.NeedsUser {
 		t.Errorf("default mode: the reviewer's request needs the user: %+v", d)
 	}
-	// A release passes on CI alone: no approval of the user is asked, and
-	// it is still not reviewed.
+	// A release needs the user's approval of its head as in the default
+	// mode, also when it changes no guard, and it is still not reviewed.
 	rel := release()
 	rel.Reviews = nil
-	if d := decide(t, guards(""), rel); !d.Pass || len(d.Missing) > 0 {
-		t.Errorf("release in guards mode: %+v", d)
+	g := guards("")
+	if d := decide(t, g, rel); d.Pass || !d.NeedsUser || !slices.Contains(d.Missing, "the user has not approved the head commit of tagpr's release pull request") {
+		t.Errorf("release in guards mode without the user's approval: %+v", d)
+	} else if !g.WaitsForUser(rel, d) {
+		t.Errorf("release in guards mode does not wait for the user: %+v", d)
 	}
-	// ...unless it changes a guard.
+	rel.PlusOne = true
+	if d := decide(t, g, rel); d.Pass {
+		t.Errorf("release in guards mode passed on a +1: %+v", d)
+	}
+	rel.PlusOne = false
+	rel.Reviews = []Review{{Login: user, State: "APPROVED", CommitID: head}}
+	if d := decide(t, g, rel); !d.Pass || len(d.Missing) > 0 {
+		t.Errorf("release in guards mode with the user's approval: %+v", d)
+	}
+	rel.Reviews = []Review{{Login: user, State: "APPROVED", CommitID: "old"}}
+	if d := decide(t, g, rel); d.Pass {
+		t.Errorf("release in guards mode passed on an approval of an old head: %+v", d)
+	}
+	rel = release()
+	rel.Author, rel.PlusOne = user, true
+	if d := decide(t, g, rel); d.Pass || !slices.ContainsFunc(d.Missing, func(m string) bool { return strings.Contains(m, "cannot approve it: let tagpr open") }) {
+		t.Errorf("the user's own release in guards mode: %+v", d)
+	}
+	rel = release()
+	rel.Reviews = nil
 	rel.Files = []string{".github/ghmint/cage-developer.rego"}
 	rel.Changes = []FileChange{{Path: rel.Files[0], Status: "modified"}}
-	if d := decide(t, guards(""), rel); d.Pass || !d.NeedsUser {
+	if d := decide(t, g, rel); d.Pass || !d.NeedsUser {
 		t.Errorf("release that changes a guard: %+v", d)
 	}
 	rel = release()

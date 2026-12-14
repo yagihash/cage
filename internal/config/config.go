@@ -172,11 +172,12 @@ type Gate struct {
 	Stops []gate.StopCommand `yaml:"stops"`
 	// UserReview is what needs the user's approval: "all" (the default,
 	// key places, the reviewer's request and tagpr's release pull request)
-	// or "guards" (only ghmint's policies, the CI workflow and the
-	// project's own key places).
+	// or "guards" (only ghmint's policies, the CI workflow, the
+	// project's own key places and tagpr's release pull request).
 	UserReview string `yaml:"user_review,omitempty"`
-	// CIWorkflow is the CI workflow the guards mode asks the user for. Empty
-	// means .github/workflows/ci.yml.
+	// CIWorkflow is the CI workflow: the guards mode asks the user for a
+	// change to it, and dispatch waits longer for a run of it that is queued
+	// or in progress. Empty means .github/workflows/ci.yml.
 	CIWorkflow string `yaml:"ci_workflow,omitempty"`
 	// TagprApp is read and ignored: cage 0.18.3 and 0.18.4 told tagpr's
 	// release pull request by this App, and a cage.yaml written for them
