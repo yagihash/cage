@@ -233,7 +233,8 @@ const (
 	// and the CI workflow (and the project's own key places), and for
 	// tagpr's release pull request.
 	UserReviewGuards = "guards"
-	// DefaultCIWorkflow is the CI workflow the guards mode guards.
+	// DefaultCIWorkflow is the CI workflow when gate.ci_workflow names none:
+	// the one the guards mode guards, and whose runs dispatch waits for.
 	DefaultCIWorkflow = ".github/workflows/ci.yml"
 )
 

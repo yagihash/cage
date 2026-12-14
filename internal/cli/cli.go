@@ -189,7 +189,7 @@ func init() {
 		"skill":      {"check that an operator's skill (its SKILL.md) goes with this cage (skill check)", runSkill},
 		"project":    {"print the facts a project's setup fills in (project info), or check its GitHub side (project check)", runProject},
 		"agent":      {"run Claude Code for a role in its sandbox (agent run)", runAgent},
-		"task":       {"add, list, show or cancel the project's tasks", runTask},
+		"task":       {"add, list, show, cancel, move, depend, revise or retry the project's tasks", runTask},
 		"pr":         {"review a cage task's pull request in the user's place, where cage.yaml lets the operator (pr approve, pr request-changes)", runPR},
 		"key":        {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":      {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},
