@@ -38,6 +38,16 @@ const MaxWakes = 10
 // down, a workflow does not start) does not leave it asleep. A constant, not a setting, as MaxWakes.
 const CIWait = 10 * time.Minute
 
+// CIRunWait is how long a developer that ended while CI runs waits for
+// CI's result, counted as CIWait from when it ended, while CI was made for
+// the head and has not completed (CIResult.Running): a workflow run that
+// waits for a free runner (the account's limit of jobs at once) stays
+// queued for half an hour or more, and waking the developer each CIWait
+// for it uses up its wakes (MaxWakes). Past it, CI that is still queued or
+// running wakes the developer, so that a run that never starts or never
+// ends does not leave it asleep. A constant, not a setting, as CIWait.
+const CIRunWait = 2 * time.Hour
+
 // ErrNotStarted is a wake whose developer ended before it took the task.
 var ErrNotStarted = errors.New("the developer ended before it held the lock")
 

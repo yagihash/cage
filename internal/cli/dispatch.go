@@ -79,6 +79,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
 		CIApp: "github-actions", CICheck: "ci-ok", Log: log,
 	})
+	gh.CIWorkflow = gate.DefaultCIWorkflow
 	var actor dispatch.Actor = dispatch.LogActor{Log: log}
 	dispatchBusy := busy
 	if !*dryRun {

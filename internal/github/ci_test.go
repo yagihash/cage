@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -95,6 +96,64 @@ func TestCIState(t *testing.T) {
 		srv.Close()
 		if err != nil || got.State != c.want || (got.State == CIFailed) != (len(got.Failures) > 0) {
 			t.Errorf("%s: %+v, %v; want state %d", name, got, err, c.want)
+		}
+	}
+}
+
+// CI tells a pending check whose CI was made and has not completed (its
+// workflow run queued for a runner, or running, before the check that
+// needs the other jobs is there) from one with no CI at all. Only the CI
+// workflow's runs count, and they are read only when the check is pending.
+func TestCIRunning(t *testing.T) {
+	testenv.NeedsPorts(t)
+	const run = "https://github.com/o/r/actions/runs/55"
+	wf := func(path, status string) map[string]any { return map[string]any{"path": path, "status": status} }
+	const ci = ".github/workflows/ci.yml"
+	for name, c := range map[string]struct {
+		ciOK, runs []map[string]any
+		code       int
+		state      CIState
+		running    bool
+		reads      int
+	}{
+		"nothing":            {nil, nil, 0, CIPending, false, 2},
+		"queued":             {nil, []map[string]any{wf(ci, "queued")}, 0, CIPending, true, 2},
+		"in progress":        {nil, []map[string]any{wf(ci, "in_progress")}, 0, CIPending, true, 2},
+		"waiting":            {nil, []map[string]any{wf(ci, "waiting")}, 0, CIPending, true, 2},
+		"pending, with @ref": {nil, []map[string]any{wf(ci+"@refs/heads/x", "pending")}, 0, CIPending, true, 2},
+		"completed":          {nil, []map[string]any{wf(ci, "completed")}, 0, CIPending, false, 2},
+		"another workflow":   {nil, []map[string]any{wf(".github/workflows/auto-merge.yml", "queued")}, 0, CIPending, false, 2},
+		"one of two runs":    {nil, []map[string]any{wf(ci, "completed"), wf(ci, "queued")}, 0, CIPending, true, 2},
+		"cannot read":        {nil, nil, http.StatusForbidden, CIPending, false, 2},
+		"the check queued":   {[]map[string]any{ciRun("ci-ok", "queued", "", "github-actions", run)}, nil, 0, CIPending, true, 1},
+		"passed":             {[]map[string]any{ciRun("ci-ok", "completed", "success", "github-actions", run)}, []map[string]any{wf(ci, "queued")}, 0, CIPassed, false, 1},
+	} {
+		reads := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reads++
+			if strings.HasSuffix(r.URL.Path, "/actions/runs") {
+				if r.URL.Query().Get("head_sha") != head {
+					t.Errorf("%s: runs read for %q", name, r.URL.Query().Get("head_sha"))
+				}
+				if c.code != 0 {
+					w.WriteHeader(c.code)
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]any{"workflow_runs": c.runs})
+				return
+			}
+			var out []map[string]any
+			if r.URL.Query().Get("check_name") == "ci-ok" {
+				out = c.ciOK
+			}
+			json.NewEncoder(w).Encode(map[string]any{"check_runs": out})
+		}))
+		g := ciGitHub(t, srv)
+		g.CIWorkflow = ci
+		got, err := g.CI(context.Background(), repo, head)
+		srv.Close()
+		if err != nil || got.State != c.state || got.Running != c.running || reads != c.reads {
+			t.Errorf("%s: %+v, %v, %d reads; want state %d, running %v, %d reads", name, got, err, reads, c.state, c.running, c.reads)
 		}
 	}
 }
