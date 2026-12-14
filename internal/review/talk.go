@@ -17,39 +17,86 @@ const (
 	FollowUpsMarker = "<!-- cage:follow-ups -->"
 )
 
+// RereviewMarker starts a comment of the developer's that answers the
+// reviewer's change request on the head without a new commit, and asks
+// the reviewer to read the head again. Only the developer App's comments
+// count: anyone else's, the marker or not, asks nothing. It goes in a
+// comment on the pull request (gh pr comment), or in the body of a
+// review of the developer's, which the timeline holds; a reply to a line
+// comment is not read.
+const RereviewMarker = "<!-- cage:rereview -->"
+
 // Progress is how the review of a pull request is going, read from its
 // timeline.
 type Progress struct {
-	// Rounds is the number of head commits the reviewer requested changes
-	// on since its last Approve or the user's last word.
+	// Rounds is the number of the reviewer's change requests since its
+	// last Approve or the user's last word: one for each head commit it
+	// requested changes on, and one more for each time it requested
+	// changes again on a head it read again at the developer's ask
+	// (Rereview). The safety catch (Watcher.StopAfter) counts them, so the
+	// asks on one head are bounded too.
 	Rounds int
 	// WaitsForUser says the pull request was handed to the user (a review
 	// starting with AskUserMarker) and the user has not spoken since.
 	WaitsForUser bool
+	// Rereview says the reviewer's latest verdict is a change request on
+	// the head, and the developer has asked since, with RereviewMarker,
+	// that it read the head again. Replies are those comments, oldest
+	// first.
+	Rereview bool
+	Replies  []string
+	// Reread is the ID of the reviewer's latest verdict when it is a change
+	// request on the head that it made after it read the head again at the
+	// developer's ask; else 0. A change request on a head the developer
+	// was already woken on is a new event then (dispatch).
+	Reread int64
 }
 
 // ProgressOf reads pr's timeline. The user's word is a comment or a
-// review of the user's, in any state.
-func ProgressOf(pr gate.PullRequest, reviewer, user string) Progress {
+// review of the user's, in any state. developer is the developer App's
+// login; empty reads no ask to read a head again.
+func ProgressOf(pr gate.PullRequest, reviewer, developer, user string) Progress {
 	var p Progress
 	heads := map[string]bool{}
+	again := 0        // change requests on a head read again at the developer's ask
+	var asks []string // the developer's asks since the reviewer's last verdict
+	asked := ""       // the head of the reviewer's latest verdict, if it was a change request
+	var reread int64  // that verdict's ID, if it answered an ask on the same head
 	for _, t := range pr.Talk {
 		switch {
-		case strings.EqualFold(t.Login, user):
-			heads, p.WaitsForUser = map[string]bool{}, false
+		case user != "" && strings.EqualFold(t.Login, user):
+			heads, again, p.WaitsForUser = map[string]bool{}, 0, false
 		case strings.EqualFold(t.Login, reviewer):
 			if strings.HasPrefix(strings.TrimSpace(t.Body), AskUserMarker) {
 				p.WaitsForUser = true
 			}
 			switch t.State {
 			case "APPROVED":
-				heads = map[string]bool{}
+				heads, again, asks, asked, reread = map[string]bool{}, 0, nil, "", 0
 			case "CHANGES_REQUESTED":
+				reread = 0
+				if asked == t.CommitID && len(asks) > 0 {
+					reread = t.ReviewID
+				}
+				if heads[t.CommitID] && len(asks) > 0 {
+					again++
+				}
 				heads[t.CommitID] = true
+				asks, asked = nil, t.CommitID
 			}
+		case developer != "" && strings.EqualFold(t.Login, developer) && strings.HasPrefix(strings.TrimSpace(t.Body), RereviewMarker):
+			asks = append(asks, t.Body)
 		}
 	}
-	p.Rounds = len(heads)
+	p.Rounds = len(heads) + again
+	// An ask after an Approve asks nothing: the reviewer has no finding
+	// left to read the answer against, and the gate passes the head.
+	if asked != "" && asked == pr.HeadSHA {
+		if len(asks) > 0 {
+			p.Rereview, p.Replies = true, asks
+		}
+		p.Reread = reread
+	}
 	return p
 }
 

@@ -17,12 +17,14 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/quota"
+	"github.com/yagihash/cage/internal/review"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -56,9 +58,10 @@ type Dispatcher struct {
 	Store *state.Store
 	// Config reads dispatch.yaml. It is called at the start of each round.
 	Config func() (Config, error)
-	// Reviewer is the reviewer App's login (with [bot]), and User the
-	// user's: whose reviews Turn reads.
-	Reviewer, User string
+	// Reviewer is the reviewer App's login (with [bot]), Developer the
+	// developer App's ("" reads no ask to read a head again), and User the
+	// user's: whose reviews and comments Turn reads.
+	Reviewer, Developer, User string
 	// Look reads a started task's snapshot and decides whose turn it is;
 	// nil is the TaskSnapshot from GitHub and TaskTurn. A variable for
 	// tests.
@@ -110,8 +113,8 @@ type Dispatcher struct {
 	usageHeld  bool      // the last round held every agent for the account's usage
 
 	last   *Config    // the last config that was read well
-	first  [12]string // what the first one fixed (Config.fixed)
-	warned [12]string // what a change was last warned of
+	first  [13]string // what the first one fixed (Config.fixed)
+	warned [13]string // what a change was last warned of
 }
 
 // Run does a round every interval until ctx is done. A round that fails is
@@ -192,7 +195,7 @@ func (d *Dispatcher) config() (Config, error) {
 		d.warned = f // back to the start values: a new change is warned of again
 	} else if f != d.warned {
 		d.warned = f
-		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, user, the planner's, the report's, events, ci, ci_workflow); restart to apply it")
+		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, developer, user, the planner's, the report's, events, ci, ci_workflow); restart to apply it")
 	}
 	d.last = &cfg
 	return cfg, nil
@@ -331,7 +334,7 @@ func (d *Dispatcher) look(ctx context.Context, t state.Task) (TaskSnapshot, Move
 	if err != nil {
 		return s, "", "", err
 	}
-	m, why := TaskTurn(t, s, d.Reviewer, d.User)
+	m, why := TaskTurn(t, s, d.Reviewer, d.Developer, d.User)
 	return s, m, why, nil
 }
 
@@ -422,6 +425,15 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		why = fmt.Sprintf("%s (an unknown turn %q)", why, m)
 	}
 	head := s.Heads()
+	// What the last wake is compared with: the heads, and the reviewer's
+	// change requests made on reading a head again at the developer's ask.
+	// Such a request is a new event on the same heads, which may come
+	// before this round sees the reviewer's turn between (cage review reads
+	// the head again as soon as the ask is posted).
+	seen := head
+	if r := d.rereads(s); r != "" && head != "" {
+		seen += " " + r
+	}
 	w, err := d.Store.Wakes(ctx, t.Name)
 	if err != nil {
 		return false, err
@@ -448,7 +460,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// push, however often it waits on the same heads (the least wait keeps
 	// it from being a loop). A wake that cancels the wait is counted as any.
 	waited := len(t.CIHeads) > 0 || timedOut
-	counted := !timedOut && (m != CIPassed || w.Head != "" && w.Head == head)
+	counted := !timedOut && (m != CIPassed || w.Head != "" && w.Head == seen)
 	switch {
 	case (w.Stopped || !counted) && w.N <= MaxWakes:
 		if w.Stopped {
@@ -458,7 +470,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", w.N, why))
 	case w.N >= MaxWakes:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", MaxWakes, why))
-	case !waited && w.N > 0 && head != "" && w.Head == head:
+	case !waited && w.N > 0 && head != "" && w.Head == seen:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it ended without a push (the heads of the task's branches are the same) after it was woken, and it is still its turn (%s)", why))
 	}
 	if !free {
@@ -476,7 +488,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	if len(s.Pulls) > 0 {
 		pull = s.Pulls[0].Pull.Number
 	}
-	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.User)}
+	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.Developer, d.User)}
 	// The wait is over once the developer is woken: its timer goes before
 	// the developer runs, which may end with a wait of its own at once. A
 	// wake that fails puts it back.
@@ -510,7 +522,21 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	// Recorded also when cage is stopping: the developer runs, and a stop of
 	// it is recorded after this.
-	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, head, counted)
+	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, seen, counted)
+}
+
+// rereads names the reviewer's change requests that answered the
+// developer's ask to read a head again (review.Progress.Reread), on the
+// task's open pull requests: "" when there is none.
+func (d *Dispatcher) rereads(s TaskSnapshot) string {
+	var out []string
+	for _, p := range s.Pulls {
+		pr := gate.PullRequest{Number: p.Pull.Number, HeadSHA: p.Pull.Head, Talk: p.Talk}
+		if id := review.ProgressOf(pr, d.Reviewer, d.Developer, d.User).Reread; id != 0 {
+			out = append(out, fmt.Sprintf("#%d:reread-%d", p.Pull.Number, id))
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 // started reports whether a task in st has started and not ended: a

@@ -49,7 +49,11 @@ const (
 // The others' turns need the head the developer ended as ready on: a head
 // it has not (a push after it ended, the user's own push) is not passed by
 // the gate, and waiting on it would stall.
-func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string) {
+//
+// reviewer, developer and user are the logins whose words it reads; the
+// developer's comments that start with review.RereviewMarker ask the
+// reviewer to read a head it requested changes on again.
+func Turn(t state.Task, s Snapshot, reviewer, developer, user string) (m Mover, why string) {
 	switch {
 	case s.Pull.Number == 0 && s.Ended:
 		return Done, "the pull request has merged or closed"
@@ -95,12 +99,25 @@ func Turn(t state.Task, s Snapshot, reviewer, user string) (m Mover, why string)
 	if userAsks && userPrev.CommitID == s.Pull.Head {
 		return Developer, "the user requested changes on the head"
 	}
-	if review.ProgressOf(pr, reviewer, user).WaitsForUser {
+	progress := review.ProgressOf(pr, reviewer, developer, user)
+	if progress.WaitsForUser {
 		return User, "the reviewer handed the pull request to the user"
 	}
 	prev, ok := review.PreviousOf(pr, reviewer)
 	onHead := ok && prev.CommitID == s.Pull.Head
 	switch {
+	case onHead && prev.State == "CHANGES_REQUESTED" && progress.Rereview && s.ReviewerGaveUp:
+		return Stuck, "cage review gave up on reading the head again: it waits for cage task retry"
+	case onHead && prev.State == "CHANGES_REQUESTED" && progress.Rereview:
+		// The developer answered without a new commit. The ready head
+		// checked above may be the one from before the change request:
+		// cage review reads the head again as soon as the ask is posted,
+		// whether or not the developer has ended yet (the developer's
+		// prompt has it post the ask last). A change request that answers
+		// it is a new event for the wake (Dispatcher.rereads). cage review
+		// hands the pull request to the user once the change requests go
+		// past its safety catch.
+		return Reviewer, "the developer answered the reviewer's change request on the head and asked it to read the head again"
 	case onHead && prev.State == "CHANGES_REQUESTED":
 		return Developer, "the reviewer requested changes on the head"
 	case userAsks:
@@ -124,15 +141,15 @@ func waitsForCI(t state.Task, p github.OpenPull) bool {
 // the developer's if it is any one's; review_stuck if cage review gave up on
 // any; else the others' turn of the first. With none open, it is the
 // developer's, unless the task's pull requests have ended.
-func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why string) {
+func TaskTurn(t state.Task, s TaskSnapshot, reviewer, developer, user string) (m Mover, why string) {
 	if len(s.Pulls) == 0 {
-		return Turn(t, Snapshot{Ended: s.Ended}, reviewer, user)
+		return Turn(t, Snapshot{Ended: s.Ended}, reviewer, developer, user)
 	}
 	var dev, passed []string
 	stuck, ci := "", ""
 	for _, p := range s.Pulls {
 		p.At = s.At
-		pm, pwhy := Turn(t, p, reviewer, user)
+		pm, pwhy := Turn(t, p, reviewer, developer, user)
 		pwhy = fmt.Sprintf("#%d: %s", p.Pull.Number, pwhy)
 		switch {
 		case pm == Developer:
@@ -168,12 +185,12 @@ func TaskTurn(t state.Task, s TaskSnapshot, reviewer, user string) (m Mover, why
 // Goal is the one message that wakes a developer: the goal, in every wake, so that it is
 // not lost to a long session's compaction, and the facts cage read, which
 // are not instructions. why is what made it the developer's turn.
-func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, user string) string {
+func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, developer, user string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are woken for task %s: %s.\n\n", t.Name, why)
 	b.WriteString("Check where the task stands, then end in one of four ways:\n" +
 		"- ci: you pushed, every pull request the task needs is open (drafts are fine), and CI runs on them; do not wait for it: cage wakes you when CI has a result, or has had none for a while;\n" +
-		"- ready: every pull request the task needs is open (all of a stack's: the task ends when its open ones merge), and each is ready for review (CI passed on your last push to each, and you ran gh pr ready);\n" +
+		"- ready: every pull request the task needs is open (all of a stack's: the task ends when its open ones merge), and each is ready for review (CI passed on your last push to each, and you ran gh pr ready). To answer the reviewer's change request without changing the code, leave the pull request ready, comment on it (gh pr comment) with a body that starts with " + review.RereviewMarker + " and answers each blocking finding, and end as ready: the reviewer reads the same head again. Never push an empty commit to have it read again;\n" +
 		"- wait: what is left is outside the task (a release, a change in another repository, a slow external job) and takes a while: give wait_reason, and wake_at (RFC 3339) or wait_minutes, between 5 minutes and 7 days from now; cage wakes you then, with the reason, or earlier if the pull request gets a push or a request for changes. Waiting holds no developer place. Do not poll in a loop, and do not use wait for CI (end as ci);\n" +
 		"- question: you cannot go on without the user; put the pull requests back to draft, and ask.\n" +
 		"How to get there is yours to decide. The facts below are what cage read; they may be out of date or incomplete, so check them.\n")
@@ -182,7 +199,7 @@ func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, user string) string
 		facts = append(facts, "The task's branches have no open pull request.")
 	}
 	for _, p := range s.Pulls {
-		facts = append(facts, pullFacts(p, repo, reviewer, user)...)
+		facts = append(facts, pullFacts(p, repo, reviewer, developer, user)...)
 	}
 	b.WriteString("\nFacts:\n")
 	for _, f := range facts {
@@ -192,7 +209,7 @@ func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, user string) string
 }
 
 // pullFacts are the facts of one open pull request, for Goal.
-func pullFacts(s Snapshot, repo, reviewer, user string) []string {
+func pullFacts(s Snapshot, repo, reviewer, developer, user string) []string {
 	facts := []string{fmt.Sprintf("Your pull request #%d (https://github.com/%s/pull/%d), head %s.", s.Pull.Number, repo, s.Pull.Number, s.Pull.Head)}
 	add := func(f string) { facts = append(facts, fmt.Sprintf("#%d: %s", s.Pull.Number, f)) }
 	if s.Pull.Draft {
@@ -220,12 +237,17 @@ func pullFacts(s Snapshot, repo, reviewer, user string) []string {
 	pr := gate.PullRequest{Number: s.Pull.Number, HeadSHA: s.Pull.Head, Talk: s.Talk}
 	userPrev, userOK := review.PreviousOf(pr, user)
 	userAsks := userOK && userPrev.State == "CHANGES_REQUESTED"
-	handed := review.ProgressOf(pr, reviewer, user).WaitsForUser
+	progress := review.ProgressOf(pr, reviewer, developer, user)
+	handed := progress.WaitsForUser
 	// The reviewer's request waits for the user once it handed the pull
 	// request over, unless the user has asked on the head too.
 	if p, ok := review.PreviousOf(pr, reviewer); ok && p.State == "CHANGES_REQUESTED" && p.CommitID == s.Pull.Head &&
 		(!handed || userAsks && userPrev.CommitID == s.Pull.Head) {
-		add("The reviewer requested changes on the head: " + reviewURL(repo, s.Pull.Number, p.ReviewID))
+		if progress.Rereview {
+			add("The reviewer requested changes on the head (" + reviewURL(repo, s.Pull.Number, p.ReviewID) + "), and you have answered it and asked it to read the head again: that waits for the reviewer, not for you.")
+		} else {
+			add("The reviewer requested changes on the head: " + reviewURL(repo, s.Pull.Number, p.ReviewID))
+		}
 	}
 	switch {
 	case userAsks && userPrev.CommitID == s.Pull.Head:

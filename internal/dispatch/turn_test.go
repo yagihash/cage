@@ -15,7 +15,7 @@ import (
 // the head the developer ended as ready on; anything else is the
 // developer's.
 func TestTurn(t *testing.T) {
-	const rev, usr = "rev[bot]", "usr"
+	const rev, dev, usr = "rev[bot]", "dev[bot]", "usr"
 	ready := state.Task{ReadyHeads: map[int]string{7: "h1"}}
 	pull := github.OpenPull{Number: 7, Head: "h1"}
 	passed := github.CIResult{State: github.CIPassed}
@@ -50,7 +50,7 @@ func TestTurn(t *testing.T) {
 		"merged or closed": {ready, Snapshot{Ended: true}, Done},
 		"reviewer gave up": {ready, Snapshot{Pull: pull, CI: passed, ReviewerGaveUp: true}, Stuck},
 	} {
-		if got, why := Turn(c.t, c.s, rev, usr); got != c.want {
+		if got, why := Turn(c.t, c.s, rev, dev, usr); got != c.want {
 			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)
 		}
 	}
@@ -64,14 +64,14 @@ func TestGoal(t *testing.T) {
 		CI:   github.CIResult{State: github.CIFailed, Failures: []github.CIFailure{{RunURL: "https://x/runs/5", RunID: 5, FailedJobs: []string{"go"}}}},
 		Talk: []gate.Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9}},
 	}
-	got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{Pulls: []Snapshot{s}}, "the pull request is a draft", "o/r", "rev[bot]", "usr")
+	got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{Pulls: []Snapshot{s}}, "the pull request is a draft", "o/r", "rev[bot]", "dev[bot]", "usr")
 	for _, want := range []string{"task 00001-a: the pull request is a draft", "- ci:", "- ready:", "- question:", "#7", "It is a draft.",
 		"conflicts with main", "gh run view 5 --log-failed", "jobs: go", "pullrequestreview-9"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
 	}
-	if got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{}, "no open pull request", "o/r", "r", "u"); !strings.Contains(got, "no open pull request.") {
+	if got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{}, "no open pull request", "o/r", "r", "d", "u"); !strings.Contains(got, "no open pull request.") {
 		t.Errorf("with no pull request:\n%s", got)
 	}
 }
@@ -88,7 +88,7 @@ func TestGoalLeavesWhatWaitsForTheUser(t *testing.T) {
 			{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 9, Body: review.AskUserMarker},
 		},
 	}
-	got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{Pulls: []Snapshot{s}}, "CI failed on the head", "o/r", "rev[bot]", "usr")
+	got := Goal(state.Task{Name: "00001-a"}, TaskSnapshot{Pulls: []Snapshot{s}}, "CI failed on the head", "o/r", "rev[bot]", "dev[bot]", "usr")
 	if strings.Contains(got, "pullrequestreview-9") || !strings.Contains(got, "older commit") || !strings.Contains(got, "handed the pull request to the user") {
 		t.Errorf("goal:\n%s", got)
 	}
@@ -116,7 +116,7 @@ func TestTaskTurn(t *testing.T) {
 		"one was given up on": {TaskSnapshot{Pulls: []Snapshot{ci, stuck}}, Stuck, "#8"},
 		"others' turns":       {TaskSnapshot{Pulls: []Snapshot{ci}}, CI, "#7"},
 	} {
-		m, why := TaskTurn(tk, c.s, "rev[bot]", "usr")
+		m, why := TaskTurn(tk, c.s, "rev[bot]", "dev[bot]", "usr")
 		if m != c.want || !strings.Contains(why, c.why) {
 			t.Errorf("%s: %s (%s); want %s", name, m, why, c.want)
 		}
@@ -148,7 +148,7 @@ func TestTurnOnAHeadWaitedForCIOn(t *testing.T) {
 		"a push since":        {waits, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h2", Draft: true}, At: in}, Developer},
 		"another pull":        {waits, Snapshot{Pull: github.OpenPull{Number: 8, Head: "h1", Draft: true}, At: in}, Developer},
 	} {
-		if got, why := Turn(c.t, c.s, "rev[bot]", "usr"); got != c.want {
+		if got, why := Turn(c.t, c.s, "rev[bot]", "dev[bot]", "usr"); got != c.want {
 			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)
 		}
 	}
@@ -173,7 +173,7 @@ func TestTaskTurnWaitsForTheStacksCI(t *testing.T) {
 		"both passed": {[]Snapshot{p7, p8passed}, CIPassed},
 		"one failed":  {[]Snapshot{p7, p8failed}, Developer},
 	} {
-		if m, why := TaskTurn(tk, TaskSnapshot{Pulls: c.pulls, At: at}, "rev[bot]", "usr"); m != c.want {
+		if m, why := TaskTurn(tk, TaskSnapshot{Pulls: c.pulls, At: at}, "rev[bot]", "dev[bot]", "usr"); m != c.want {
 			t.Errorf("%s: %s (%s); want %s", name, m, why, c.want)
 		}
 	}
@@ -184,10 +184,52 @@ func TestTaskTurnWaitsForTheStacksCI(t *testing.T) {
 // whatever its head.
 func TestTurnOnAHeadWaitedForCIOnConflicts(t *testing.T) {
 	waits := state.Task{CIHeads: map[int]string{7: "h1"}, CISince: time.Now()}
-	if m, why := Turn(waits, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1", Draft: true}, Conflict: true, Base: "main", At: time.Now()}, "r", "u"); m != Developer || !strings.Contains(why, "conflicts") {
+	if m, why := Turn(waits, Snapshot{Pull: github.OpenPull{Number: 7, Head: "h1", Draft: true}, Conflict: true, Base: "main", At: time.Now()}, "r", "d", "u"); m != Developer || !strings.Contains(why, "conflicts") {
 		t.Errorf("conflict: %s (%s)", m, why)
 	}
-	if m, _ := Turn(waits, Snapshot{Pull: github.OpenPull{Number: 8, Draft: true}}, "r", "u"); m != Developer {
+	if m, _ := Turn(waits, Snapshot{Pull: github.OpenPull{Number: 8, Draft: true}}, "r", "d", "u"); m != Developer {
 		t.Errorf("no head: %s", m)
+	}
+}
+
+// The developer's ask, after the reviewer's change request on the head,
+// makes it the reviewer's turn; no one else's comment does, nor an ask
+// after an Approve.
+func TestTurnOnTheDevelopersAsk(t *testing.T) {
+	const rev, dev, usr = "rev[bot]", "dev[bot]", "usr"
+	ready := state.Task{ReadyHeads: map[int]string{7: "h1"}}
+	pull := github.OpenPull{Number: 7, Head: "h1"}
+	passed := github.CIResult{State: github.CIPassed}
+	asks := review.RereviewMarker + "\nthe loop is bounded"
+	changes := gate.Talk{Login: rev, State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 1}
+	for name, c := range map[string]struct {
+		t    state.Task
+		s    Snapshot
+		want Mover
+	}{
+		"asked":                              {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{changes, {Login: dev, Body: asks}}}, Reviewer},
+		"asked by someone else":              {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{changes, {Login: "mallory", Body: asks}}}, Developer},
+		"asked by the reviewer":              {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{changes, {Login: rev, Body: asks}}}, Developer},
+		"a comment with no marker":           {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{changes, {Login: dev, Body: "the loop is bounded"}}}, Developer},
+		"asked, not ended as ready":          {state.Task{}, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{changes, {Login: dev, Body: asks}}}, Developer},
+		"asked, and changes requested again": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{changes, {Login: dev, Body: asks}, changes}}, Developer},
+		"asked after an Approve": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
+			{Login: rev, State: "APPROVED", CommitID: "h1", ReviewID: 1}, {Login: dev, Body: asks}}}, Merge},
+		"asked, and handed to the user": {ready, Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{
+			changes, {Login: dev, Body: asks}, {Login: rev, State: "COMMENTED", CommitID: "h1", Body: review.AskUserMarker}}}, User},
+		"asked, and cage review gave up": {ready, Snapshot{Pull: pull, CI: passed, ReviewerGaveUp: true, Talk: []gate.Talk{changes, {Login: dev, Body: asks}}}, Stuck},
+	} {
+		if got, why := Turn(c.t, c.s, rev, dev, usr); got != c.want {
+			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)
+		}
+	}
+	// The wake message tells how to ask, and a pull request that waits on
+	// an ask says so.
+	s := Snapshot{Pull: pull, CI: passed, Talk: []gate.Talk{changes, {Login: dev, Body: asks}}}
+	g := Goal(ready, TaskSnapshot{Pulls: []Snapshot{s}}, "x", "o/r", rev, dev, usr)
+	for _, want := range []string{review.RereviewMarker, "Never push an empty commit", "asked it to read the head again: that waits for the reviewer"} {
+		if !strings.Contains(g, want) {
+			t.Errorf("the goal lacks %q:\n%s", want, g)
+		}
 	}
 }

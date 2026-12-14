@@ -77,6 +77,8 @@ Ctrl-C (or SIGINT, SIGTERM) pauses the developers that run at the end of their c
 
 `cage up` starts only when every line of `cage project check` reads `holds`. What it logs goes to `~/.local/share/cage/projects/<project>/logs/up.log` (rotated at 10 MB, five old files kept). On a terminal it shows the screen instead of the log lines, and an error that ends it names that log; elsewhere (in the background, or with the output redirected) it prints the lines as well. It runs the proxy, gate, review and dispatch. Dispatch starts a developer on each waiting task, and, with a planner and `goals.md`, the planner when few tasks are left. Once a pull request is open, the reviewer reviews it, gate decides on it, and auto-merge merges it.
 
+When the reviewer requests changes that need no change to the code, the developer answers in a comment on the pull request whose body starts with `<!-- cage:rereview -->`, and the reviewer reads the same head again with that answer, instead of the developer pushing an empty commit (which would run all of CI again). Only the developer App's comments count. After an Approve such a comment is not read. Once the reviewer has requested changes three times in a row, on new commits or again on the same head, cage review hands the pull request to you, as it does after three rounds of pushes.
+
 ## What the setup makes
 
 For reference, and for setting up without the skills:

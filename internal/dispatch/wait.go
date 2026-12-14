@@ -192,6 +192,12 @@ func (d *Dispatcher) askedOnHead(s TaskSnapshot) string {
 		pr := gate.PullRequest{Number: p.Pull.Number, HeadSHA: p.Pull.Head, Talk: p.Talk}
 		for _, w := range []struct{ who, login string }{{"the user", d.User}, {"the reviewer", d.Reviewer}} {
 			if prev, ok := review.PreviousOf(pr, w.login); ok && prev.State == "CHANGES_REQUESTED" && prev.CommitID == p.Pull.Head {
+				// A change request the reviewer made on reading the head again
+				// at the developer's ask is told apart from the one before it,
+				// on the same head.
+				if id := review.ProgressOf(pr, d.Reviewer, d.Developer, d.User).Reread; id != 0 && w.login == d.Reviewer {
+					return fmt.Sprintf("#%d: %s requested changes on the head again (review %d)", p.Pull.Number, w.who, id)
+				}
 				return fmt.Sprintf("#%d: %s requested changes on the head", p.Pull.Number, w.who)
 			}
 		}

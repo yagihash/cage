@@ -142,3 +142,22 @@ func TestUserReviewNoticeOfReview(t *testing.T) {
 		t.Errorf("the gate after a hand-over: %v", ns)
 	}
 }
+
+// A head read again at the developer's ask may be handed over once more
+// after the user's word: each reading's hand-over is told once.
+func TestEachReadingsHandOverIsTold(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), notice.File)
+	u := testUserReviews(path)
+	hand := handOver(&fakeAsker{}, "yagihash", u, u.log)
+	tg := review.Target{Repo: "o/r", N: 3, Head: noticeHead, HeadRepo: "o/r", Branch: "cage/00013-calm-heron"}
+	for _, reread := range []int{0, 2, 2, 4} {
+		tg.Reread = reread
+		if err := hand(ctx, tg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ns := readNotices(t, path); len(ns) != 3 {
+		t.Errorf("notices = %v; want 3, one for each reading", ns)
+	}
+}

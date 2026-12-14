@@ -188,7 +188,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		return c
 	}
 	reviewCfg := review.Config{
-		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
+		GitHub: gh, Reviewer: who.Apps.Reviewer.Slug, Developer: who.Apps.Developer.Slug, User: who.User, Agent: ps.Reviewer, Role: ReviewerRole,
 		TokenPolicy: reviewerPolicy, Prompt: filepath.Join(w.ProjectDir, ReviewerPrompt),
 		LogDir: filepath.Join(l.State(), "reviews"), FollowUps: l.FollowUps(), Usage: l.State(), UserReview: p.Gate.UserReview, CIWorkflow: p.Gate.CIWorkflow,
 	}
@@ -197,7 +197,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	}
 	dispatchCfg := dispatch.Config{
 		Agent: ps.Developer, Prompt: filepath.Join(w.ProjectDir, DeveloperPrompt),
-		Repository: repo, Reviewer: who.Apps.Reviewer.Slug, User: who.User, Developers: p.Developer.Parallel,
+		Repository: repo, Reviewer: who.Apps.Reviewer.Slug, Developer: who.Apps.Developer.Slug, User: who.User, Developers: p.Developer.Parallel,
 		Usage: w.Root.Usage, Events: p.Events, CIWorkflow: p.Gate.CIWorkflow,
 	}
 	if p.Planner != nil {

@@ -100,11 +100,12 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		}
 	}
 	d := &dispatch.Dispatcher{
-		Store:    store,
-		Config:   func() (dispatch.Config, error) { return dispatch.LoadConfig(path) },
-		Reviewer: cfg.ReviewerLogin(),
-		User:     cfg.User,
-		Actor:    actor,
+		Store:     store,
+		Config:    func() (dispatch.Config, error) { return dispatch.LoadConfig(path) },
+		Reviewer:  cfg.ReviewerLogin(),
+		Developer: cfg.DeveloperLogin(),
+		User:      cfg.User,
+		Actor:     actor,
 		// The same file as layout.Notices(), which cage notices reads: cage up
 		// gives the agents data_dir = the project's layout base (AgentDataDir).
 		Notify:   dispatch.FileNotifier{LogNotifier: dispatch.LogNotifier{Log: log}, Path: filepath.Join(ac.StateDir(), notice.File)},

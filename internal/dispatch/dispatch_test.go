@@ -1125,3 +1125,126 @@ func TestAWakeForgetsTheCIWait(t *testing.T) {
 		t.Errorf("%d wakes, and the task waits for CI on %v since %v", len(r.actor.wakes), got.CIHeads, got.CISince)
 	}
 }
+
+// A developer that answers the reviewer's change request without a push,
+// and asks it to read the head again, is not taken to have ended without a
+// push: it is the reviewer's turn, and its next change request on the same
+// head wakes the developer again. An answer without the ask is a developer
+// that ended without a push.
+func TestAnAnswerWithoutAPushWaitsForTheReviewer(t *testing.T) {
+	const rev, dev, usr = "rev[bot]", "dev[bot]", "usr"
+	for _, c := range []struct {
+		answer string
+		wakes  int
+		want   state.State
+	}{
+		{"<!-- cage:rereview -->\nthe loop is bounded", 2, state.Running},
+		{"the loop is bounded", 1, state.DesignQuestion},
+	} {
+		r := newRig(t, 2)
+		name := r.add(t, state.PROpen)
+		changes := gate.Talk{Login: rev, State: "CHANGES_REQUESTED", CommitID: "H", ReviewID: 1}
+		talk := []gate.Talk{changes}
+		r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+			s := TaskSnapshot{
+				Pulls:    []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "H"}, CI: github.CIResult{State: github.CIPassed}, Talk: talk}},
+				Branches: map[string]string{agent.StackBranch(tk.Name, 1): "H"},
+			}
+			m, why := TaskTurn(tk, s, rev, dev, usr)
+			return s, m, why, nil
+		}
+		endReady := func() {
+			t.Helper()
+			tk, err := r.store.Get(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.store.SetReadyHeads(ctx, name, []state.Pull{{Number: 7, Branch: agent.StackBranch(name, 1), Head: "H"}}, tk.Starts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		round := func() {
+			t.Helper()
+			if err := r.d.Round(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		endReady()
+		round() // the reviewer requested changes on H: woken
+		talk = append(talk, gate.Talk{Login: dev, Body: c.answer})
+		endReady() // answered, no push
+		round()
+		talk = append(talk, changes) // read again, and changes requested again
+		round()
+		if got := r.state(t, name); len(r.actor.wakes) != c.wakes || got != c.want {
+			t.Errorf("answer %q: %d wakes, the task is %s; want %d and %s", c.answer, len(r.actor.wakes), got, c.wakes, c.want)
+		}
+	}
+}
+
+// cage review reads the head again as soon as the developer asks, so its
+// next change request may come before a round sees the reviewer's turn:
+// that request still wakes the developer, and a developer that then ends
+// with nothing new is taken to have ended without a push.
+func TestAChangeRequestOnReadingAgainIsANewEvent(t *testing.T) {
+	const rev, dev, usr = "rev[bot]", "dev[bot]", "usr"
+	r := newRig(t, 2)
+	r.d.Reviewer, r.d.Developer, r.d.User = rev, dev, usr
+	name := r.add(t, state.PROpen)
+	talk := []gate.Talk{{Login: rev, State: "CHANGES_REQUESTED", CommitID: "H", ReviewID: 1}}
+	r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+		s := TaskSnapshot{
+			Pulls:    []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "H"}, CI: github.CIResult{State: github.CIPassed}, Talk: talk}},
+			Branches: map[string]string{agent.StackBranch(tk.Name, 1): "H"},
+		}
+		m, why := TaskTurn(tk, s, rev, dev, usr)
+		return s, m, why, nil
+	}
+	endReady := func() {
+		t.Helper()
+		tk, err := r.store.Get(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.store.SetReadyHeads(ctx, name, []state.Pull{{Number: 7, Branch: agent.StackBranch(name, 1), Head: "H"}}, tk.Starts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	round := func() {
+		t.Helper()
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	endReady()
+	round() // woken on H
+	// The developer asks, the reviewer reads H again and requests changes
+	// again, and only then the developer ends as ready.
+	talk = append(talk, gate.Talk{Login: dev, Body: "<!-- cage:rereview -->\nit is right"},
+		gate.Talk{Login: rev, State: "CHANGES_REQUESTED", CommitID: "H", ReviewID: 2})
+	endReady()
+	round()
+	if got := r.state(t, name); len(r.actor.wakes) != 2 || got == state.DesignQuestion {
+		t.Fatalf("%d wakes, the task is %s; want 2 wakes and no design question", len(r.actor.wakes), got)
+	}
+	endReady() // ends with nothing new
+	round()
+	if got := r.state(t, name); len(r.actor.wakes) != 2 || got != state.DesignQuestion {
+		t.Errorf("%d wakes, the task is %s; want 2 wakes and a design question", len(r.actor.wakes), got)
+	}
+}
+
+// A change request made on reading the head again is told apart from the
+// one before it, so a wait that saw the first is cancelled by the second.
+func TestAskedOnHeadTellsAReadingAgainApart(t *testing.T) {
+	d := &Dispatcher{Reviewer: "rev[bot]", Developer: "dev[bot]", User: "usr"}
+	first := gate.Talk{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "H", ReviewID: 1}
+	snap := func(talk ...gate.Talk) TaskSnapshot {
+		return TaskSnapshot{Pulls: []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "H"}, Talk: talk}}}
+	}
+	a := d.askedOnHead(snap(first))
+	b := d.askedOnHead(snap(first, gate.Talk{Login: "dev[bot]", Body: "<!-- cage:rereview --> x"}, gate.Talk{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "H", ReviewID: 2}))
+	if a == "" || b == "" || a == b {
+		t.Errorf("asked = %q and %q; want two different ones", a, b)
+	}
+}
