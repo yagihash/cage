@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.19.6](https://github.com/yagihash/cage/compare/v0.19.5...v0.19.6) - 2026-12-14
+
+### Features
+- gate: need the user's approval of the release PR in the guards mode too by @yagihash in https://github.com/yagihash/cage/pull/348
+### Other changes
+- docs: bring the skills, README and design docs up to v0.19 by @yagihash in https://github.com/yagihash/cage/pull/349
+
 ## [v0.19.5](https://github.com/yagihash/cage/compare/v0.19.4...v0.19.5) - 2026-12-14
 
 ### Bug Fixes
