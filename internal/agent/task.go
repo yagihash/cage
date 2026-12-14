@@ -268,6 +268,40 @@ func (c Config) LockTask(name string) (*os.File, error) {
 	return c.lockTask(name)
 }
 
+// MarkRunner writes the pid of this process into lock, the task's lock
+// file as LockTask returned it: cage agent run does, so that cage task
+// cancel --force can find the run that holds the lock and stop it. The pid
+// stays in the file after the run; TaskRunner is read only while the lock
+// is held, and its reader checks the process.
+func MarkRunner(lock *os.File) error {
+	if err := lock.Truncate(0); err != nil {
+		return err
+	}
+	_, err := lock.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+	return err
+}
+
+// TaskRunner reads the pid the last cage agent run of the task wrote into
+// its lock file (MarkRunner); 0 when there is none. It does not say whether
+// that process still runs, or holds the lock.
+func (c Config) TaskRunner(name string) (int, error) {
+	if !validWorkName(name) {
+		return 0, fmt.Errorf("%q is not a task name", name)
+	}
+	b, err := os.ReadFile(filepath.Join(c.TaskClaims(), name, "lock"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return 0, nil
+	}
+	return pid, nil
+}
+
 // TaskLocked reports whether an agent holds the task's lock, without ever
 // making an agent that starts at the same time fail. It takes the lock for a
 // moment, as LockTask does, but behind the gate: an agent that starts then

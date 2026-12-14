@@ -23,7 +23,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME (a task that waits, or waits for a design decision) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -190,6 +190,10 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if sub == "list" || sub == "show" {
 		asJSON = fs.Bool("json", false, "print JSON")
 	}
+	force := new(bool)
+	if sub == "cancel" {
+		force = fs.Bool("force", false, "cancel a task in any state that has not ended: stop its developer, close its open pull requests (its branches stay) and remove its worktree")
+	}
 	pos, err := parseMixed(fs, rest)
 	if err != nil {
 		return err
@@ -328,8 +332,18 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		}
 		fmt.Fprintf(env.Stdout, "%s\t%s\n", t.Name, t.State)
 	case "cancel":
+		if *force {
+			c, err := taskAgentConfig(env, *configPath, explicit)
+			if err != nil {
+				return err
+			}
+			return forceCancel(ctx, env, s, c, pos[0])
+		}
 		if err := s.Cancel(ctx, pos[0]); err != nil {
-			return err
+			if t, gerr := s.Get(ctx, pos[0]); errors.Is(err, state.ErrMove) && gerr == nil && !t.State.Ended() {
+				return fmt.Errorf("%w (cage task cancel --force %s stops its developer, closes its pull requests and cancels it)", err, pos[0])
+			}
+			return notATask(ctx, s, pos[0], err)
 		}
 		fmt.Fprintf(env.Stdout, "%s\tcancelled\n", pos[0])
 	case "retry":

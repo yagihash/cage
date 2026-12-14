@@ -472,6 +472,16 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 	if err != nil {
 		return c, nil, err
 	}
+	// cage task cancel --force finds this run by it.
+	if err := agent.MarkRunner(lock); err != nil {
+		lock.Close()
+		if made {
+			if cerr := s.Cancel(context.WithoutCancel(ctx), name); cerr != nil {
+				err = errors.Join(err, fmt.Errorf("cancelling %s: %w", name, cerr))
+			}
+		}
+		return c, nil, err
+	}
 	branch := "" // the branch made now, if the worktree is
 	if fi, err := os.Lstat(c.TaskWorktree(name)); err != nil || !fi.IsDir() {
 		// A task that waits has no worktree yet. One that was started has

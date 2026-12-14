@@ -1574,6 +1574,40 @@ func (s *Store) Start(ctx context.Context, name string) error {
 // request, which a state cannot undo.
 func (s *Store) Cancel(ctx context.Context, name string) error { return s.move(ctx, name, Cancelled) }
 
+// ForceCancel ends the task as cancelled whatever it is doing, for cage
+// task cancel --force, and returns the state it was in. Its timers and the
+// heads the developer ended as ready on are dropped with it, so nothing
+// wakes it and the gate passes none of its heads. Stopping its developer,
+// closing its pull requests and removing its worktree are the caller's: a
+// task already cancelled stays so (from is Cancelled), so that a force
+// cancel cut short can be run again. A merged or closed task cannot be
+// cancelled.
+func (s *Store) ForceCancel(ctx context.Context, name string) (from State, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, "SELECT state FROM tasks WHERE name = ?", name).Scan(&from)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		switch from {
+		case Cancelled:
+			return nil
+		case Merged, Closed:
+			return fmt.Errorf("%s is %s, and cannot become %s: %w", name, from, Cancelled, ErrMove)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", Cancelled, stamp(time.Now()), name); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM timers WHERE task = ?", name); err != nil {
+			return err
+		}
+		return forgetReady(ctx, tx, name)
+	})
+	return from, err
+}
+
 // End moves the task to merged or closed: its pull request has ended, which
 // cage agent clean has read.
 func (s *Store) End(ctx context.Context, name string, to State) error {
