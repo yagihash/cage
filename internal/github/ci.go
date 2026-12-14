@@ -43,7 +43,7 @@ var runURL = regexp.MustCompile(`^(.*/actions/runs/(\d+))(?:/|$)`)
 // check runs on sha, only the CI App's, of the same workflow run as a
 // failed check, are the jobs it needs.
 func (g *Client) CIFailed(ctx context.Context, repo, sha string) ([]CIFailure, error) {
-	ci, err := g.CI(ctx, repo, sha)
+	ci, err := g.ciCheck(ctx, repo, sha)
 	return ci.Failures, err
 }
 
@@ -52,7 +52,8 @@ type CIState int
 
 const (
 	// CIPending: no result yet, the check is running or not there (a push
-	// whose check has not been made).
+	// whose check has not been made). CIResult.Running tells CI that was
+	// made and is queued or in progress from none.
 	CIPending CIState = iota
 	// CIPassed: every run of the check succeeded, as the gate reads it.
 	CIPassed
@@ -65,24 +66,67 @@ const (
 type CIResult struct {
 	State    CIState
 	Failures []CIFailure
+	// Running is set only when State is CIPending: CI was made for the
+	// commit and is expected to give a result. Either a run of the check
+	// itself has not completed, or a workflow run of the CI workflow
+	// (Client.CIWorkflow) on the commit has not (queued, in progress,
+	// waiting...). A workflow run that waits for a free runner (the
+	// account's limit of jobs at once) is queued, while the check, a job
+	// that needs the others, is not there yet; a workflow run stays in
+	// progress between its jobs, when no job's check run is.
+	Running bool
 }
 
 // CI reads the CI App's check on sha. A failure wins over a run that
 // passed; a check that is partly running and partly passed is pending.
-// CIFailed, which uses it, reports a run that ended neutral or skipped as
-// failed too.
+// CIFailed reports a run that ended neutral or skipped as failed too.
+// When the check is pending, CI also reads the CI workflow's runs on sha
+// (Running): one more read, only then. A failure to read them is logged
+// and leaves Running unset, as it was before CI read them: the token may
+// not read Actions.
 func (g *Client) CI(ctx context.Context, repo, sha string) (CIResult, error) {
+	ci, err := g.ciCheck(ctx, repo, sha)
+	if err != nil || ci.State != CIPending || ci.Running || g.CIWorkflow == "" {
+		return ci, err
+	}
+	var got struct {
+		Runs []struct {
+			Path   string `json:"path"`
+			Status string `json:"status"`
+		} `json:"workflow_runs"`
+	}
+	path := "/repos/" + repo + "/actions/runs?per_page=" + strconv.Itoa(pageMax) + "&head_sha=" + url.QueryEscape(sha)
+	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &got); err != nil {
+		g.Logger().Warn("cannot read the CI workflow's runs: CI with no result is taken as not made", "repo", repo, "sha", sha, "err", err)
+		return ci, nil
+	}
+	for _, r := range got.Runs {
+		// A run's path may end in @ref (a reusable or dynamic workflow).
+		p, _, _ := strings.Cut(r.Path, "@")
+		if p == g.CIWorkflow && r.Status != "completed" {
+			ci.Running = true
+			break
+		}
+	}
+	return ci, nil
+}
+
+// ciCheck reads the CI App's check on sha, as CI does, without reading
+// the other check runs: Running is set only when a run of the check itself
+// has not completed.
+func (g *Client) ciCheck(ctx context.Context, repo, sha string) (CIResult, error) {
 	runs, err := g.CheckRuns(ctx, repo, sha, g.CICheck)
 	if err != nil {
 		return CIResult{}, err
 	}
 	var bad []gate.CheckRun
-	seen, passed := false, true
+	seen, passed, running := false, true, false
 	for _, r := range runs {
 		if r.App.Slug != g.CIApp {
 			continue
 		}
 		seen = true
+		running = running || r.Status != "completed"
 		// Any end but success is a failure: one that is neutral, skipped or
 		// stale never passes the gate either, and no later result comes.
 		if r.Status == "completed" && r.Conclusion != "success" {
@@ -96,7 +140,7 @@ func (g *Client) CI(ctx context.Context, repo, sha string) (CIResult, error) {
 		if seen && passed {
 			return CIResult{State: CIPassed}, nil
 		}
-		return CIResult{State: CIPending}, nil
+		return CIResult{State: CIPending, Running: running}, nil
 	}
 	fails, err := g.failures(ctx, repo, sha, bad)
 	return CIResult{State: CIFailed, Failures: fails}, err

@@ -124,7 +124,8 @@ func TestTaskTurn(t *testing.T) {
 }
 
 // On a head the developer waits for CI on, CI's result decides, before
-// whether it is a draft; CI with no result past CIWait is the developer's.
+// whether it is a draft; CI with no result past CIWait is the developer's,
+// unless CI is queued or in progress: then only past CIRunWait.
 func TestTurnOnAHeadWaitedForCIOn(t *testing.T) {
 	since := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
 	waits := state.Task{CIHeads: map[int]string{7: "h1"}, CISince: since}
@@ -137,6 +138,10 @@ func TestTurnOnAHeadWaitedForCIOn(t *testing.T) {
 	}{
 		"CI pending":          {waits, Snapshot{Pull: draft, At: in}, CI},
 		"CI pending too long": {waits, Snapshot{Pull: draft, At: since.Add(CIWait)}, Developer},
+		"CI queued":           {waits, Snapshot{Pull: draft, At: since.Add(CIWait), CI: github.CIResult{Running: true}}, CI},
+		"CI queued long":      {waits, Snapshot{Pull: draft, At: since.Add(CIRunWait - time.Second), CI: github.CIResult{Running: true}}, CI},
+		"CI queued too long":  {waits, Snapshot{Pull: draft, At: since.Add(CIRunWait), CI: github.CIResult{Running: true}}, Developer},
+		"CI queued, conflict": {waits, Snapshot{Pull: draft, At: in, CI: github.CIResult{Running: true}, Conflict: true}, Developer},
 		"CI failed":           {waits, Snapshot{Pull: draft, At: in, CI: github.CIResult{State: github.CIFailed}}, Developer},
 		"CI passed":           {waits, Snapshot{Pull: draft, At: in, CI: github.CIResult{State: github.CIPassed}}, CIPassed},
 		"CI passed, conflict": {waits, Snapshot{Pull: draft, At: in, CI: github.CIResult{State: github.CIPassed}, Conflict: true}, Developer},
