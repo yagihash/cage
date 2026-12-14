@@ -230,7 +230,8 @@ const (
 	// tagpr's release pull request need the user's approval.
 	UserReviewAll = "all"
 	// UserReviewGuards asks the user only for a change to ghmint's policies
-	// and the CI workflow (and the project's own key places).
+	// and the CI workflow (and the project's own key places), and for
+	// tagpr's release pull request.
 	UserReviewGuards = "guards"
 	// DefaultCIWorkflow is the CI workflow the guards mode guards.
 	DefaultCIWorkflow = ".github/workflows/ci.yml"

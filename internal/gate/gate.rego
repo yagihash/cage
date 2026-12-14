@@ -37,20 +37,6 @@ key_paths contains p if {
 	some p in guard_paths
 }
 
-# A changed file in a guard place.
-guard_files contains f if {
-	some f in input.files
-	some p in guard_paths
-	glob.match(p, ["/"], f)
-}
-
-# tagpr's release pull request asks the user's approval, in the guards mode,
-# only when it changes a guard (any pull request from a tagpr-from-* branch
-# is taken as one, whoever pushed it).
-release_needs_user if not guards
-
-release_needs_user if count(guard_files) > 0
-
 key_paths contains p if some p in data.cage.project.key_paths
 
 key_paths_existing := {p | some p in data.cage.project.key_paths_existing}
@@ -160,25 +146,19 @@ missing contains "the reviewer has not approved the head commit" if {
 # the user gives with a GitHub review. The +1 on its description does
 # not stand for that approval, and neither the key places nor the size
 # of the code ask anything more of it. One the user opened cannot pass:
-# the user cannot approve it. In the guards mode the gate asks no approval
-# of it unless it changes a guard: it passes on CI, and the release is still
-# the user's to merge, because the auto-merge workflow never turns auto-merge
-# on for it.
-needs_user if {
-	release_needs_user
-	input.release
-}
+# the user cannot approve it. The guards mode asks the same, whatever the
+# release pull request changes: merging it publishes a release, which is
+# the user's to decide.
+needs_user if input.release
 
 missing contains "the user has not approved the head commit of tagpr's release pull request" if {
 	input.release
-	release_needs_user
 	not input.author_is_user
 	not input.user_approved
 }
 
 missing contains "the user opened this pull request from a tagpr-from-* branch, and cannot approve it: let tagpr open the release pull request" if {
 	input.release
-	release_needs_user
 	input.author_is_user
 }
 

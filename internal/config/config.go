@@ -172,8 +172,8 @@ type Gate struct {
 	Stops []gate.StopCommand `yaml:"stops"`
 	// UserReview is what needs the user's approval: "all" (the default,
 	// key places, the reviewer's request and tagpr's release pull request)
-	// or "guards" (only ghmint's policies, the CI workflow and the
-	// project's own key places).
+	// or "guards" (only ghmint's policies, the CI workflow, the
+	// project's own key places and tagpr's release pull request).
 	UserReview string `yaml:"user_review,omitempty"`
 	// CIWorkflow is the CI workflow the guards mode asks the user for. Empty
 	// means .github/workflows/ci.yml.
