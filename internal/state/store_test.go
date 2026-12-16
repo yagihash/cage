@@ -1392,3 +1392,53 @@ func TestOpenCurrentReadOnly(t *testing.T) {
 		t.Errorf("list: %+v, %v", ts, err)
 	}
 }
+
+// ForceCancel cancels a task in any state that has not ended, drops its
+// timers and ready heads, and leaves a cancelled task as it is.
+func TestForceCancel(t *testing.T) {
+	s, _, _ := open(t)
+	tk, _ := s.Add(ctx, "t", "")
+	if err := s.Start(ctx, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadyHeads(ctx, tk.Name, []Pull{{Number: 7, Branch: agent.TaskBranch(tk.Name), Head: "h"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetTimer(ctx, Timer{Kind: "wake", Task: tk.Name, Due: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	from, err := s.ForceCancel(ctx, tk.Name)
+	if err != nil || from != Running {
+		t.Fatalf("force cancel: %s, %v", from, err)
+	}
+	got, _ := s.Get(ctx, tk.Name)
+	if got.State != Cancelled || got.ReadyHeads[7] != "" {
+		t.Errorf("after the force cancel: %+v", got)
+	}
+	if _, ok, err := s.TimerOf(ctx, "wake", tk.Name); ok || err != nil {
+		t.Errorf("the timer stayed: %v", err)
+	}
+	// Run again (cut short the first time): nothing changes.
+	if from, err := s.ForceCancel(ctx, tk.Name); err != nil || from != Cancelled {
+		t.Errorf("again: %s, %v", from, err)
+	}
+	// Every state that has not ended may be cancelled so.
+	w, _ := s.Add(ctx, "w", "")
+	q, _ := s.Add(ctx, "q", "")
+	s.Start(ctx, q.Name)
+	s.AskDesign(ctx, q.Name, "?")
+	for _, name := range []string{w.Name, q.Name} {
+		if _, err := s.ForceCancel(ctx, name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	m, _ := s.Add(ctx, "m", "")
+	s.Start(ctx, m.Name)
+	s.End(ctx, m.Name, Merged)
+	if _, err := s.ForceCancel(ctx, m.Name); !errors.Is(err, ErrMove) {
+		t.Errorf("a merged task was cancelled: %v", err)
+	}
+	if _, err := s.ForceCancel(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a task that is not there: %v", err)
+	}
+}

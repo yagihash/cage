@@ -109,6 +109,10 @@ func AgentDataDir(l layout.Layout) string { return l.Base }
 // runtime data that agents do not see.
 func PartsDir(l layout.Layout) string { return filepath.Join(l.State(), "config") }
 
+// DeveloperPart is the developer's agent configuration that WriteParts
+// writes into PartsDir(l).
+func DeveloperPart(l layout.Layout) string { return filepath.Join(PartsDir(l), "agent-developer.yaml") }
+
 // DefaultAllowRead is what the agents of every project may read besides
 // cage.yaml's allow_read, and DefaultPath what is put on their PATH: the tools the agents are told to
 // run, installed by the user's mise outside the sandbox.
@@ -158,7 +162,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	ps := Parts{
 		Dir:       dir,
 		Proxy:     filepath.Join(dir, "proxy.yaml"),
-		Developer: filepath.Join(dir, "agent-developer.yaml"),
+		Developer: DeveloperPart(l),
 		Reviewer:  filepath.Join(dir, "agent-reviewer.yaml"),
 		Gate:      filepath.Join(dir, "gate.yaml"),
 		Review:    filepath.Join(dir, "review.yaml"),
