@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.8](https://github.com/yagihash/cage/compare/v0.19.7...v0.19.8) - 2026-12-16
+
+### Features
+- task: cancel a task in any state with cancel --force by @yagihash in https://github.com/yagihash/cage/pull/354
+
 ## [v0.19.7](https://github.com/yagihash/cage/compare/v0.19.6...v0.19.7) - 2026-12-14
 
 ### Features
