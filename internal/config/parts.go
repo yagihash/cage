@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -172,6 +174,16 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	gh := proxy.GitHubConfig{Repositories: []string{repo}, Issuer: g.Issuer, Audience: g.Audience, Endpoint: g.Endpoint}
 	who := p.GitHub
 	base := filepath.Join(l.Repos(), filepath.FromSlash(repo))
+	allowRead := append(append([]string{filepath.Join(base, ".git", "objects")}, DefaultAllowRead...), p.AllowRead...)
+	var goEnv map[string]string
+	if p.GoModCache != "" {
+		proxy, err := goModProxy(p.GoModCache)
+		if err != nil {
+			return Parts{}, err
+		}
+		allowRead = append(allowRead, p.GoModCache)
+		goEnv = map[string]string{"GOPROXY": proxy}
+	}
 	agentFor := func(role string, a Agents) agent.Config {
 		c := agent.Config{
 			Proxy:     ps.Proxy,
@@ -180,9 +192,9 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Model:     a.Model,
 			DataDir:   AgentDataDir(l),
 			Tasks:     agent.Tasks{Repository: repo, Base: base},
-			AllowRead: append(append([]string{filepath.Join(base, ".git", "objects")}, DefaultAllowRead...), p.AllowRead...),
+			AllowRead: slices.Clone(allowRead),
 			Path:      DefaultPath,
-			Env:       mergeEnv(p.Env, a.Env),
+			Env:       mergeEnv(mergeEnv(goEnv, p.Env), a.Env),
 			Resources: a.Resources,
 			Skills:    filepath.Join(w.ProjectDir, SkillsDir, skillRole[role]),
 		}
@@ -340,6 +352,31 @@ func (w *Workspace) claude() (string, error) {
 
 // skillRole is the directory under SkillsDir of each role's skills.
 var skillRole = map[string]string{DeveloperRole: "developer", ReviewerRole: "reviewer", PlannerRole: "planner"}
+
+// goModProxy is the GOPROXY for cage.yaml's go_mod_cache, the module cache
+// at dir: the modules it has were downloaded into its cache/download, which
+// the go command reads as a proxy; what it does not have comes from the
+// default proxy, as without it. A version list the cache has (@v/list) is
+// answered from it too: the go command goes on to the next proxy only for
+// what the first does not have.
+func goModProxy(dir string) (string, error) {
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, rest)
+	}
+	dl := filepath.Join(dir, "cache", "download")
+	if fi, err := os.Stat(dl); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("%s: go_mod_cache %s has no cache/download: it must be a Go module cache (a GOMODCACHE)", ProjectFile, dir)
+	}
+	if strings.ContainsAny(dl, ",|") {
+		return "", fmt.Errorf("%s: go_mod_cache %s has a comma or a bar, which GOPROXY cannot hold", ProjectFile, dir)
+	}
+	// Escaped as a URL: a # or ? in the path would end it.
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(dl)}).String() + ",https://proxy.golang.org,direct", nil
+}
 
 // mergeEnv is the project's env with the role's over it; nil if both are
 // empty, so that agent.yaml says nothing of it.
