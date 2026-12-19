@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.19.9](https://github.com/yagihash/cage/compare/v0.19.8...v0.19.9) - 2026-12-19
+
+### Features
+- config: read Go modules from a shared cache with go_mod_cache by @yagihash in https://github.com/yagihash/cage/pull/367
+### Dependencies
+- chore(deps): replace actions/attest-build-provenance action with actions/attest v4.2.2 by @renovate[bot] in https://github.com/yagihash/cage/pull/357
+- chore(deps): update yagihash/actions action to v0.3.0 by @renovate[bot] in https://github.com/yagihash/cage/pull/359
+- chore(deps): update actions/setup-go action to v7 by @renovate[bot] in https://github.com/yagihash/cage/pull/363
+- chore(deps): update yagihash/actions action to v0.4.0 by @renovate[bot] in https://github.com/yagihash/cage/pull/366
+### Other changes
+- ci: replace actions/attest-build-provenance with actions/attest by @yagihash in https://github.com/yagihash/cage/pull/356
+- ci: follow the rename of jactionlint to arbitre by @yagihash in https://github.com/yagihash/cage/pull/365
+
 ## [v0.19.8](https://github.com/yagihash/cage/compare/v0.19.7...v0.19.8) - 2026-12-16
 
 ### Features
