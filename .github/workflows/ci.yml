@@ -100,7 +100,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: yagihash/actions/check-actions-security@9523f466327c0906d3401ad46cb5c20ff6d75ab6 # v0.3.0
+      - uses: yagihash/actions/check-actions-security@7af1ae39acf668cef89d822e34d72fa184db3344 # v0.4.0
 
   # Lint (gofmt, go mod tidy, go vet, staticcheck), then go test with the race detector, and octocov: on a pull request
   # it comments the coverage, code-to-test ratio and test time against main; on main it stores the report as an Actions
@@ -300,7 +300,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: yagihash/actions/ci-ok@9523f466327c0906d3401ad46cb5c20ff6d75ab6 # v0.3.0
+      - uses: yagihash/actions/ci-ok@7af1ae39acf668cef89d822e34d72fa184db3344 # v0.4.0
         with:
           needs: ${{ toJSON(needs) }}
           filter-job: changes
