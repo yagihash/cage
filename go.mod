@@ -10,7 +10,7 @@ require (
 	github.com/gobwas/glob v1.1.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/m-mizutani/masq v0.2.3
-	github.com/open-policy-agent/opa v1.23.0
+	github.com/open-policy-agent/opa v1.23.2
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.63.0
 )
