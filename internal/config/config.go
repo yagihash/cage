@@ -118,6 +118,13 @@ type Project struct {
 	// AllowRead are more places, directories or files, that the agents of
 	// both roles may read in the sandbox, besides DefaultAllowRead. Each is absolute, or starts with ~/.
 	AllowRead []string `yaml:"allow_read"`
+	// GoModCache is a Go module cache (a GOMODCACHE) that the agents of
+	// both roles read modules from before the network: it is read only
+	// (added to allow_read), and GOPROXY is set to its cache/download
+	// first, then the default proxy. Each agent still extracts what it uses
+	// into its own task's cache. Absolute, or starts with ~/. Empty means
+	// none.
+	GoModCache string `yaml:"go_mod_cache"`
 	// Env are environment variables for the agents of both roles. A
 	// role's own env adds to it, and wins for a name in both.
 	Env agent.Env `yaml:"env"`
@@ -365,15 +372,38 @@ func (w *Workspace) validate() error {
 	// What else would open is refused when the agent starts (agent.yaml's
 	// own checks); here, only what cage.yaml alone can tell.
 	for _, a := range p.AllowRead {
-		rest, home := strings.CutPrefix(a, "~/")
-		switch {
-		case !filepath.IsAbs(a) && !home:
-			errs = append(errs, fmt.Errorf("%s: allow_read %q must be absolute or start with ~/", ProjectFile, a))
-		case home && (filepath.Clean(rest) == "." || strings.HasPrefix(filepath.Clean(rest), "..")), filepath.Clean(a) == "/":
-			errs = append(errs, fmt.Errorf("%s: allow_read %q would open the home directory or more", ProjectFile, a))
+		if err := checkReadPath("allow_read", a); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if p.GoModCache != "" {
+		if err := checkReadPath("go_mod_cache", p.GoModCache); err != nil {
+			errs = append(errs, err)
+		}
+		// GOPROXY is what go_mod_cache sets: both would leave one unused.
+		for _, e := range []struct {
+			where string
+			env   agent.Env
+		}{{"env", p.Env}, {"developer.env", p.Developer.Env}, {"reviewer.env", p.Reviewer.Env}} {
+			if _, ok := e.env["GOPROXY"]; ok {
+				errs = append(errs, fmt.Errorf("%s: %s sets GOPROXY, which go_mod_cache sets: give one of them", ProjectFile, e.where))
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkReadPath checks a place the agents may read, given at key: absolute
+// or under ~/, and not the home directory or more.
+func checkReadPath(key, a string) error {
+	rest, home := strings.CutPrefix(a, "~/")
+	switch {
+	case !filepath.IsAbs(a) && !home:
+		return fmt.Errorf("%s: %s %q must be absolute or start with ~/", ProjectFile, key, a)
+	case home && (filepath.Clean(rest) == "." || strings.HasPrefix(filepath.Clean(rest), "..")), filepath.Clean(a) == "/":
+		return fmt.Errorf("%s: %s %q would open the home directory or more", ProjectFile, key, a)
+	}
+	return nil
 }
 
 // checkWho checks a user's login and the Apps' slugs at prefix in file.

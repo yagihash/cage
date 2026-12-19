@@ -484,3 +484,52 @@ func TestWritePartsWithEvents(t *testing.T) {
 		}
 	}
 }
+
+// go_mod_cache is read only for both roles, and GOPROXY reads its
+// cache/download before the default proxy; a directory that is no module
+// cache is refused when the parts are written.
+func TestWritePartsWithGoModCache(t *testing.T) {
+	cache, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cache, "cache", "download"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngo_mod_cache: "+cache+"\nenv: {A: b}\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "file://" + filepath.ToSlash(filepath.Join(cache, "cache", "download")) + ",https://proxy.golang.org,direct"
+	for _, p := range []string{ps.Developer, ps.Reviewer} {
+		c, err := agent.LoadConfig(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Env["GOPROXY"] != want || c.Env["A"] != "b" || !slices.Contains(c.AllowRead, cache) {
+			t.Errorf("%s: env %v, allow_read %v", p, c.Env, c.AllowRead)
+		}
+	}
+	// A # in the path is escaped, not taken for the URL's end.
+	odd := filepath.Join(cache, "a#b")
+	os.MkdirAll(filepath.Join(odd, "cache", "download"), 0o755)
+	if got, err := goModProxy(odd); err != nil || !strings.HasPrefix(got, "file://"+filepath.ToSlash(cache)+"/a%23b/cache/download,") {
+		t.Errorf("proxy of %s: %s, %v", odd, got, err)
+	}
+	if err := os.RemoveAll(filepath.Join(cache, "cache")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")}); err == nil || !strings.Contains(err.Error(), "has no cache/download") {
+		t.Errorf("a directory that is no module cache: %v", err)
+	}
+}
