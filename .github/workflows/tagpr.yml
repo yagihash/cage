@@ -81,8 +81,6 @@ jobs:
   #   - The release attestation (made by immutable releases when the Release is published): the file is the asset of that Release.
   #       gh release verify-asset vX.Y.Z cage_X.Y.Z_darwin_arm64.tar.gz --repo yagihash/cage
   # The source tarball (cage_X.Y.Z_source.tar.gz, which the tap's formula uses) is verified the same two ways.
-  #
-  # cicd-sensor-action runs only on Linux runners, so this job goes without it.
   release-binaries:
     needs: tagpr
     if: needs.tagpr.outputs.tag != ''
@@ -181,8 +179,6 @@ jobs:
       contents: read # check out scripts/rewrite-formula.sh
       attestations: read # gh attestation verify
     steps:
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ needs.tagpr.outputs.tag }}
