@@ -28,8 +28,6 @@ jobs:
       release: ${{ steps.filter.outputs.release == 'true' || startsWith(github.head_ref, 'tagpr-') }}
       licenses: ${{ steps.filter.outputs.licenses }}
     steps:
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -94,8 +92,6 @@ jobs:
       attestations: read
 
     steps:
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -123,8 +119,6 @@ jobs:
       actions: write
 
     steps:
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -171,7 +165,6 @@ jobs:
 
   # The tests on macOS, where cage runs, after each merge to main: pull requests are tested on Linux (go), for speed.
   # A failure here shows on main's commit; nothing gates on it (cage itself is not developed through cage's gate).
-  # cicd-sensor-action supports Linux only; this job uses no secrets.
   go-macos:
     needs: changes
     if: github.event_name == 'push' && needs.changes.outputs.go == 'true'
@@ -198,7 +191,6 @@ jobs:
 
   # Builds cage-se, the Secure Enclave helper, on macOS. The runner is a virtual machine without a Secure Enclave, so
   # signing is tested on a Mac by hand (CAGE_SE_TEST in internal/identity); here the helper must build and refuse cleanly.
-  # cicd-sensor-action runs only on Linux runners, so this job goes without it.
   cage-se:
     needs: changes
     if: needs.changes.outputs.swift == 'true'
@@ -230,7 +222,7 @@ jobs:
 
   # Runs scripts/build-release-archives.sh, which tagpr.yml's release-binaries runs for a release, so that a release does not
   # fail on what a pull request could have shown: a module without a license file, a copyleft license, a build that breaks.
-  # It runs on macOS, as the release does (cage-se needs swiftc). cicd-sensor-action runs only on Linux runners.
+  # It runs on macOS, as the release does (cage-se needs swiftc).
   # The license check of the release archives alone: no build, on Linux (what darwin/arm64 links is the same anywhere).
   licenses:
     needs: changes
@@ -241,8 +233,6 @@ jobs:
       contents: read
 
     steps:
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
