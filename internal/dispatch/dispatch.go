@@ -115,6 +115,8 @@ type Dispatcher struct {
 	last   *Config    // the last config that was read well
 	first  [13]string // what the first one fixed (Config.fixed)
 	warned [13]string // what a change was last warned of
+
+	cleanFailed map[string]string // the last failure to remove a cancelled task's files, by task, logged once
 }
 
 // Run does a round every interval until ctx is done. A round that fails is
@@ -584,6 +586,7 @@ func (d *Dispatcher) escalate(ctx context.Context, t state.Task, why string) err
 // alone. A read that fails (a 502) leaves its task as it is, is logged, and
 // the others go on; only the rate limit stops it, and is returned.
 func (d *Dispatcher) sync(ctx context.Context) error {
+	d.removeCancelled(ctx)
 	if d.Pulls == nil {
 		return nil
 	}
@@ -624,6 +627,47 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// removeCancelled removes what is left of the cancelled tasks, their
+// worktrees and generated files: a cancel before cage 0.19.10 moved only
+// the state, and a cancel that could not remove them leaves them. It reads
+// nothing of GitHub, so it runs before the reads that may stop the round.
+// A task the actor still has a run for is left to a later round (the lock
+// is free between two of a run's sessions); so is one the Cleaner finds a
+// developer in. A failure is logged once until it changes, and tried again
+// each round.
+func (d *Dispatcher) removeCancelled(ctx context.Context) {
+	if d.DryRun || d.Cleaner == nil {
+		return
+	}
+	tasks, err := d.Store.List(ctx)
+	if err != nil {
+		d.Log.Warn("cannot read the tasks to remove the cancelled ones' files", "err", err)
+		return
+	}
+	for _, t := range tasks {
+		if t.State != state.Cancelled {
+			continue
+		}
+		if busy, err := d.Busy(t.Name); err != nil || busy {
+			continue
+		}
+		_, err := d.Cleaner.Clean(ctx, t, state.Cancelled)
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		if msg != d.cleanFailed[t.Name] {
+			if msg != "" {
+				d.Log.Warn("cannot remove the files of the cancelled task", "task", t.Name, "err", err)
+			}
+			if d.cleanFailed == nil {
+				d.cleanFailed = map[string]string{}
+			}
+			d.cleanFailed[t.Name] = msg
+		}
+	}
 }
 
 // move moves a task to the state its pull request says. A failure is

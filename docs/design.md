@@ -95,7 +95,7 @@ $ cage agent run --config agent.yaml --role dev --task NAME     # そのタス�
 $ cage agent clean --config agent.yaml                         # PR がすべて終わったタスクの作業場所と生成物（developer の stream-json も）を消し、タスクの状態に書く
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける）
 $ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）
-$ cage task cancel NAME --config agent.yaml                    # 着手を待つタスクを取り消す
+$ cage task cancel NAME --config agent.yaml                    # 着手を待つタスク、設計の相談待ちのタスクを取り消す（作業場所も消す。消せなかった分は cage up の見回りが消す）
 $ cage task cancel NAME --force --config agent.yaml            # 終わっていないタスクを、何をしていても取り消す（developer を止め、開いている PR を閉じ、作業場所を消す。ブランチは残す）
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える
 $ cage task depend NAME --on NAME2 | --remove NAME2            # 依存を足す、外す。add にも --depends-on がある

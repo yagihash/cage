@@ -27,7 +27,9 @@ type Actor interface {
 
 // Cleaner ends a task whose pull request has ended: it tells the store, and
 // removes the worktree and the generated files, as cage agent clean does. It takes the task's lock, and leaves a task alone in which a
-// developer runs (done is false then).
+// developer runs (done is false then). With to cancelled, the task is
+// cancelled already, whatever its pull requests are: only its files are
+// removed, and a task with none left is done at once, without the lock.
 type Cleaner interface {
 	Clean(ctx context.Context, t state.Task, to state.State) (done bool, err error)
 }

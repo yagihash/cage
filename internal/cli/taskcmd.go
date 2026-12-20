@@ -345,6 +345,16 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			}
 			return notATask(ctx, s, pos[0], err)
 		}
+		// A task that waited for a design decision has a worktree: it goes
+		// now. Where it cannot, cage up's next round, or cage agent clean,
+		// removes it.
+		c, err := taskAgentConfig(env, *configPath, explicit)
+		if err == nil {
+			err = removeCancelled(c, pos[0])
+		}
+		if err != nil {
+			fmt.Fprintf(env.Stderr, "cage task cancel: %s is cancelled, but its worktree may stay: %v (cage up's next round or cage agent clean removes it)\n", pos[0], err)
+		}
 		fmt.Fprintf(env.Stdout, "%s\tcancelled\n", pos[0])
 	case "retry":
 		// cage review reads it at its next round, and the dispatcher at its.

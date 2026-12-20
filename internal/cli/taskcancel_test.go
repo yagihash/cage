@@ -177,3 +177,50 @@ func TestForceCancelWaitingTask(t *testing.T) {
 		t.Errorf("no such task: %d %q", code, e)
 	}
 }
+
+// A plain cancel of a task that waits for a design decision removes its
+// worktree; cage agent clean removes what is left of a cancelled task
+// without asking GitHub.
+func TestCancelRemovesTheWorktree(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	c := loadTaskConfig(t, dir)
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var names []string
+	for range 2 {
+		added, _, _ := cageTask(t, dir, "", "add", "asks")
+		name := strings.TrimSpace(added)
+		if e, code := runAgentTask(t, dir, "--task", name); code != 0 {
+			t.Fatal(e)
+		}
+		if err := s.AskDesign(context.Background(), name, "A or B?"); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	if out, e, code := cageTask(t, dir, "", "cancel", names[0]); code != 0 || out != names[0]+"\tcancelled\n" {
+		t.Fatalf("cancel: %d %q %q", code, out, e)
+	}
+	if c.TaskPresent(names[0]) {
+		t.Error("the worktree of the cancelled task stayed")
+	}
+	// Cancelled with its files left (as before this fix): clean removes them.
+	if err := s.Cancel(context.Background(), names[1]); err != nil {
+		t.Fatal(err)
+	}
+	env, out, errb := testEnv(dir)
+	ghToken(&env)
+	env.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("GitHub was asked: %s", r.URL)
+		return nil, errors.New("no")
+	})}
+	if code := Main(context.Background(), []string{"cage", "agent", "clean"}, env); code != 0 || !strings.Contains(out.String(), names[1]+"\tremoved: cancelled\n") {
+		t.Errorf("clean: %d %q %q", code, out.String(), errb.String())
+	}
+	if c.TaskPresent(names[1]) {
+		t.Error("clean left the cancelled task's files")
+	}
+}

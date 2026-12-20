@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -203,5 +204,49 @@ func TestSyncDryRunChangesNothing(t *testing.T) {
 		if !strings.Contains(r.logs.String(), want) {
 			t.Fatalf("the log lacks %q:\n%s", want, r.logs)
 		}
+	}
+}
+
+// A cancelled task's files are removed at each round, through the
+// Cleaner, whatever its pull requests are; a dry run removes nothing.
+func TestSyncRemovesCancelledTasks(t *testing.T) {
+	r, _, c := syncRig(t)
+	w := r.add(t, state.Waiting)
+	if err := r.store.Cancel(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	q := r.add(t, state.Running)
+	if _, err := r.store.ForceCancel(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	r.d.DryRun = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.cleaned) != 0 {
+		t.Fatalf("a dry run cleaned %v", c.cleaned)
+	}
+	r.d.DryRun = false
+	// The actor still has a run for q: it waits for a later round.
+	r.busy[q] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.cleaned, []string{w}) {
+		t.Fatalf("cleaned %v with a run for %s", c.cleaned, q)
+	}
+	c.cleaned = nil
+	r.busy[q] = false
+	// Without Pulls too: it reads nothing of GitHub.
+	r.d.Pulls = nil
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(c.cleaned)
+	if want := []string{w, q}; !slices.Equal(c.cleaned, want) {
+		t.Fatalf("cleaned %v, want %v", c.cleaned, want)
+	}
+	if r.state(t, w) != state.Cancelled || r.state(t, q) != state.Cancelled {
+		t.Fatal("a cancelled task moved")
 	}
 }
