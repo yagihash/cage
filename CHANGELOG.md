@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.19.10](https://github.com/yagihash/cage/compare/v0.19.9...v0.19.10) - 2026-12-20
+
+### Bug Fixes
+- task: remove the files of cancelled tasks by @yagihash in https://github.com/yagihash/cage/pull/370
+### Other changes
+- Remove cicd-sensor/cicd-sensor-action by @yagihash in https://github.com/yagihash/cage/pull/368
+
 ## [v0.19.9](https://github.com/yagihash/cage/compare/v0.19.8...v0.19.9) - 2026-12-19
 
 ### Features
