@@ -230,6 +230,17 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *state.Store, 
 		return "", err
 	}
 	defer lock.Close()
+	// A cancelled task is done with, whatever became of its pull requests:
+	// its files go without asking GitHub.
+	if t, err := store.Get(ctx, name); err == nil && t.State == state.Cancelled {
+		if dryRun {
+			return "would remove: cancelled", nil
+		}
+		if err := c.RemoveTask(name); err != nil {
+			return "", err
+		}
+		return "removed: cancelled", nil
+	}
 	// The rule of the dispatcher, read
 	// with the user's login.
 	gh := github.New(&gate.GitHub{
@@ -281,6 +292,9 @@ type taskCleaner struct {
 }
 
 func (tc taskCleaner) Clean(ctx context.Context, t state.Task, to state.State) (bool, error) {
+	if to == state.Cancelled && !tc.agent.TaskPresent(t.Name) {
+		return true, nil // nothing left of it (or never started here)
+	}
 	lock, err := tc.agent.LockTask(t.Name)
 	if errors.Is(err, agent.ErrTaskBusy) {
 		return false, nil

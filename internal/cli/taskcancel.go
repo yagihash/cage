@@ -218,14 +218,27 @@ func closeTaskPulls(ctx context.Context, gh pullCloser, repo, name string, out i
 
 // removeCancelled removes the cancelled task's worktree and generated
 // files, holding its lock, as cage agent clean does.
+// The lock may be held for a moment by cage up, which removes the same
+// files at its rounds: a busy lock is tried again for a while, and once
+// nothing is left the work is done.
 func removeCancelled(c agent.Config, name string) error {
 	if fi, err := os.Lstat(filepath.Join(c.TaskClaims(), name)); err != nil || !fi.IsDir() {
 		return c.RemoveTask(name)
 	}
-	lock, err := c.LockTask(name)
-	if err != nil {
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if !c.TaskPresent(name) {
+			return nil
+		}
+		lock, err := c.LockTask(name)
+		if errors.Is(err, agent.ErrTaskBusy) && time.Now().Before(deadline) {
+			time.Sleep(runnerPoll)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		err = c.RemoveTask(name)
+		lock.Close()
 		return err
 	}
-	defer lock.Close()
-	return c.RemoveTask(name)
 }
