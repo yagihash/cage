@@ -70,7 +70,11 @@ After a restart of the session, there is no cursor and notices from before are n
 
 Once a project runs, set up these two jobs as recurring jobs of your own (a scheduled task, or `/loop`), and keep them running until there is no next task to stack ("When to stop the jobs" below). Each run reports in a few lines what it did; it says nothing when nothing changed.
 
-### Triage the review follow-ups (every 6 hours)
+### Triage the review follow-ups, and tidy what the agents read (every 6 hours)
+
+Each run does both parts below, the triage first.
+
+#### Triage
 
 The reviewer lists what does not block a merge as follow-ups; nothing becomes a task by itself.
 
@@ -78,6 +82,16 @@ The reviewer lists what does not block a merge as follow-ups; nothing becomes a 
 2. Skip what is in `<project>/follow-ups.md` already: the triage record in the cages repository.
 3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, a title and a body a developer can act on alone, one change that the developer delivers as one pull request, or as a stack of about-200-line pull requests when it is larger; merge items that are one change; when the same development rule shows up in follow-ups again and again (look back in `<project>/follow-ups.md`), add a task for a lint, test or CI check that catches it, and say in its body that a change to `.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS` or the project's key paths needs the user's approval to merge; with `user_review: guards`, only a change to `.github/ghmint/`, the CI workflow or the key paths does), a duplicate of a task that waits or is under way, or not worth doing (say why).
 4. Write each item and its outcome (`task <name>`, `duplicate of <name>`, `dropped: <why>`) in `<project>/follow-ups.md`, and commit it.
+
+#### Tidy
+
+Every developer and reviewer call reads the project's prompt and the target repository's memory (its top `CLAUDE.md` and `.claude/rules/**/*.md`, on main) in full, and the planner reads `goals.md`: a line that is stale, said twice or no longer true costs tokens on every call, and steers the agents wrong. Keep them short and true.
+
+1. Read them as they are: `prompts/*.md` and `goals.md` in the project directory, the target repository's memory on main (`gh api` or the base clone), and your own memory for the project.
+2. Tidy what is yours, in the cages repository: in the prompts, drop what cage now does itself (look at the release notes since the cage the prompt was written for: a workaround such as exporting `GOMODCACHE` becomes `go_mod_cache` in cage.yaml), what the target repository's memory already says, rules that say the same thing twice or contradict each other, and notes about one task that is over; in `goals.md`, mark or drop what is reached (merged), and make what is left clear and in order. Do not change what a goal asks for: that is the user's. Commit, and say in a line or two what went and why.
+3. Your own memory: drop what is no longer true, merge what is said twice, and keep what the next session needs.
+4. The target repository's memory is not yours to edit (and a change to it needs the user's approval to merge): when it is long, stale or says the same as a prompt, tell the user what you would change, with the sizes, and add a task only with their yes.
+5. Say nothing when nothing changed.
 
 ### Watch the progress toward the goals (every 30 minutes)
 
@@ -96,7 +110,7 @@ The progress report (see "What runs") is what the user reads of this, without yo
 Stop both jobs together, from a progress run, only when there is no next task to stack, that is when all of these hold:
 - No task is `waiting`, `running`, `pr_open`, `design_question` or `review_stuck`. A task that waits for the user's answer or approval still moves once they give it, so the jobs keep running and the progress job keeps taking it to the user.
 - With a planner (`planner:` in cage.yaml): `cage task list`'s stderr has its line, it reads `planner: the goals are reached (…)` or `planner: wait (…)`, and its time is later than the last task's end. No line means it has not run yet, and a line older than the last task's end means its next run is still to come: wait for a later progress run. `stopped after N failed runs` is a stuck planner to fix ("Why is it stuck?"), not a reason to stop.
-- The follow-ups triage has run after the last pull request ended and a `cage review` round has passed since, and added no task. If it has not, run it now, then decide.
+- The 6-hour job's triage has run after the last pull request ended and a `cage review` round has passed since, and added no task. If it has not, run it now, then decide.
 - You find no task to add toward `goals.md` yourself.
 
 Then delete the scheduled tasks, or end the `/loop`s, and tell the user that the queue is empty and why: the goals are reached, or what the goals still need is theirs to decide (say what). Ask them to tell you when they change `goals.md` or add a task, since nothing watches until then. When the user next talks to you, run `cage task list`; if a task waits or is under way, or the planner has a newer line, set the jobs up again.
