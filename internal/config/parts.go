@@ -186,17 +186,18 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	}
 	agentFor := func(role string, a Agents) agent.Config {
 		c := agent.Config{
-			Proxy:     ps.Proxy,
-			Worktree:  filepath.Join(l.Worktrees(), role),
-			Claude:    claude,
-			Model:     a.Model,
-			DataDir:   AgentDataDir(l),
-			Tasks:     agent.Tasks{Repository: repo, Base: base},
-			AllowRead: slices.Clone(allowRead),
-			Path:      DefaultPath,
-			Env:       mergeEnv(mergeEnv(goEnv, p.Env), a.Env),
-			Resources: a.Resources,
-			Skills:    filepath.Join(w.ProjectDir, SkillsDir, skillRole[role]),
+			Proxy:         ps.Proxy,
+			Worktree:      filepath.Join(l.Worktrees(), role),
+			Claude:        claude,
+			Model:         a.Model,
+			DataDir:       AgentDataDir(l),
+			Tasks:         agent.Tasks{Repository: repo, Base: base},
+			AllowRead:     slices.Clone(allowRead),
+			Path:          DefaultPath,
+			Env:           mergeEnv(mergeEnv(goEnv, p.Env), a.Env),
+			Resources:     a.Resources,
+			CompactWindow: a.CompactWindow,
+			Skills:        filepath.Join(w.ProjectDir, SkillsDir, skillRole[role]),
 		}
 		if role == DeveloperRole {
 			c.DefaultSkills = DeveloperSkills
