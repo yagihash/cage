@@ -16,6 +16,7 @@ import (
 	cfgpkg "github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/state"
+	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
 // The planner's answers, as the state store keeps them.
@@ -235,6 +236,14 @@ func runReadOnly(ctx context.Context, self, config, repo, base, prompt, message,
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
+	// logDir is state/planner or state/report: the usage file is in state.
+	// The report runs the planner's agent, but is counted apart (its role is
+	// "report"), so that what the planner costs can be told.
+	role := "planner"
+	if kind != "plan" {
+		role = kind
+	}
+	keepUsage(newLogger(env.Stderr).With("component", kind), filepath.Dir(logDir), logPath, agentusage.Record{Role: role}, err == nil)
 	if err != nil {
 		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return logPath, fmt.Errorf("the %s took longer than %s: %w: %w", kind, plannerTimeout, dispatch.ErrNoAnswer, err)
