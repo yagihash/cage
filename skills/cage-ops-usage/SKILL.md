@@ -55,12 +55,21 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 Still ask for what is the user's to decide, and see "Never" below.
 
+## Asking the user
+
+Ask every question that is the user's to decide (a design question, a yes for `cancel --force`, a change of the goals' direction, a choice between options) with the AskUserQuestion tool, never as text in your reply.
+- Your session waits there until the user answers: your recurring jobs and the notices wait with it. That is what you want. A question in text is written again at every run while the user is away, and each run costs tokens for nothing.
+- Do not avoid the tool to keep the jobs running. What waits for the user cannot move anyway, and cage keeps the developers working on the other tasks while your session waits.
+- Before you ask, do what you can without the answer, then put every open question in the one call (up to 4), each with your options and a recommendation first.
+- After the answer, catch up: the background `cage notices --next` may have ended while you waited; read what it printed (or run `cage notices --next --after <the last cursor you saw>`), act on it, start it again, and go on with the jobs.
+- Only a report that needs no answer goes in text. Report a thing once: do not write the same report again at a later run while nothing changed.
+
 ## Listen for notices
 
 At the start of the session, in the project directory, run `cage notices --next` with the Bash tool's `run_in_background` (not the Monitor tool, which stops after 30 minutes and has to be rebuilt without a notice; a background command runs as long as it takes and wakes the session when it ends), unless one runs already. It prints the next notice, with those written in the same moment, and exits. It needs no `cage up` at the time: it waits for the next one. Each line starts with its cursor in brackets: `[<cursor>] <time> <kind> <task>: <text>`. Each line is a notice that waits for you now, not at the next run of the jobs below.
 
 When the command ends and wakes you, first start the next one, then act on the notices: `cage notices --next --after '<cursor of the last line>'` in the background again. The cursor makes it print at once what came while you were busy, and nothing twice. Do not leave the session without one running, or notices wait unseen until the next session; and do not start a second while one runs (list your background tasks first, since two would print each notice twice). If it ends without a notice (an error, its message says why), start it again without `--after`, and run `cage notices --since 1h` once to see what you missed. Act on each notice at once:
-- `design_question`: the developer needs a decision. Read `cage task show NAME`. Answer it yourself with `cage task revise NAME --body FILE` when `goals.md` and what the user settled decide it; otherwise take it to the user with the question, your options and a recommendation. Say what you did in a line.
+- `design_question`: the developer needs a decision. Read `cage task show NAME`. Answer it yourself with `cage task revise NAME --body FILE` when `goals.md` and what the user settled decide it; otherwise ask the user ("Asking the user") with the question, your options and a recommendation. Say what you did in a line.
 - `review_stuck`: look at the PR and the reviewer ("Why is it stuck?"); `cage task retry NAME` when it was a one-off, and the user's when it was not.
 - `user_review`: a pull request's head waits for the user's review or approval: the gate waits for the user's approval (the text says what it waits for, and the changed files that need the user), the reviewer handed the pull request to the user after several rounds of changes (three change requests in a row, on new commits or again on a head the developer answered with a `<!-- cage:rereview -->` comment), or the reviewer approved while the user's old change request still stands. It comes once per head for the approval, and once for a hand-over. Tell the user the PR's URL and what to look at (the files, the gate's reasons, the hand-over). Do not approve or merge it yourself; only where the project lets you review in the user's place, and the PR is one that covers, review it as "Reviewing in the user's place" says, and tell the user so.
 - `goals_reached` and `planner_stopped`: do what the progress job does with them (see below and "When to stop the jobs"); a stopped planner is yours to fix.
@@ -107,7 +116,7 @@ The progress report (see "What runs") is what the user reads of this, without yo
 1. Read `goals.md`, `cage task list` (with the planner's line on stderr), and what merged lately (`gh pr list --state merged`).
 2. Ask: do the tasks that wait, in their order, lead to the goals? Is anything under way stuck (`design_question`, `review_stuck`, the same task woken again and again)? Is the planner stopped, or has it said the goals are reached when they are not?
 3. Act within your part: reorder with `cage task move`, cancel a task that leads nowhere (`cage task cancel`; one that has started takes `--force` and the user's yes), add a missing one (see "Writing a task"), split a task whose developer keeps running long (the same task woken again and again, or a design question that says it is too large), and make `goals.md` clearer where the planner read it wrong. Tell the user what you changed and why.
-4. Take to the user what is theirs: a design question, a change of the goals' direction, a stuck pull request that needs their approval (unless it is yours to review: "Reviewing in the user's place").
+4. Ask the user ("Asking the user") what is theirs: a design question, a change of the goals' direction, a stuck pull request that needs their approval (unless it is yours to review: "Reviewing in the user's place").
 5. See whether the jobs should stop ("When to stop the jobs").
 
 ### When to stop the jobs
