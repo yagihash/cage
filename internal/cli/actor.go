@@ -27,6 +27,7 @@ import (
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/state"
+	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
 // developerRole is the role of a developer in proxy.yaml, as cage up writes it.
@@ -547,6 +548,8 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	if len(claudeArgs) == 0 || claudeArgs[0] != "--resume" {
 		os.Remove(stderrOf(resultPath)) // only a resume needs it (sessionGone)
 	}
+	// The stream goes with the task; what the run used stays.
+	keepUsage(a.Log, a.Agent.StateDir(), resultPath, agentusage.Record{Role: "developer", Task: name}, err == nil)
 	return resultPath, err
 }
 

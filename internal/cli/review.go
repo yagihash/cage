@@ -26,6 +26,7 @@ import (
 	"github.com/yagihash/cage/internal/review"
 	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/token"
+	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
 // reviewWaitDelay is how long cage review waits for cage agent run to end
@@ -351,6 +352,8 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
+	keepUsage(newLogger(env.Stderr).With("component", "review", "task", taskName), usageDir(cfg), logPath,
+		agentusage.Record{Role: "reviewer", Task: pullTask(t), Repo: t.Repo, PR: t.N}, err == nil)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("the review took longer than %s: %w", cfg.TimeoutDuration(), err)
@@ -358,6 +361,26 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 		return "", err
 	}
 	return logPath, nil
+}
+
+// usageDir is the state directory whose usage file the reviewer's runs go
+// to: the one cage up names (Usage), else the parent of LogDir, which cage
+// up makes state/reviews.
+func usageDir(cfg review.Config) string {
+	if cfg.Usage != "" {
+		return cfg.Usage
+	}
+	return filepath.Dir(cfg.LogDir)
+}
+
+// pullTask is the developer's task whose pull request t is, so that a
+// review's cost counts toward the task; empty for a pull request that is
+// no task's (from another repository, or the user's own).
+func pullTask(t review.Target) string {
+	if name, ok := agent.TaskOfBranch(t.Branch); ok && strings.EqualFold(t.HeadRepo, t.Repo) {
+		return name
+	}
+	return ""
 }
 
 // recordFollowUps reads the reviewer's report (the result in its JSON

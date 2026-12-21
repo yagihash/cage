@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/yagihash/cage/internal/notice"
+	"github.com/yagihash/cage/internal/usage"
 )
 
 // Layout is the runtime data directory of one project.
@@ -65,6 +66,10 @@ func (l Layout) FollowUps() string { return filepath.Join(l.State(), "follow-ups
 // Notices is the file (JSON lines) where cage dispatch, gate and review append what the
 // operator is to be told. It is under State(), so hidden from agents.
 func (l Layout) Notices() string { return filepath.Join(l.State(), notice.File) }
+
+// Usage is the file (JSON lines) where each agent's run appends the tokens
+// and the cost it used. It is under State(), so hidden from agents.
+func (l Layout) Usage() string { return usage.Path(l.State()) }
 
 // Used by agents: their git config and hooks, toolchains and caches.
 func (l Layout) Agent() string { return filepath.Join(l.Base, "agent") }
