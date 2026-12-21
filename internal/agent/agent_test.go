@@ -834,3 +834,31 @@ func TestPlanPauseHook(t *testing.T) {
 		}
 	}
 }
+
+// The session compacts at compact_window, 150k when the configuration
+// gives none; less than claude takes is refused.
+func TestCompactWindow(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want int
+	}{{"", DefaultCompactWindow}, {"compact_window: 250000\n", 250000}} {
+		c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n"+tc.yaml)
+		os.MkdirAll(c.Worktree, 0o700)
+		l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s struct {
+			Window int `json:"autoCompactWindow"`
+		}
+		if err := json.Unmarshal(l.Settings, &s); err != nil || s.Window != tc.want {
+			t.Errorf("%q: autoCompactWindow = %d, %v", tc.yaml, s.Window, err)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.yaml")
+	os.WriteFile(path, []byte("proxy: proxy.yaml\nworktree: work\ncompact_window: 50000\n"), 0o600)
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "compact_window 50000 is below 100000") {
+		t.Errorf("a window below claude's least: %v", err)
+	}
+}

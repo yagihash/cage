@@ -44,6 +44,12 @@ type Config struct {
 	Claude string `yaml:"claude"`
 	// Model is passed as --model when set.
 	Model string `yaml:"model"`
+	// CompactWindow is the context size, in tokens, at which Claude Code
+	// compacts the agent's session (its autoCompactWindow setting): a
+	// session resumed again and again otherwise grows to about 367k
+	// before it compacts, and every call reads all of it. 0 means
+	// DefaultCompactWindow; at least MinCompactWindow.
+	CompactWindow int `yaml:"compact_window"`
 	// AllowRead adds places the agent may read: directories, with all
 	// under them, or files.
 	AllowRead []string `yaml:"allow_read"`
@@ -123,6 +129,9 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	var errs []error
+	if c.CompactWindow != 0 && c.CompactWindow < MinCompactWindow {
+		errs = append(errs, fmt.Errorf("compact_window %d is below %d, the least Claude Code takes", c.CompactWindow, MinCompactWindow))
+	}
 	if c.Proxy == "" {
 		errs = append(errs, errors.New("proxy is required"))
 	}
@@ -492,6 +501,9 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// cage itself, which only reads files; exit code 2 shows the agent
 		// what is wrong.
 		"hooks": map[string]any{"PostToolUse": postToolUse},
+		// Compacted at this size, not at about 367k (claude's default for a
+		// 1M model): a resumed session reads less on every call.
+		"autoCompactWindow": c.compactWindow(),
 		// No auto memory: an agent starts from what cage gives it, and
 		// nothing one run writes for itself is read by the next. With
 		// --setting-sources "" and the real HOME, claude still reads
@@ -836,4 +848,20 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
+}
+
+// DefaultCompactWindow is the compact window of an agent whose
+// configuration gives none, and MinCompactWindow the least Claude Code
+// takes (its autoCompactWindow setting).
+const (
+	DefaultCompactWindow = 150000
+	MinCompactWindow     = 100000
+)
+
+// compactWindow is c's compact window, the default when it gives none.
+func (c Config) compactWindow() int {
+	if c.CompactWindow == 0 {
+		return DefaultCompactWindow
+	}
+	return c.CompactWindow
 }

@@ -218,6 +218,9 @@ type Agents struct {
 	// Resources is how much of the Mac the role's agents, and all they
 	// start, may take. Empty means the QoS clamp utility.
 	Resources agent.Resources `yaml:"resources"`
+	// CompactWindow is the context size at which the role's sessions are
+	// compacted (agent.Config's). 0 means agent.DefaultCompactWindow.
+	CompactWindow int `yaml:"compact_window"`
 }
 
 // Workspace is a project directory inside a cages repository.
@@ -374,6 +377,14 @@ func (w *Workspace) validate() error {
 	for _, a := range p.AllowRead {
 		if err := checkReadPath("allow_read", a); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	for _, r := range []struct {
+		key string
+		a   Agents
+	}{{"developer", p.Developer}, {"reviewer", p.Reviewer}} {
+		if w := r.a.CompactWindow; w != 0 && w < agent.MinCompactWindow {
+			errs = append(errs, fmt.Errorf("%s: %s.compact_window %d is below %d, the least Claude Code takes", ProjectFile, r.key, w, agent.MinCompactWindow))
 		}
 	}
 	if p.GoModCache != "" {
