@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.19.11](https://github.com/yagihash/cage/compare/v0.19.10...v0.19.11) - 2026-12-21
+
+### Features
+- skills: tidy prompts, goals and memory in the 6-hour job by @yagihash in https://github.com/yagihash/cage/pull/374
+- agent: compact sessions at compact_window, 150k by default by @yagihash in https://github.com/yagihash/cage/pull/375
+- skills: size tasks so that a developer's session stays short by @yagihash in https://github.com/yagihash/cage/pull/376
+- skills: developer waits on long local commands in one call, not with sleep by @yagihash in https://github.com/yagihash/cage/pull/377
+### Dependencies
+- chore(deps): update Go modules and tidy go.sum by @yagihash in https://github.com/yagihash/cage/pull/371
+### Other changes
+- ci: drop octocov by @yagihash in https://github.com/yagihash/cage/pull/373
+
 ## [v0.19.10](https://github.com/yagihash/cage/compare/v0.19.9...v0.19.10) - 2026-12-20
 
 ### Bug Fixes
