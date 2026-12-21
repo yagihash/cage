@@ -57,6 +57,8 @@ Still ask for what is the user's to decide, and see "Never" below.
 
 ## Asking the user
 
+Keep the project moving without stopping on the user. Decide yourself what `goals.md`, the project's prompts and what the user settled before decide, or what a reasonable default settles (say in your report what you chose and why); work on the other tasks around what waits; and ask only what is truly the user's, rarely. When you do ask:
+
 Ask every question that is the user's to decide (a design question, a yes for `cancel --force`, a change of the goals' direction, a choice between options) with the AskUserQuestion tool, never as text in your reply.
 - Your session waits there until the user answers: your recurring jobs and the notices wait with it. That is what you want. A question in text is written again at every run while the user is away, and each run costs tokens for nothing.
 - Do not avoid the tool to keep the jobs running. What waits for the user cannot move anyway, and cage keeps the developers working on the other tasks while your session waits.
