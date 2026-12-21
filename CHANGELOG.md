@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.12](https://github.com/yagihash/cage/compare/v0.19.11...v0.19.12) - 2026-12-21
+
+### Features
+- Record each agent run's tokens and cost; add cage usage by @yagihash in https://github.com/yagihash/cage/pull/378
+
 ## [v0.19.11](https://github.com/yagihash/cage/compare/v0.19.10...v0.19.11) - 2026-12-21
 
 ### Features
