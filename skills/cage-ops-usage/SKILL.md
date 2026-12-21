@@ -66,6 +66,10 @@ When the command ends and wakes you, first start the next one, then act on the n
 
 After a restart of the session, there is no cursor and notices from before are not printed; run `cage notices --since 6h` once to see what you missed. The jobs below remain: they catch what a notice does not.
 
+## Writing a task
+
+When you add a task (`cage task add`) or rewrite one (`cage task revise`), write it as the planner's template asks ("Tasks" in the cage-ops-setup skill's `templates/planner.md`): one concern, a title that says what changes, and a body a developer can act on alone, with what to change and why, where (files, functions, the test to extend), the facts it would otherwise search for, what is out of scope, and the test or command that shows it is done. Size it so that the developer finishes in a short session: what it reads stays in its context, and past the compact window (`developer.compact_window`, 150k tokens by default) the session is compacted and details are lost and read again. Make a long investigation or measurement a task of its own whose result is written down, and have the change depend on it.
+
 ## Recurring jobs
 
 Once a project runs, set up these two jobs as recurring jobs of your own (a scheduled task, or `/loop`), and keep them running until there is no next task to stack ("When to stop the jobs" below). Each run reports in a few lines what it did; it says nothing when nothing changed.
@@ -80,7 +84,7 @@ The reviewer lists what does not block a merge as follow-ups; nothing becomes a 
 
 1. `cage review follow-ups --state closed` lists them (`<repo>#<n>`, then the item) for pull requests that have merged or closed. A pull request counts as closed from the first `cage review` round after it ended (cage up must be running).
 2. Skip what is in `<project>/follow-ups.md` already: the triage record in the cages repository.
-3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, a title and a body a developer can act on alone, one change that the developer delivers as one pull request, or as a stack of about-200-line pull requests when it is larger; merge items that are one change; when the same development rule shows up in follow-ups again and again (look back in `<project>/follow-ups.md`), add a task for a lint, test or CI check that catches it, and say in its body that a change to `.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS` or the project's key paths needs the user's approval to merge; with `user_review: guards`, only a change to `.github/ghmint/`, the CI workflow or the key paths does), a duplicate of a task that waits or is under way, or not worth doing (say why).
+3. Sort each new item: a task worth doing toward `goals.md` (add it with `cage task add`, written as in "Writing a task", one change that the developer delivers as one pull request, or as a stack of about-200-line pull requests when it is larger; merge items that are one change; when the same development rule shows up in follow-ups again and again (look back in `<project>/follow-ups.md`), add a task for a lint, test or CI check that catches it, and say in its body that a change to `.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS` or the project's key paths needs the user's approval to merge; with `user_review: guards`, only a change to `.github/ghmint/`, the CI workflow or the key paths does), a duplicate of a task that waits or is under way, or not worth doing (say why).
 4. Write each item and its outcome (`task <name>`, `duplicate of <name>`, `dropped: <why>`) in `<project>/follow-ups.md`, and commit it.
 
 #### Tidy
@@ -101,7 +105,7 @@ The progress report (see "What runs") is what the user reads of this, without yo
 
 1. Read `goals.md`, `cage task list` (with the planner's line on stderr), and what merged lately (`gh pr list --state merged`).
 2. Ask: do the tasks that wait, in their order, lead to the goals? Is anything under way stuck (`design_question`, `review_stuck`, the same task woken again and again)? Is the planner stopped, or has it said the goals are reached when they are not?
-3. Act within your part: reorder with `cage task move`, cancel a task that leads nowhere (`cage task cancel`; one that has started takes `--force` and the user's yes), add a missing one, and make `goals.md` clearer where the planner read it wrong. Tell the user what you changed and why.
+3. Act within your part: reorder with `cage task move`, cancel a task that leads nowhere (`cage task cancel`; one that has started takes `--force` and the user's yes), add a missing one (see "Writing a task"), split a task whose developer keeps running long (the same task woken again and again, or a design question that says it is too large), and make `goals.md` clearer where the planner read it wrong. Tell the user what you changed and why.
 4. Take to the user what is theirs: a design question, a change of the goals' direction, a stuck pull request that needs their approval (unless it is yours to review: "Reviewing in the user's place").
 5. See whether the jobs should stop ("When to stop the jobs").
 
