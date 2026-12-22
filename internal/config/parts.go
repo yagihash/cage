@@ -190,6 +190,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 			Worktree:      filepath.Join(l.Worktrees(), role),
 			Claude:        claude,
 			Model:         a.Model,
+			Effort:        a.Effort,
 			DataDir:       AgentDataDir(l),
 			Tasks:         agent.Tasks{Repository: repo, Base: base},
 			AllowRead:     slices.Clone(allowRead),
@@ -266,7 +267,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	if p.Planner != nil {
 		// No tasks: a planner's run is not a task, and has no task's
 		// worktree.
-		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model, Resources: p.Planner.Resources})
+		pc := agentFor(PlannerRole, Agents{Port: p.Planner.Port, Model: p.Planner.Model, Effort: p.Planner.Effort, Resources: p.Planner.Resources})
 		// env is for building and testing, which the planner does not do.
 		pc.Env = nil
 		pc.Tasks = agent.Tasks{}

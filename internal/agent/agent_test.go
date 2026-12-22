@@ -835,6 +835,28 @@ func TestPlanPauseHook(t *testing.T) {
 	}
 }
 
+// effort goes to claude as --effort, before the caller's arguments; without
+// it claude keeps its own default. A level claude does not know is refused.
+func TestEffort(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{{"", ""}, {"effort: xhigh\n", "--effort xhigh -p hi"}} {
+		c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n"+tc.yaml)
+		os.MkdirAll(c.Worktree, 0o700)
+		l, err := Plan(c, p, "dev", "/private/tmp/cage.1", []string{"-p", "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := strings.Join(l.Args, " ")
+		if tc.want == "" && strings.Contains(args, "--effort") || !strings.HasSuffix(args, tc.want) {
+			t.Errorf("%q: args = %s", tc.yaml, args)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	os.WriteFile(path, []byte("proxy: proxy.yaml\nworktree: work\neffort: hard\n"), 0o600)
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), `effort "hard" must be one of low, medium, high, xhigh, max`) {
+		t.Errorf("an unknown effort: %v", err)
+	}
+}
+
 // The session compacts at compact_window, 150k when the configuration
 // gives none; less than claude takes is refused.
 func TestCompactWindow(t *testing.T) {
