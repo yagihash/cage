@@ -64,6 +64,12 @@ type RoleConfig struct {
 	// Policy is the ghmint policy that gives this role's tokens, in each of
 	// the repositories (.github/ghmint/<policy>.rego). Required with github.
 	Policy string `yaml:"policy"`
+	// Tasks is an agent configuration (agent.yaml) whose project's tasks
+	// this role's agents may read at http://cage.invalid/ (LocalHost):
+	// cage answers there itself, read only, and only on this role's
+	// listener. The proxy does not read the file; cage proxy does. Empty
+	// means the host is not answered.
+	Tasks string `yaml:"tasks,omitempty"`
 }
 
 // LogConfig configures the access log. The log keeps where each
@@ -83,7 +89,15 @@ func LoadConfig(path string) (Config, error) {
 	if err := yaml.NewDecoder(bytes.NewReader(b), yaml.DisallowUnknownField()).Decode(&c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
-	for _, p := range []*string{&c.CADir, logPath(&c), keyBlobPath(&c)} {
+	paths := []*string{&c.CADir, logPath(&c), keyBlobPath(&c)}
+	tasks := map[string]*string{}
+	for role, rc := range c.Roles {
+		if rc.Tasks != "" {
+			tasks[role] = &rc.Tasks
+			paths = append(paths, tasks[role])
+		}
+	}
+	for _, p := range paths {
 		if p == nil || *p == "" {
 			continue
 		}
@@ -104,6 +118,11 @@ func LoadConfig(path string) (Config, error) {
 			return c, err
 		}
 		*p = abs
+	}
+	for role, p := range tasks {
+		rc := c.Roles[role]
+		rc.Tasks = *p
+		c.Roles[role] = rc
 	}
 	if err := c.Validate(); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)

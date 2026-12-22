@@ -41,6 +41,11 @@ type Server struct {
 	// GitHub puts tokens into the requests of agents with a role. Without
 	// it, requests are relayed as they are.
 	GitHub *GitHub
+	// Local answers, by role, the plain http requests to LocalHost that
+	// come in on that role's listener: cage's own answers, which are
+	// never relayed. A role without one has LocalHost relayed as any
+	// other host (and the name resolves nowhere).
+	Local map[string]http.Handler
 
 	limits limits
 
@@ -144,6 +149,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.refuseUpgrade(w, r, "http", target) {
+		return
+	}
+	if h := s.Local[RoleFrom(r.Context())]; h != nil && target == localTarget {
+		s.serveLocal(w, r, h)
 		return
 	}
 	// Plain http never gets a token; from an agent with a role, it does not
@@ -470,7 +479,9 @@ type Listener struct {
 
 // Run loads the CA, listens on cfg.Listen and on each role's address, and
 // serves until ctx is done. gh puts tokens into requests; it may be nil.
-func Run(ctx context.Context, cfg Config, logger *slog.Logger, gh *GitHub) error {
+// local answers LocalHost for the roles it has (Server.Local); it may be
+// nil.
+func Run(ctx context.Context, cfg Config, logger *slog.Logger, gh *GitHub, local map[string]http.Handler) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -483,6 +494,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger, gh *GitHub) error
 		return err
 	}
 	s.GitHub = gh
+	s.Local = local
 	if cfg.Log != nil {
 		if s.Log, err = OpenAccessLog(cfg.Log.Path); err != nil {
 			return err

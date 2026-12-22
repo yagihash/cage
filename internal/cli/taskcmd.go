@@ -23,7 +23,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -190,6 +190,13 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if sub == "list" || sub == "show" {
 		asJSON = fs.Bool("json", false, "print JSON")
 	}
+	var ended *bool
+	var since, grep *string
+	if sub == "list" {
+		ended = fs.Bool("ended", false, "only the tasks that ended, the latest first")
+		since = fs.String("since", "", "only the tasks updated since then: a date (2006-01-02), a time (RFC 3339), or how long ago (72h, 3d)")
+		grep = fs.String("grep", "", "only the tasks whose title or body holds this text, in any case")
+	}
 	force := new(bool)
 	if sub == "cancel" {
 		force = fs.Bool("force", false, "cancel a task in any state that has not ended: stop its developer, close its open pull requests (its branches stay) and remove its worktree")
@@ -220,6 +227,30 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	}
 	explicit := false
 	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "config" })
+	var filter taskFilter
+	if sub == "list" {
+		filter.Ended, filter.Grep = *ended, *grep
+		if len(filter.Grep) > maxGrep {
+			return fmt.Errorf("--grep is longer than %d bytes", maxGrep)
+		}
+		if *since != "" {
+			if filter.Since, err = parseSince(*since, time.Now()); err != nil {
+				return err
+			}
+		}
+	}
+	// In the planner's sandbox, the store is out of reach: its proxy
+	// answers show and list, and nothing else is done there.
+	if u := os.Getenv(agent.TaskProxyEnv); u != "" && !explicit {
+		if sub != "list" && sub != "show" {
+			return fmt.Errorf("in the planner's sandbox, cage task %s is not run: cage task show and cage task list read the tasks", sub)
+		}
+		name := ""
+		if sub == "show" {
+			name = pos[0]
+		}
+		return remoteTasks(ctx, env.Stdout, u, name, *asJSON, filter)
+	}
 	var text string
 	if (sub == "add" || sub == "revise") && *body != "" {
 		if text, err = readBody(*body); err != nil {
@@ -239,60 +270,9 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		}
 		fmt.Fprintln(env.Stdout, t.Name)
 	case "list":
-		return listTasks(ctx, env, s, *asJSON)
+		return listTasks(ctx, env.Stdout, env.Stderr, s, *asJSON, filter, true)
 	case "show":
-		t, err := s.Get(ctx, pos[0])
-		if err != nil {
-			return notATask(ctx, s, pos[0], err)
-		}
-		if *asJSON {
-			return printJSON(env.Stdout, t)
-		}
-		fmt.Fprintf(env.Stdout, "name: %s\nstate: %s\n", t.Name, t.State)
-		fmt.Fprintf(env.Stdout, "title: %s\n", printable(t.Title))
-		if t.Position > 0 {
-			fmt.Fprintf(env.Stdout, "position: %d\n", t.Position)
-		}
-		fmt.Fprintf(env.Stdout, "created: %s\nupdated: %s\n",
-			t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
-		showDeps(env.Stdout, t)
-		for _, n := range slices.Sorted(maps.Keys(t.CIHeads)) {
-			if t.State != state.Running && t.State != state.PROpen {
-				break // the heads stay after a task ends
-			}
-			fmt.Fprintf(env.Stdout, "waits for CI on #%d: %s (since %s)\n", n, t.CIHeads[n], t.CISince.Format("2006-01-02 15:04:05Z"))
-		}
-		if t.State == state.ReviewStuck {
-			for _, b := range slices.Sorted(maps.Keys(t.ReadyHeads)) {
-				fmt.Fprintf(env.Stdout, "ready head of #%d: %s\n", b, t.ReadyHeads[b])
-			}
-			fmt.Fprintf(env.Stdout, "cage review gave up on one of them (cage task retry %s starts the reviewer on it again)\n", t.Name)
-		}
-		if timers, err := s.TaskTimers(ctx, t.Name); err != nil {
-			fmt.Fprintf(env.Stderr, "cannot read the timers of the task: %v\n", err)
-		} else {
-			for _, tm := range timers {
-				if tm.Kind == dispatch.KindWake && t.State != state.Running && t.State != state.PROpen {
-					continue // the task has ended: the timer goes at its time
-				}
-				if tm.Kind == dispatch.KindWake {
-					// The developer ended to wait: it holds no developer place.
-					fmt.Fprintf(env.Stdout, "waits until %s, then the developer is woken (or earlier by a push or a request for changes): %s\n", tm.Due.Format("2006-01-02 15:04:05Z"), printable(dispatch.WaitReason(tm)))
-					continue
-				}
-				fmt.Fprintf(env.Stdout, "next %s: %s", tm.Kind, tm.Due.Format("2006-01-02 15:04:05Z"))
-				if tm.N > 0 {
-					fmt.Fprintf(env.Stdout, " (fired %d times)", tm.N)
-				}
-				fmt.Fprintln(env.Stdout)
-			}
-		}
-		if t.State == state.DesignQuestion && t.Question != "" {
-			fmt.Fprintf(env.Stdout, "question:\n%s\n", indent(printable(t.Question)))
-		}
-		if t.Body != "" {
-			fmt.Fprintf(env.Stdout, "\n%s\n", strings.TrimRight(printable(t.Body), "\n"))
-		}
+		return showTask(ctx, env.Stdout, env.Stderr, s, pos[0], *asJSON)
 	case "move":
 		if err := s.Move(ctx, pos[0], place); err != nil {
 			return err
@@ -375,6 +355,64 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	return nil
 }
 
+// showTask writes what cage task show says of the task name: as the
+// operator sees it, and as the planner does through its proxy.
+func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name string, asJSON bool) error {
+	t, err := s.Get(ctx, name)
+	if err != nil {
+		return notATask(ctx, s, name, err)
+	}
+	if asJSON {
+		return printJSON(w, t)
+	}
+	fmt.Fprintf(w, "name: %s\nstate: %s\n", t.Name, t.State)
+	fmt.Fprintf(w, "title: %s\n", printable(t.Title))
+	if t.Position > 0 {
+		fmt.Fprintf(w, "position: %d\n", t.Position)
+	}
+	fmt.Fprintf(w, "created: %s\nupdated: %s\n",
+		t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
+	showDeps(w, t)
+	for _, n := range slices.Sorted(maps.Keys(t.CIHeads)) {
+		if t.State != state.Running && t.State != state.PROpen {
+			break // the heads stay after a task ends
+		}
+		fmt.Fprintf(w, "waits for CI on #%d: %s (since %s)\n", n, t.CIHeads[n], t.CISince.Format("2006-01-02 15:04:05Z"))
+	}
+	if t.State == state.ReviewStuck {
+		for _, b := range slices.Sorted(maps.Keys(t.ReadyHeads)) {
+			fmt.Fprintf(w, "ready head of #%d: %s\n", b, t.ReadyHeads[b])
+		}
+		fmt.Fprintf(w, "cage review gave up on one of them (cage task retry %s starts the reviewer on it again)\n", t.Name)
+	}
+	if timers, err := s.TaskTimers(ctx, t.Name); err != nil {
+		fmt.Fprintf(errw, "cannot read the timers of the task: %v\n", err)
+	} else {
+		for _, tm := range timers {
+			if tm.Kind == dispatch.KindWake && t.State != state.Running && t.State != state.PROpen {
+				continue // the task has ended: the timer goes at its time
+			}
+			if tm.Kind == dispatch.KindWake {
+				// The developer ended to wait: it holds no developer place.
+				fmt.Fprintf(w, "waits until %s, then the developer is woken (or earlier by a push or a request for changes): %s\n", tm.Due.Format("2006-01-02 15:04:05Z"), printable(dispatch.WaitReason(tm)))
+				continue
+			}
+			fmt.Fprintf(w, "next %s: %s", tm.Kind, tm.Due.Format("2006-01-02 15:04:05Z"))
+			if tm.N > 0 {
+				fmt.Fprintf(w, " (fired %d times)", tm.N)
+			}
+			fmt.Fprintln(w)
+		}
+	}
+	if t.State == state.DesignQuestion && t.Question != "" {
+		fmt.Fprintf(w, "question:\n%s\n", indent(printable(t.Question)))
+	}
+	if t.Body != "" {
+		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(printable(t.Body), "\n"))
+	}
+	return nil
+}
+
 // shortHeads is heads, each cut to 12 characters.
 func shortHeads(heads []string) string {
 	out := make([]string, len(heads))
@@ -398,16 +436,83 @@ func notATask(ctx context.Context, s *state.Store, name string, err error) error
 	return fmt.Errorf("%s is no task but the review of %s, which is %s: see cage review list, and cage review retry %s", name, printable(r.String()), r.State, printable(r.String()))
 }
 
-func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error {
+// taskFilter picks the tasks cage task list shows. The zero filter picks
+// all of them, in the order of the queue.
+type taskFilter struct {
+	// Ended picks the tasks that ended, the latest first (by when they
+	// were last updated, which for an ended task is when it ended).
+	Ended bool
+	// Since picks the tasks updated at or after it, when it is set.
+	Since time.Time
+	// Grep picks the tasks whose title or body holds it, in any case.
+	Grep string
+}
+
+// maxGrep bounds --grep: it is a few words, not a text.
+const maxGrep = 200
+
+func (f taskFilter) pick(ts []state.Task) []state.Task {
+	grep := strings.ToLower(f.Grep)
+	out := []state.Task{}
+	for _, t := range ts {
+		if f.Ended && !t.State.Ended() {
+			continue
+		}
+		if !f.Since.IsZero() && t.UpdatedAt.Before(f.Since) {
+			continue
+		}
+		if grep != "" && !strings.Contains(strings.ToLower(t.Title), grep) && !strings.Contains(strings.ToLower(t.Body), grep) {
+			continue
+		}
+		out = append(out, t)
+	}
+	if f.Ended {
+		slices.SortFunc(out, latestFirst)
+	}
+	return out
+}
+
+// latestFirst orders tasks by when they were last updated, the latest
+// first; of two updated in the same second, the later added first.
+func latestFirst(a, b state.Task) int {
+	if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
+		return c
+	}
+	return b.Number - a.Number
+}
+
+// parseSince reads --since: a date (2006-01-02, UTC), a time (RFC 3339),
+// or how long ago (72h, or 3d for days).
+func parseSince(v string, now time.Time) (time.Time, error) {
+	if t, err := time.Parse(time.DateOnly, v); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, nil
+	}
+	if n, ok := strings.CutSuffix(v, "d"); ok {
+		if d, err := strconv.Atoi(n); err == nil && d >= 0 && d <= 100000 {
+			return now.AddDate(0, 0, -d), nil
+		}
+	}
+	if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+		return now.Add(-d), nil
+	}
+	return time.Time{}, fmt.Errorf("--since %q: give a date (2006-01-02), a time (RFC 3339), or how long ago (72h, 3d)", v)
+}
+
+// listTasks writes what cage task list says of the tasks f picks, one
+// a line or as JSON. With extras, it says on errw how the planner, the
+// agents' hold and the gate's stop commands stand, as the operator sees
+// it; the planner, which reads the list through its proxy, is not told.
+func listTasks(ctx context.Context, w, errw io.Writer, s *state.Store, asJSON bool, f taskFilter, extras bool) error {
 	ts, err := s.List(ctx)
 	if err != nil {
 		return err
 	}
+	ts = f.pick(ts)
 	if asJSON {
-		if ts == nil {
-			ts = []state.Task{}
-		}
-		return printJSON(env.Stdout, ts)
+		return printJSON(w, ts)
 	}
 	for _, t := range ts {
 		// The position is among the tasks that wait; the others have "-".
@@ -418,7 +523,10 @@ func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error 
 		if t.Blocked() {
 			state += " (blocked)"
 		}
-		fmt.Fprintf(env.Stdout, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
+	}
+	if !extras {
+		return nil
 	}
 	// The planner's state, where the user looks:
 	// on stderr, so that the list stays one task a line.
@@ -427,13 +535,13 @@ func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error 
 		return err
 	}
 	if line := plannerLine(p); line != "" {
-		fmt.Fprintln(env.Stderr, line)
+		fmt.Fprintln(errw, line)
 	}
 	// The hold of every agent for the Claude account's usage, as the dispatcher last decided it.
 	if q, err := quota.Read(s.Dir()); err != nil {
-		fmt.Fprintf(env.Stderr, "usage: cannot read whether the agents are held: %v\n", err)
+		fmt.Fprintf(errw, "usage: cannot read whether the agents are held: %v\n", err)
 	} else if line := q.Line(time.Now()); line != "" {
-		fmt.Fprintln(env.Stderr, line)
+		fmt.Fprintln(errw, line)
 	}
 	// The gate's stop commands that stop every pull request.
 	stops, err := s.GateStopResults(ctx)
@@ -446,7 +554,7 @@ func listTasks(ctx context.Context, env Env, s *state.Store, asJSON bool) error 
 			if r.MainSHA != "" {
 				on = fmt.Sprintf("main %.7s, ", r.MainSHA)
 			}
-			fmt.Fprintf(env.Stderr, "gate: stop command %s stops every pull request: %s (%s%s)\n", printable(r.Name), printable(r.Reason), on, r.At.Local().Format(time.DateTime))
+			fmt.Fprintf(errw, "gate: stop command %s stops every pull request: %s (%s%s)\n", printable(r.Name), printable(r.Reason), on, r.At.Local().Format(time.DateTime))
 		}
 	}
 	return nil
