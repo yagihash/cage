@@ -621,7 +621,23 @@ func runProxy(ctx context.Context, env Env, args []string) error {
 			return err
 		}
 	}
-	return proxy.Run(ctx, cfg, logger, gh)
+	// A role with tasks has them answered at proxy.LocalHost: the
+	// planner's cage task show and list.
+	var local map[string]http.Handler
+	for role, rc := range cfg.Roles {
+		if rc.Tasks == "" {
+			continue
+		}
+		ac, err := agent.LoadConfig(rc.Tasks)
+		if err != nil {
+			return fmt.Errorf("roles.%s.tasks: %w", role, err)
+		}
+		if local == nil {
+			local = map[string]http.Handler{}
+		}
+		local[role] = taskAnswers(ac.StateDir(), logger.With("role", role))
+	}
+	return proxy.Run(ctx, cfg, logger, gh, local)
 }
 
 // newGitHub wires the proxy's token injection.

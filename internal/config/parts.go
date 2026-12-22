@@ -237,7 +237,10 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: reviewerPolicy},
 	}
 	if p.Planner != nil {
-		roles[PlannerRole] = proxy.RoleConfig{Listen: fmt.Sprintf("127.0.0.1:%d", p.Planner.Port), Policy: PlannerPolicy}
+		// The planner reads the tasks it is not given whole (their bodies,
+		// the ones that ended long ago) through its proxy: cage task show
+		// and list in its sandbox.
+		roles[PlannerRole] = proxy.RoleConfig{Listen: fmt.Sprintf("127.0.0.1:%d", p.Planner.Port), Policy: PlannerPolicy, Tasks: ps.Planner}
 	}
 	files := []struct {
 		path string
@@ -267,6 +270,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		// env is for building and testing, which the planner does not do.
 		pc.Env = nil
 		pc.Tasks = agent.Tasks{}
+		pc.TaskLookup = true
 		files = append(files, struct {
 			path string
 			v    any

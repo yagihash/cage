@@ -65,8 +65,22 @@ func Write(l Launch) error {
 	if err := writeFile(filepath.Join(l.Dir, hooksDir, "pre-commit"), []byte(preCommitHook), 0o700); err != nil {
 		return err
 	}
-	return replaceSymlink(l.Cage, filepath.Join(l.Dir, binDir, remotehelper.Name))
+	if err := replaceSymlink(l.Cage, filepath.Join(l.Dir, binDir, remotehelper.Name)); err != nil {
+		return err
+	}
+	// cage itself, for cage task show and list, where the agent has them.
+	link := filepath.Join(l.Dir, binDir, CageCommand)
+	if l.TaskLookup {
+		return replaceSymlink(l.Cage, link)
+	}
+	if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
+
+// CageCommand is the name of cage on the PATH of an agent with TaskLookup.
+const CageCommand = "cage"
 
 // ensurePrivateDir makes dir, or refuses it unless the user owns it and
 // others can neither read nor write it (as layout.EnsurePrivateDir, which a

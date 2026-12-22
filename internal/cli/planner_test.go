@@ -3,35 +3,67 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/state"
 )
 
-// The planner is told the goals and the
-// tasks, without the bodies of those that ended.
+// The planner is told the goals and the tasks that have not ended, without
+// their bodies; of those that ended, only the latest few and those the
+// others depend on. It is told how to read the rest.
 func TestPlanMessage(t *testing.T) {
-	msg, err := planMessage("Build a todo CLI.", []state.Task{
-		{Name: "00001-a", Title: "done", State: state.Merged, Body: "old"},
-		{Name: "00002-b", Title: "next", State: state.Waiting, Position: 1, Body: "do it",
-			DependsOn: []state.Dependency{{Name: "00001-a"}}},
-	})
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var tasks []state.Task
+	// 30 merged tasks, one a minute: 00001 is the oldest.
+	for i := 1; i <= 30; i++ {
+		tasks = append(tasks, state.Task{Number: i, Name: fmt.Sprintf("%05d-done-task", i), Title: fmt.Sprintf("done %d", i), State: state.Merged,
+			Body: "old body", UpdatedAt: at.Add(time.Duration(i) * time.Minute)})
+	}
+	tasks = append(tasks,
+		state.Task{Number: 31, Name: "00031-next-task", Title: "next", State: state.Waiting, Position: 1, Body: "do it",
+			DependsOn: []state.Dependency{{Name: "00002-done-task", State: state.Merged}}},
+		state.Task{Number: 32, Name: "00032-asked-task", Title: "asked", State: state.DesignQuestion, Body: "long body", Question: "which?"},
+	)
+	msg, err := planMessage("Build a todo CLI.", tasks)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Build a todo CLI.", `"name": "00002-b"`, `"position": 1`, `"depends_on": [`, `"body": "do it"`, "- reached:"} {
+	for _, want := range []string{"Build a todo CLI.", `"name": "00031-next-task"`, `"position": 1`, `"depends_on": [`, `"name": "00032-asked-task"`,
+		`"state": "design_question"`, "- reached:", "cage task show NAME", "cage task list --ended",
+		`"name": "00030-done-task"`, `"name": "00011-done-task"`, // the latest 20
+		`"name": "00002-done-task"`, // a task that has not ended depends on it
+	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("no %q in:\n%s", want, msg)
 		}
 	}
-	for _, not := range []string{`"body": "old"`} {
+	for _, not := range []string{`"body"`, "old body", "do it", "long body", "which?",
+		`"name": "00010-done-task"`, `"name": "00001-done-task"`, `"name": "00003-done-task"`} {
 		if strings.Contains(msg, not) {
 			t.Errorf("%q in:\n%s", not, msg)
 		}
+	}
+	// The latest first.
+	if i, j := strings.Index(msg, "00030-done-task"), strings.Index(msg, "00011-done-task"); i > j {
+		t.Errorf("00030 comes after 00011:\n%s", msg)
+	}
+	// It does not grow with the tasks that ended.
+	more := append([]state.Task{}, tasks...)
+	for i := 33; i <= 1000; i++ {
+		more = append(more, state.Task{Number: i, Name: fmt.Sprintf("%05d-gone-task", i), Title: "gone", State: state.Closed, UpdatedAt: at})
+	}
+	big, err := planMessage("Build a todo CLI.", more)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(big) > len(msg)+200 {
+		t.Errorf("the message grew from %d to %d bytes with 968 more ended tasks", len(msg), len(big))
 	}
 }
 
@@ -78,14 +110,14 @@ func TestReadPlan(t *testing.T) {
 	}
 }
 
-// With no tasks yet, the planner is shown an empty list; bodies are not
+// With no tasks yet, the planner is shown empty lists; titles are not
 // escaped for HTML.
 func TestPlanMessageEmptyAndPlain(t *testing.T) {
 	msg, err := planMessage("g", nil)
-	if err != nil || !strings.Contains(msg, "```json\n[]\n```") {
+	if err != nil || strings.Count(msg, "```json\n[]\n```") != 2 {
 		t.Errorf("no tasks:\n%s (%v)", msg, err)
 	}
-	msg, _ = planMessage("g", []state.Task{{Name: "00001-a", Title: "t", State: state.Waiting, Body: "a < b && c"}})
+	msg, _ = planMessage("g", []state.Task{{Name: "00001-a", Title: "a < b && c", State: state.Waiting}})
 	if !strings.Contains(msg, "a < b && c") {
 		t.Errorf("escaped:\n%s", msg)
 	}

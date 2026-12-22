@@ -61,6 +61,11 @@ type Config struct {
 	// DefaultSkills names the skills cage ships that the role is given. A
 	// skill of the project with the same name takes the place of one.
 	DefaultSkills []string `yaml:"default_skills"`
+	// TaskLookup puts cage on the agent's PATH for cage task show and cage
+	// task list, which then read the project's tasks from the agent's
+	// proxy (TaskProxyEnv): its role must have tasks in proxy.yaml. The
+	// planner has it; nothing else of cage works there.
+	TaskLookup bool `yaml:"task_lookup,omitempty"`
 	// Pausable is set for a task's developer, not read from the file: its
 	// hook stops it when cage up pauses it (PauseFile).
 	Pausable bool `yaml:"-"`
@@ -254,6 +259,11 @@ func PauseCommand(exe, pauseFile string) string {
 // quote quotes s for the shell that runs hooks.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// TaskProxyEnv is set, in an agent with TaskLookup, to its proxy's URL:
+// there cage task show and list read the tasks (from proxy.LocalHost), and
+// do nothing else.
+const TaskProxyEnv = "CAGE_TASK_PROXY"
+
 // fixedPath is the agent's PATH. Homebrew first: /usr/bin/git goes through
 // xcrun, which wants to write in the user's temp directory.
 const fixedPath = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -284,6 +294,9 @@ type Launch struct {
 	// upgrades). Dir/bin/git-remote-cage links to it, and Dir/bin comes
 	// first in the agent's PATH: no directory of the user's is opened.
 	Cage string
+	// TaskLookup links Dir/bin/cage to Cage, for cage task show and list
+	// (Config.TaskLookup).
+	TaskLookup bool
 	// Claude, Args and Env start the agent: Env is all of its
 	// environment.
 	Claude string
@@ -412,6 +425,12 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	for k, v := range c.Env {
 		sandboxEnv[k] = v
+	}
+	if c.TaskLookup {
+		if p.Roles[role].Tasks == "" {
+			return Launch{}, fmt.Errorf("task_lookup: roles.%s in %s has no tasks, so its proxy does not answer them", role, c.Proxy)
+		}
+		sandboxEnv[TaskProxyEnv] = "http://127.0.0.1:" + portText
 	}
 	// The Read and Edit tools (and Grep, Glob, Write) run inside Claude
 	// Code, not in the sandbox: only permission rules bound them. The
@@ -584,7 +603,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	}
 	return Launch{
 		Role: role, Dir: dir, TmpDir: tmpDir, Settings: append(sj, '\n'), GitConfig: []byte(gc),
-		Hook: []byte(remotehelper.HookScript), Plugin: plugin, Cage: exe, DataDir: dataDir, Owner: c.path, Cache: cache,
+		Hook: []byte(remotehelper.HookScript), Plugin: plugin, Cage: exe, TaskLookup: c.TaskLookup, DataDir: dataDir, Owner: c.path, Cache: cache,
 		Claude: claude, Args: args, Env: sortedEnv(env), Resources: c.Resources, Worktree: c.Worktree,
 	}, nil
 }
@@ -602,7 +621,7 @@ var (
 		"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
 		"GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "STATICCHECK_CACHE",
 		"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_TLS_REJECT_UNAUTHORIZED",
-		"BASH_ENV", "ENV", "GODEBUG",
+		"BASH_ENV", "ENV", "GODEBUG", TaskProxyEnv,
 	}
 	reservedPrefixes = []string{"GIT_", "GH_", "CLAUDE", "ANTHROPIC_", "DYLD_", "LD_", "SSH_", "OPENSSL_"}
 )

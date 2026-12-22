@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -77,7 +78,9 @@ func (a PlanAnswer) Plan() (state.Plan, error) {
 	return p, nil
 }
 
-// plannerTask is a task as the planner is told of it.
+// plannerTask is a task as the planner and the report are told of it. The
+// planner is given no body, which it reads with cage task show when it
+// needs it; the report is.
 type plannerTask struct {
 	Name      string   `json:"name"`
 	Title     string   `json:"title"`
@@ -87,34 +90,67 @@ type plannerTask struct {
 	Body      string   `json:"body,omitempty"`
 }
 
+// recentEnded is how many of the tasks that ended the planner is told of,
+// the latest first, besides those the others depend on.
+const recentEnded = 20
+
 // planMessage is what the planner is started with: the goals, and the
-// tasks, which it does not read itself. The
-// body of a task that has ended is left out: what it did is on main.
+// tasks, which it cannot read from the store itself. It stays about the
+// same size however many tasks have ended: every task that has not ended,
+// without its body; of the tasks that ended, only the latest few and those
+// a task that has not ended depends on, by name, title and state. The rest
+// the planner reads through its proxy (cage task show and cage task list).
 func planMessage(goals string, tasks []state.Task) (string, error) {
-	ts := []plannerTask{}
+	open, ended := []plannerTask{}, []plannerTask{}
+	needed := map[string]bool{}
 	for _, t := range tasks {
+		if t.State.Ended() {
+			continue
+		}
 		pt := plannerTask{Name: t.Name, Title: t.Title, State: string(t.State), Position: t.Position}
 		for _, d := range t.DependsOn {
 			pt.DependsOn = append(pt.DependsOn, d.Name)
+			needed[d.Name] = true
 		}
-		if !t.State.Ended() {
-			pt.Body = t.Body
-		}
-		ts = append(ts, pt)
+		open = append(open, pt)
 	}
-	var list strings.Builder
-	enc := json.NewEncoder(&list)
-	enc.SetEscapeHTML(false) // bodies are read by the planner, not a browser
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(ts); err != nil {
+	var done []state.Task
+	for _, t := range tasks {
+		if t.State.Ended() {
+			done = append(done, t)
+		}
+	}
+	// The latest first: an ended task is last updated when it ends.
+	slices.SortFunc(done, latestFirst)
+	for i, t := range done {
+		if i < recentEnded || needed[t.Name] {
+			ended = append(ended, plannerTask{Name: t.Name, Title: t.Title, State: string(t.State)})
+		}
+	}
+	list := func(ts []plannerTask) (string, error) {
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false) // titles are read by the planner, not a browser
+		enc.SetIndent("", "  ")
+		err := enc.Encode(ts)
+		return b.String(), err
+	}
+	openList, err := list(open)
+	if err != nil {
+		return "", err
+	}
+	endedList, err := list(ended)
+	if err != nil {
 		return "", err
 	}
 	return "You are started to plan the next tasks toward the goals below. The goals are the user's; the tasks are cage's, as the state store has them now (position is the place in the queue of a task that waits).\n\n" +
+		"The tasks are listed without their bodies, and of the tasks that ended only the latest few and those the others depend on. Read what you need, and only that, with cage task show NAME (a task's body, its question, when it ended) and cage task list --ended (with --since or --grep to narrow it) in your sandbox.\n\n" +
 		"Answer with one of:\n" +
 		"- stack: the next few tasks (a key of your own for each, which depends_on and order may name), and the new order of the tasks that wait (names, or keys of your new tasks);\n" +
 		"- wait: nothing to add now (say why in the report); you may still give a new order;\n" +
 		"- reached: the goals are reached.\n\n" +
-		"## Goals\n\n" + goals + "\n\n## Tasks\n\n```json\n" + list.String() + "```\n", nil
+		"## Goals\n\n" + goals + "\n\n## Tasks that have not ended\n\n```json\n" + openList + "```\n\n" +
+		fmt.Sprintf("## Tasks that ended (the latest %d, and those the tasks above depend on), the latest first\n\n```json\n", recentEnded) + endedList + "```\n", nil
 }
 
 // plannerTimeout bounds one planner's run.
@@ -219,8 +255,8 @@ func runReadOnly(ctx context.Context, self, config, repo, base, prompt, message,
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, plannerTimeout)
 	defer cancel()
-	// The message goes on stdin: it holds every task, and would outgrow
-	// what one argument may hold. claude takes stdin with -p.
+	// The message goes on stdin: it holds the tasks that have not ended,
+	// and could outgrow what one argument may hold. claude takes stdin with -p.
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", config, "--role", cfgpkg.PlannerRole, "--",
 		"--append-system-prompt", prompt, "--output-format", "json", "--json-schema", schema,
 		"-p", "Answer as cage's input with this message asks.")

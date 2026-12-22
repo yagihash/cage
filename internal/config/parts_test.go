@@ -249,12 +249,23 @@ func TestWritePartsWithAPlanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := agent.LoadConfig(ps.Planner)
-	if err != nil || a.Model != "m-plan" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" || len(a.Env) != 0 {
+	if err != nil || a.Model != "m-plan" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" || len(a.Env) != 0 || !a.TaskLookup {
 		t.Errorf("planner = %+v, %v", a, err)
 	}
+	// The planner reads the tasks through its proxy; no other role does.
 	p, err := proxy.LoadConfig(ps.Proxy)
-	if err != nil || p.Roles[PlannerRole].Listen != "127.0.0.1:18203" || p.Roles[PlannerRole].Policy != "cage-planner" {
+	if err != nil || p.Roles[PlannerRole].Listen != "127.0.0.1:18203" || p.Roles[PlannerRole].Policy != "cage-planner" || p.Roles[PlannerRole].Tasks != ps.Planner {
 		t.Errorf("proxy roles = %+v, %v", p.Roles, err)
+	}
+	for _, role := range []string{DeveloperRole, ReviewerRole} {
+		if p.Roles[role].Tasks != "" {
+			t.Errorf("the %s role's proxy answers the tasks", role)
+		}
+	}
+	for _, path := range []string{ps.Developer, ps.Reviewer} {
+		if c, err := agent.LoadConfig(path); err != nil || c.TaskLookup {
+			t.Errorf("%s has task_lookup (%v)", path, err)
+		}
 	}
 	dc, err := dispatch.LoadConfig(ps.Dispatch)
 	if err != nil || dc.Planner != ps.Planner || dc.Goals != filepath.Join(dir, Goals) || dc.PlannerPrompt != filepath.Join(dir, PlannerPrompt) {
