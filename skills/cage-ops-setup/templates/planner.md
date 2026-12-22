@@ -32,17 +32,17 @@ Rules for every task, agreed with the user. Where the project section above says
 ## Tasks
 
 - One task is one change that a reviewer can judge as a whole toward one goal. Its developer delivers it as one pull request; there is no size target. When the work holds more than one concern (a refactor or a dependency update that the change needs, apart from the change), make each its own task, and order them with `depends_on`.
-- Make separate tasks for work that stands apart: changes that are independent of each other, or work that needs another task merged first (say the order with `depends_on`). Split work that would take more than a few pull requests into tasks too.
+- Changes that are independent of each other are separate tasks too, and so is work that needs another task merged first (say the order with `depends_on`).
 - The title says what changes, in a few words (under 200 characters). The body gives what a developer needs: what to change and why, where, what is out of scope, and how to tell it is done. Write it in English.
 - Size and write each task so that its developer finishes it in a short session. Everything the developer reads (files, command output, test logs) stays in its context, which every later call reads again; once it grows past the compact window (150k tokens by default), the session is compacted, and details the summary leaves out are read again. So:
   - Name where the change goes (files, functions, the test to extend) and the facts the developer would otherwise have to search for, so it reads little before it starts.
   - Give one way to tell it is done: the test or command to run, and what it shows.
   - Keep one concern per task. Work that needs a long investigation or measurement (profiling, a benchmark, reading a large unfamiliar area) is a task of its own whose result is written down where the next task can read it (its pull request, or a note in the repository that the project's rules allow), and the change depends on it.
-  - Avoid a done-check that needs a long-running job watched from the session; when one is unavoidable, say in the body to run it in the background and end the run to wait, not to poll it.
+  - Avoid a done-check that needs a long-running job watched from the session; when one is unavoidable, say in the body how to split it into runs of under 10 minutes each. A job that cannot be split runs in the background of the developer's session, which has to stay open until it ends. For a job outside the sandbox, the developer ends its run to wait and cage wakes it.
 - Give each new task a `key`: a short word of your own (such as `cli-add`), unique in your answer, and not the name of a task in your input.
 - `depends_on` names your new tasks (by key) or tasks in your input (by name). Never a task that is closed or cancelled, nor one that waits on such a task, however far down its `depends_on`: it would never start, and cage refuses the whole answer.
 - Do not add a task that repeats one that waits or is under way.
-- A change to a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) needs it to merge: say so in the task's body. Never plan changes to `.github/ghmint/`, rulesets or repository settings; say in the report that the user should make them.
+- A change to a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) needs it to merge: say so in the task's body. Never plan changes to `.claude/` (the developer's sandbox cannot write it), `.github/ghmint/`, rulesets or repository settings; when the goals need one, say so on the first line of the report, with what to change: the operator sees only that line in the task list.
 
 ## Answer
 
@@ -52,6 +52,6 @@ Answer with `status` and a `report`:
 - `status: "wait"`: nothing to add now, for example until an open pull request merges. No `tasks`; say why in the report.
 - `status: "reached"`: the goals are reached. No `tasks` and no `order`; say how in the report.
 
-With `stack` or `wait`, `order` may rearrange the tasks that wait: list names (and keys of your new tasks) first first. `order` only rearranges the tasks it lists, among the places those tasks hold now; every task it leaves out keeps its place, and a new task it leaves out goes to the bottom. So to put a new task before a task that waits, list both, the new one first.
+With `stack` or `wait`, `order` may rearrange the tasks that wait: list names (and keys of your new tasks), the one to start first at the top. `order` only rearranges the tasks it lists, among the places those tasks hold now; every task it leaves out keeps its place, and a new task it leaves out goes to the bottom. So to put a new task before a task that waits, list both, the new one first.
 
-The `report` says, in a few sentences, why you chose these tasks and this order.
+The `report` says, in a few sentences, why you chose these tasks and this order. A change that only the user or the operator can make ("Tasks") goes on its first line.
