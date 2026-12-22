@@ -123,7 +123,7 @@ repositories: [<owner>/<repo>]       # exactly one, for now
 claude: ~/.local/bin/claude          # Claude Code itself (see below)
 github: {user: ..., apps: ...}       # as defaults in cages.yaml
 developer: {port: 18201, model: sonnet, parallel: 1}   # parallel: 0 stops new tasks from starting
-                                     # each role may add resources: {qos: background, io: throttle} and compact_window: 200000 (see below)
+                                     # each role may add resources: {qos: background, io: throttle}, compact_window: 200000 and effort: high (see below)
 reviewer:  {port: 18202, model: opus,   parallel: 1}
 allow_read: [~/.config/some-tool]    # optional: more directories or files the agents may read
 go_mod_cache: ~/.cache/cage-practice/gomod  # optional: a Go module cache the agents read modules from before the network
@@ -141,6 +141,7 @@ operator: {approve: true}            # optional: the operator reviews cage's pul
 
 - Ports differ between projects that run at the same time.
 - `model` is passed to `claude --model`: an alias (`fable`, `opus`, `sonnet`) follows the latest model; a full model name stays fixed.
+- `effort` (on `developer`, `reviewer` and `planner`) is passed to `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. A higher level thinks and checks more, and uses more tokens and time. Without it, Claude Code uses its own default for the model (`medium` on Opus 5.6 and Sonnet 5.6). A level the model does not have runs as the highest one below it. The progress report's judgment runs with the planner's.
 - `claude` is the path of Claude Code itself. Without it, cage looks `claude` up on PATH, and that may find a wrapper (a terminal's shim, for example) that looks for the real claude on PATH again and fails inside the sandbox. `type -a claude` lists every `claude` on PATH.
 - `allow_read` lists directories (with everything under them) or files that every agent of the project may read in the sandbox, read only. Each is absolute or starts with `~/`. `~/.local/share/mise/installs/jactionlint` is always included, and its `latest` is on the agents' PATH, so the agents run the jactionlint the user installed with mise. An entry that would open the home directory, a temp directory or cage's own files is refused when the agent starts.
 - `go_mod_cache` is a Go module cache (a `GOMODCACHE` you filled, for example with `go mod download` in the repository) that the developer's and the reviewer's go commands read modules from before the network. cage adds it to `allow_read`, read only, and sets `GOPROXY` to its `cache/download`, then `https://proxy.golang.org,direct`: a module it lacks still comes from the network. Each task still has its own module cache, into which the go command extracts what it uses, so a task never changes what another builds. It must have `cache/download` when `cage up` starts, and `env`, `developer.env` and `reviewer.env` may not set `GOPROXY` beside it. Two limits: the cache's version lists answer for the modules it has, so `go get -u` or `@latest` finds no version newer than the cache's (an agent that updates dependencies runs that command with `GOPROXY=https://proxy.golang.org,direct`); and modules matched by `GOPRIVATE` or `GONOPROXY` skip `GOPROXY`, so the cache is not read for them.

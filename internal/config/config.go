@@ -198,6 +198,9 @@ type Planner struct {
 	Port int `yaml:"port"`
 	// Model is passed to claude as --model. Empty means claude's default.
 	Model string `yaml:"model"`
+	// Effort is passed to claude as --effort (agent.Efforts). Empty means
+	// claude's default for the model.
+	Effort string `yaml:"effort"`
 	// Resources is as in Agents.
 	Resources agent.Resources `yaml:"resources"`
 }
@@ -209,6 +212,9 @@ type Agents struct {
 	Port int `yaml:"port"`
 	// Model is passed to claude as --model. Empty means claude's default.
 	Model string `yaml:"model"`
+	// Effort is passed to claude as --effort (agent.Efforts). Empty means
+	// claude's default for the model.
+	Effort string `yaml:"effort"`
 	// Parallel is how many agents of the role run at once. Nil means the
 	// part's default.
 	Parallel *int `yaml:"parallel"`
@@ -343,6 +349,9 @@ func (w *Workspace) validate() error {
 		if err := r.a.Resources.Check(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %s.%w", ProjectFile, r.role, err))
 		}
+		if err := agent.CheckEffort(r.a.Effort); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s.%w", ProjectFile, r.role, err))
+		}
 	}
 	if err := agent.CheckEnv(p.Env); err != nil {
 		errs = append(errs, fmt.Errorf("%s: env: %w", ProjectFile, err))
@@ -352,6 +361,9 @@ func (w *Workspace) validate() error {
 	}
 	if p.Planner != nil {
 		if err := p.Planner.Resources.Check(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: planner.%w", ProjectFile, err))
+		}
+		if err := agent.CheckEffort(p.Planner.Effort); err != nil {
 			errs = append(errs, fmt.Errorf("%s: planner.%w", ProjectFile, err))
 		}
 	}

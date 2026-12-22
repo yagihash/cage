@@ -44,6 +44,9 @@ type Config struct {
 	Claude string `yaml:"claude"`
 	// Model is passed as --model when set.
 	Model string `yaml:"model"`
+	// Effort is passed as --effort when set: one of Efforts. Empty leaves
+	// it to claude, whose default depends on the model.
+	Effort string `yaml:"effort"`
 	// CompactWindow is the context size, in tokens, at which Claude Code
 	// compacts the agent's session (its autoCompactWindow setting): a
 	// session resumed again and again otherwise grows to about 367k
@@ -134,6 +137,9 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	var errs []error
+	if err := CheckEffort(c.Effort); err != nil {
+		errs = append(errs, err)
+	}
 	if c.CompactWindow != 0 && c.CompactWindow < MinCompactWindow {
 		errs = append(errs, fmt.Errorf("compact_window %d is below %d, the least Claude Code takes", c.CompactWindow, MinCompactWindow))
 	}
@@ -574,6 +580,9 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 	if c.Model != "" {
 		args = append(args, "--model", c.Model)
 	}
+	if c.Effort != "" {
+		args = append(args, "--effort", c.Effort)
+	}
 	args = append(args, extra...)
 
 	u, err := user.Current()
@@ -867,6 +876,17 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
+}
+
+// Efforts are the levels claude --effort takes, the least first.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// CheckEffort checks an effort setting; "" is claude's default.
+func CheckEffort(e string) error {
+	if e == "" || slices.Contains(Efforts, e) {
+		return nil
+	}
+	return fmt.Errorf("effort %q must be one of %s", e, strings.Join(Efforts, ", "))
 }
 
 // DefaultCompactWindow is the compact window of an agent whose

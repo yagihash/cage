@@ -35,7 +35,7 @@ func writePrompts(t *testing.T, dir string, files ...string) {
 // roles after the defaults; env goes to both, under a role's own.
 func TestWriteParts(t *testing.T) {
 	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nclaude: ~/bin/claude\nallow_read: [~/tools, /opt/x/tool.conf]\nenv: {A: project, B: project, V: \"3.10\"}\n"+
-		"developer: {port: 18201, model: m-dev, parallel: 3, env: {B: dev}}\nreviewer: {port: 18202, model: m-review, parallel: 2}\n"+who)
+		"developer: {port: 18201, model: m-dev, effort: high, parallel: 3, env: {B: dev}}\nreviewer: {port: 18202, model: m-review, parallel: 2}\n"+who)
 	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt, GatePolicy)
 	w, err := Load(dir)
 	if err != nil {
@@ -74,14 +74,14 @@ func TestWriteParts(t *testing.T) {
 		t.Errorf("proxy = %+v", p)
 	}
 
-	for _, tt := range []struct{ path, model, worktree, b string }{
-		{ps.Developer, "m-dev", "dev", "dev"}, {ps.Reviewer, "m-review", "review", "project"},
+	for _, tt := range []struct{ path, model, effort, worktree, b string }{
+		{ps.Developer, "m-dev", "high", "dev", "dev"}, {ps.Reviewer, "m-review", "", "review", "project"},
 	} {
 		a, err := agent.LoadConfig(tt.path)
 		if err != nil {
 			t.Fatalf("agent: %v", err)
 		}
-		if a.Proxy != ps.Proxy || a.Model != tt.model || a.Claude != filepath.Join(home, "bin", "claude") ||
+		if a.Proxy != ps.Proxy || a.Model != tt.model || a.Effort != tt.effort || a.Claude != filepath.Join(home, "bin", "claude") ||
 			a.DataDir != l.Base || a.Worktree != filepath.Join(l.Worktrees(), tt.worktree) ||
 			a.Tasks.Repository != "yagihash/rivus" || a.Tasks.Base != base ||
 			strings.Join(a.AllowRead, " ") != strings.Join([]string{filepath.Join(base, ".git", "objects"),
@@ -229,7 +229,7 @@ func TestWritePartsReplaces(t *testing.T) {
 // configuration and its role on the proxy, and needs its prompt; without
 // one, neither is written.
 func TestWritePartsWithAPlanner(t *testing.T) {
-	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18203, model: m-plan}\nenv: {A: x}\n"+agents)
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18203, model: m-plan, effort: low}\nenv: {A: x}\n"+agents)
 	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
 	w, err := Load(dir)
 	if err != nil {
@@ -249,7 +249,7 @@ func TestWritePartsWithAPlanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := agent.LoadConfig(ps.Planner)
-	if err != nil || a.Model != "m-plan" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" || len(a.Env) != 0 || !a.TaskLookup {
+	if err != nil || a.Model != "m-plan" || a.Effort != "low" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" || len(a.Env) != 0 || !a.TaskLookup {
 		t.Errorf("planner = %+v, %v", a, err)
 	}
 	// The planner reads the tasks through its proxy; no other role does.
