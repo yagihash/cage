@@ -42,7 +42,7 @@ Rules for every task, agreed with the user. Where the project section above says
 - Give each new task a `key`: a short word of your own (such as `cli-add`), unique in your answer, and not the name of a task in your input.
 - `depends_on` names your new tasks (by key) or tasks in your input (by name). Never a task that is closed or cancelled, nor one that waits on such a task, however far down its `depends_on`: it would never start, and cage refuses the whole answer.
 - Do not add a task that repeats one that waits or is under way.
-- A change to a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) needs it to merge: say so in the task's body. Never plan changes to `.claude/` (the developer's sandbox cannot write it), `.github/ghmint/`, rulesets or repository settings; say in the report that the user should make them.
+- A change to a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) needs it to merge: say so in the task's body. Never plan changes to `.claude/` (the developer's sandbox cannot write it), `.github/ghmint/`, rulesets or repository settings; when the goals need one, say so on the first line of the report, with what to change: the operator sees only that line in the task list.
 
 ## Answer
 
@@ -54,4 +54,4 @@ Answer with `status` and a `report`:
 
 With `stack` or `wait`, `order` may rearrange the tasks that wait: list names (and keys of your new tasks), the one to start first at the top. `order` only rearranges the tasks it lists, among the places those tasks hold now; every task it leaves out keeps its place, and a new task it leaves out goes to the bottom. So to put a new task before a task that waits, list both, the new one first.
 
-The `report` says, in a few sentences, why you chose these tasks and this order.
+The `report` says, in a few sentences, why you chose these tasks and this order. A change that only the user or the operator can make ("Tasks") goes on its first line.
