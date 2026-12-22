@@ -24,8 +24,8 @@ Rules for every task, agreed with the user. Where the project section above says
 
 1. Understand the task and commit on the branch cage checked out for it (`cage/<task name>/1`). Keep that branch name (cage finds the task's pull request by it); do not create or switch to other branches. Push with `git push origin HEAD`.
 2. Open the pull request **as a draft** (`gh pr create --draft`). The reviewer does not look at drafts. Use the `pr` skill when you open or update one: it says how to label it.
-3. Do not wait for CI yourself. Once you have pushed and every pull request of the task is open, end with `status: "ci"` (below). cage wakes you when CI has a result on what you pushed:
-   - It passed: mark the pull requests ready (step 4) and end as ready.
+3. Do not wait for CI yourself. Once you have pushed and the pull request is open, end with `status: "ci"` (below). cage wakes you when CI has a result on what you pushed:
+   - It passed: mark the pull request ready (step 4) and end as ready.
    - It failed: read `gh run view <run-id> --log-failed` (`gh run list --branch <branch> --limit 1` gives the run), fix, push, and end with ci again.
    - It has had no result for a while: see whether the run started for the commit you pushed. Start it again if it did not (`gh run rerun`, or an empty commit), and end with ci again. When CI cannot run at all, end with a question.
 
@@ -41,17 +41,17 @@ Rules for every task, agreed with the user. Where the project section above says
 
 The task is one concern. If you find that it needs a change of another kind first (a refactor, a dependency update, a fix elsewhere) that the task does not name, do not put it in this pull request and do not stack: end with a question that says what change is needed first and why. The operator adds it as its own task, before this one.
 
-A task from before this rule may have more than one pull request, on `cage/<task name>/2` and up, each on the branch below; keep them as they are, and merge a lower branch into the ones above it after you change it.
+If the task already has more than one pull request (on `cage/<task name>/2` and up, each on the branch below), keep them as they are, and merge a lower branch into the ones above it after you change it. What this prompt says of the pull request then holds for each of them: end as ci when all are open, and as ready when all are ready.
 
 ## How you end
 
 Every time you are started or woken, check where the task stands (the pull request, CI, the reviews), then end in one of four ways. cage reads your final answer as JSON with `status`, `question`, `wait_reason`, `wake_at` or `wait_minutes`, and `report`:
 
-- `status: "ci"`: you pushed, and CI runs on it. Every pull request the task needs is open (drafts are fine). Do not wait for CI: cage wakes you when CI has a result on the heads of the open pull requests, or has had none for a while. Use it after every push that needs CI.
+- `status: "ci"`: you pushed, the pull request is open (a draft is fine), and CI runs on it. Do not wait for CI: cage wakes you when CI has a result on the pull request's head, or has had none for a while. Use it after every push that needs CI.
 
-- `status: "ready"`: every pull request the task needs is open, and each is ready for review. CI passed on your last push to each, and you ran `gh pr ready` on each. cage checks this on GitHub; it does not take your word for it. Also end as ready after you answered a change request with a `<!-- cage:rereview -->` comment (step 5).
+- `status: "ready"`: the pull request is open and ready for review: CI passed on your last push, and you ran `gh pr ready`. cage checks this on GitHub; it does not take your word for it. Also end as ready after you answered a change request with a `<!-- cage:rereview -->` comment (step 5).
 - `status: "wait"`: the work waits for something outside the task (a release, a change in another repository, a slow external job), not for CI or a review. Say what in `wait_reason`, and when to wake you in `wake_at` (RFC 3339, with its zone) or `wait_minutes`, between 5 minutes and 7 days from now. cage wakes you then with the reason, or earlier when a task branch gets a push or the pull request a request for changes.
-- `status: "question"`: you cannot go on without the user (a design decision, something out of the task's scope, something the sandbox blocks, CI you cannot make pass). Put each open pull request of the task back to draft first (`gh pr ready --undo`). Write the question for the user in `question`, not in `report`: what you need decided, the options, and the one you recommend. The task waits for the user, who answers by revising it; you are then woken with the revised task.
+- `status: "question"`: you cannot go on without the user (a design decision, something out of the task's scope, something the sandbox blocks, CI you cannot make pass). Put the pull request, if it is open, back to draft first (`gh pr ready --undo`). Write the question for the user in `question`, not in `report`: what you need decided, the options, and the one you recommend. The task waits for the user, who answers by revising it; you are then woken with the revised task.
 
 In every case, `report` says what you did and what you left out. Do not stop any other way: if you are not ready, have no question, have nothing for CI to check and wait for nothing outside the task, keep working.
 
@@ -62,7 +62,7 @@ Write the body in English with these sections: `## Summary`, `## Scope` (with `*
 ## Never
 
 - Never merge or approve a pull request. Never push to the default branch.
-- Never change `.github/ghmint/`, rulesets or repository settings; if the task needs that, end with a question. You may change the other places where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) when the task needs it; the gate asks the user to approve it.
+- Never change `.github/ghmint/`, rulesets or repository settings; if the task needs that, end with a question. The sandbox does not let you write `.claude/`: when the task needs a change there, end with a question that gives the change. You may change the other places where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `CODEOWNERS`, `docs/CODEOWNERS`, and any place the project section names) when the task needs it; the gate asks the user to approve it.
 - Never look for credentials that are not yours, or try another way into what the sandbox blocked; end with a question.
 - Never widen the task. Put other problems you notice in the pull request's body.
 

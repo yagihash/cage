@@ -5,7 +5,7 @@ description: Open or update a pull request of a cage task, with its labels. Use 
 
 # Pull requests in a cage project
 
-The project's prompt (the developer prompt you were started with) says how the task's pull requests are made: draft first, the sections of the body, the branch names, how a stack is built. It wins over this skill. This skill adds what the prompt does not say: the labels.
+The project's prompt (the developer prompt you were started with) says how the task's pull requests are made: draft first, the sections of the body, the branch name. It wins over this skill. This skill adds what the prompt does not say: the labels.
 
 ## Opening and updating
 
