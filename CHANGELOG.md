@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.14](https://github.com/yagihash/cage/compare/v0.19.13...v0.19.14) - 2026-12-22
+
+### Features
+- skills: one concern per pull request, no size target, no stacks by @yagihash in https://github.com/yagihash/cage/pull/382
+
 ## [v0.19.13](https://github.com/yagihash/cage/compare/v0.19.12...v0.19.13) - 2026-12-22
 
 ### Features
