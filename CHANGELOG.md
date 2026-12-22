@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.13](https://github.com/yagihash/cage/compare/v0.19.12...v0.19.13) - 2026-12-22
+
+### Features
+- skills: ask the user with AskUserQuestion, once by @yagihash in https://github.com/yagihash/cage/pull/380
+
 ## [v0.19.12](https://github.com/yagihash/cage/compare/v0.19.11...v0.19.12) - 2026-12-21
 
 ### Features
