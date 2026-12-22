@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.19.15](https://github.com/yagihash/cage/compare/v0.19.14...v0.19.15) - 2026-12-22
+
+### Features
+- planner: fixed-size input; read task bodies through its proxy by @yagihash in https://github.com/yagihash/cage/pull/384
+### Bug Fixes
+- skills: make the prompts agree with each other and with cage by @yagihash in https://github.com/yagihash/cage/pull/385
+
 ## [v0.19.14](https://github.com/yagihash/cage/compare/v0.19.13...v0.19.14) - 2026-12-22
 
 ### Features
