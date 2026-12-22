@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.19.16](https://github.com/yagihash/cage/compare/v0.19.15...v0.19.16) - 2026-12-22
+
+### Features
+- agent: choose each role's effort in cage.yaml by @yagihash in https://github.com/yagihash/cage/pull/387
+
 ## [v0.19.15](https://github.com/yagihash/cage/compare/v0.19.14...v0.19.15) - 2026-12-22
 
 ### Features
