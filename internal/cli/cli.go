@@ -256,8 +256,7 @@ func Main(ctx context.Context, args []string, env Env) int {
 	}
 	name := args[1]
 	if name == completeCommand {
-		runComplete(ctx, env, args[2:])
-		return 0
+		return runComplete(ctx, env, args[2:])
 	}
 	cmd, ok := commands[name]
 	if !ok {
