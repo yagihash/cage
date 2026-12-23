@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.19.17](https://github.com/yagihash/cage/compare/v0.19.16...v0.19.17) - 2026-12-23
+
+### Features
+- skills: say what to commit and how to fill in a template in the pr skill by @yagihash in https://github.com/yagihash/cage/pull/392
+### Bug Fixes
+- completion: offer the missing values, and only names a command takes by @yagihash in https://github.com/yagihash/cage/pull/389
+### Dependencies
+- fix(deps): update module github.com/charmbracelet/x/ansi to v0.12.1 by @renovate[bot] in https://github.com/yagihash/cage/pull/390
+
 ## [v0.19.16](https://github.com/yagihash/cage/compare/v0.19.15...v0.19.16) - 2026-12-22
 
 ### Features
