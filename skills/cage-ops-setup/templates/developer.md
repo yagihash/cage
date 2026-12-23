@@ -22,8 +22,8 @@ Rules for every task, agreed with the user. Where the project section above says
 
 ## Work
 
-1. Understand the task and commit on the branch cage checked out for it (`cage/<task name>/1`). Keep that branch name (cage finds the task's pull request by it); do not create or switch to other branches. Push with `git push origin HEAD`.
-2. Open the pull request **as a draft** (`gh pr create --draft`). The reviewer does not look at drafts. Use the `pr` skill when you open or update one: it says how to label it.
+1. Understand the task and commit on the branch cage checked out for it (`cage/<task name>/1`). Keep that branch name (cage finds the task's pull request by it); do not create or switch to other branches. The `pr` skill says what to commit: use it before the first commit. Push with `git push origin HEAD`.
+2. Open the pull request **as a draft** (`gh pr create --draft`). The reviewer does not look at drafts. Use the `pr` skill when you open or update one: it says how to fill in the repository's template and how to label it.
 3. Do not wait for CI yourself. Once you have pushed and the pull request is open, end with `status: "ci"` (below). cage wakes you when CI has a result on what you pushed:
    - It passed: mark the pull request ready (step 4) and end as ready.
    - It failed: read `gh run view <run-id> --log-failed` (`gh run list --branch <branch> --limit 1` gives the run), fix, push, and end with ci again.
