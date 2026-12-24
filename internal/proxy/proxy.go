@@ -271,6 +271,12 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 		if s.refuseUpgrade(w, r, "https", target) {
 			return
 		}
+		if reason := s.GitHub.refusal(r, target, RoleFrom(r.Context())); reason != "" {
+			s.log().Warn("refused a request", "role", RoleFrom(r.Context()), "target", target, "reason", reason)
+			s.logRefused(r, "https", target, http.StatusForbidden, reason)
+			http.Error(w, "cage proxy: this request is not relayed to GitHub: "+reason, http.StatusForbidden)
+			return
+		}
 		r = r.WithContext(withSentToken(r.Context()))
 		if err := s.GitHub.addCredentials(r, target, RoleFrom(r.Context())); err != nil {
 			if errors.Is(err, context.Canceled) {

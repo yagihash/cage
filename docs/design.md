@@ -216,8 +216,8 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する。
 - アクセスログは JSON Lines で出力する。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
 - GitHub が役割のレート制限（二次的な制限も含む）を使い切ったと答えたら、proxy は `up.log` に WARN を出す。役割、resource、いつまで続くかを書き、同じ制限はリセットまで 1 回だけにする。エージェントには 403 か 429 しか見えず、ユーザーにはタスクが遅いだけに見えるからである。
-- GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
-- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`）。役割のない `listen` のポートの通信には、トークンを差し込まない。
+- GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。差し込んだトークンを取り消す `/installation/token` と、送ったヘッダーを返しうる TRACE は、GitHub に送らず 403 で断る（トークンは、同じ役割の全エージェントで共有する）。
+- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`）。役割のない `listen` のポートの通信には、トークンを差し込まない。区別はポートだけで、接続してきた相手は確かめない。この Mac の loopback に接続できるほかのユーザーやコンテナは、その役割のトークンを使えるので、信頼できるものだけを動かす。
 
 ### ポリシーの層
 
