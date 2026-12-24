@@ -53,18 +53,20 @@ func TestWaits(t *testing.T) {
 		pr   gate.PullRequest
 		want bool
 	}{
-		"ready":                    {ready, true},
-		"a draft":                  {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Draft: true}, false},
-		"CI not passed":            {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen}, false},
-		"merged":                   {gate.PullRequest{HeadSHA: "h", CIOK: true, State: gate.StateMerged}, false},
-		"closed":                   {gate.PullRequest{HeadSHA: "h", CIOK: true, State: gate.StateClosed}, false},
-		"state not read":           {gate.PullRequest{HeadSHA: "h", CIOK: true}, false},
-		"approved":                 {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "h"}}}, false},
-		"changes requested":        {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "h"}}}, false},
-		"only commented":           {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "COMMENTED", CommitID: "h"}}}, true},
-		"dismissed":                {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "DISMISSED", CommitID: "h"}}}, true},
-		"reviewed an older head":   {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}}, true},
-		"reviewed by someone else": {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: "yagihash", State: "APPROVED", CommitID: "h"}}}, true},
+		"ready":                  {ready, true},
+		"a draft":                {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Draft: true}, false},
+		"CI not passed":          {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen}, false},
+		"merged":                 {gate.PullRequest{HeadSHA: "h", CIOK: true, State: gate.StateMerged}, false},
+		"closed":                 {gate.PullRequest{HeadSHA: "h", CIOK: true, State: gate.StateClosed}, false},
+		"state not read":         {gate.PullRequest{HeadSHA: "h", CIOK: true}, false},
+		"approved":               {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "h"}}}, false},
+		"changes requested":      {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "CHANGES_REQUESTED", CommitID: "h"}}}, false},
+		"only commented":         {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "COMMENTED", CommitID: "h"}}}, true},
+		"dismissed":              {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "DISMISSED", CommitID: "h"}}}, true},
+		"reviewed an older head": {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED", CommitID: "old"}}}, true},
+		// A verdict from before the base was changed is on no commit.
+		"reviewed before the base changed": {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, BaseChanges: 1, Reviews: []gate.Review{{Login: reviewer, State: "APPROVED"}}}, true},
+		"reviewed by someone else":         {gate.PullRequest{HeadSHA: "h", State: gate.StateOpen, CIOK: true, Reviews: []gate.Review{{Login: "yagihash", State: "APPROVED", CommitID: "h"}}}, true},
 	} {
 		if got := Waits(c.pr, reviewer, developer); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
@@ -219,6 +221,20 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if strings.Contains(task, "git diff p01 HEAD") {
 		t.Errorf("a later review after the merge base moved is given the diff between the commits: %q", task)
+	}
+	// The previous verdict was made before the base was changed: it is on
+	// no commit, and all of the pull request is read again, also when the
+	// head is the same.
+	rebased := later
+	rebased.Base, rebased.Previous.CommitID = "main", ""
+	task = c.Task(rebased, nil)
+	for _, want := range []string{"before the base branch of the pull request was changed to main", "Review all of the pull request again", "gh pr diff 7", "fix the loop"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("a later review after a base change lacks %q: %q", want, task)
+		}
+	}
+	if strings.Contains(task, "git diff") || strings.Contains(task, "compare/") {
+		t.Errorf("a later review after a base change is given a diff between commits: %q", task)
 	}
 	later.Previous.State = "APPROVED"
 	if task := c.Task(later, nil); !strings.Contains(task, "git diff p01 HEAD") || strings.Contains(task, "<previous-review>") {

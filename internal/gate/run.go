@@ -37,9 +37,12 @@ type Runner struct {
 	// it writes the notice once per head. Nil tells nothing.
 	Notify func(ctx context.Context, repo string, pr PullRequest, d Decision)
 
-	// passed are the commits whose check this run of the gate set to a
-	// pass and has not taken back, by pull request (repo#n): see left.
+	// passed are the commits whose check the gate set to a pass and has
+	// not taken back, by pull request (repo#n): see left. With Records
+	// they are kept in the store too, and read from it once (loaded), so
+	// that a gate that starts again still knows them.
 	passed map[string]map[string]bool
+	loaded bool
 }
 
 // Run does rounds until ctx is done. A round that fails is logged, and the
@@ -115,17 +118,48 @@ func (r *Runner) Withdraw(ctx context.Context) error {
 type Records interface {
 	// GateRound starts a round and returns its number.
 	GateRound(ctx context.Context) (int64, error)
-	// GateSee records a pull request's head and the user's +1s in round,
-	// and reports whether one of them stands for the head.
-	GateSee(ctx context.Context, repo string, n int, head string, plusOnes []int64, round int64) (bool, error)
+	// GateSee records a pull request's head, its base and the user's +1s
+	// in round, and reports whether one of the +1s stands for the head,
+	// and whether the gate has seen the pull request with another base.
+	GateSee(ctx context.Context, repo string, n int, head, base string, plusOnes []int64, round int64) (stands, moved bool, err error)
+	// GatePassed records (pass) or forgets that the gate set the check of
+	// commit sha of pull request n to a pass; GatePasses returns the
+	// recorded commits of repo's pull requests.
+	GatePassed(ctx context.Context, repo string, n int, sha string, pass bool) error
+	GatePasses(ctx context.Context, repo string) (map[int][]string, error)
 	// GateForget drops the records of repo's pull requests not in open.
 	GateForget(ctx context.Context, repo string, open []int) error
 	// GateForgetRepos drops the records of the repositories not in keep.
 	GateForgetRepos(ctx context.Context, keep []string) error
 }
 
+// load reads the passes the gate recorded before, once.
+func (r *Runner) load(ctx context.Context) error {
+	if r.loaded || r.Records == nil || r.DryRun {
+		return nil
+	}
+	for _, repo := range r.Repositories {
+		passes, err := r.Records.GatePasses(ctx, repo)
+		if err != nil {
+			return err
+		}
+		for n, shas := range passes {
+			for _, sha := range shas {
+				r.keep(repo, n, sha)
+			}
+		}
+	}
+	r.loaded = true
+	return nil
+}
+
 // Round decides on every open pull request of every repository once.
 func (r *Runner) Round(ctx context.Context) error {
+	if err := r.load(ctx); err != nil {
+		// Without them a pass on a commit a pull request left would
+		// stand: nothing is decided (as without a round, below).
+		return fmt.Errorf("the gate's records: %w", err)
+	}
 	var round int64
 	if r.Records != nil && !r.DryRun { // a dry run writes nothing
 		n, err := r.Records.GateRound(ctx)
@@ -191,8 +225,14 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		// record cannot be written is not decided.
 		ids := pr.PlusOnes[strings.ToLower(r.Gate.who.User)]
 		pr.PlusOneLooked = true
-		if pr.PlusOne, err = r.Records.GateSee(ctx, repo, n, pr.HeadSHA, ids, round); err != nil {
+		var moved bool
+		if pr.PlusOne, moved, err = r.Records.GateSee(ctx, repo, n, pr.HeadSHA, pr.Base, ids, round); err != nil {
 			err = fmt.Errorf("the gate's records: %w", err) // not decided: see below
+		} else if moved && pr.BaseChanges == 0 {
+			// The gate saw the base change, and GitHub's timeline does
+			// not tell when: which reviews came before it cannot be
+			// told, so none can be counted.
+			err = errors.New("the base of the pull request changed, and its timeline does not say when")
 		}
 	}
 	if err == nil && r.Tasks != nil {
@@ -238,11 +278,23 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		fmt.Fprintln(r.Out)
 		return nil
 	}
+	if d.Pass {
+		// Recorded before it is reported: a pass the gate does not know
+		// of is one it never takes back.
+		if err := r.remember(ctx, repo, n, pr.HeadSHA, true); err != nil {
+			err = fmt.Errorf("the gate's records: %w", err)
+			return errors.Join(err, r.cannotDecide(ctx, repo, n, err))
+		}
+	}
 	changed, err := r.GitHub.Report(ctx, repo, pr.HeadSHA, d)
 	if err != nil {
 		return err
 	}
-	r.remember(repo, n, pr.HeadSHA, d.Pass)
+	if !d.Pass {
+		if err := r.remember(ctx, repo, n, pr.HeadSHA, false); err != nil {
+			r.Log.Warn("cannot forget a pass that was taken back", "repo", repo, "pr", n, "err", err)
+		}
+	}
 	if changed {
 		r.Log.Info("reported", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "pass", d.Pass, "missing", d.Missing)
 	}
@@ -261,13 +313,30 @@ const (
 func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
 
 // remember keeps, or drops, sha as a commit of pull request n whose check
-// the gate set to a pass.
-func (r *Runner) remember(repo string, n int, sha string, pass bool) {
+// the gate set to a pass, in the store first.
+func (r *Runner) remember(ctx context.Context, repo string, n int, sha string, pass bool) error {
 	key := pullKey(repo, n)
-	if !pass {
-		delete(r.passed[key], sha)
-		return
+	if pass == r.passed[key][sha] {
+		return nil
 	}
+	if r.Records != nil {
+		if err := r.Records.GatePassed(ctx, repo, n, sha, pass); err != nil {
+			return err
+		}
+	}
+	if pass {
+		r.keep(repo, n, sha)
+		return nil
+	}
+	delete(r.passed[key], sha)
+	if len(r.passed[key]) == 0 {
+		delete(r.passed, key)
+	}
+	return nil
+}
+
+func (r *Runner) keep(repo string, n int, sha string) {
+	key := pullKey(repo, n)
 	if r.passed == nil {
 		r.passed = map[string]map[string]bool{}
 	}
@@ -281,8 +350,7 @@ func (r *Runner) remember(repo string, n int, sha string, pass bool) {
 // passed, other than head: the check is a commit's, and GitHub would merge
 // a pull request whose head came back to such a commit (a force push)
 // before the gate's next round looked at it. A commit whose check cannot
-// be set is tried again next round. Only what this run of the gate passed
-// is known here; Withdraw sees to the head at start.
+// be set is tried again next round. Withdraw sees to the head at start.
 func (r *Runner) left(ctx context.Context, repo string, n int, head, why string) error {
 	key := pullKey(repo, n)
 	var errs []error
@@ -299,10 +367,9 @@ func (r *Runner) left(ctx context.Context, repo string, n int, head, why string)
 			continue
 		}
 		r.Log.Info("took the pass back", "repo", repo, "pr", n, "commit", short(sha), "why", why)
-		delete(r.passed[key], sha)
-	}
-	if len(r.passed[key]) == 0 {
-		delete(r.passed, key)
+		if err := r.remember(ctx, repo, n, sha, false); err != nil {
+			errs = append(errs, fmt.Errorf("forget the pass of %s: %w", short(sha), err))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -330,7 +397,11 @@ func (r *Runner) closed(ctx context.Context, repo string, open []int) error {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("%s: %w", key, err))
 		case state == StateMerged:
-			delete(r.passed, key)
+			for sha := range r.passed[key] {
+				if err := r.remember(ctx, repo, n, sha, false); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", key, err))
+				}
+			}
 		case state == StateClosed:
 			if err := r.left(ctx, repo, n, "", wasClosed); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", key, err))

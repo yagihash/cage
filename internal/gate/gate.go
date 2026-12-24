@@ -37,7 +37,9 @@ type Review struct {
 	Login string
 	// State is APPROVED, CHANGES_REQUESTED, COMMENTED or DISMISSED.
 	State string
-	// CommitID is the commit the review was made on.
+	// CommitID is the commit the review was made on; empty for a review
+	// made before the pull request's base was last changed, which is of
+	// another diff and so of no commit of what the pull request is now.
 	CommitID string
 	// ID is GitHub's review ID, which a dismissal names.
 	ID int64
@@ -50,7 +52,7 @@ type Talk struct {
 	// State is the review's state (APPROVED, CHANGES_REQUESTED,
 	// COMMENTED, DISMISSED), or empty for a comment.
 	State string
-	// CommitID is the commit a review was made on.
+	// CommitID is the commit a review was made on; empty as Review's is.
 	CommitID string
 	// Body is the review's or the comment's text.
 	Body string
@@ -103,10 +105,14 @@ type PullRequest struct {
 	// Changes are the same files with their sizes, one per changed file
 	// (a rename once), as listed at FilesAt. The gate refuses to decide
 	// when it holds fewer than ChangedFiles of them.
-	Changes    []FileChange
-	Reviews    []Review
-	Requests   []ReviewRequest
-	Dismissals []Dismissal
+	Changes []FileChange
+	Reviews []Review
+	// BaseChanges is how many times the base was changed, as the timeline
+	// says, and OldApprovals how many approvals were made before the last
+	// of them (they are on no commit: see Review.CommitID).
+	BaseChanges, OldApprovals int
+	Requests                  []ReviewRequest
+	Dismissals                []Dismissal
 	// Talk is the reviews and comments in the timeline, in order: what
 	// cage review reads to tell how the review is going. The
 	// gate does not decide on it.
@@ -437,6 +443,11 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 	}
 	if pr.PlusOne {
 		d.PlusOne, d.IgnoredStops = true, append([]Stop(nil), stops...)
+	}
+	if !d.Pass && pr.OldApprovals > 0 {
+		// Else the check would say that an approval is missing beside
+		// one that GitHub shows on the head.
+		d.Missing = append(d.Missing, fmt.Sprintf("the base was changed to %s after an approval: an approval made before the change is of another diff and does not count", pr.Base))
 	}
 	return d, nil
 }

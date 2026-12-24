@@ -398,7 +398,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 19
+const schemaVersion = 20
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form: a cage too old
@@ -838,6 +838,27 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			// has none; the dispatcher makes its first.
 			if _, err := tx.ExecContext(ctx, timersTable); err != nil {
 				return err
+			}
+		}
+		if v < 20 {
+			// Form 20 keeps, for the gate, the base branch each pull
+			// request was last seen with and whether it changed since
+			// the gate first saw it, and the commits whose check the gate
+			// set to a pass and has not taken back: a gate that starts
+			// again takes them back from the commits a pull request left.
+			for _, q := range []string{
+				"ALTER TABLE gate_pulls ADD COLUMN base TEXT NOT NULL DEFAULT ''",
+				"ALTER TABLE gate_pulls ADD COLUMN base_moved INTEGER NOT NULL DEFAULT 0",
+				`CREATE TABLE gate_passes (
+					repo   TEXT NOT NULL,
+					number INTEGER NOT NULL,
+					sha    TEXT NOT NULL,
+					PRIMARY KEY (repo, number, sha)
+				)`,
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
 			}
 		}
 		// Written only on an upgrade: a store opened at its form keeps who

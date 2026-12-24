@@ -36,7 +36,7 @@ func round(t *testing.T, s *Store) int64 {
 
 func see(t *testing.T, s *Store, head string, plusOnes []int64, r int64) bool {
 	t.Helper()
-	ok, err := s.GateSee(ctx, "o/R", 7, head, plusOnes, r)
+	ok, _, err := s.GateSee(ctx, "o/R", 7, head, "main", plusOnes, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestAPlusOneWithANewHeadStandsForNone(t *testing.T) {
 		t.Error("bound later")
 	}
 	// A pull request first seen with a +1 already on it.
-	if ok, err := s.GateSee(ctx, "o/r", 8, "c", []int64{3}, round(t, s)); err != nil || ok {
+	if ok, _, err := s.GateSee(ctx, "o/r", 8, "c", "main", []int64{3}, round(t, s)); err != nil || ok {
 		t.Errorf("stands %v, %v", ok, err)
 	}
 }
@@ -96,7 +96,7 @@ func TestGateRecordsLast(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
-	if ok, err := g.GateSee(ctx, "O/r", 7, "a", []int64{1}, round(t, g)); err != nil || !ok {
+	if ok, _, err := g.GateSee(ctx, "O/r", 7, "a", "main", []int64{1}, round(t, g)); err != nil || !ok {
 		t.Errorf("stands %v, %v", ok, err)
 	}
 }
@@ -147,7 +147,7 @@ func TestGateSeeTakesStartedRoundsOnly(t *testing.T) {
 	s, _ := gateStore(t)
 	r := round(t, s)
 	for _, bad := range []int64{0, r + 1} {
-		if _, err := s.GateSee(ctx, "o/r", 7, "a", nil, bad); err == nil {
+		if _, _, err := s.GateSee(ctx, "o/r", 7, "a", "main", nil, bad); err == nil {
 			t.Errorf("round %d taken", bad)
 		}
 	}
@@ -174,7 +174,7 @@ func TestGateForget(t *testing.T) {
 	s, _ := gateStore(t)
 	r := round(t, s)
 	for _, n := range []int{7, 8} {
-		if _, err := s.GateSee(ctx, "o/r", n, "a", []int64{int64(n)}, r); err != nil {
+		if _, _, err := s.GateSee(ctx, "o/r", n, "a", "main", []int64{int64(n)}, r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -195,7 +195,7 @@ func TestGateForgetRepos(t *testing.T) {
 	s, _ := gateStore(t)
 	r := round(t, s)
 	for _, repo := range []string{"o/a", "o/b"} {
-		if _, err := s.GateSee(ctx, repo, 1, "h", []int64{1}, r); err != nil {
+		if _, _, err := s.GateSee(ctx, repo, 1, "h", "main", []int64{1}, r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -243,5 +243,93 @@ func TestGateStopResults(t *testing.T) {
 	}
 	if err := s.GateRecordStop(ctx, StopResult{}); err == nil {
 		t.Error("a result with no name was kept")
+	}
+}
+
+// A +1 is of what the pull request would merge into the base it had: a
+// new base unbinds it as a new head does, and one first seen in the round
+// of the change is bound to nothing. The gate is told of the change from
+// then on.
+func TestANewBaseUnbindsThePlusOne(t *testing.T) {
+	s, _ := gateStore(t)
+	see := func(base string, ids []int64) (bool, bool) {
+		t.Helper()
+		ok, moved, err := s.GateSee(ctx, "o/r", 7, "a", base, ids, round(t, s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok, moved
+	}
+	see("stack", nil)
+	if ok, moved := see("stack", []int64{1}); !ok || moved {
+		t.Fatalf("before the change: stands %v, moved %v", ok, moved)
+	}
+	// The base changes, and a second +1 is first seen with it.
+	if ok, moved := see("main", []int64{1, 2}); ok || !moved {
+		t.Errorf("at the change: stands %v, moved %v", ok, moved)
+	}
+	if ok, moved := see("main", []int64{1, 2}); ok || !moved {
+		t.Errorf("after the change: stands %v, moved %v", ok, moved)
+	}
+	// A +1 given once the gate has seen the head with its new base stands.
+	if ok, moved := see("main", []int64{1, 2, 3}); !ok || !moved {
+		t.Errorf("a later +1: stands %v, moved %v", ok, moved)
+	}
+}
+
+// A record of an earlier form has no base: the first base it is given is
+// no change.
+func TestARecordWithoutABaseTakesTheFirst(t *testing.T) {
+	s, _ := gateStore(t)
+	if _, _, err := s.GateSee(ctx, "o/r", 7, "a", "", nil, round(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, moved, err := s.GateSee(ctx, "o/r", 7, "a", "main", []int64{1}, round(t, s)); err != nil || !ok || moved {
+		t.Errorf("the first base: stands %v, moved %v, err %v", ok, moved, err)
+	}
+	if _, moved, err := s.GateSee(ctx, "o/r", 7, "a", "other", nil, round(t, s)); err != nil || !moved {
+		t.Errorf("another base: moved %v, err %v", moved, err)
+	}
+}
+
+// The passes outlive the pull request's other records, until they are
+// forgotten one by one or the repository is no longer watched.
+func TestGatePassesAreKeptUntilForgotten(t *testing.T) {
+	s, _ := gateStore(t)
+	for _, p := range []struct {
+		n   int
+		sha string
+	}{{7, "a"}, {7, "b"}, {7, "a"}, {8, "c"}} {
+		if err := s.GatePassed(ctx, "O/r", p.n, p.sha, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.GatePassed(ctx, "x/y", 1, "z", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GateForget(ctx, "o/r", nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GatePasses(ctx, "o/R")
+	if err != nil || len(got) != 2 || len(got[7]) != 2 || got[7][0] != "a" || got[7][1] != "b" || got[8][0] != "c" {
+		t.Fatalf("passes = %v, err %v", got, err)
+	}
+	if err := s.GatePassed(ctx, "o/r", 7, "a", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GatePasses(ctx, "o/r"); len(got[7]) != 1 || got[7][0] != "b" {
+		t.Errorf("after one is forgotten: %v", got)
+	}
+	if err := s.GateForgetRepos(ctx, []string{"o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GatePasses(ctx, "x/y"); len(got) != 0 {
+		t.Errorf("a repository no longer watched keeps %v", got)
+	}
+	if got, _ := s.GatePasses(ctx, "o/r"); len(got) != 2 {
+		t.Errorf("the watched repository lost its passes: %v", got)
+	}
+	if err := s.GatePassed(ctx, "o/r", 7, "", true); err == nil {
+		t.Error("a pass of no commit was taken")
 	}
 }

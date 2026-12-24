@@ -24,6 +24,10 @@ type movingFake struct {
 	nextID int
 	// failOn refuses a new check run on this commit.
 	failOn string
+	// events is the pull request's timeline, and approvedAt when the
+	// reviewer's approval was submitted (RFC 3339).
+	events     []map[string]any
+	approvedAt string
 }
 
 func (f *movingFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +57,13 @@ func (f *movingFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// The reviewer approved every head.
-		json.NewEncoder(w).Encode([]map[string]any{{"id": 1, "user": map[string]any{"login": reviewer}, "state": "APPROVED", "commit_id": f.head}})
+		review := map[string]any{"id": 1, "user": map[string]any{"login": reviewer}, "state": "APPROVED", "commit_id": f.head}
+		if f.approvedAt != "" {
+			review["submitted_at"] = f.approvedAt
+		}
+		json.NewEncoder(w).Encode([]map[string]any{review})
+	case path == "/repos/o/r/issues/7/timeline" && r.URL.Query().Get("page") == "1" && f.events != nil:
+		json.NewEncoder(w).Encode(f.events)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/check-runs"):
 		sha := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/o/r/commits/"), "/check-runs")
 		var out []map[string]any
