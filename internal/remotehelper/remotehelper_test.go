@@ -546,6 +546,42 @@ func TestPushSendsTextInTheTree(t *testing.T) {
 	}
 }
 
+// The bounds on a tree's request count its content as it is sent: < > & are
+// one byte each, not six.
+func TestATreesContentIsSentAsLongAsItIsCounted(t *testing.T) {
+	text := strings.Repeat("<&>", 1000)
+	size, err := jsonSize(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := encode(map[string]any{"tree": []treeEntry{{Path: "a", Mode: "100644", Type: "blob", Content: &text}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > size+200 {
+		t.Errorf("the request has %d bytes for content counted as %d", len(b), size)
+	}
+}
+
+// JSON cannot hold a path that is not UTF-8: the push says so before it
+// sends any of the commit's files.
+func TestAPathThatIsNotUTF8IsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("bin.dat", "\xff\x00", 0o644) // would be a blob of its own
+	f.git("add", "-A")
+	// By the index alone: macOS makes no file of such a name.
+	f.git("update-index", "--add", "--cacheinfo", "100644,"+f.git("rev-parse", "HEAD:README")+",caf\xe9.txt")
+	f.git("commit", "-q", "-m", "latin1")
+	out, err := tryRun(f.work, f.env, "git", "push", "-u", "origin", "feat")
+	if err == nil || !strings.Contains(out, "is not UTF-8") || !strings.Contains(out, `caf\xe9.txt`) {
+		t.Errorf("err = %v\n%s", err, out)
+	}
+	if n := f.fake.count("POST /git/blobs") + f.fake.count("POST /git/trees"); n != 0 {
+		t.Errorf("%d requests were sent first", n)
+	}
+}
+
 // If GitHub wrote the content otherwise than it was sent, the files are
 // sent again one by one, and the push still makes the same tree.
 func TestPushFallsBackToBlobs(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -215,6 +214,13 @@ func (r *replayer) changes(ctx context.Context, parent, c string) ([]treeEntry, 
 	}
 	// -z: ":oldmode newmode oldsha newsha status\0path\0" per change.
 	fields := bytes.Split(bytes.TrimSuffix(raw, []byte{0}), []byte{0})
+	for i := 1; i < len(fields); i += 2 {
+		if !utf8.Valid(fields[i]) {
+			// JSON would turn the bytes into U+FFFD: another path. Said here,
+			// before any of the commit's files is sent.
+			return nil, fmt.Errorf("the path %q in %s is not UTF-8, which cage does not replay", fields[i], short(c))
+		}
+	}
 	// Deletions first: a commit built in several requests may turn a file
 	// into a directory or back, and the path must be gone before the
 	// request that adds the other.
@@ -262,13 +268,8 @@ func (r *replayer) changes(ctx context.Context, parent, c string) ([]treeEntry, 
 // jsonSize is the length of s as a request's JSON writes it: control
 // characters take six bytes each.
 func jsonSize(s string) (int, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(s); err != nil {
-		return 0, err
-	}
-	return buf.Len(), nil
+	b, err := encode(s)
+	return len(b), err
 }
 
 // blob creates the blob of path and checks that GitHub made it as want.
