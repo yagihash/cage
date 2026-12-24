@@ -283,9 +283,6 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
           filter-job: changes
-          filter-outputs: |
-            workflows
-            go
-            swift
-            licenses
-            release
+          # One line: the action reads the names from the first line only, so names on later lines would not be
+          # checked (a misspelled filter name would then skip its job with nobody told).
+          filter-outputs: workflows go swift licenses release
