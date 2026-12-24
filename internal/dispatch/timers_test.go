@@ -218,3 +218,36 @@ func TestANewHeadStartsTheRetriesAgain(t *testing.T) {
 		t.Errorf("timer after a new head %+v", tm)
 	}
 }
+
+// A store that an older cage used may still have the timer of its progress
+// report. It is removed when it comes due, once, and is no error; a dry run
+// leaves it.
+func TestAnOldReportTimerIsRemoved(t *testing.T) {
+	r := newRig(t, 2)
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	r.d.Now = func() time.Time { return now }
+	if _, err := r.store.SetTimer(ctx, state.Timer{Kind: "report", Due: now.Add(time.Hour), Every: 6 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	r.round(t)
+	if _, ok, _ := r.store.TimerOf(ctx, "report", ""); !ok {
+		t.Error("removed before it was due")
+	}
+	now = now.Add(time.Hour)
+	r.d.DryRun = true
+	r.round(t)
+	r.d.DryRun = false
+	if _, ok, _ := r.store.TimerOf(ctx, "report", ""); !ok {
+		t.Error("a dry run removed it")
+	}
+	r.round(t)
+	if tm, ok, err := r.store.TimerOf(ctx, "report", ""); ok || err != nil {
+		t.Errorf("timer %+v %v, %v: want it gone", tm, ok, err)
+	}
+	if r.d.timersLeft || strings.Contains(r.logs.String(), "level=WARN") || strings.Contains(r.logs.String(), "level=ERROR") {
+		t.Errorf("left %v, logs:\n%s", r.d.timersLeft, r.logs)
+	}
+	if wait := r.d.waitFor(ctx, time.Minute); wait != time.Minute {
+		t.Errorf("the next round is in %s, want the interval", wait)
+	}
+}

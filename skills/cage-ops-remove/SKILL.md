@@ -87,14 +87,14 @@ In the cages repository, open a pull request (the operator does so without askin
 - `cages.yaml`: it is shared by every project, so keep it as it is while another `*/cage.yaml` exists. When the project was the last one and the user is done with cage, ask whether to remove `cages.yaml`, `.pages/` (the JWKS) and the installed cage skills (`gh skill`'s pins); recommend keeping `cages.yaml` and `.pages/` (the machine's key and the issuer still hold for the next project) and removing only what names the project.
 - Anything else that names the project (a README, a pin file): list it, and change it only with the user's yes.
 
-This does not wait for the pull requests above, but do the reads of steps 6 and 7 that need the project directory (`cage task list`, `cage project info`, `report:` in `cage.yaml`) before it is merged and pulled.
+This does not wait for the pull requests above, but do the reads of steps 6 and 7 that need the project directory (`cage task list`, `cage project info`) before it is merged and pulled.
 
 ## 6. What only the user can do
 
 Tell the user, in one list at the end, what is left for them (offer each; do not do it):
 
 - **GitHub Apps**: remove the target repository from the Apps' installations (developer, reviewer, gate, and ghmint's default App if only cage used it for the planner). An App that still serves another project stays installed there. Delete an App only when no project uses it.
-- **The progress report's issue** (only with `report:` in cage.yaml; with no project, look for a pinned issue titled `cage progress report: ...`): unpin it and close it. Its title is `cage progress report: <project>` unless `report.title` says another.
+- **An old progress report's issue**: an older cage could write a progress report into a pinned issue, which nothing updates any more. Look for an open issue by the developer App (`gh issue list -R <owner>/<name> --search "author:app/<developer App's slug>"`; its title is `cage progress report: <project>` unless `report.title` in an earlier `cage.yaml` said another); if there is one, unpin it and close it.
 - **Event subscriptions**: dispatch deletes each when its pull request closes, and they end after 24 hours. Check `gh event subscription list` and delete what is left with `gh event subscription delete ID`.
 - **Branches**: the `cage/*` branches that closed or merged pull requests left (`gh api repos/<owner>/<name>/branches --paginate -q '.[].name | select(startswith("cage/"))'` lists them).
 - **Runtime data** (with a project, or one that was removed before): `~/.local/share/cage/projects/<project>/` (the store, the logs, the base clone, the worktrees) holds the project's history; delete it by hand when it is no longer wanted. cage never deletes it, and neither do you.

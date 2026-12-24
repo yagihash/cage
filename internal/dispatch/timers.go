@@ -23,6 +23,10 @@ const KindReviewRetry = "review_retry"
 // retry; after the last, the task waits for the user as it did before.
 var ReviewRetryDelays = []time.Duration{30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour}
 
+// kindReport is the repeating timer of the progress report, which cage no
+// longer makes. A store that an older cage used may still have it.
+const kindReport = "report"
+
 // minTimerWait is the least Run waits for a timer: one that cannot be
 // handled stays due, and is not tried in a loop.
 const minTimerWait = 10 * time.Second
@@ -50,8 +54,8 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 		switch tm.Kind {
 		case KindReviewRetry:
 			err = d.fireReviewRetry(ctx, tm)
-		case KindReport:
-			err = d.fireReport(ctx, tm)
+		case kindReport:
+			err = d.dropReport(ctx)
 		case KindWake:
 			err = d.fireWake(ctx, tm)
 		case KindUsageProbe:
@@ -71,6 +75,16 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// dropReport removes the timer an older cage left for the progress report,
+// so that it is not due, and logged, again at every round.
+func (d *Dispatcher) dropReport(ctx context.Context) error {
+	if d.DryRun {
+		d.Log.Info("would remove the timer of the progress report, which cage no longer makes")
+		return nil
+	}
+	return d.Store.DropTimers(ctx, "", kindReport)
 }
 
 // fireReviewRetry retries the reviewer of a review_stuck task.

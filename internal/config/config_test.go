@@ -86,9 +86,8 @@ func TestLoadErrors(t *testing.T) {
 		{"same ports", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ndeveloper: {port: 18201}\nreviewer: {port: 18201}\n" + who, "must differ"},
 		{"planner on a role's port", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18202}\n" + agents, "planner.port must differ"},
 		{"planner without a port", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {model: m}\n" + agents, "planner.port 0"},
-		{"report without a planner", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nreport: {interval: 6h}\n" + agents, "report needs a planner"},
-		{"report too often", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18203}\nreport: {interval: 1m}\n" + agents, "report.interval"},
-		{"report in a bad repository", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nplanner: {port: 18203}\nreport: {interval: 6h, repository: rivus}\n" + agents, "report.repository"},
+		// An older cage's progress report: the error names the key to delete, and its line.
+		{"report, which cage no longer has", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nreport: {interval: 6h}\n" + agents, "[3:1] unknown field \"report\""},
 		{"relative allow_read", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nallow_read: [tools]\n" + agents, "must be absolute or start with ~/"},
 		{"the home in allow_read", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nallow_read: [~/]\n" + agents, "would open the home"},
 		{"small compact_window", validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n" + strings.Replace(agents, "developer: {port: 18201}", "developer: {port: 18201, compact_window: 1000}", 1), "developer.compact_window 1000 is below 100000"},
