@@ -78,6 +78,14 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	if err := portsFree(upPorts(w)); err != nil {
 		return err
 	}
+	// The ports do not tell all: the other one may not listen yet, or listen
+	// on the ports of another cage.yaml. The lock does. It is held until
+	// nothing more is written.
+	lock, err := lockUp(l.State(), w.Project.Name)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	// Everything cage up prints also goes to logs/up.log, rotated by cage.
 	// The log is best effort: one that cannot be opened or written never
 	// stops the parts nor what the terminal shows; it is tried again.
@@ -401,6 +409,29 @@ func lockBase(ctx context.Context, base string) (*os.File, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// upLockFile is the lock of the project's cage up, in the state directory.
+const upLockFile = "up.lock"
+
+// lockUp takes the lock that lets one cage up of the project run at a time.
+// Closing the file releases it. It is the kernel's lock: it ends with the
+// process, however that ends, and the file that stays holds nothing. Go opens
+// the file close-on-exec, so an agent that outlives cage up does not keep it.
+func lockUp(stateDir, project string) (*os.File, error) {
+	path := filepath.Join(stateDir, upLockFile)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("another cage up of the project %s is running (it holds %s): stop it first, or see what it does with cage watch", project, path)
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return f, nil
 }
 
 // upPorts are the addresses the proxy listens on for the project's roles.

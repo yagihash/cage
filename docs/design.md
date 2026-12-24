@@ -80,6 +80,8 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 - cages リポジトリに、cage 用の ghmint のポリシーがない。
 - auto-merge が有効で、App がインストールされている。
 
+1 つのプロジェクトで動く `cage up` は 1 つだけ。状態ディレクトリの `up.lock` を flock で持ち、2 つ目は何も書かずに断る。落ちた `cage up` のロックは、カーネルがプロセスと一緒に放す。
+
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
 ### パーツを単体で使う

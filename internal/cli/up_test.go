@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -659,5 +660,64 @@ func TestUpStopsTheProxyLast(t *testing.T) {
 	defer mu.Unlock()
 	if len(order) != 2 || order[0] != "dispatch" {
 		t.Errorf("stopped in the order %v", order)
+	}
+}
+
+// A second cage up of the project, with other ports, writes nothing: not
+// the first one's log, nor the configuration its parts read again. When the
+// first is gone, its lock is too.
+func TestUpRefusesASecondOne(t *testing.T) {
+	f, _ := stubUp(t, nil, nil, nil)
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	first, _ := writeProjectPorts(t)
+	second, _ := writeProjectPorts(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env, _, firstErr := testEnv(first)
+	done := make(chan int, 1)
+	go func() { done <- Main(ctx, []string{"cage", "up"}, env) }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, ok := f.started("dispatch"); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the parts did not start")
+		}
+	}
+	files := func() map[string]string {
+		m := map[string]string{}
+		filepath.WalkDir(data, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				b, _ := os.ReadFile(path)
+				m[path] = string(b)
+			}
+			return nil
+		})
+		return m
+	}
+	before := files()
+	stopped, stop := context.WithCancel(context.Background())
+	stop() // were it let in, it would end at once
+	env, _, errb := testEnv(second)
+	if code := Main(stopped, []string{"cage", "up"}, env); code != 1 || !strings.Contains(errb.String(), "another cage up of the project rivus is running") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+	if after := files(); !maps.Equal(before, after) {
+		t.Error("the second cage up wrote into the project's data")
+	}
+	// A child that outlives cage up does not hold its lock.
+	child := exec.Command("sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { child.Process.Kill(); child.Wait() }()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("the first: code %d, stderr %q", code, firstErr.String())
+	}
+	env, _, errb = testEnv(second)
+	if code := Main(stopped, []string{"cage", "up"}, env); code != 0 || !strings.Contains(errb.String(), "msg=stopped") {
+		t.Errorf("after the first ended: code %d, stderr %q", code, errb.String())
 	}
 }
