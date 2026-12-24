@@ -1,0 +1,223 @@
+package gate
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/yagihash/cage/internal/testenv"
+)
+
+// movingFake is GitHub for one pull request, #7 of o/r, whose head and
+// state a test moves. It keeps the gate's check runs by commit.
+type movingFake struct {
+	mu     sync.Mutex
+	head   string
+	state  string // open, closed or merged
+	runs   map[string][]map[string]any
+	nextID int
+	// failOn refuses a new check run on this commit.
+	failOn string
+}
+
+func (f *movingFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	path := r.URL.Path
+	switch {
+	case r.Method == http.MethodGet && path == "/repos/o/r/pulls":
+		if f.state != "open" || r.URL.Query().Get("page") != "1" {
+			w.Write([]byte("[]"))
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{{"number": 7}})
+	case r.Method == http.MethodGet && path == "/repos/o/r/pulls/7":
+		state := f.state
+		if state == "merged" {
+			state = "closed"
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"number": 7, "state": state, "merged": f.state == "merged", "user": map[string]any{"login": dev},
+			"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "o/r", "default_branch": "main"}},
+			"head": map[string]any{"sha": f.head, "ref": "cage/x", "repo": map[string]any{"full_name": "o/r"}},
+		})
+	case path == "/repos/o/r/pulls/7/reviews":
+		if r.URL.Query().Get("page") != "1" {
+			w.Write([]byte("[]"))
+			return
+		}
+		// The reviewer approved every head.
+		json.NewEncoder(w).Encode([]map[string]any{{"id": 1, "user": map[string]any{"login": reviewer}, "state": "APPROVED", "commit_id": f.head}})
+	case r.Method == http.MethodGet && strings.HasSuffix(path, "/check-runs"):
+		sha := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/o/r/commits/"), "/check-runs")
+		var out []map[string]any
+		switch r.URL.Query().Get("check_name") {
+		case "ci-ok":
+			out = []map[string]any{{"id": 1, "name": "ci-ok", "status": "completed", "conclusion": "success", "app": map[string]any{"slug": "github-actions"}}}
+		case CheckName:
+			for i := len(f.runs[sha]) - 1; i >= 0; i-- { // the latest first
+				out = append(out, f.runs[sha][i])
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"check_runs": out})
+	case r.Method == http.MethodPost && path == "/repos/o/r/check-runs":
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		sha, _ := body["head_sha"].(string)
+		if sha == f.failOn {
+			http.Error(w, "no", http.StatusBadGateway)
+			return
+		}
+		f.nextID++
+		body["id"] = float64(100 + f.nextID)
+		body["app"] = map[string]any{"slug": "yagihash-cage-gate"}
+		if f.runs == nil {
+			f.runs = map[string][]map[string]any{}
+		}
+		f.runs[sha] = append(f.runs[sha], body)
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("{}"))
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/repos/o/r/check-runs/"):
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		for _, runs := range f.runs {
+			for _, run := range runs {
+				if path == "/repos/o/r/check-runs/"+strconv.FormatFloat(run["id"].(float64), 'f', -1, 64) {
+					for k, v := range body {
+						run[k] = v
+					}
+				}
+			}
+		}
+		w.Write([]byte("{}"))
+	default:
+		w.Write([]byte("[]")) // files, the timeline: nothing
+	}
+}
+
+// latest is the gate's latest check on sha: "pass", "waiting: <title>" or "".
+func (f *movingFake) latest(sha string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	runs := f.runs[sha]
+	if len(runs) == 0 {
+		return ""
+	}
+	run := runs[len(runs)-1]
+	if run["status"] == "completed" && run["conclusion"] == "success" {
+		return "pass"
+	}
+	out, _ := run["output"].(map[string]any)
+	title, _ := out["title"].(string)
+	return "waiting: " + title
+}
+
+func (f *movingFake) set(head, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.head, f.state = head, state
+}
+
+func newMoving(t *testing.T) (*movingFake, *Runner) {
+	t.Helper()
+	testenv.NeedsPorts(t)
+	f := &movingFake{head: "aaa", state: "open"}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	g := &GitHub{
+		Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(),
+		App: "yagihash-cage-gate", CIApp: "github-actions", CICheck: "ci-ok",
+	}
+	return f, &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Out: io.Discard}
+}
+
+// The check is a commit's, and GitHub merges on the head's: a pass must
+// not stay on a commit the pull request has left, or a push back to that
+// commit would merge before the gate looked at it again.
+func TestThePassIsTakenBackFromACommitThatIsNoLongerTheHead(t *testing.T) {
+	ctx := context.Background()
+	f, r := newMoving(t)
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest("aaa"); got != "pass" {
+		t.Fatalf("the first head: %q", got)
+	}
+	f.set("bbb", "open")
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest("aaa"); !strings.Contains(got, "no longer the head") {
+		t.Errorf("the commit the pull request left: %q", got)
+	}
+	if got := f.latest("bbb"); got != "pass" {
+		t.Errorf("the new head: %q", got)
+	}
+	// Back on the first commit: it is decided on again, and passes anew.
+	f.set("aaa", "open")
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest("aaa"); got != "pass" {
+		t.Errorf("the head again: %q", got)
+	}
+	if got := f.latest("bbb"); !strings.Contains(got, "no longer the head") {
+		t.Errorf("the commit in between: %q", got)
+	}
+}
+
+// A check that cannot be set is tried again the next round, and the head
+// is decided on all the same.
+func TestTakingAPassBackIsTriedAgain(t *testing.T) {
+	ctx := context.Background()
+	f, r := newMoving(t)
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.head, f.failOn = "bbb", "aaa"
+	f.mu.Unlock()
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.latest("aaa") != "pass" || f.latest("bbb") != "pass" {
+		t.Fatalf("aaa %q, bbb %q", f.latest("aaa"), f.latest("bbb"))
+	}
+	f.mu.Lock()
+	f.failOn = ""
+	f.mu.Unlock()
+	if err := r.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest("aaa"); !strings.Contains(got, "no longer the head") {
+		t.Errorf("after the retry: %q", got)
+	}
+}
+
+// A pull request that was closed without a merge may be opened again: its
+// pass is taken back. A merged one keeps the check it merged on.
+func TestThePassIsTakenBackFromAClosedPullRequest(t *testing.T) {
+	ctx := context.Background()
+	for state, want := range map[string]string{"closed": "waiting: Waiting: the pull request was closed", "merged": "pass"} {
+		f, r := newMoving(t)
+		if err := r.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.set("aaa", state)
+		if err := r.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.latest("aaa"); got != want {
+			t.Errorf("%s: %q, want %q", state, got, want)
+		}
+		if len(r.passed) != 0 {
+			t.Errorf("%s: still remembered: %v", state, r.passed)
+		}
+	}
+}

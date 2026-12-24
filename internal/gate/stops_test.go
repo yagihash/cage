@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -238,4 +239,38 @@ func TestValidateStops(t *testing.T) {
 	if clipReason("a\u202eb\u200bc") != "a b c" {
 		t.Errorf("%q", clipReason("a\u202eb\u200bc"))
 	}
+}
+
+// A checkout that failed is not the command's result on main's commit: an
+// on-main command stops every pull request, and runs again the next round
+// without main having to move.
+func TestAnOnMainStopCommandRunsAgainAfterAFailedCheckout(t *testing.T) {
+	records := &memRecords{kept: map[string]state.StopResult{}}
+	r := newStopRig(t, records, StopCommand{Name: "tests", Command: []string{"true"}, OnMain: true})
+	var mu sync.Mutex
+	broken := true
+	r.c.Checkout = func(context.Context, string, string) (string, func(), error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if broken {
+			return "", nil, fmt.Errorf("fatal: unable to access /Users/someone/base.git")
+		}
+		return t.TempDir(), func() {}, nil
+	}
+	r.stops(t)
+	r.c.Wait()
+	st := r.stops(t) // starts the run again: the checkout still fails
+	if len(st) != 1 || st[0].Reason != "cannot check main out" {
+		t.Fatalf("after a failed checkout: %v", st)
+	}
+	r.c.Wait()
+	mu.Lock()
+	broken = false
+	mu.Unlock()
+	r.stops(t)
+	r.c.Wait()
+	if st := r.stops(t); len(st) != 0 {
+		t.Errorf("after the checkout works again, on the same main: %v", st)
+	}
+	r.c.Wait()
 }

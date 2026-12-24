@@ -225,7 +225,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
 
 1. **cage 本体に組み込む決まり**（設定で外せない）
    - proxy は、内側のアドレスに接続しない（`allow_internal` に明示したものを除く）。
-   - `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**` を変える PR には、ユーザーの approve を必須にする（gate）。`cage.yaml` の `gate.user_review: guards` では、ghmint のポリシー（`.github/ghmint/**`）と CI の workflow（`gate.ci_workflow`）だけにする（下の「gate とマージ」）。
+   - `.github/**`、CODEOWNERS、一番上の `CLAUDE.md`、`.claude/**`、`.tagpr` を変える PR には、ユーザーの approve を必須にする（gate）。`cage.yaml` の `gate.user_review: guards` では、ghmint のポリシー（`.github/ghmint/**`）、CI の workflow（`gate.ci_workflow`）、`.tagpr` だけにする（下の「gate とマージ」）。
    - マージ、check run と status の書き込み、素の git push、cages リポジトリへのアクセスは、本体ではなく GitHub の側で制限する。
 2. **`<project>/policy/*.rego`**（プロジェクトごとの設定）
 
@@ -292,8 +292,8 @@ gate と reviewer は、Phase 5 より先に作る。
   - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる。gate は状態 DB のタスクを読むだけで、読めないときは通さない。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである。
 - tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチの PR。作者は見ない）は、reviewer が見ない。gate は、reviewer の承認も、大事な場所のユーザーの承認も、コードの行数の上限も求めない。代わりに、変えたファイルによらず、`gate.user_review` が `all` でも `guards` でも、ユーザーの GitHub の Approve を head について求める。+1 はその代わりにならない。設定は要らない。`cage.yaml` に残った `gate.tagpr_app` は受け付けて、無視する。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない。
-- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS（`docs/CODEOWNERS` も）、一番上の `CLAUDE.md`、`.claude/**`。プロジェクトの設定（`policy/gate.rego` の `key_paths`）で足す。
-  - `cage.yaml` の `gate.user_review: guards` では、本体に組み込む大事な場所を、エージェントのトークンができることを決める ghmint のポリシー（`.github/ghmint/**`）と、マージを止める CI の workflow（`gate.ci_workflow`。既定は `.github/workflows/ci.yml`）だけにする。プロジェクトの `key_paths` は残る。ほかの `.github/`（auto-merge や tagpr の workflow）、`CLAUDE.md`、`.claude/` は、reviewer の承認だけで入る。トークンは ghmint のポリシーが許す先にしか届かないからである。reviewer は自分で Approve か Request changes を決め、ユーザーにレビューを頼むのは、それらの場所だけにする。tagpr のリリース PR は、どちらでもユーザーの承認が要る（上）。
+- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS（`docs/CODEOWNERS` も）、一番上の `CLAUDE.md`、`.claude/**`、`.tagpr`（tagpr が自分のトークンで実行するコマンドを書ける）。`.github` と `.claude` は、その名前そのもの（シンボリックリンクや submodule として 1 エントリになったもの。GitHub はその名前だけを変更として返し、`/**` には一致しない）も含む。プロジェクトの設定（`policy/gate.rego` の `key_paths`）で足す。
+  - `cage.yaml` の `gate.user_review: guards` では、本体に組み込む大事な場所を、エージェントのトークンができることを決める ghmint のポリシー（`.github/ghmint/**`）と、マージを止める CI の workflow（`gate.ci_workflow`。既定は `.github/workflows/ci.yml`）、tagpr のトークンでコマンドを実行させられる `.tagpr`、1 エントリとしての `.github` だけにする。プロジェクトの `key_paths` は残る。ほかの `.github/`（auto-merge や tagpr の workflow）、`CLAUDE.md`、`.claude/` は、reviewer の承認だけで入る。トークンは ghmint のポリシーが許す先にしか届かないからである。reviewer は自分で Approve か Request changes を決め、ユーザーにレビューを頼むのは、それらの場所だけにする。tagpr のリリース PR は、どちらでもユーザーの承認が要る（上）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る。
 - GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
 - ユーザーは、PR の説明に +1 を付けて、その head を承認できる。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。

@@ -117,7 +117,7 @@ func TestCheckHolds(t *testing.T) {
 			t.Errorf("%s: %s (%s)", r.Check, r.State, r.Reason)
 		}
 	}
-	if len(rs) != 13 || !Ready(rs) {
+	if len(rs) != 14 || !Ready(rs) {
 		t.Errorf("%d results, ready %v", len(rs), Ready(rs))
 	}
 }
@@ -179,6 +179,10 @@ func TestCheckFindings(t *testing.T) {
 		{"the reviewer may write statuses", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-reviewer.rego"] = ghmintPolicy("a-review", "review", `{"statuses": "write"}`)
 		}, nil, "ghmint-cage-reviewer", Fails, "statuses: write"},
+		{"another default branch", func(r map[string]string) {
+			r["repos/o/r"] = js(map[string]any{"id": 10, "full_name": "o/r", "default_branch": "trunk", "allow_auto_merge": true, "owner": map[string]any{"id": 20}})
+			r["repos/o/r/rules/branches/trunk?per_page=100"] = r["repos/o/r/rules/branches/main?per_page=100"]
+		}, nil, "default-branch", Fails, "the default branch is trunk"},
 		{"another App", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = ghmintPolicy("other", "gate", `{"checks": "write"}`)
 		}, nil, "ghmint-cage-gate", Fails, `its app is "other"`},

@@ -11,19 +11,31 @@
 package cage.gate
 
 # Changes here always need the user's approval: ghmint's policies,
-# workflows, and the like, CODEOWNERS wherever GitHub reads it, and the
-# repository's memory, which cage gives its agents.
-builtin_key_paths := {".github/**", "CODEOWNERS", "docs/CODEOWNERS", "CLAUDE.md", ".claude/**"}
+# workflows, and the like, CODEOWNERS wherever GitHub reads it, the
+# repository's memory, which cage gives its agents, and tagpr's settings
+# (.tagpr names commands that tagpr runs with its token). ".github" and
+# ".claude" by themselves are those names as one entry of the tree, a
+# symbolic link or a submodule: GitHub lists such a change under the name
+# alone, which "/**" does not match, and it replaces the whole directory.
+builtin_key_paths := {".github/**", ".github", "CODEOWNERS", "docs/CODEOWNERS", "CLAUDE.md", ".claude/**", ".claude", ".tagpr"}
 
 # The guards mode (cage.yaml's gate.user_review: guards) asks the user for
 # fewer things: only a change to what decides what the agents' tokens may do
 # (ghmint's policies) or what checks them (the CI workflow, input.ci_workflow).
 # The rest of .github/ (auto-merge.yml, tagpr's workflow), CLAUDE.md, .claude/
 # and CODEOWNERS no longer need the user, since a token reaches no further
-# than the ghmint policy lets it. The project's own key_paths stay.
+# than the ghmint policy lets it. The project's own key_paths stay. Two
+# more places stand with the guards: ".github" as one entry of the tree,
+# which replaces the policies and the CI workflow with whatever it points
+# to, and .tagpr, whose commands run with the token a policy gives to the
+# tagpr workflow, whatever that workflow's file says.
 guards if input.user_review == "guards"
 
 guard_paths contains ".github/ghmint/**"
+
+guard_paths contains ".github"
+
+guard_paths contains ".tagpr"
 
 guard_paths contains input.ci_workflow
 

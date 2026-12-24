@@ -38,6 +38,14 @@ type Target struct {
 	// looks at what changed since it.
 	Previous    Previous
 	HasPrevious bool
+	// Base is the branch the pull request goes into.
+	Base string
+	// SameBase says that Head and Previous's commit have the same merge
+	// base with Base: only then does the diff between the two commits
+	// show all that changed in what the pull request merges. Unset when
+	// it differs or was not told (the later review then reads all of the
+	// pull request again).
+	SameBase bool
 	// Replies is, with Reread, the developer's comments that ask for it
 	// (Progress.Replies), oldest first, each starting with RereviewMarker,
 	// split by a line of three dashes.
@@ -177,7 +185,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(time.Until(limit.Reset)):
+			case <-time.After(limit.Wait(time.Now())):
 			}
 			continue
 		}
@@ -381,6 +389,7 @@ func (w *Watcher) round(ctx context.Context) error {
 				continue
 			}
 			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
+			t.Base = pr.Base
 			if progress.Rereview {
 				t.Replies = strings.Join(progress.Replies, "\n\n---\n\n")
 			}
