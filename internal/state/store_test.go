@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1449,5 +1450,96 @@ func TestForceCancel(t *testing.T) {
 	}
 	if _, err := s.ForceCancel(ctx, "00099-brave-otter"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a task that is not there: %v", err)
+	}
+}
+
+// A task added while cage up moves the store is in the moved store: the
+// opener waits for the move, and does not write to the store about to go.
+func TestAnAddDuringTheMoveIsKept(t *testing.T) {
+	st, claims := oldStore(t)
+	old, bak := filepath.Join(st, oldDBFile), filepath.Join(st, backupFile)
+	// The steps of MoveOld, with the add between the copy and the removal.
+	lock, err := openMoveLock(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := flock(lock, syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := backUp(old, bak); err != nil {
+		t.Fatal(err)
+	}
+	added := make(chan error, 1)
+	go func() {
+		s, err := Open(st, claims)
+		if err == nil {
+			_, err = s.Add(ctx, "during the move", "")
+			s.Close()
+		}
+		added <- err
+	}()
+	early := false
+	select {
+	case err := <-added:
+		early = true
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := copyFile(bak, filepath.Join(st, DBFile)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(old + f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	lock.Close()
+	if !early {
+		if err := <-added; err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ts, err := s.List(ctx); err != nil || len(ts) != 2 {
+		t.Errorf("tasks %v, %v; the one added during the move is lost", ts, err)
+	}
+}
+
+// Whoever has the old store open keeps cage up from moving it, until it
+// closes the store.
+func TestAnOpenOldStoreHoldsTheMove(t *testing.T) {
+	defer func(w time.Duration) { moveWait = w }(moveWait)
+	moveWait = 100 * time.Millisecond
+	st, claims := oldStore(t)
+	a, err := Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(st, claims)
+	if err != nil {
+		t.Fatalf("a second opener: %v", err)
+	}
+	a.Close()
+	lock, err := openMoveLock(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := flock(lock, syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Errorf("the move's lock is free beside an open store: %v", err)
+	}
+	if moved, err := MoveOld(st); !errors.Is(err, ErrStoreInUse) || moved {
+		t.Errorf("moved %v, %v", moved, err)
+	}
+	b.Close()
+	if moved, err := MoveOld(st); err != nil || !moved {
+		t.Errorf("after the close: moved %v, %v", moved, err)
 	}
 }

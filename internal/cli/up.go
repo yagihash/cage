@@ -78,6 +78,14 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	if err := portsFree(upPorts(w)); err != nil {
 		return err
 	}
+	// The ports do not tell all: the other one may not listen yet, or listen
+	// on the ports of another cage.yaml. The lock does. It is held until
+	// nothing more is written.
+	lock, err := lockUp(l.State(), w.Project.Name)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	// Everything cage up prints also goes to logs/up.log, rotated by cage.
 	// The log is best effort: one that cannot be opened or written never
 	// stops the parts nor what the terminal shows; it is tried again.
@@ -90,7 +98,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// keeps it too, in the same form as the rest.
 	defer func() {
 		if err != nil {
-			newLogger(upLog).Error("cage up ended", "component", "up", "err", err)
+			newLogger(upLog).Error("cage up ended", "component", "up", "err", err, "pid", os.Getpid())
 		}
 	}()
 	// On a terminal, with the log open, cage up shows the screen, drawn
@@ -129,7 +137,8 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// and up.log read alike. Each run starts with this line.
 	ulog := newLogger(env.Stderr).With("component", "up")
 	// The pid tells a reader of the log (the TUI) whether this run is still
-	// alive: one killed writes no "stopped" line.
+	// alive: one killed writes no "stopped" line. The line of the end has it
+	// too, to tell whose end it is.
 	ulog.Info("cage up started", "version", Version, "project", w.Project.Name, "pid", os.Getpid())
 	// A rotation drops the oldest file, and with it, at last, the line
 	// above: each new file starts with what it said.
@@ -144,7 +153,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		return err
 	}
 	stopped := func() error {
-		ulog.Info("stopped")
+		ulog.Info("stopped", "pid", os.Getpid())
 		return nil
 	}
 	// The GitHub side must hold, all of it: a check that cannot
@@ -401,6 +410,29 @@ func lockBase(ctx context.Context, base string) (*os.File, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// upLockFile is the lock of the project's cage up, in the state directory.
+const upLockFile = "up.lock"
+
+// lockUp takes the lock that lets one cage up of the project run at a time.
+// Closing the file releases it. It is the kernel's lock: it ends with the
+// process, however that ends, and the file that stays holds nothing. Go opens
+// the file close-on-exec, so an agent that outlives cage up does not keep it.
+func lockUp(stateDir, project string) (*os.File, error) {
+	path := filepath.Join(stateDir, upLockFile)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("another cage up of the project %s is running (it holds %s): stop it first, or see what it does with cage watch", project, path)
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return f, nil
 }
 
 // upPorts are the addresses the proxy listens on for the project's roles.

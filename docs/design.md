@@ -80,6 +80,8 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 - cages リポジトリに、cage 用の ghmint のポリシーがない。
 - auto-merge が有効で、App がインストールされている。
 
+1 つのプロジェクトで動く `cage up` は 1 つだけ。状態ディレクトリの `up.lock` を flock で持ち、2 つ目は何も書かずに断る。落ちた `cage up` のロックは、カーネルがプロセスと一緒に放す。
+
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
 ### パーツを単体で使う
@@ -94,7 +96,7 @@ $ cage agent run --config agent.yaml --role dev --task new      # タスクを�
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
 $ cage agent clean --config agent.yaml                         # PR がすべて終わったタスクの作業場所と生成物（developer の stream-json も）を消し、タスクの状態に書く
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける）
-$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）
+$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）。状態 DB を作らず、古い形式を上げもしない（上げるのは cage up と、タスクを変えるコマンド）
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスク、設計の相談待ちのタスクを取り消す（作業場所も消す。消せなかった分は cage up の見回りが消す）
 $ cage task cancel NAME --force --config agent.yaml            # 終わっていないタスクを、何をしていても取り消す（developer を止め、開いている PR を閉じ、作業場所を消す。ブランチは残す）
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える

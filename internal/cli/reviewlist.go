@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 
@@ -22,7 +23,14 @@ func runReviewList(ctx context.Context, env Env, args []string) error {
 	}
 	explicit := false
 	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "config" })
-	s, err := openTaskStore(env, *configPath, explicit)
+	s, err := openTaskStoreToRead(env, *configPath, explicit)
+	if errors.Is(err, state.ErrNoStore) {
+		// No store is no reviews: none was asked for yet.
+		if *asJSON {
+			return printJSON(env.Stdout, []state.PullReview{})
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
