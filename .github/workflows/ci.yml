@@ -209,7 +209,7 @@ jobs:
           if [ $? -ne 1 ] || ! grep -q '32-byte' err.txt; then echo "a short digest was not refused"; cat err.txt; exit 1; fi
           exit 0
 
-  # Runs scripts/build-release-archives.sh, which tagpr.yml's release-binaries runs for a release, so that a release does not
+  # Runs scripts/build-release-archives.sh, which tagpr.yml's release-build runs for a release, so that a release does not
   # fail on what a pull request could have shown: a module without a license file, a copyleft license, a build that breaks.
   # It runs on macOS, as the release does (cage-se needs swiftc).
   # The license check of the release archives alone: no build, on Linux (what darwin/arm64 links is the same anywhere).
