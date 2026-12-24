@@ -572,6 +572,9 @@ func Serve(ctx context.Context, s *Server, lns ...Listener) error {
 		srv := &http.Server{
 			Handler:           s,
 			ReadHeaderTimeout: readHeaderTimeout,
+			// As in a tunnel: an agent's idle connection does not stay
+			// for ever.
+			IdleTimeout: idleTimeout,
 			ErrorLog:    log.New(io.Discard, "", 0),
 			BaseContext: func(net.Listener) context.Context { return withRole(context.Background(), role) },
 		}
