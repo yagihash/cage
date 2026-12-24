@@ -40,6 +40,7 @@ type Cache struct {
 
 type entry struct {
 	tok       Token
+	minted    time.Time // when the mint of tok started
 	refreshAt time.Time
 	mint      *mint // the mint in flight, if any
 }
@@ -114,6 +115,7 @@ func (c *Cache) run(ctx context.Context, r Request, e *entry, m *mint) {
 	e.mint = nil
 	if m.err == nil {
 		e.tok = m.tok
+		e.minted = start
 		e.refreshAt = refreshAt(start, m.tok.Expiry)
 	}
 	close(m.done)
@@ -127,9 +129,30 @@ func refreshAt(start, expiry time.Time) time.Time {
 	return expiry.Add(-min(RefreshBefore, expiry.Sub(start)/2))
 }
 
+// now is the wall clock, without Go's monotonic reading (as Minter.now):
+// a token's expiry is a time of day at GitHub, and the Mac's sleep counts.
 func (c *Cache) now() time.Time {
 	if c.Now != nil {
-		return c.Now()
+		return c.Now().Round(0)
 	}
-	return time.Now()
+	return time.Now().Round(0)
+}
+
+// forgetAfter is how old a token must be for Forget to drop it: an answer
+// of 401 to a token just minted says something else than that the token
+// is dead, and must not make every request mint.
+const forgetAfter = time.Minute
+
+// Forget drops the token cached for r when it is value: GitHub answered
+// that it is not good (expired while the clock was wrong, or revoked), so
+// the next call mints. A token that was replaced since, or minted less
+// than forgetAfter ago, stays.
+func (c *Cache) Forget(r Request, value string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[r]
+	if !ok || value == "" || e.tok.Value != value || c.now().Sub(e.minted) < forgetAfter {
+		return
+	}
+	e.tok = Token{}
 }

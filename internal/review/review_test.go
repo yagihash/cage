@@ -190,7 +190,7 @@ func TestLoadConfig(t *testing.T) {
 	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}, nil); !strings.Contains(task, "pull request 7 of o/r") || !strings.Contains(task, "abc") || !strings.Contains(task, "login is u") || !strings.Contains(task, "first review") {
 		t.Errorf("task = %q", task)
 	}
-	later := Target{Repo: "o/r", N: 7, Head: "abc", HasPrevious: true, Previous: Previous{CommitID: "p01", State: "CHANGES_REQUESTED", Body: "fix the loop"}}
+	later := Target{Repo: "o/r", N: 7, Head: "abc", HasPrevious: true, SameBase: true, Previous: Previous{CommitID: "p01", State: "CHANGES_REQUESTED", Body: "fix the loop"}}
 	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}, nil); strings.Contains(task, "ghmint's policies") {
 		t.Errorf("the default mode forbids the request: %q", task)
 	}
@@ -204,6 +204,21 @@ func TestLoadConfig(t *testing.T) {
 		if !strings.Contains(task, want) {
 			t.Errorf("a later review's task lacks %q: %q", want, task)
 		}
+	}
+	// The merge base moved since the previous verdict (the branch took in
+	// its base, or was rebuilt), or it is not known: the diff between the
+	// two commits would hide what the head dropped from the base, so the
+	// whole pull request is reviewed, with the findings to check.
+	moved := later
+	moved.SameBase = false
+	task = c.Task(moved, []gate.LineComment{{Path: "a.go", Line: 3, Body: "off by one"}})
+	for _, want := range []string{"later review", "Review all of the pull request again", "gh pr diff 7", "fix the loop", "off by one"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("a later review after the merge base moved lacks %q: %q", want, task)
+		}
+	}
+	if strings.Contains(task, "git diff p01 HEAD") {
+		t.Errorf("a later review after the merge base moved is given the diff between the commits: %q", task)
 	}
 	later.Previous.State = "APPROVED"
 	if task := c.Task(later, nil); !strings.Contains(task, "git diff p01 HEAD") || strings.Contains(task, "<previous-review>") {

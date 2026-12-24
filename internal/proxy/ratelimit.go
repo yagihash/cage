@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"compress/gzip"
 	"io"
 	"net"
 	"net/http"
@@ -103,6 +104,16 @@ func saysRateLimit(resp *http.Response) bool {
 	}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
 	if err != nil {
 		return false
+	}
+	// The body is as upstream sent it: gzip when the client asked for it,
+	// as gh and git do. Its start is enough to read the start of the text
+	// (the error of a stream cut short is expected).
+	if strings.EqualFold(strings.TrimSpace(resp.Header.Get("Content-Encoding")), "gzip") {
+		zr, err := gzip.NewReader(bytes.NewReader(head))
+		if err != nil {
+			return false
+		}
+		head, _ = io.ReadAll(io.LimitReader(zr, limitPeek))
 	}
 	return bytes.Contains(bytes.ToLower(head), []byte("rate limit"))
 }

@@ -69,7 +69,24 @@ func (e *RateLimitError) Error() string {
 	return "GitHub's rate limit is used up until " + e.Reset.Format(time.RFC3339)
 }
 
+// minLimitWait is the least time waited for the rate limit: a reset that
+// is past, or about to be (GitHub's clock is not the Mac's, and a secondary
+// limit names no time that holds), would start round after round at once.
+const minLimitWait = time.Minute
+
+// Wait is how long to wait from now before asking GitHub again.
+func (e *RateLimitError) Wait(now time.Time) time.Duration {
+	return max(e.Reset.Sub(now), minLimitWait)
+}
+
 const maxPages = 50 // 100 a page: 5000 items, past the files API's 3000
+
+const (
+	// maxAnswer is the size of the largest answer read.
+	maxAnswer = 16 << 20
+	// maxCached is the number of answers kept for conditional requests.
+	maxCached = 4096
+)
 
 func (g *GitHub) logger() *slog.Logger {
 	if g.Log != nil {
@@ -143,9 +160,14 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 		return err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return err
+	}
+	if len(b) > maxAnswer {
+		// Never a part of an answer: it does not parse, and kept with
+		// its ETag it would be what every later read gets.
+		return fmt.Errorf("%s %s: the answer is larger than %d MiB", method, path, maxAnswer>>20)
 	}
 	if resp.StatusCode == http.StatusNotModified && prev.etag != "" {
 		b = prev.body
@@ -154,6 +176,15 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 			g.mu.Lock()
 			if g.etags == nil {
 				g.etags = map[string]cached{}
+			}
+			if _, kept := g.etags[key]; !kept && len(g.etags) >= maxCached {
+				// Any one: an answer not kept only costs a read
+				// that counts. URLs come and go with pull requests
+				// and commits, so the cache would only grow.
+				for k := range g.etags {
+					delete(g.etags, k)
+					break
+				}
 			}
 			g.etags[key] = cached{etag: et, body: b}
 			g.mu.Unlock()
@@ -811,6 +842,22 @@ func (g *GitHub) PullMergeable(ctx context.Context, repo string, n int) (mergeab
 		return nil, "", "", err
 	}
 	return p.Mergeable, p.MergeableState, p.Base.Ref, nil
+}
+
+// MergeBase reads the merge base of base (a branch of repo) and commit.
+func (g *GitHub) MergeBase(ctx context.Context, repo, base, commit string) (string, error) {
+	var cmp struct {
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	if err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/compare/"+url.PathEscape(base)+"..."+url.PathEscape(commit)+"?per_page=1", nil, &cmp); err != nil {
+		return "", err
+	}
+	if cmp.MergeBase.SHA == "" {
+		return "", errors.New("the comparison has no merge base")
+	}
+	return cmp.MergeBase.SHA, nil
 }
 
 // MergedPull is a pull request that was merged.

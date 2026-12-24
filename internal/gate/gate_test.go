@@ -527,6 +527,9 @@ key_paths_existing := {"CHANGELOG.md"}
 		"auto-merge.yml":                   {"", func(p *PullRequest) { p.Files = []string{".github/workflows/auto-merge.yml"} }, true, false},
 		"tagpr's workflow":                 {"", func(p *PullRequest) { p.Files = []string{".github/workflows/tagpr.yml"} }, true, false},
 		"CLAUDE.md":                        {"", func(p *PullRequest) { p.Files = []string{"CLAUDE.md", ".claude/rules/a.md", "CODEOWNERS"} }, true, false},
+		"tagpr's settings":                 {"", func(p *PullRequest) { p.Files = []string{".tagpr"} }, false, true},
+		".github as one entry":             {"", func(p *PullRequest) { p.Files = []string{".github"} }, false, true},
+		".claude as one entry":             {"", func(p *PullRequest) { p.Files = []string{".claude"} }, true, false},
 		"the project's key_paths":          {"", func(p *PullRequest) { p.Files = []string{"docs/adr/1.md"} }, false, true},
 		"the project's key_paths_existing": {"", func(p *PullRequest) { p.Files = []string{"CHANGELOG.md"} }, false, true},
 		"the reviewer asks for the user": {"", func(p *PullRequest) {
@@ -690,5 +693,38 @@ func TestAPullRequestFromAnotherRepositoryNeedsTheUser(t *testing.T) {
 		if d := decide(t, g, own); !d.Pass || d.NeedsUser {
 			t.Errorf("%s: the repository's own branch: %+v", name, d)
 		}
+	}
+}
+
+// The key places built in: a directory's name alone is that name as one
+// entry of the tree (a symbolic link, a submodule), which replaces all
+// that is under it, and .tagpr holds commands tagpr runs with its token.
+func TestBuiltInKeyPlaces(t *testing.T) {
+	g := newGate(t, project)
+	for path, key := range map[string]bool{
+		".github/workflows/ci.yml": true, ".github": true, ".claude/settings.json": true, ".claude": true,
+		"CLAUDE.md": true, "CODEOWNERS": true, "docs/CODEOWNERS": true, ".tagpr": true,
+		"sub/.tagpr": false, "sub/.github": false, ".githubx": false, ".tagpr.bak": false, "internal/cli/cli.go": false,
+	} {
+		pr := ready()
+		pr.Files = []string{path}
+		d := decide(t, g, pr)
+		if d.NeedsUser != key || d.Pass == key || slices.Contains(d.KeyFiles, path) != key {
+			t.Errorf("%s: needs_user %v pass %v key files %v, want a key place: %v", path, d.NeedsUser, d.Pass, d.KeyFiles, key)
+		}
+	}
+}
+
+// A line that means to name a dependency is read, or told as unreadable,
+// in the spellings people and agents write: in a heading, with a
+// full-width colon, another dash, an equals sign or a dash before the
+// number. Skipped in silence, the gate would not wait for the dependency.
+func TestDependsOnSpellings(t *testing.T) {
+	deps, bad := DependsOn("## Depends-On: #5\n### Depends-On #6\nDepends-On\uff1a#7\nDepends\u2011On: #8\nDepends-On= #9\nDepends-On - #10\nThis depends on #11 being merged.\nIt depends-on-nothing: really.\n")
+	if !slices.Equal(deps, []int{5}) {
+		t.Errorf("deps = %v", deps)
+	}
+	if want := []string{"### Depends-On #6", "Depends-On\uff1a#7", "Depends\u2011On: #8", "Depends-On= #9", "Depends-On - #10"}; !slices.Equal(bad, want) {
+		t.Errorf("unreadable = %q, want %q", bad, want)
 	}
 }

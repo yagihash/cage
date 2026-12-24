@@ -105,6 +105,15 @@ func TestTokensCannotBeTrickedOut(t *testing.T) {
 		{name: "an escaped branch name is not refused",
 			target: "api.github.com:443", sni: "api.github.com", req: get("/repos/yagihash/cage/branches/feat%2Fx", "api.github.com"), status: 200,
 			key: "api.github.com/repos/yagihash/cage/branches/feat%2Fx", auth: "Bearer tok-dev-yagihash/cage"},
+		// A target with a scheme and no "//" is an opaque URL: it has no
+		// host for the Host check to read, and would go upstream as it is,
+		// beside the tunnel's token.
+		{name: "a target that is not a path, naming another host",
+			target: "api.github.com:443", sni: "api.github.com", req: get("x:http://other.example/secret?q=1", "api.github.com"), status: 400},
+		{name: "a target that is not a path, naming another repository",
+			target: "api.github.com:443", sni: "api.github.com", req: get("x:https://api.github.com/repos/someone/else/pulls", "api.github.com"), status: 400},
+		{name: "an absolute URL of the tunnel's own host",
+			target: "api.github.com:443", sni: "api.github.com", req: get("https://api.github.com"+repoPath, "api.github.com"), status: 400},
 		{name: "a repository not the project's",
 			target: "api.github.com:443", sni: "api.github.com", req: get("/repos/someone/else/pulls", "api.github.com"), status: 200,
 			key: "api.github.com/repos/someone/else/pulls", auth: ""},

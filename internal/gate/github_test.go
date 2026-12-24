@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yagihash/cage/internal/testenv"
@@ -337,7 +338,32 @@ func TestAnUndecidablePullRequestDoesNotKeepItsPass(t *testing.T) {
 		t.Fatal("a round that could not read the timeline passed")
 	}
 	if len(f.runs) != 2 || f.runs[1]["status"] != "in_progress" || !strings.Contains(f.runs[1]["output"].(map[string]any)["title"].(string), "could not decide") {
-		t.Errorf("runs = %v", f.runs)
+		t.Fatalf("runs = %v", f.runs)
+	}
+	// The check is public: it does not carry the error, which may hold a
+	// path of the user's machine.
+	out := f.runs[1]["output"].(map[string]any)
+	if text := out["title"].(string) + out["summary"].(string); strings.Contains(text, "timeline") || strings.Contains(text, "/repos/") {
+		t.Errorf("the check tells the error: %q", text)
+	}
+}
+
+// A reset that is past, or seconds away, is still waited for a while:
+// the next round would meet the same limit at once.
+func TestTheRateLimitIsWaitedForAtLeastAWhile(t *testing.T) {
+	now := time.Now()
+	for name, c := range map[string]struct {
+		reset time.Time
+		want  time.Duration
+	}{
+		"past":       {now.Add(-time.Hour), minLimitWait},
+		"now":        {now, minLimitWait},
+		"in seconds": {now.Add(5 * time.Second), minLimitWait},
+		"in an hour": {now.Add(time.Hour), time.Hour},
+	} {
+		if got := (&RateLimitError{Reset: c.reset}).Wait(now); got != c.want {
+			t.Errorf("%s: waits %s, want %s", name, got, c.want)
+		}
 	}
 }
 

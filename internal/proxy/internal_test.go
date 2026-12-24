@@ -42,6 +42,14 @@ func TestIsInternal(t *testing.T) {
 		"2001:1::1", "2001:3::1", "2001:4:112::1", "2001:30::1", // reachable IETF assignments
 		"2001:200::1", // just past 2001::/23
 	}
+	// A zone takes an address out of every prefix, and "::%x" is not the
+	// unspecified address either: with a zone, an address is internal
+	// whatever it is (the kernel may still take it to this Mac or a link).
+	for _, s := range []string{"::%x", "::1%lo0", "fe80::1%en0", "fd00::1%en0", "2606:4700::1111%en0", "64:ff9b::7f00:1%x", "2002:7f00:1::1%x", "fec0::1%x"} {
+		if !isInternal(netip.MustParseAddr(s)) {
+			t.Errorf("%s is not treated as internal", s)
+		}
+	}
 	for _, s := range internal {
 		if !isInternal(netip.MustParseAddr(s)) {
 			t.Errorf("%s is not treated as internal", s)
@@ -68,6 +76,9 @@ func TestDialControl(t *testing.T) {
 		"10.1.3.3:22":             false,
 		"169.254.169.254:80":      false,
 		"140.82.112.3:443":        true,
+		// A zone does not take an address past the check.
+		"[::%en0]:8080":             false,
+		"[2606:4700::1111%en0]:443": false,
 	} {
 		err := control("tcp", addr, nil)
 		var internal *internalTargetError

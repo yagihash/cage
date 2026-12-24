@@ -257,11 +257,24 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 				return
 			}
 		}
+		// Inside a tunnel the request names a path of the tunnel's host and
+		// nothing else. A target with a scheme ("x:http://other/...", which
+		// Go reads as an opaque URL with no host, so the Host check above
+		// says nothing of it) would go upstream as an absolute URL, with
+		// the tunnel's token beside another host's name.
+		if r.URL.Scheme != "" || r.URL.Opaque != "" || r.URL.Host != "" || !strings.HasPrefix(r.URL.Path, "/") {
+			s.log().Warn("refused a request", "target", target, "reason", "the request names more than a path")
+			s.logRefused(r, "https", target, http.StatusBadRequest, "the request target is not a path")
+			http.Error(w, "cage proxy: inside a tunnel the request target must be a path", http.StatusBadRequest)
+			return
+		}
 		if s.refuseUpgrade(w, r, "https", target) {
 			return
 		}
+		r = r.WithContext(withSentToken(r.Context()))
 		if err := s.GitHub.addCredentials(r, target, RoleFrom(r.Context())); err != nil {
 			if errors.Is(err, context.Canceled) {
+				answerCancelled(w)
 				return
 			}
 			s.log().Error("cannot get a token; the request is not relayed", "role", RoleFrom(r.Context()), "target", target, "error", err)
@@ -349,12 +362,17 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = scheme
 			pr.Out.URL.Host = target
+			// ReverseProxy drops the parameters it cannot parse (one with
+			// a ";" or a bad "%") before Rewrite: the query goes on as it
+			// came, a signed URL's included.
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = outHost
 			// No X-Forwarded-* headers: they would tell upstream about this machine.
 		},
 		Transport: s.upstream(),
 		ModifyResponse: func(resp *http.Response) error {
 			s.noteRateLimit(resp)
+			s.GitHub.noteRefusedToken(resp)
 			return nil
 		},
 		// Pass streams on as they come. ReverseProxy already does so for server-sent events and for
@@ -363,6 +381,7 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 		ErrorLog:      log.New(io.Discard, "", 0),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
+				answerCancelled(w)
 				return
 			}
 			var internal *internalTargetError
@@ -375,6 +394,14 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 			http.Error(w, "cage proxy: upstream request failed", http.StatusBadGateway)
 		},
 	}
+}
+
+// answerCancelled answers a request that was given up before upstream
+// answered. A handler that returns without writing answers 200 with no
+// body, and the client is not always gone: one that closed only its side
+// for writing still reads, and would take that for upstream's answer.
+func answerCancelled(w http.ResponseWriter) {
+	http.Error(w, "cage proxy: the request was cancelled before upstream answered", http.StatusBadGateway)
 }
 
 // normalizeHostPort lowercases the host (and nothing else) and adds defaultPort when hostport has
@@ -545,8 +572,11 @@ func Serve(ctx context.Context, s *Server, lns ...Listener) error {
 		srv := &http.Server{
 			Handler:           s,
 			ReadHeaderTimeout: readHeaderTimeout,
-			ErrorLog:          log.New(io.Discard, "", 0),
-			BaseContext:       func(net.Listener) context.Context { return withRole(context.Background(), role) },
+			// As in a tunnel: an agent's idle connection does not stay
+			// for ever.
+			IdleTimeout: idleTimeout,
+			ErrorLog:    log.New(io.Discard, "", 0),
+			BaseContext: func(net.Listener) context.Context { return withRole(context.Background(), role) },
 		}
 		srvs = append(srvs, srv)
 		go func() { errc <- srv.Serve(l.Listener) }()

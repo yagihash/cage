@@ -41,6 +41,11 @@ const GateCheck = "cage/gate"
 // reached, no key) cannot tell. Check uses a token only to read the Apps.
 type Mint func(ctx context.Context, cageRole, repo, policy string) (string, error)
 
+// BaseBranch is the branch cage works from: a task's branch is cut from
+// it, the repository's memory is read from it, and the gate's stop
+// commands run on it.
+const BaseBranch = "main"
+
 // ErrRefused is ghmint refusing a token.
 var ErrRefused = errors.New("ghmint refused")
 
@@ -58,6 +63,15 @@ func Check(ctx context.Context, gh *GitHub, info Info, mint Mint) []Result {
 		if err != nil {
 			add("repository", Undecided, "%v", err)
 			continue
+		}
+		// cage works from one branch name wherever it has no GitHub to
+		// ask (the base clone, the memory, the stop commands' checkout),
+		// while this check and the gate go by GitHub's default branch:
+		// they must be the same branch.
+		if r.DefaultBranch == BaseBranch {
+			add("default-branch", Holds, "the default branch is %s", BaseBranch)
+		} else {
+			add("default-branch", Fails, "the default branch is %s: cage cuts its tasks from %s, and reads the repository's memory and runs the gate's stop commands there", r.DefaultBranch, BaseBranch)
 		}
 		checkGateRequired(ctx, gh, info, r, add)
 		checkSignatures(ctx, gh, info, repo.Name, add)
