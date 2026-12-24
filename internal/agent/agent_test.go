@@ -884,3 +884,45 @@ func TestCompactWindow(t *testing.T) {
 		t.Errorf("a window below claude's least: %v", err)
 	}
 }
+
+// The agent may write its gh directory and its cache, and so may be able
+// to put a link in their place. The next run does not follow one: it
+// would change the mode of where the link leads, and the sandbox would
+// let the agent write there.
+func TestWriteRefusesALinkInPlaceOfAGeneratedDirectory(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755)
+	c, p := setup(t, "proxy: proxy.yaml\nworktree: work\nclaude: "+fake+"\n")
+	os.MkdirAll(c.Worktree, 0o755)
+	l, err := Plan(c, p, "dev", t.TempDir(), []string{"-p", "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(l); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(l.Dir, "gh"), l.Cache} {
+		elsewhere := t.TempDir()
+		if err := os.Chmod(elsewhere, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(d); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, d); err != nil {
+			t.Fatal(err)
+		}
+		if err := Write(l); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+			t.Errorf("%s as a link: err = %v", d, err)
+		}
+		if fi, err := os.Stat(elsewhere); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("where the link leads was changed: %v, %v", fi.Mode(), err)
+		}
+		if err := os.Remove(d); err != nil {
+			t.Fatal(err)
+		}
+		if err := Write(l); err != nil {
+			t.Errorf("after the link is removed: %v", err)
+		}
+	}
+}

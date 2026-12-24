@@ -281,3 +281,40 @@ func TestEndFollowUps(t *testing.T) {
 		t.Errorf("second round read %v", reads)
 	}
 }
+
+// A replace ref makes git read another object in place of the one it
+// names. In a clone an agent wrote, the commit whose id cage checked would
+// then not be the tree git checks out: cage's git does not read them.
+func TestGuardedGitDoesNotReadReplaceRefs(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("reviewed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "f")
+	git(t, dir, "commit", "-q", "-m", "one")
+	want := git(t, dir, "rev-parse", "HEAD")
+	wantTree := git(t, dir, "rev-parse", "HEAD^{tree}")
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("something else\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "commit", "-q", "-a", "-m", "two")
+	other := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "replace", want, other)
+	if got := git(t, dir, "rev-parse", want+"^{tree}"); got == wantTree {
+		t.Fatal("the replace ref is not in effect: the test shows nothing")
+	}
+	g, err := newSafeGit(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.run(nil, "rev-parse", want+"^{tree}"); err != nil || got != wantTree {
+		t.Errorf("tree of %s = %s, %v; want %s", want, got, err, wantTree)
+	}
+	if _, err := g.run(nil, "checkout", "--quiet", "--detach", want); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "reviewed\n" {
+		t.Errorf("checked out %q, want the commit's own file", b)
+	}
+}
