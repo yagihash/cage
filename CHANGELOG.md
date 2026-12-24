@@ -1,5 +1,30 @@
 # Changelog
 
+## [v0.20.1](https://github.com/yagihash/cage/compare/v0.20.0...v0.20.1) - 2026-12-24
+
+### Features
+- Keep the reviewer's prompt cache for 5 minutes, not an hour by @yagihash in https://github.com/yagihash/cage/pull/409
+### Bug Fixes
+- Count only CI and files of the pull request's present base and head by @yagihash in https://github.com/yagihash/cage/pull/407
+- Post no verdict on a pull request whose base or head moved meanwhile by @yagihash in https://github.com/yagihash/cage/pull/406
+- planner: do not follow a link in the place of its clone by @yagihash in https://github.com/yagihash/cage/pull/411
+- gate: leave no pass on a pull request that was not decided by @yagihash in https://github.com/yagihash/cage/pull/412
+- agent run: keep the worktree of a task whose start is refused by @yagihash in https://github.com/yagihash/cage/pull/413
+- task end: a merge into another branch is not the end of the work by @yagihash in https://github.com/yagihash/cage/pull/414
+- release: build without credentials, and check what is published by @yagihash in https://github.com/yagihash/cage/pull/415
+- git checks: recognise every layout git accepts, and read alternates with care by @yagihash in https://github.com/yagihash/cage/pull/416
+- agent: do not open Homebrew's var, nor /dev to the Read tool by @yagihash in https://github.com/yagihash/cage/pull/417
+- review: do not let the developer change what the next review starts from by @yagihash in https://github.com/yagihash/cage/pull/418
+- Count CI from before a change of the base again by @yagihash in https://github.com/yagihash/cage/pull/420
+- Refuse requests that revoke or return a role's token by @yagihash in https://github.com/yagihash/cage/pull/423
+- Rotate the proxy's access log by @yagihash in https://github.com/yagihash/cage/pull/424
+- state, cli: keep adds during a move, and let reading commands only read by @yagihash in https://github.com/yagihash/cage/pull/419
+- Check more of a project's settings, and give stop commands less by @yagihash in https://github.com/yagihash/cage/pull/421
+- Wake the developer when CI never runs, and other dispatcher fixes by @yagihash in https://github.com/yagihash/cage/pull/422
+- Read again only what changed after a merge of the base, and count CI of a reopened branch by @yagihash in https://github.com/yagihash/cage/pull/426
+### Other changes
+- Remove the progress report by @yagihash in https://github.com/yagihash/cage/pull/410
+
 ## [v0.20.0](https://github.com/yagihash/cage/compare/v0.19.18...v0.20.0) - 2026-12-24
 
 ### Bug Fixes
