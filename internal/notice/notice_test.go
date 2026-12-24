@@ -324,3 +324,43 @@ func TestWriteTimesRiseAcrossProcesses(t *testing.T) {
 		}
 	}
 }
+
+// The text of a notice is an agent's or a pull request's: no control
+// character of it reaches the terminal, in the task's name either.
+func TestLineHasNoControlCharacter(t *testing.T) {
+	l := Notice{Time: at(0), Task: "t\x1b[2J", Kind: DesignQuestion, Text: "a\x1b]0;title\x07b\rc\x00d\u202ee"}.Line()
+	for _, r := range l {
+		if r < 0x20 || r == 0x7f || r == 0x1b || r == '\u202e' {
+			t.Fatalf("Line = %q has %U", l, r)
+		}
+	}
+	if !strings.HasSuffix(l, "design_question t?[2J: a?]0;title?b c?d?e") {
+		t.Errorf("Line = %q", l)
+	}
+}
+
+// A write that was cut short leaves a line with no end. The next notice is
+// still read: it starts a line of its own.
+func TestANoticeAfterACutLineIsRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	if err := Append(path, Notice{Time: at(0), Task: "t", Kind: DesignQuestion, Text: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"time":"2026-12-13T10:01:00Z","task":"t","ki`); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	for i, text := range []string{"second", "third"} {
+		if err := Append(path, Notice{Time: at(2 + i), Task: "t", Kind: ReviewStuck, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := Read(path, time.Time{})
+	if err != nil || len(all) != 3 || all[1].Text != "second" || all[2].Text != "third" {
+		t.Errorf("Read = %v, %v; want first, second and third", all, err)
+	}
+}

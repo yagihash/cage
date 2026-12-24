@@ -555,7 +555,9 @@ func runFollowUps(_ context.Context, env Env, args []string) error {
 	}
 	items := review.LatestRecords(recs, states...)
 	for _, r := range items {
-		fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", r.Repo, r.N, r.Item)
+		// The item is the reviewer's text, a line of it: nothing in it
+		// may rewrite the terminal or start a line of its own.
+		fmt.Fprintf(env.Stdout, "%s#%d\t%s\n", printable(r.Repo), r.N, strings.Join(strings.Fields(printable(r.Item)), " "))
 	}
 	fmt.Fprintf(env.Stderr, "%d follow-ups\n", len(items))
 	return nil
