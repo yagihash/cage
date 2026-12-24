@@ -364,7 +364,7 @@ func TestAgentClean(t *testing.T) {
 	os.WriteFile(filepath.Join(c.TaskWorktree(merged), ".git", "config"), []byte("[core]\n\tfsmonitor = touch "+filepath.Join(dir, "PWNED")+"\n"), 0o600)
 	os.Symlink(dir, filepath.Join(c.TaskWorktree(merged), "up"))
 	pulls := pullsFake{}
-	for name, body := range map[string]string{merged: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`, closed: `[{"state":"closed"},{"state":"closed"}]`, open: `[{"state":"closed"},{"state":"open"}]`, none: `[]`, busy: `[{"state":"closed"}]`} {
+	for name, body := range map[string]string{merged: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`, closed: `[{"state":"closed"},{"state":"closed"}]`, open: `[{"state":"closed"},{"state":"open"}]`, none: `[]`, busy: `[{"state":"closed"}]`} {
 		pulls["o:cage/"+name] = body
 	}
 	lock, err := c.LockTask(busy)

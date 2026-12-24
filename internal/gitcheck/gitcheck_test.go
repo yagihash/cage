@@ -114,6 +114,12 @@ func TestWhatGitWouldActOnIsRefused(t *testing.T) {
 			os.Mkdir(filepath.Join(bare, "refs"), 0o700)
 			os.Symlink(bare, filepath.Join(w, "elsewhere"))
 		}, "has the layout of a bare repository"},
+		"a FIFO among the objects": {func(t *testing.T, w string) {
+			os.MkdirAll(filepath.Join(w, ".git", "objects", "info"), 0o700)
+			if err := syscall.Mkfifo(filepath.Join(w, ".git", "objects", "info", "alternates"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, ".git/objects/info/alternates is not a file"},
 		"a directory that cannot be read": {func(t *testing.T, w string) {
 			write(t, filepath.Join(w, "sub", "x", ".git", "config"), "")
 			os.Chmod(filepath.Join(w, "sub"), 0o111)
@@ -139,6 +145,78 @@ func TestWhatGitWouldActOnIsRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v", name, err)
 		}
+	}
+}
+
+// Every directory git takes for a repository is reported. git is asked too,
+// so that a case it does not take would show.
+func TestWhatGitTakesForARepositoryIsReported(t *testing.T) {
+	head := func(t *testing.T, d string) { write(t, filepath.Join(d, "HEAD"), "ref: refs/heads/main\n") }
+	mkdir := func(t *testing.T, d string, names ...string) {
+		for _, n := range names {
+			if err := os.MkdirAll(filepath.Join(d, n), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	link := func(t *testing.T, to, at string) {
+		if err := os.Symlink(to, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		dir string // where in the worktree; empty means pkg/x
+		do  func(t *testing.T, d string)
+	}{
+		"plain": {"", func(t *testing.T, d string) { head(t, d); mkdir(t, d, "objects", "refs") }},
+		"HEAD links to a ref that is not there": {"", func(t *testing.T, d string) {
+			mkdir(t, d, "objects", "refs")
+			link(t, "refs/heads/none", filepath.Join(d, "HEAD"))
+		}},
+		"HEAD links to a directory of refs": {"", func(t *testing.T, d string) {
+			mkdir(t, d, "objects", "refs/x")
+			link(t, "refs/x", filepath.Join(d, "HEAD"))
+		}},
+		"objects and refs are files": {"", func(t *testing.T, d string) {
+			head(t, d)
+			for _, n := range []string{"objects", "refs"} {
+				if err := os.WriteFile(filepath.Join(d, n), nil, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		"a commondir": {"", func(t *testing.T, d string) {
+			head(t, d)
+			mkdir(t, d, "../y/objects", "../y/refs")
+			write(t, filepath.Join(d, "commondir"), "../y\n")
+		}},
+		"refs of the clone itself": {".git/refs", func(t *testing.T, d string) { head(t, d); mkdir(t, d, "objects", "refs") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := clone(t)
+			if c.dir == "" {
+				c.dir = "pkg/x"
+			}
+			d := filepath.Join(w, c.dir)
+			mkdir(t, d, ".")
+			c.do(t, d)
+			cmd := exec.Command("git", "rev-parse", "--git-dir")
+			cmd.Dir = d
+			if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "." {
+				t.Fatalf("git does not take it for a repository: %v %s", err, out)
+			}
+			if err := Check(w); err == nil || !strings.Contains(err.Error(), c.dir+" has the layout of a bare repository") {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+	// Names alone, short of a repository, are a project's own.
+	w := clone(t)
+	mkdir(t, filepath.Join(w, "a"), "head", "objects", "refs")
+	head(t, filepath.Join(w, "b"))
+	mkdir(t, filepath.Join(w, "b"), "objects")
+	if err := Check(w); err != nil {
+		t.Errorf("no repository: %v", err)
 	}
 }
 

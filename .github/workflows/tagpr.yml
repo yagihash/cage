@@ -7,9 +7,12 @@ on:
 
 permissions: {}
 
+# Runs wait in line, every one of them (queue: max): tagpr tags only in the run of the release pull request's own merge, so a run
+# that a newer push took the place of would leave that release without a tag.
 concurrency:
   group: tagpr
   cancel-in-progress: false
+  queue: max
 
 jobs:
   # Makes and updates the release pull request. When it is merged, makes the tag and the GitHub Release (a draft: .tagpr has
@@ -65,32 +68,93 @@ jobs:
           gh api -X POST "repos/${GH_REPO}/pulls/${number}/requested_reviewers" -f 'reviewers[]=yagihash'
 
   # Only when a tag was made: builds the archives (scripts/build-release-archives.sh; on pull requests ci.yml's release-build runs
-  # the same script), puts them on the draft Release that tagpr made, and publishes it.
-  # It runs on macOS: cage is macOS only, and cage-se (Swift, CryptoKit) builds only there.
+  # the same script), puts them on the draft Release that tagpr made, and publishes it. Three jobs, so that what runs outside code
+  # holds nothing worth taking:
+  #   - release-build: the build, which installs and runs go-licenses and runs the cage it built. It only reads the repository: it
+  #     can neither sign (id-token, which also gets ghmint's token of this workflow) nor write the Release. It can still change
+  #     what is built.
+  #   - release-attest: signs the build provenance. It runs only the attest action.
+  #   - release-binaries: puts the archives on the draft, publishes it and checks it. bump-tap waits for it.
   #
   # Releases are immutable: once published, no asset can be added or replaced. So every asset goes on the draft first, and the
   # Release is published once, at the end. When a step fails, the Release stays a draft: fix it and use "Re-run failed jobs" in
-  # the Actions page (this job runs again with the tag from the earlier run's tagpr job). A run on a Release that is already
-  # published (only the check of the release attestation failed) builds and attests nothing, since the published assets cannot
-  # change, and only checks again. A run by workflow_dispatch after publishing stops in tagpr, which refuses an existing Release
-  # (draft=false) that differs from its setting (release = draft).
+  # the Actions page (the failed job and those after it run again, with the tag and the archives from the earlier attempt). A run
+  # of release-binaries on a Release that is already published (only the check of the release attestation failed) uploads nothing,
+  # since the published assets cannot change, and only checks again. A run by workflow_dispatch after publishing stops in tagpr,
+  # which refuses an existing Release (draft=false) that differs from its setting (release = draft).
   #
   # Two things can be verified:
   #   - Build provenance (actions/attest): this workflow of this repository built the file from this commit.
-  #       gh attestation verify cage_X.Y.Z_darwin_arm64.tar.gz --repo yagihash/cage --signer-workflow yagihash/cage/.github/workflows/tagpr.yml --source-ref refs/heads/main
-  #     --source-ref matters: without it, a run of a tagpr.yml on any other branch or tag of this repository would do.
+  #       gh attestation verify cage_X.Y.Z_darwin_arm64.tar.gz --repo yagihash/cage --signer-workflow yagihash/cage/.github/workflows/tagpr.yml --source-ref refs/heads/main --source-digest <the commit of vX.Y.Z>
+  #     --source-ref matters: without it, a run of a tagpr.yml on any other branch or tag of this repository would do. So does
+  #     --source-digest: without it, a file of another release under this one's name would do.
   #   - The release attestation (made by immutable releases when the Release is published): the file is the asset of that Release.
   #       gh release verify-asset vX.Y.Z cage_X.Y.Z_darwin_arm64.tar.gz --repo yagihash/cage
   # The source tarball (cage_X.Y.Z_source.tar.gz, which the tap's formula uses) is verified the same two ways.
-  release-binaries:
+  #
+  # release-build runs on macOS: cage is macOS only, and cage-se (Swift, CryptoKit) builds only there.
+  release-build:
     needs: tagpr
     if: needs.tagpr.outputs.tag != ''
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
-      contents: write # upload to the draft Release and publish it
+      contents: read # check out the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.tagpr.outputs.tag }}
+          persist-credentials: false
+
+      # No cache: a shared Actions cache can be poisoned.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build
+        env:
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: scripts/build-release-archives.sh "${TAG#v}" "refs/tags/${TAG}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: |
+            dist/*.tar.gz
+            dist/*_checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  release-attest:
+    needs: [tagpr, release-build]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
       id-token: write # sign the build provenance (Sigstore)
       attestations: write # store the build provenance
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*_checksums.txt
+
+  release-binaries:
+    needs: [tagpr, release-attest]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # upload to the draft Release and publish it
+      attestations: read # gh attestation verify
     steps:
       - id: state
         env:
@@ -102,33 +166,13 @@ jobs:
           echo "draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)" >> "$GITHUB_OUTPUT"
 
       - if: steps.state.outputs.draft == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: refs/tags/${{ needs.tagpr.outputs.tag }}
-          persist-credentials: false
+          name: release-dist
+          path: dist
 
-      # No cache: a shared Actions cache can be poisoned.
-      - if: steps.state.outputs.draft == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Build
-        if: steps.state.outputs.draft == 'true'
-        env:
-          TAG: ${{ needs.tagpr.outputs.tag }}
-        run: scripts/build-release-archives.sh "${TAG#v}" "refs/tags/${TAG}"
-
-      - name: Attest build provenance
-        if: steps.state.outputs.draft == 'true'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            dist/*.tar.gz
-            dist/*_checksums.txt
-
-      # --clobber is for running a failed run again while the Release is still a draft.
+      # --clobber is for running a failed run again while the Release is still a draft. Nothing else may be on the draft: whoever
+      # may write the repository's contents can upload to it, and what is published stays.
       - name: Upload to the draft and publish
         if: steps.state.outputs.draft == 'true'
         env:
@@ -138,13 +182,19 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "$TAG" dist/*.tar.gz dist/*_checksums.txt --clobber
+          want=$(printf '%s\n' "cage_${TAG#v}_checksums.txt" "cage_${TAG#v}_darwin_arm64.tar.gz" "cage_${TAG#v}_source.tar.gz")
+          got=$(gh release view "$TAG" --json assets --jq '[.assets[].name] | sort | .[]')
+          if [ "$got" != "$want" ]; then
+            printf 'the draft of %s has other assets than expected; it is not published:\n%s\n' "$TAG" "$got" >&2
+            exit 1
+          fi
           gh release edit "$TAG" --draft=false
 
       # The release attestation is made on publishing and may not show at once, so this waits a little. It also checks that the
-      # assets are all there (2 tarballs: the darwin/arm64 archive and the source, and the checksums), and that each was built
-      # by this workflow on main. That last check is for a run on a Release that is already published, where nothing above
-      # ran: whoever may write the repository's contents can upload to a draft and publish it, and the release attestation
-      # only says that a file is that Release's asset, not who built it.
+      # assets are the 3 expected (the darwin/arm64 archive, the source tarball and the checksums) and no other, and that each was
+      # built by this workflow on main, from the tag's commit. That last check is for a run on a Release that is already
+      # published, where nothing above ran: whoever may write the repository's contents can upload to a draft and publish it, and
+      # the release attestation only says that a file is that Release's asset, not who built it.
       - name: Verify the assets and the release attestation
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,16 +202,18 @@ jobs:
           TAG: ${{ needs.tagpr.outputs.tag }}
         run: |
           set -euo pipefail
-          n=$(gh release view "$TAG" --json assets --jq '[.assets[].name | select(endswith(".tar.gz") or endswith("_checksums.txt"))] | length')
-          if [ "$n" -ne 3 ]; then
-            echo "the Release of ${TAG} has ${n} of the 3 expected assets (the darwin/arm64 archive, the source tarball and the checksums)" >&2
+          want=$(printf '%s\n' "cage_${TAG#v}_checksums.txt" "cage_${TAG#v}_darwin_arm64.tar.gz" "cage_${TAG#v}_source.tar.gz")
+          got=$(gh release view "$TAG" --json assets --jq '[.assets[].name] | sort | .[]')
+          if [ "$got" != "$want" ]; then
+            printf 'the Release of %s has other assets than expected:\n%s\n' "$TAG" "$got" >&2
             exit 1
           fi
+          commit=$(gh api "repos/${GH_REPO}/commits/tags/${TAG}" --jq .sha)
           mkdir -p "$RUNNER_TEMP/published"
-          gh release download "$TAG" --pattern '*.tar.gz' --pattern '*_checksums.txt' --dir "$RUNNER_TEMP/published"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/published"
           for f in "$RUNNER_TEMP/published"/*; do
             gh attestation verify "$f" --repo "$GH_REPO" \
-              --signer-workflow "${GH_REPO}/.github/workflows/tagpr.yml" --source-ref refs/heads/main
+              --signer-workflow "${GH_REPO}/.github/workflows/tagpr.yml" --source-ref refs/heads/main --source-digest "$commit"
           done
           for _ in 1 2 3 4 5 6; do
             if gh release verify "$TAG"; then exit 0; fi
@@ -195,7 +247,8 @@ jobs:
 
       # Verifies the tarball before the formula points at it (users' machines do not verify it: brew builds without a gh login).
       #   - build provenance: made by this repository's tagpr.yml in a run on main (a run of the file on another branch,
-      #     which anyone who may push a branch can make, is refused by --source-ref)
+      #     which anyone who may push a branch can make, is refused by --source-ref), from the tag's commit (a tarball of
+      #     another release under this one's name is refused by --source-digest)
       #   - release attestation: the asset of that tag's Release
       # When either fails, the formula is not changed. The sha256 comes from the file that was verified.
       - name: Verify the source tarball
@@ -210,7 +263,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/source"
           gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/source"
           gh attestation verify "$RUNNER_TEMP/source/$name" --repo "$GH_REPO" \
-            --signer-workflow "${GH_REPO}/.github/workflows/tagpr.yml" --source-ref refs/heads/main
+            --signer-workflow "${GH_REPO}/.github/workflows/tagpr.yml" --source-ref refs/heads/main \
+            --source-digest "$(git rev-parse HEAD)"
           gh release verify-asset "$TAG" "$RUNNER_TEMP/source/$name" --repo "$GH_REPO"
           echo "path=$RUNNER_TEMP/source/$name" >> "$GITHUB_OUTPUT"
 
