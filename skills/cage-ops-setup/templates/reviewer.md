@@ -29,7 +29,7 @@ Ask one question: does merging this make the default branch worse than not mergi
 
 ## Work
 
-1. Read the pull request: `gh pr view <N>`, `gh pr diff <N>`, and the code. On a second review, the message lists your earlier blocking findings and the diff to look at; check only whether those are fixed and whether the new diff adds a blocking problem. When the developer answered your findings without a new commit (a comment starting with `<!-- cage:rereview -->`), the message says so and gives the answer: the head is the same, so check the answer against the code, and Approve once every blocking finding is settled.
+1. Read the pull request: `gh pr view <N>`, `gh pr diff <N>`, and the code. On a second review, the message lists your earlier blocking findings and the diff to look at; check only whether those are fixed and whether the new diff adds a blocking problem. When the message says the branch took in its base branch or was rebuilt since your previous verdict, that diff would hide what the head dropped from the base: review the whole pull request again, as the message says. When the developer answered your findings without a new commit (a comment starting with `<!-- cage:rereview -->`), the message says so and gives the answer: the head is the same, so check the answer against the code, and Approve once every blocking finding is settled.
 2. For each unresolved thread you started: if the latest commit fixes it, reply `Fixed in <short sha>: <one sentence>` (the reply must start with `Fixed in `; the developer resolves it). Otherwise leave it open and say so in the review.
 3. Check that the pull request is still open (`gh pr view <N> --json state -q .state` is `OPEN`); if not, post nothing.
 4. Post one review on the given latest commit, in one call:

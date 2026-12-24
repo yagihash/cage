@@ -176,6 +176,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err := checkOut(ctx, ac.TaskWorktree(name), t, tok); err != nil {
 				return false, err
 			}
+			t.SameBase = sameBase(ctx, gh, t, log)
 			logPath, err := launchReviewer(ctx, self, cfg, name, string(prompt), cfg.Task(t, blocking), t, env)
 			if err != nil {
 				return true, err
@@ -198,6 +199,35 @@ func runReview(ctx context.Context, env Env, args []string) error {
 type userAsker interface {
 	Comment(ctx context.Context, repo string, n int, sha, body string) error
 	RequestReview(ctx context.Context, repo string, n int, login string) error
+}
+
+// mergeBaser reads the merge base of a branch and a commit (gate.GitHub).
+type mergeBaser interface {
+	MergeBase(ctx context.Context, repo, base, commit string) (string, error)
+}
+
+// sameBase reports whether t's head and the commit of the reviewer's
+// previous verdict have the same merge base with the pull request's base
+// branch, as GitHub tells it (not the worktree's git, which the agent can
+// write). Only then may a later review read the diff between the two
+// commits alone. What cannot be read is not the same: the review is then
+// of the whole pull request, which is never wrong.
+func sameBase(ctx context.Context, gh mergeBaser, t review.Target, log *slog.Logger) bool {
+	if !t.HasPrevious || t.Base == "" || t.Previous.CommitID == "" {
+		return false
+	}
+	if t.Previous.CommitID == t.Head {
+		return true
+	}
+	was, err := gh.MergeBase(ctx, t.Repo, t.Base, t.Previous.CommitID)
+	if err == nil {
+		var is string
+		if is, err = gh.MergeBase(ctx, t.Repo, t.Base, t.Head); err == nil {
+			return was == is
+		}
+	}
+	log.Warn("cannot tell whether the merge base moved since the previous review: all of the pull request is reviewed", "pr", t.String(), "err", err)
+	return false
 }
 
 // handOver is the watcher's HandOver: a comment that hands the pull

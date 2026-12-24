@@ -844,6 +844,22 @@ func (g *GitHub) PullMergeable(ctx context.Context, repo string, n int) (mergeab
 	return p.Mergeable, p.MergeableState, p.Base.Ref, nil
 }
 
+// MergeBase reads the merge base of base (a branch of repo) and commit.
+func (g *GitHub) MergeBase(ctx context.Context, repo, base, commit string) (string, error) {
+	var cmp struct {
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	if err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/compare/"+url.PathEscape(base)+"..."+url.PathEscape(commit)+"?per_page=1", nil, &cmp); err != nil {
+		return "", err
+	}
+	if cmp.MergeBase.SHA == "" {
+		return "", errors.New("the comparison has no merge base")
+	}
+	return cmp.MergeBase.SHA, nil
+}
+
 // MergedPull is a pull request that was merged.
 type MergedPull struct {
 	Number int
