@@ -168,11 +168,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err != nil {
 				return true, err // counted as a try: it will not mend itself
 			}
-			var blocking []gate.LineComment
-			if t.HasPrevious && t.Previous.State == "CHANGES_REQUESTED" {
-				if blocking, err = gh.ReviewComments(ctx, t.Repo, t.N, t.Previous.ReviewID); err != nil {
-					return false, err // a read: tried again next round
-				}
+			t, blocking, err := previousFindings(ctx, gh, cfg.LogDir, t, log)
+			if err != nil {
+				return false, err // a read: tried again next round
 			}
 			if err := checkOut(ctx, ac.TaskWorktree(name), t, tok); err != nil {
 				return false, err
@@ -212,6 +210,47 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return w.Round(ctx)
 	}
 	return w.Run(ctx)
+}
+
+// lineReader reads a review's line comments (gate.GitHub).
+type lineReader interface {
+	ReviewComments(ctx context.Context, repo string, n int, id int64) ([]gate.LineComment, error)
+}
+
+// maxFindings bounds, in bytes, the line comments taken from GitHub: they
+// may be others' text by now, of any length.
+const maxFindings = 200000
+
+// previousFindings returns the line comments of the reviewer's previous
+// request for changes, if that is t's previous verdict, and t with the
+// verdict as cage kept it. Without a record of it they are GitHub's, and t
+// says so (Previous.Lost): the next review then reads everything again.
+func previousFindings(ctx context.Context, gh lineReader, logDir string, t review.Target, log *slog.Logger) (review.Target, []gate.LineComment, error) {
+	if !t.HasPrevious || t.Previous.State != "CHANGES_REQUESTED" {
+		return t, nil, nil
+	}
+	v, ok, err := review.Kept(logDir, t)
+	if ok {
+		t.Previous.Body = v.Body
+		blocking := make([]gate.LineComment, 0, len(v.Comments))
+		for _, c := range v.Comments {
+			blocking = append(blocking, gate.LineComment{Path: c.Path, Line: c.Line, Body: c.Body})
+		}
+		return t, blocking, nil
+	}
+	log.Warn("no record of the reviewer's previous findings: all of the pull request is reviewed", "pr", t.String(), "review", t.Previous.ReviewID, "err", err)
+	t.Previous.Lost = true
+	blocking, err := gh.ReviewComments(ctx, t.Repo, t.N, t.Previous.ReviewID)
+	if err != nil {
+		return t, nil, err
+	}
+	size := 0
+	for i, c := range blocking {
+		if size += len(c.Path) + len(c.Body); size > maxFindings {
+			return t, blocking[:i], nil
+		}
+	}
+	return t, blocking, nil
 }
 
 // verdictPoster is what cage review posts the reviewer's verdict with
@@ -476,8 +515,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
 		return "", err
 	}
-	file := fmt.Sprintf("%s-%d-%.12s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, time.Now().UTC().Format("20060102T150405Z"))
-	logPath := filepath.Join(cfg.LogDir, file)
+	logPath := filepath.Join(cfg.LogDir, review.LogName(t, time.Now()))
 	out, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
@@ -485,8 +523,13 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	defer out.Close()
 	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
 	defer cancel()
+	// The task goes on stdin: it holds the developer's comments, which must
+	// not outgrow what the arguments may hold and keep the reviewer from
+	// starting. claude takes stdin with -p.
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--review", taskName, "--",
-		"--append-system-prompt", prompt, "--output-format", "json", "--json-schema", review.VerdictSchema, "-p", "--", task)
+		"--append-system-prompt", prompt, "--output-format", "json", "--json-schema", review.VerdictSchema,
+		"-p", "Answer as cage's input with this message asks.")
+	cmd.Stdin = strings.NewReader(task)
 	// Its own process group: on the timeout, SIGTERM goes to claude as well,
 	// and whatever is left of the group after the run is killed, so no
 	// reviewer outlives its launch and two never share the worktree.
@@ -734,7 +777,8 @@ func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bo
 }
 
 // giveUp keeps t's head on its pull request's review row as the head cage
-// review gave up on.
+// review gave up on. A pull request whose worktree could never be made has
+// no row (reviewTask): it gets one, or nobody but the log would be told.
 func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 	s, err := openStore(ac)
 	if err != nil {
@@ -746,7 +790,9 @@ func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%s has no review", t)
+		if k, err = s.Reviews().Add(ctx, t.Repo, t.N); err != nil {
+			return err
+		}
 	}
 	return s.Reviews().SetGaveUp(ctx, k.Name, t.Head)
 }
