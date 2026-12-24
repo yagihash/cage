@@ -43,7 +43,7 @@ func OpenForGate(stateDir string) (*Store, error) {
 	}
 	if v != schemaVersion {
 		db.Close()
-		return nil, fmt.Errorf("state store %s is of form %d; the gate reads form %d and does not upgrade it (any cage task command does)", path, v, schemaVersion)
+		return nil, fmt.Errorf("state store %s is of form %d; the gate reads form %d and does not upgrade it (cage up does, and any cage task command that changes a task)", path, v, schemaVersion)
 	}
 	return &Store{db: db, dir: filepath.Dir(path)}, nil
 }

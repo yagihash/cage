@@ -271,6 +271,12 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 		if s.refuseUpgrade(w, r, "https", target) {
 			return
 		}
+		if reason := s.GitHub.refusal(r, target, RoleFrom(r.Context())); reason != "" {
+			s.log().Warn("refused a request", "role", RoleFrom(r.Context()), "target", target, "reason", reason)
+			s.logRefused(r, "https", target, http.StatusForbidden, reason)
+			http.Error(w, "cage proxy: this request is not relayed to GitHub: "+reason, http.StatusForbidden)
+			return
+		}
 		r = r.WithContext(withSentToken(r.Context()))
 		if err := s.GitHub.addCredentials(r, target, RoleFrom(r.Context())); err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -531,6 +537,9 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger, gh *GitHub, local
 			s.log().Error("cannot write the access log; entries are being lost", "path", cfg.Log.Path, "error", err)
 		}
 		s.Log.OnRecover = func() { s.log().Info("writing the access log again", "path", cfg.Log.Path) }
+		s.Log.OnRotateError = func(err error) {
+			s.log().Warn("cannot rotate the access log; trying again later", "path", cfg.Log.Path, "error", err)
+		}
 	}
 	var lns []Listener
 	defer func() {

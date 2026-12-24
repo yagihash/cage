@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -318,6 +319,69 @@ func TestAccessLogReportsWriteFailuresOnce(t *testing.T) {
 	}
 	if errs != 1 {
 		t.Errorf("OnError called %d times for three failed writes, want once", errs)
+	}
+}
+
+// Past its size the log moves to .1, only so many old ones are kept, and no
+// entry is split or lost between two files.
+func TestAccessLogRotates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "access.jsonl")
+	l, err := OpenAccessLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	l.max = 1 // every entry goes past it: one a file
+	l.OnRotateError = func(err error) { t.Error(err) }
+	for i := range accessLogKeep + 3 {
+		if err := l.write(&Entry{ID: strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range accessLogKeep + 1 {
+		p := path
+		if i > 0 {
+			p += "." + strconv.Itoa(i)
+		}
+		want := strconv.Itoa(accessLogKeep + 2 - i)
+		if es := readEntries(t, p, 1); len(es) != 1 || es[0].ID != want {
+			t.Errorf("%s holds %+v, want entry %s alone", filepath.Base(p), es, want)
+		}
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v, %v", p, fi.Mode(), err)
+		}
+	}
+	if _, err := os.Stat(path + "." + strconv.Itoa(accessLogKeep+1)); !os.IsNotExist(err) {
+		t.Errorf("more than %d old logs are kept: %v", accessLogKeep, err)
+	}
+}
+
+// A log that cannot be rotated keeps its entries, and is not tried on each.
+func TestAccessLogKeepsWritingWhenItCannotRotate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "access.jsonl")
+	l, err := OpenAccessLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	// A directory in the way of the oldest rename.
+	last := path + "." + strconv.Itoa(accessLogKeep)
+	if err := os.MkdirAll(filepath.Join(last, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+"."+strconv.Itoa(accessLogKeep-1), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l.max = 300 // two or so entries
+	failed := 0
+	l.OnRotateError = func(error) { failed++ }
+	for range 4 {
+		if err := l.write(&Entry{ID: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if es := readEntries(t, path, 4); len(es) != 4 || failed != 1 {
+		t.Errorf("%d entries and %d reports, want 4 and 1", len(es), failed)
 	}
 }
 

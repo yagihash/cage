@@ -191,3 +191,40 @@ func TestLogReadsTheOldFileToItsEnd(t *testing.T) {
 		t.Errorf("parts = %+v", got.Parts)
 	}
 }
+
+// The end of another cage up in the same log is not the end of this one; a
+// line of an older cage, with no pid, is.
+func TestLogEndOfAnotherRun(t *testing.T) {
+	for _, c := range []struct {
+		end     string
+		stopped bool
+	}{
+		{line(2, "ERROR", "up", "cage up ended", "pid", "56", "err", "x"), false},
+		{line(2, "INFO", "up", "stopped", "pid", "56"), false},
+		{line(2, "ERROR", "up", "cage up ended", "pid", "55", "err", "x"), true},
+		{line(2, "INFO", "up", "stopped", "pid", "55"), true},
+		{line(2, "INFO", "up", "stopped"), true},
+	} {
+		p := filepath.Join(t.TempDir(), "up.log")
+		appendTo(t, p, line(1, "INFO", "up", "cage up started", "version", "1", "pid", "55")+c.end)
+		l := &Log{Path: p, Keep: 5}
+		got, err := l.Read()
+		l.Close()
+		if err != nil || got.Up.PID != 55 || got.Up.Stopped.IsZero() == c.stopped {
+			t.Errorf("after %q: %+v, %v", c.end, got.Up, err)
+		}
+	}
+}
+
+func TestClean(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\u202eb\u2066c\u2069d\u200e\u200f\u061c": "a\uFFFDb\uFFFDc\uFFFDd\uFFFD\uFFFD\uFFFD",
+		"a\u2028b\u2029c\nd\te":                    "a b c d e",
+		"\x1b[2J\u009b2J":                          "\uFFFD[2J\uFFFD2J",
+		"日本語 👩\u200d💻":                             "日本語 👩\u200d💻",
+	} {
+		if got := Clean(in); got != want {
+			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

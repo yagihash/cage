@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -655,7 +656,7 @@ func TestTaskListShowsThePlanner(t *testing.T) {
 // cage task list says which stop commands stop every pull request.
 func TestTaskListShowsStops(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
-	cageTask(t, dir, "", "list")
+	cageTask(t, dir, "", "add", "t")
 	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -684,7 +685,7 @@ func TestTaskListShowsStops(t *testing.T) {
 // again, it says nothing.
 func TestTaskListShowsTheUsageHold(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
-	cageTask(t, dir, "", "list")
+	cageTask(t, dir, "", "add", "t")
 	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -742,5 +743,189 @@ func TestTaskShowSaysWhatTheDeveloperWaitsFor(t *testing.T) {
 	out, _, code := cageTask(t, dir, "", "show", tk.Name)
 	if want := "waits until 2026-12-06 14:00:00Z, then the developer is woken"; code != 0 || !strings.Contains(out, want) || !strings.Contains(out, ": the release of o/dep\n") {
 		t.Errorf("show: %d %q", code, out)
+	}
+}
+
+// The commands that only show the store make nothing, and leave a store of
+// an older form as it is: a cage up of the older cage may run on it. So does
+// the shell's completion, which runs them.
+func TestReadingTheTasksWritesNothing(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	dir := writeProject(t)
+	reads := [][]string{
+		{"task", "list"}, {"task", "list", "--json"}, {"task", "show", "00001-x-y"},
+		{"review", "list"}, {"review", "list", "--json"},
+		{completeCommand, "task", "show", ""}, {completeCommand, "review", "retry", ""},
+	}
+	run := func(args []string) (string, string, int) {
+		env, out, errb := testEnv(dir)
+		code := Main(context.Background(), append([]string{"cage"}, args...), env)
+		return out.String(), errb.String(), code
+	}
+	for _, args := range reads {
+		out, e, code := run(args)
+		switch {
+		case args[1] == "show":
+			if code == 0 || !strings.Contains(e, "no such task") {
+				t.Errorf("%q with no store: %d %q", args, code, e)
+			}
+		case args[0] == completeCommand:
+			if out != "" {
+				t.Errorf("%q with no store: %q", args, out)
+			}
+		case code != 0 || strings.TrimSpace(out) != map[bool]string{true: "[]"}[args[len(args)-1] == "--json"]:
+			t.Errorf("%q with no store: %d %q %q", args, code, out, e)
+		}
+		if es, _ := os.ReadDir(data); len(es) != 0 {
+			t.Fatalf("%q made %v", args, es)
+		}
+	}
+
+	if _, e, code := cageTask(t, dir, "", "add", "one"); code != 0 {
+		t.Fatal(e)
+	}
+	db := filepath.Join(data, "cage", "projects", "rivus", "state", state.DBFile)
+	form := func() byte { // user_version, in the header of the database
+		b, err := os.ReadFile(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b[63]
+	}
+	now := form()
+	b, _ := os.ReadFile(db)
+	b[63] = now - 1
+	if err := os.WriteFile(db, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range reads {
+		out, e, code := run(args)
+		if out != "" || args[0] != completeCommand && (code == 0 || !strings.Contains(e, "cage up does, and any cage task command that changes a task")) {
+			t.Errorf("%q of an older form: %d %q %q", args, code, out, e)
+		}
+		if form() != now-1 {
+			t.Fatalf("%q upgraded the store", args)
+		}
+	}
+}
+
+// What an agent wrote reaches no terminal as a control character through
+// --json either, and the JSON still holds it.
+func TestTaskJSONEscapesControls(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	text := "a\u009b2Jb\x1b[2J\x7f\u202ec \U000e0041 日本語\u3000👩\u200d💻\n"
+	body := filepath.Join(t.TempDir(), "body.md")
+	os.WriteFile(body, []byte(text), 0o600)
+	name, e, code := cageTask(t, dir, "", "add", "t", "--body", body)
+	if code != 0 {
+		t.Fatal(e)
+	}
+	name = strings.TrimSpace(name)
+	show, _, _ := cageTask(t, dir, "", "show", name, "--json")
+	list, _, _ := cageTask(t, dir, "", "list", "--json")
+	for _, out := range []string{show, list} {
+		if strings.ContainsAny(out, "\u009b\x1b\x7f\u202e\U000e0041") {
+			t.Errorf("a control character came through: %q", out)
+		}
+		if !strings.Contains(out, "日本語\u3000") {
+			t.Errorf("text was escaped: %q", out)
+		}
+	}
+	var one state.Task
+	if err := json.Unmarshal([]byte(show), &one); err != nil || one.Body != text {
+		t.Errorf("body %q, %v", one.Body, err)
+	}
+}
+
+// --body is a file: an empty name (an unset variable of the shell) is a
+// mistake, not an empty body.
+func TestAnEmptyBodyPathIsRefused(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	body := filepath.Join(t.TempDir(), "body.md")
+	os.WriteFile(body, []byte("keep me\n"), 0o600)
+	if _, e, code := cageTask(t, dir, "", "add", "t", "--body", body); code != 0 {
+		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"revise", agent.TaskName(1), "--body", ""}, {"revise", agent.TaskName(1), "--title", "u", "--body="}, {"add", "u", "--body", ""}} {
+		if _, e, code := cageTask(t, dir, "", args...); code == 0 || !strings.Contains(e, "--body") {
+			t.Errorf("%q: %d %q", args, code, e)
+		}
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", agent.TaskName(1)); !strings.Contains(out, "title: t\n") || !strings.HasSuffix(out, "keep me\n") {
+		t.Errorf("the task changed: %q", out)
+	}
+	// An empty file still empties it.
+	os.WriteFile(body, nil, 0o600)
+	if _, e, code := cageTask(t, dir, "", "revise", agent.TaskName(1), "--body", body); code != 0 {
+		t.Error(e)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", agent.TaskName(1)); strings.Contains(out, "keep me") {
+		t.Errorf("an empty file left the body: %q", out)
+	}
+}
+
+// cage agent clean leaves the worktree of a task that waits again (it was
+// revised), and removes one whose task the store does not have.
+func TestAgentCleanOfARevisedAndAnUnknownTask(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	c := loadTaskConfig(t, dir)
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	db := filepath.Join(c.StateDir(), state.DBFile)
+	empty, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, code := runAgentTask(t, dir, "--task", "new"); code != 0 {
+		t.Fatal(e)
+	}
+	names, _ := c.TaskNames()
+	name := names[0]
+	clean := func(extra ...string) string {
+		t.Helper()
+		env, out, errb := testEnv(dir)
+		ghToken(&env)
+		env.HTTPClient = &http.Client{Transport: pullsFake{"o:cage/" + name: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`}}
+		if code := Main(context.Background(), append([]string{"cage", "agent", "clean"}, extra...), env); code != 0 {
+			t.Errorf("clean %q: %s", extra, errb)
+		}
+		return out.String()
+	}
+	if s, err = openStore(c); err != nil {
+		t.Fatal(err)
+	}
+	title := "revised"
+	if err := errors.Join(s.AskDesign(ctx0, name, "A or B?"), s.Revise(ctx0, name, &title, nil, state.Place{})); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if out := clean(); !strings.Contains(out, name+"\tkept: the task waits") || !c.TaskPresent(name) {
+		t.Errorf("a revised task: %q, present %v", out, c.TaskPresent(name))
+	}
+	// The store from before the task was added.
+	if err := os.WriteFile(db, empty, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := clean("--dry-run"); !strings.Contains(out, name+"\twould remove: merged") || !c.TaskPresent(name) {
+		t.Errorf("a dry run of an unknown task: %q, present %v", out, c.TaskPresent(name))
+	}
+	if out := clean(); !strings.Contains(out, name+"\tremoved: merged") || c.TaskPresent(name) {
+		t.Errorf("an unknown task: %q, present %v", out, c.TaskPresent(name))
+	}
+	// A dry run makes no store.
+	if err := os.Remove(db); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(dir)
+	ghToken(&env)
+	if code := Main(context.Background(), []string{"cage", "agent", "clean", "--dry-run"}, env); code == 0 || !strings.Contains(errb.String(), "no state store yet") {
+		t.Errorf("a dry run with no store: %d %q", code, errb)
+	}
+	if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a dry run made the store: %v", err)
 	}
 }

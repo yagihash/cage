@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
@@ -49,16 +52,38 @@ func openStore(c agent.Config) (*state.Store, error) {
 	return state.Open(c.StateDir(), c.TaskClaims())
 }
 
-// openTaskStore opens the state store for cage task. With --config, it is
+// openTaskStore opens the state store taskStoreConfig says, making it and
+// upgrading its form as needed.
+func openTaskStore(env Env, configPath string, explicit bool) (*state.Store, error) {
+	c, err := taskStoreConfig(env, configPath, explicit)
+	if err != nil {
+		return nil, err
+	}
+	return openStore(c)
+}
+
+// openTaskStoreToRead opens the same store as openTaskStore to read it only:
+// it makes nothing and upgrades nothing, as a cage up of an older cage may
+// run on it, and the shell's completion reads it at a TAB. A project with
+// no store yet is state.ErrNoStore.
+func openTaskStoreToRead(env Env, configPath string, explicit bool) (*state.Store, error) {
+	c, err := taskStoreConfig(env, configPath, explicit)
+	if err != nil {
+		return nil, err
+	}
+	return state.OpenReadOnly(c.StateDir())
+}
+
+// taskStoreConfig says which state store cage task is for. With --config, it is
 // that agent.yaml's project's. Without, in a project directory, it is the
 // project's, where cage up keeps it (its runtime data): the same
 // store as the data_dir of the agent configuration cage up writes. Anywhere
 // else, it is agent.yaml's in the current directory, as before.
-func openTaskStore(env Env, configPath string, explicit bool) (*state.Store, error) {
+func taskStoreConfig(env Env, configPath string, explicit bool) (agent.Config, error) {
 	if !explicit {
 		wd, err := env.Getwd()
 		if err != nil {
-			return nil, err
+			return agent.Config{}, err
 		}
 		_, err = os.Lstat(filepath.Join(wd, config.ProjectFile))
 		switch {
@@ -66,35 +91,32 @@ func openTaskStore(env Env, configPath string, explicit bool) (*state.Store, err
 			// Both here: which store is meant cannot be told, and a task put
 			// in the other one would never be started.
 			if _, err := os.Lstat(filepath.Join(wd, configPath)); err == nil {
-				return nil, fmt.Errorf("%s and %s are both here: give --config %s for its tasks, or move it away for the project's", config.ProjectFile, configPath, configPath)
+				return agent.Config{}, fmt.Errorf("%s and %s are both here: give --config %s for its tasks, or move it away for the project's", config.ProjectFile, configPath, configPath)
 			}
 			w, err := config.Load(wd)
 			if err != nil {
-				return nil, err
+				return agent.Config{}, err
 			}
 			if err := layout.CheckRoot(); err != nil {
-				return nil, err
+				return agent.Config{}, err
 			}
 			l, err := layout.For(w.Project.Name)
 			if err != nil {
-				return nil, err
+				return agent.Config{}, err
 			}
-			// Only what the store needs: the store makes state/ itself.
+			// Before the store is made in them; it makes state/ itself. One
+			// that is not there yet is made with the store.
 			for _, d := range []string{filepath.Dir(l.Base), l.Base} {
-				if err := layout.EnsurePrivateDir(d); err != nil {
-					return nil, err
+				if err := layout.CheckPrivateDir(d); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return agent.Config{}, err
 				}
 			}
-			return openStore(agent.Config{DataDir: config.AgentDataDir(l)})
+			return agent.Config{DataDir: config.AgentDataDir(l)}, nil
 		case !errors.Is(err, os.ErrNotExist):
-			return nil, err
+			return agent.Config{}, err
 		}
 	}
-	c, err := loadAgentConfig(env, configPath)
-	if err != nil {
-		return nil, err
-	}
-	return openStore(c)
+	return loadAgentConfig(env, configPath)
 }
 
 // parseMixed parses flags and positional arguments in any order, as
@@ -252,12 +274,34 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		return remoteTasks(ctx, env.Stdout, u, name, *asJSON, filter)
 	}
 	var text string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "body" && *body == "" {
+			err = errors.New("--body is empty: give a file (an empty file for an empty body)")
+		}
+	})
+	if err != nil {
+		return err
+	}
 	if (sub == "add" || sub == "revise") && *body != "" {
 		if text, err = readBody(*body); err != nil {
 			return err
 		}
 	}
-	s, err := openTaskStore(env, *configPath, explicit)
+	open := openTaskStore
+	if sub == "list" || sub == "show" {
+		open = openTaskStoreToRead
+	}
+	s, err := open(env, *configPath, explicit)
+	if errors.Is(err, state.ErrNoStore) {
+		// No store is no tasks: nothing was added yet.
+		switch {
+		case sub == "show":
+			return fmt.Errorf("%s: %w", pos[0], state.ErrNotFound)
+		case *asJSON:
+			return printJSON(env.Stdout, []state.Task{})
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -604,10 +648,29 @@ func showDeps(w io.Writer, t state.Task) {
 	}
 }
 
+// printJSON writes v as JSON, with nothing in it that drives a terminal:
+// encoding/json escapes the control characters below U+0020 only, and the
+// strings hold what agents and GitHub users wrote. The value a reader of the
+// JSON gets is the same.
 func printJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	var out strings.Builder
+	for _, r := range buf.String() {
+		if r == '\n' || !unicode.In(r, unicode.Cc, unicode.Cf) {
+			out.WriteRune(r)
+			continue
+		}
+		for _, u := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&out, `\u%04x`, u)
+		}
+	}
+	_, err := io.WriteString(w, out.String())
+	return err
 }
 
 // readBody reads the body file of cage task add. It reads one byte more than

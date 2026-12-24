@@ -106,14 +106,16 @@ func token(s string, stop byte) (string, string, bool) {
 }
 
 // Clean is s with its control characters (escapes, carriage returns, the
-// C1 range) replaced by U+FFFD, so that text an agent wrote cannot drive the
-// terminal it is shown on. Tabs and newlines become spaces.
+// C1 range) and those that turn the direction of the text around replaced by
+// U+FFFD, so that text an agent wrote cannot drive the terminal it is shown
+// on, nor reorder the rest of its row. Tabs and what ends a line become
+// spaces. The other format characters stay: emoji are joined with U+200D.
 func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r == '\t' || r == '\n':
+		case r == '\t' || r == '\n' || r == '\u2028' || r == '\u2029':
 			return ' '
-		case unicode.IsControl(r):
+		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r):
 			return '\uFFFD'
 		}
 		return r
@@ -169,8 +171,12 @@ func (p *Parts) add(r Record) {
 		started, _ := time.Parse(time.RFC3339Nano, r.Attr("started"))
 		p.Up = Up{Started: started, PID: pid, Version: r.Attr("version")}
 	}
+	// The end of another cage up in the same log is not this one's. An older
+	// cage's line has no pid: it is taken as this one's.
 	if r.Component == "up" && (r.Msg == stopMsg || r.Msg == endMsg) {
-		p.Up.Stopped = r.Time
+		if pid := r.Attr("pid"); pid == "" || p.Up.PID == 0 || pid == strconv.Itoa(p.Up.PID) {
+			p.Up.Stopped = r.Time
+		}
 	}
 	if p.Parts == nil {
 		p.Parts = map[string]Part{}

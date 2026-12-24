@@ -189,3 +189,44 @@ func TestPlainHTTPToGitHubGetsNoTokenAndLosesItsAuthorization(t *testing.T) {
 		t.Errorf("a token was asked for plain http")
 	}
 }
+
+// A request that would revoke the token every agent of the role shares, or
+// have it sent back, does not reach GitHub. Others with such a path do, and
+// so do those that carry no token of cage's.
+func TestRequestsThatWouldHarmTheTokenAreRefused(t *testing.T) {
+	g := startGitHubProxy(t, nil)
+	dev := g.as(t, "dev")
+	for _, c := range []struct {
+		f                 *fixture
+		method, host, uri string
+		status            int
+	}{
+		{dev, "DELETE", "api.github.com", "/installation/token", http.StatusForbidden},
+		{dev, "DELETE", "api.github.com", "//installation/./token/", http.StatusForbidden},
+		{dev, "DELETE", "api.github.com", "/installation%2Ftoken?x=1", http.StatusForbidden},
+		{dev, "DELETE", "api.github.com", "/Installation/%74oken", http.StatusForbidden},
+		{dev, "POST", "api.github.com", "/installation/token", http.StatusForbidden},
+		{dev, "DELETE", "uploads.github.com", "/installation/token", http.StatusForbidden},
+		{dev, "TRACE", "api.github.com", "/repos/yagihash/cage", http.StatusForbidden},
+		{dev, "TRACE", "github.com", "/yagihash/cage.git/info/refs", http.StatusForbidden},
+		{dev, "GET", "api.github.com", "/installation/repositories", http.StatusOK},
+		{dev, "DELETE", "api.github.com", "/repos/yagihash/cage/contents/installation/token", http.StatusOK},
+		{dev, "DELETE", "example.com", "/installation/token", http.StatusOK},
+		{g.fixture, "DELETE", "api.github.com", "/installation/token", http.StatusOK},
+	} {
+		g.mu.Lock()
+		clear(g.auth)
+		g.mu.Unlock()
+		req := fmt.Sprintf("%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", c.method, c.uri, c.host)
+		got := raw(t, c.f, c.host+":443", c.host, req)
+		g.mu.Lock()
+		reached := len(g.auth) > 0
+		g.mu.Unlock()
+		if got != c.status || reached != (c.status == http.StatusOK) {
+			t.Errorf("%s %s%s: status %d, reached upstream: %v; want %d", c.method, c.host, c.uri, got, reached, c.status)
+		}
+	}
+	if !g.logs.contains("it would revoke the role's token") {
+		t.Error("the log does not say what was refused")
+	}
+}

@@ -80,6 +80,8 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 - cages リポジトリに、cage 用の ghmint のポリシーがない。
 - auto-merge が有効で、App がインストールされている。
 
+1 つのプロジェクトで動く `cage up` は 1 つだけ。状態ディレクトリの `up.lock` を flock で持ち、2 つ目は何も書かずに断る。落ちた `cage up` のロックは、カーネルがプロセスと一緒に放す。
+
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
 ### パーツを単体で使う
@@ -94,7 +96,7 @@ $ cage agent run --config agent.yaml --role dev --task new      # タスクを�
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
 $ cage agent clean --config agent.yaml                         # PR がすべて終わったタスクの作業場所と生成物（developer の stream-json も）を消し、タスクの状態に書く
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける）
-$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）
+$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）。状態 DB を作らず、古い形式を上げもしない（上げるのは cage up と、タスクを変えるコマンド）
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスク、設計の相談待ちのタスクを取り消す（作業場所も消す。消せなかった分は cage up の見回りが消す）
 $ cage task cancel NAME --force --config agent.yaml            # 終わっていないタスクを、何をしていても取り消す（developer を止め、開いている PR を閉じ、作業場所を消す。ブランチは残す）
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える
@@ -215,10 +217,10 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - proxy は、宛先の許可と拒否のポリシーを持たない（試作は見送った）。止めるのは、内側のアドレスへの接続と、宛先のすり替え（SNI と Host の食い違い）だけである。
 - エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する。
 - developer のトークンは `contents: write` を持つので、ブランチの ruleset だけでは、リリースのタグ（`v*`）と Release を、レビューなしに作れる。タグの作成・更新・削除を制限し、エージェントの App を bypass に入れない ruleset を、どのプロジェクトにも求める。`cage project check` の `release-tags` は、それがないときも、読めないときも `warning` にとどめ、`cage up` は止めない。リリースのしかたはプロジェクトごとに違い、すでに動いているプロジェクトを急に止めないためである。
-- アクセスログは JSON Lines で出力する。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
+- アクセスログは JSON Lines で出力する。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。10 MB を超えたら `access.jsonl.1` に回し、古いものは 5 個まで残す。
 - GitHub が役割のレート制限（二次的な制限も含む）を使い切ったと答えたら、proxy は `up.log` に WARN を出す。役割、resource、いつまで続くかを書き、同じ制限はリセットまで 1 回だけにする。エージェントには 403 か 429 しか見えず、ユーザーにはタスクが遅いだけに見えるからである。
-- GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
-- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`）。役割のない `listen` のポートの通信には、トークンを差し込まない。
+- GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。差し込んだトークンを取り消す `/installation/token` と、送ったヘッダーを返しうる TRACE は、GitHub に送らず 403 で断る（トークンは、同じ役割の全エージェントで共有する）。
+- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`）。役割のない `listen` のポートの通信には、トークンを差し込まない。区別はポートだけで、接続してきた相手は確かめない。この Mac の loopback に接続できるほかのユーザーやコンテナは、その役割のトークンを使えるので、信頼できるものだけを動かす。
 
 ### ポリシーの層
 
@@ -288,9 +290,9 @@ gate と reviewer は、Phase 5 より先に作る。
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない）。
   - gate が見た base の変更の回数が、GitHub の timeline にある回数より多くないこと。多いときは、どの Approve が最後の変更より前のものかを決められないので、判定しない。
   - CI の `ci-ok` が通っていること。`ci-ok` は、その PR の `pull_request` イベントで動いた CI ワークフロー（`.github/workflows/ci.yml`、または `gate.ci_workflow`）の実行のジョブであるものだけを数える。名前と App（`github-actions`）だけでは、`checks: write` を持つ別のワークフローの実行が API で作った check run や、別のワークフローの同名のジョブと区別できない。このために gate のトークンは `actions: read` を持つ。
-    - 実行は、それが作られたときの base へのマージを試したものなので、base が最後に変わったあとに作られた実行だけを数える。やり直し（re-run）は、元の実行の時刻のままなので数えない。CI の `pull_request` の `types` に `edited` がないと、base の変更で CI が動かず、stacked PR の上の PR は、次に push されるまで通らない。
+    - 実行は、それが作られたときの base へのマージを試したものだが、そのあと base が変わっても数える。base の変更だけでは CI は動かず、数えないと、stacked PR の上の PR が、base を取り込んで push するまで止まるからである。新しい base と組み合わせた結果は試されていないことがあるが、base が先へ進んだ PR と同じく、マージ後の CI で見つける。Approve は、base が変わると取り直しになる。CI の `pull_request` の `types` に `edited` は足さない。タイトルや本文の編集でも実行ができ、GitHub のマージの画面で、コミットを試した実行を隠すからである。
     - 同じブランチの別の PR が開いていた間（閉じた直後も含む）に作られた実行も数えない。GitHub の実行の一覧は、どの PR のイベントで動いたかを示さないからである。
-    - どちらの場合も、check の文に理由を書く。
+    - この場合は、check の文に理由を書く。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - 別のリポジトリ（fork）からの PR は、何を変えていても、どちらのモードでもユーザーの Approve が要る。誰でも開けるので、プロジェクトのロールの下で書かれたものではない。reviewer も、ユーザーがその head を GitHub で Approve する（またはユーザー自身が開いた PR である）まで起動しない。レビューは head の中身（ビルドやテスト）を動かすため。
