@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
@@ -637,10 +640,29 @@ func showDeps(w io.Writer, t state.Task) {
 	}
 }
 
+// printJSON writes v as JSON, with nothing in it that drives a terminal:
+// encoding/json escapes the control characters below U+0020 only, and the
+// strings hold what agents and GitHub users wrote. The value a reader of the
+// JSON gets is the same.
 func printJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	var out strings.Builder
+	for _, r := range buf.String() {
+		if r == '\n' || !unicode.In(r, unicode.Cc, unicode.Cf) {
+			out.WriteRune(r)
+			continue
+		}
+		for _, u := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&out, `\u%04x`, u)
+		}
+	}
+	_, err := io.WriteString(w, out.String())
+	return err
 }
 
 // readBody reads the body file of cage task add. It reads one byte more than

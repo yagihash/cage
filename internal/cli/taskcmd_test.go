@@ -810,6 +810,34 @@ func TestReadingTheTasksWritesNothing(t *testing.T) {
 	}
 }
 
+// What an agent wrote reaches no terminal as a control character through
+// --json either, and the JSON still holds it.
+func TestTaskJSONEscapesControls(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	text := "a\u009b2Jb\x1b[2J\x7f\u202ec \U000e0041 日本語\u3000👩\u200d💻\n"
+	body := filepath.Join(t.TempDir(), "body.md")
+	os.WriteFile(body, []byte(text), 0o600)
+	name, e, code := cageTask(t, dir, "", "add", "t", "--body", body)
+	if code != 0 {
+		t.Fatal(e)
+	}
+	name = strings.TrimSpace(name)
+	show, _, _ := cageTask(t, dir, "", "show", name, "--json")
+	list, _, _ := cageTask(t, dir, "", "list", "--json")
+	for _, out := range []string{show, list} {
+		if strings.ContainsAny(out, "\u009b\x1b\x7f\u202e\U000e0041") {
+			t.Errorf("a control character came through: %q", out)
+		}
+		if !strings.Contains(out, "日本語\u3000") {
+			t.Errorf("text was escaped: %q", out)
+		}
+	}
+	var one state.Task
+	if err := json.Unmarshal([]byte(show), &one); err != nil || one.Body != text {
+		t.Errorf("body %q, %v", one.Body, err)
+	}
+}
+
 // cage agent clean leaves the worktree of a task that waits again (it was
 // revised), and removes one whose task the store does not have.
 func TestAgentCleanOfARevisedAndAnUnknownTask(t *testing.T) {
