@@ -284,6 +284,7 @@ gate と reviewer は、Phase 5 より先に作る。
 - gate は、条件を満たすまで check を通さない（`in_progress` にしておく）。通すときは、待たせていた run を `cancelled` で閉じて、`success` の run を新しく出す。待たせていた run を `success` に書き換えるだけでは、オートマージが動かなかった。D が停止したら、開いている PR の check を failure に戻す。
 - 判定の条件（すべて最新のコミットについて）:
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない）。
+  - gate が見た base の変更の回数が、GitHub の timeline にある回数より多くないこと。多いときは、どの Approve が最後の変更より前のものかを決められないので、判定しない。
   - CI の `ci-ok` が通っていること。`ci-ok` は、その PR の `pull_request` イベントで動いた CI ワークフロー（`.github/workflows/ci.yml`、または `gate.ci_workflow`）の実行のジョブであるものだけを数える。名前と App（`github-actions`）だけでは、`checks: write` を持つ別のワークフローの実行が API で作った check run や、別のワークフローの同名のジョブと区別できない。このために gate のトークンは `actions: read` を持つ。
     - 実行は、それが作られたときの base へのマージを試したものなので、base が最後に変わったあとに作られた実行だけを数える。やり直し（re-run）は、元の実行の時刻のままなので数えない。CI の `pull_request` の `types` に `edited` がないと、base の変更で CI が動かず、stacked PR の上の PR は、次に push されるまで通らない。
     - 同じブランチの別の PR が開いていた間（閉じた直後も含む）に作られた実行も数えない。GitHub の実行の一覧は、どの PR のイベントで動いたかを示さないからである。

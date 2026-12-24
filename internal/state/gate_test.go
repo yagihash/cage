@@ -252,7 +252,7 @@ func TestGateStopResults(t *testing.T) {
 // then on.
 func TestANewBaseUnbindsThePlusOne(t *testing.T) {
 	s, _ := gateStore(t)
-	see := func(base string, ids []int64) (bool, bool) {
+	see := func(base string, ids []int64) (bool, int) {
 		t.Helper()
 		ok, moved, err := s.GateSee(ctx, "o/r", 7, "a", base, ids, round(t, s))
 		if err != nil {
@@ -261,19 +261,24 @@ func TestANewBaseUnbindsThePlusOne(t *testing.T) {
 		return ok, moved
 	}
 	see("stack", nil)
-	if ok, moved := see("stack", []int64{1}); !ok || moved {
-		t.Fatalf("before the change: stands %v, moved %v", ok, moved)
+	if ok, moved := see("stack", []int64{1}); !ok || moved != 0 {
+		t.Fatalf("before the change: stands %v, moved %d", ok, moved)
 	}
 	// The base changes, and a second +1 is first seen with it.
-	if ok, moved := see("main", []int64{1, 2}); ok || !moved {
-		t.Errorf("at the change: stands %v, moved %v", ok, moved)
+	if ok, moved := see("main", []int64{1, 2}); ok || moved != 1 {
+		t.Errorf("at the change: stands %v, moved %d", ok, moved)
 	}
-	if ok, moved := see("main", []int64{1, 2}); ok || !moved {
-		t.Errorf("after the change: stands %v, moved %v", ok, moved)
+	if ok, moved := see("main", []int64{1, 2}); ok || moved != 1 {
+		t.Errorf("after the change: stands %v, moved %d", ok, moved)
 	}
 	// A +1 given once the gate has seen the head with its new base stands.
-	if ok, moved := see("main", []int64{1, 2, 3}); !ok || !moved {
-		t.Errorf("a later +1: stands %v, moved %v", ok, moved)
+	if ok, moved := see("main", []int64{1, 2, 3}); !ok || moved != 1 {
+		t.Errorf("a later +1: stands %v, moved %d", ok, moved)
+	}
+	// Each change that is seen counts, a change back too.
+	see("stack", nil)
+	if _, moved := see("main", nil); moved != 3 {
+		t.Errorf("after two more changes: moved %d", moved)
 	}
 }
 
@@ -284,11 +289,11 @@ func TestARecordWithoutABaseTakesTheFirst(t *testing.T) {
 	if _, _, err := s.GateSee(ctx, "o/r", 7, "a", "", nil, round(t, s)); err != nil {
 		t.Fatal(err)
 	}
-	if ok, moved, err := s.GateSee(ctx, "o/r", 7, "a", "main", []int64{1}, round(t, s)); err != nil || !ok || moved {
-		t.Errorf("the first base: stands %v, moved %v, err %v", ok, moved, err)
+	if ok, moved, err := s.GateSee(ctx, "o/r", 7, "a", "main", []int64{1}, round(t, s)); err != nil || !ok || moved != 0 {
+		t.Errorf("the first base: stands %v, moved %d, err %v", ok, moved, err)
 	}
-	if _, moved, err := s.GateSee(ctx, "o/r", 7, "a", "other", nil, round(t, s)); err != nil || !moved {
-		t.Errorf("another base: moved %v, err %v", moved, err)
+	if _, moved, err := s.GateSee(ctx, "o/r", 7, "a", "other", nil, round(t, s)); err != nil || moved != 1 {
+		t.Errorf("another base: moved %d, err %v", moved, err)
 	}
 }
 

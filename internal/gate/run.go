@@ -120,8 +120,8 @@ type Records interface {
 	GateRound(ctx context.Context) (int64, error)
 	// GateSee records a pull request's head, its base and the user's +1s
 	// in round, and reports whether one of the +1s stands for the head,
-	// and whether the gate has seen the pull request with another base.
-	GateSee(ctx context.Context, repo string, n int, head, base string, plusOnes []int64, round int64) (stands, moved bool, err error)
+	// and how many times the gate has seen the base change.
+	GateSee(ctx context.Context, repo string, n int, head, base string, plusOnes []int64, round int64) (stands bool, moved int, err error)
 	// GatePassed records (pass) or forgets that the gate set the check of
 	// commit sha of pull request n to a pass; GatePasses returns the
 	// recorded commits of repo's pull requests.
@@ -217,7 +217,10 @@ func (r *Runner) Round(ctx context.Context) error {
 func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, round int64) error {
 	pr, err := r.GitHub.PullRequest(ctx, repo, n)
 	if errors.Is(err, errMoved) {
-		return nil // read again next round
+		// Read again next round. The head it came to may have passed
+		// before, and pushes that keep coming may leave every round here:
+		// no pass stands on a pull request that was not decided.
+		return r.left(ctx, repo, n, "", keepsMoving)
 	}
 	if err == nil && r.Records != nil && round > 0 && !r.DryRun {
 		// The head is recorded whether or not the user +1'd: a +1 counts
@@ -225,13 +228,13 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		// record cannot be written is not decided.
 		ids := pr.PlusOnes[strings.ToLower(r.Gate.who.User)]
 		pr.PlusOneLooked = true
-		var moved bool
+		var moved int
 		if pr.PlusOne, moved, err = r.Records.GateSee(ctx, repo, n, pr.HeadSHA, pr.Base, ids, round); err != nil {
 			err = fmt.Errorf("the gate's records: %w", err) // not decided: see below
-		} else if moved && pr.BaseChanges == 0 {
-			// The gate saw the base change, and GitHub's timeline does
-			// not tell when: which reviews came before it cannot be
-			// told, so none can be counted.
+		} else if moved > pr.BaseChanges {
+			// The gate saw more changes of the base than GitHub's
+			// timeline tells of: which reviews came before the last one
+			// cannot be told, so none can be counted.
 			err = errors.New("the base of the pull request changed, and its timeline does not say when")
 		}
 	}
@@ -308,6 +311,8 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 const (
 	notTheHead = "this commit is no longer the head of the pull request"
 	wasClosed  = "the pull request was closed"
+	// keepsMoving is for the head too: which commit it is was not told.
+	keepsMoving = "the pull request moved while cage gate read it: it is decided on in a later round"
 )
 
 func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
@@ -411,7 +416,8 @@ func (r *Runner) closed(ctx context.Context, repo string, open []int) error {
 	return errors.Join(errs...)
 }
 
-// cannotDecide sets the head commit's check back to waiting.
+// cannotDecide sets the head commit's check back to waiting, and takes the
+// pass back from the commits the pull request left.
 func (r *Runner) cannotDecide(ctx context.Context, repo string, n int, why error) error {
 	if r.DryRun {
 		fmt.Fprintf(r.Out, "%s#%d cannot decide: %v\n", repo, n, why)
@@ -425,7 +431,7 @@ func (r *Runner) cannotDecide(ctx context.Context, repo string, n int, why error
 	// of the state store, of a checkout): it goes to the log only, with
 	// the round's error.
 	_, err = r.GitHub.Report(ctx, repo, head, Decision{Missing: []string{couldNotDecide}})
-	return err
+	return errors.Join(err, r.left(ctx, repo, n, head, notTheHead))
 }
 
 // couldNotDecide is all the check says of an error of cage's own.
