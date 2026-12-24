@@ -244,7 +244,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
   - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、ユーザーの CLAUDE.md、claude.ai のコネクターは読み込ませない。developer と reviewer には、対象リポジトリの一番上の `CLAUDE.md` と `.claude/rules/**/*.md` を、cage が既定のブランチ（土台の clone に fetch したもの）から読んで、`--append-system-prompt-file` で渡す。PR の head からは読まない。これらは gate の本体に組み込む大事な場所である。skill は、cage が起動のたびに作る読み取り専用の plugin（`--plugin-dir`）で渡す。developer には cage の `pr` skill（ラベルの付け方）が既定で付き、プロジェクトの `skills/<役割>/<名前>/` で足したり、同じ名前で置き換えたりできる。
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
   - Read と Edit は sandbox の対象外なので、`permissions.deny` でも同じ場所を禁止する。
-- 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。
+- 書き込みは、担当の worktree と、エージェント用のディレクトリ（キャッシュなど）だけに許可する。エージェントは worktree そのものをシンボリックリンクに置き換えられるので、設定の `worktree` は、その場所にあるリンクをたどらずに読む（上のディレクトリのリンクはたどる）。リンクになった worktree では起動せず、planner の clone を作り直すときはリンクだけを消す。
 - タスクの作業場所は、土台の clone から `git clone --shared` で作る。`.git` は作業場所の中にあり、土台の objects は読むだけで共有する。`git worktree` は使わない（common dir への書き込みを許すと、土台の `.git/config` を書かれ、sandbox の外の git で任意のコマンドが動くため）。土台では objects を消さない。タスクの名前、作業場所、ブランチは cage が決め、エージェントはブランチを選ばない。
 - cage が sandbox の外で作業場所に git を実行するのは、なるべく避ける。要るときは、設定や属性から任意のコマンドが動かないようにして呼ぶ。
 - 実行時のデータは、エージェントに見せない場所（`ca/`、`logs/`、`state/`、鍵）と、エージェントが使う場所（`agent/`: git の設定と hooks、mise のツールチェーン、Go などのキャッシュ）に分ける。
