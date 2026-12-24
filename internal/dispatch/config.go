@@ -14,7 +14,6 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/yagihash/cage/internal/gate"
-	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/quota"
 )
 
@@ -80,10 +79,6 @@ type Config struct {
 	Planner       string `yaml:"planner"`
 	PlannerPrompt string `yaml:"planner_prompt"`
 	Goals         string `yaml:"goals"`
-	// Report is the progress report; nil when there is none. It needs the
-	// planner (its agent judges the goals), and is what the dispatcher
-	// started with.
-	Report *Report `yaml:"report,omitempty"`
 	// CI is the check run whose result decides CI's turn, and the App that
 	// reports it, as in gate.yaml and review.yaml (gate.DefaultCICheck and
 	// gate.DefaultCIApp when it names none). It is what the dispatcher
@@ -98,32 +93,6 @@ type Config struct {
 	CIWorkflow string `yaml:"ci_workflow,omitempty"`
 
 	interval time.Duration
-}
-
-// Report is dispatch.yaml's report section: an issue that cage writes the
-// progress report to, every Interval.
-type Report struct {
-	// Interval is the time between reports, 10m or more.
-	Interval string `yaml:"interval"`
-	// Repository is where the issue is, owner/name.
-	Repository string `yaml:"repository"`
-	// Title names the issue: the issue is found by it and by its author.
-	Title string `yaml:"title"`
-	// Author is the login (with [bot]) of the App that writes the issue.
-	Author string `yaml:"author"`
-	// GitHub is where the token comes from, as in gate.yaml, and TokenPolicy
-	// the ghmint policy that gives it (the developer's: it has issues: write).
-	GitHub      proxy.GitHubConfig `yaml:"github"`
-	TokenPolicy string             `yaml:"token_policy"`
-}
-
-// MinReportInterval is the least time between reports: each is a model's run.
-const MinReportInterval = 10 * time.Minute
-
-// Every is Interval, parsed; zero when it is not a duration.
-func (r Report) Every() time.Duration {
-	d, _ := time.ParseDuration(r.Interval)
-	return d
 }
 
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
@@ -199,16 +168,6 @@ func LoadConfig(path string) (Config, error) {
 	if (c.Planner == "") != (c.PlannerPrompt == "") || (c.Planner == "") != (c.Goals == "") {
 		errs = append(errs, errors.New("planner, planner_prompt and goals go together"))
 	}
-	if r := c.Report; r != nil {
-		switch {
-		case c.Planner == "":
-			errs = append(errs, errors.New("report needs the planner: its agent judges the goals"))
-		case r.Every() < MinReportInterval:
-			errs = append(errs, fmt.Errorf("report.interval %q must be a duration of %s or more", r.Interval, MinReportInterval))
-		case !repoPattern.MatchString(r.Repository), r.Title == "", r.Author == "", r.TokenPolicy == "":
-			errs = append(errs, errors.New("report needs a repository (owner/name), a title, an author and a token_policy"))
-		}
-	}
 	if err := errors.Join(errs...); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
@@ -233,12 +192,8 @@ func (c Config) IntervalDuration() time.Duration { return c.interval }
 // Events is among them: cage up starts the event subscriptions or not
 // when it starts. So are the CI's: the GitHub client that reads CI is made
 // at start.
-func (c Config) fixed() [13]string {
-	report := ""
-	if c.Report != nil {
-		report = fmt.Sprintf("%+v", *c.Report)
-	}
-	return [13]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.Developer, c.User, c.Planner, c.PlannerPrompt, c.Goals, report, strconv.FormatBool(c.EventsOn()), fmt.Sprintf("%+v", c.CI), c.CIWorkflowPath()}
+func (c Config) fixed() [12]string {
+	return [12]string{c.Agent, c.Prompt, c.Repository, c.Reviewer, c.Developer, c.User, c.Planner, c.PlannerPrompt, c.Goals, strconv.FormatBool(c.EventsOn()), fmt.Sprintf("%+v", c.CI), c.CIWorkflowPath()}
 }
 
 // CIWorkflowPath is CIWorkflow, or gate.DefaultCIWorkflow when it is empty.

@@ -65,20 +65,17 @@ const base = "agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-c
 
 func TestLoadConfigRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
-		"no repository":          {"agent: a.yaml\nprompt: p.md\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "repository"},
-		"reviewer with [bot]":    {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: r[bot]\nuser: u\n", "without [bot]"},
-		"no user":                {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: r\n", "user"},
-		"bad repository":         {"agent: a.yaml\nprompt: p.md\nrepository: -x/y z\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "owner/name"},
-		"no agent":               {"prompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "agent is required"},
-		"no prompt":              {"agent: a.yaml\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "prompt is required"},
-		"planner alone":          {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\nplanner: pl.yaml\n", "go together"},
-		"negative":               {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndevelopers: -1\n", "developers"},
-		"short interval":         {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ninterval: 1s\n", "interval"},
-		"report alone":           {base + "report: {interval: 1h, repository: o/r, title: t, author: \"a[bot]\", token_policy: p}\n", "report needs the planner"},
-		"report too often":       {base + "planner: pl.yaml\nplanner_prompt: pp.md\ngoals: g.md\nreport: {interval: 1m, repository: o/r, title: t, author: \"a[bot]\", token_policy: p}\n", "report.interval"},
-		"report without a title": {base + "planner: pl.yaml\nplanner_prompt: pp.md\ngoals: g.md\nreport: {interval: 1h, repository: o/r, author: \"a[bot]\", token_policy: p}\n", "report needs"},
-		"a bad ci_workflow":      {base + "ci_workflow: \".github/workflows/{ci\"\n", "ci_workflow"},
-		"an unknown setting":     {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndaily_limit: 3\n", "daily_limit"},
+		"no repository":       {"agent: a.yaml\nprompt: p.md\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "repository"},
+		"reviewer with [bot]": {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: r[bot]\nuser: u\n", "without [bot]"},
+		"no user":             {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: r\n", "user"},
+		"bad repository":      {"agent: a.yaml\nprompt: p.md\nrepository: -x/y z\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "owner/name"},
+		"no agent":            {"prompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "agent is required"},
+		"no prompt":           {"agent: a.yaml\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\n", "prompt is required"},
+		"planner alone":       {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\nplanner: pl.yaml\n", "go together"},
+		"negative":            {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndevelopers: -1\n", "developers"},
+		"short interval":      {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ninterval: 1s\n", "interval"},
+		"a bad ci_workflow":   {base + "ci_workflow: \".github/workflows/{ci\"\n", "ci_workflow"},
+		"an unknown setting":  {"agent: a.yaml\nprompt: p.md\nrepository: o/r\nreviewer: yagihash-cage-reviewer\nuser: yagihash\ndaily_limit: 3\n", "daily_limit"},
 	} {
 		if _, err := LoadConfig(writeConfig(t, tc.body)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)

@@ -227,17 +227,6 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		ps.Planner = filepath.Join(dir, "agent-planner.yaml")
 		dispatchCfg.Planner, dispatchCfg.PlannerPrompt, dispatchCfg.Goals = ps.Planner, filepath.Join(w.ProjectDir, PlannerPrompt), filepath.Join(w.ProjectDir, Goals)
 	}
-	if r := p.Report; r != nil {
-		rr := dispatch.Report{Interval: r.Interval, Repository: r.Repository, Title: r.Title, Author: gate.BotLogin(who.Apps.Developer.Slug), TokenPolicy: developerPolicy}
-		if rr.Repository == "" {
-			rr.Repository = repo
-		}
-		if rr.Title == "" {
-			rr.Title = "cage progress report: " + p.Name
-		}
-		rr.GitHub = proxy.GitHubConfig{Repositories: []string{rr.Repository}, Issuer: g.Issuer, Audience: g.Audience, Endpoint: g.Endpoint}
-		dispatchCfg.Report = &rr
-	}
 	roles := map[string]proxy.RoleConfig{
 		DeveloperRole: {Listen: fmt.Sprintf("127.0.0.1:%d", p.Developer.Port), Policy: developerPolicy},
 		ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: ReviewerReadPolicy},

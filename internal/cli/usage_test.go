@@ -53,6 +53,8 @@ func TestUsagePrintsSumsByRoleAndTask(t *testing.T) {
 		{Time: now.Add(-time.Hour), Role: "developer", Task: "00002-new", Tokens: agentusage.Tokens{Input: 1, CacheCreation: 2, CacheRead: 1234567, Output: 4}, CostUSD: 1.5},
 		{Time: now.Add(-time.Hour), Role: "reviewer", Task: "00003-r\x1b[2J", CostUSD: 0.25},
 		{Time: now.Add(-time.Hour), Role: "planner", CostUSD: 0.125},
+		// Kept by a cage that made progress reports.
+		{Time: now.Add(-time.Hour), Role: "report", CostUSD: 0.5},
 	} {
 		if err := agentusage.Append(l.Usage(), r); err != nil {
 			t.Fatal(err)
@@ -66,9 +68,10 @@ func TestUsagePrintsSumsByRoleAndTask(t *testing.T) {
 	fields := func(i int) string { return strings.Join(strings.Fields(lines[i]), " ") }
 	want := []string{
 		"RUNS INPUT CACHE WRITE CACHE READ OUTPUT COST USD",
-		"total 3 1 2 1,234,567 4 1.88",
+		"total 4 1 2 1,234,567 4 2.38",
 		"by role",
 		"developer 1 1 2 1,234,567 4 1.50",
+		"report 1 0 0 0 0 0.50",
 		"reviewer 1 0 0 0 0 0.25",
 		"planner 1 0 0 0 0 0.12",
 		"by task",
