@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -15,13 +16,17 @@ import (
 
 // State is the answer of one check. A check that cannot decide says so,
 // and never passes for one that holds: cage up starts only when
-// every check holds.
+// every check holds, or only warns.
 type State string
 
 const (
 	Holds     State = "holds"
 	Fails     State = "fails"
 	Undecided State = "undecided"
+	// Warns is something the user should set up, or that cannot be told, of
+	// which a project may have its own arrangement: it keeps nothing from
+	// starting.
+	Warns State = "warning"
 )
 
 // Result is one check on one repository: a target repository, the cages
@@ -74,7 +79,9 @@ func Check(ctx context.Context, gh *GitHub, info Info, mint Mint) []Result {
 			add("default-branch", Fails, "the default branch is %s: cage cuts its tasks from %s, and reads the repository's memory and runs the gate's stop commands there", r.DefaultBranch, BaseBranch)
 		}
 		checkGateRequired(ctx, gh, info, r, add)
-		checkSignatures(ctx, gh, info, repo.Name, add)
+		rulesets, err := gh.Rulesets(ctx, repo.Name)
+		checkSignatures(info, rulesets, err, add)
+		checkTags(info, rulesets, err, add)
 		if r.AllowAutoMerge {
 			add("auto-merge", Holds, "auto-merge is allowed")
 		} else {
@@ -102,12 +109,17 @@ func Check(ctx context.Context, gh *GitHub, info Info, mint Mint) []Result {
 	}
 	rs = append(rs, checkAppIDs(ctx, gh, info, appTokens)...)
 	rs = append(rs, checkCagesRepository(ctx, gh, info))
+	for _, other := range info.OtherCagesRepositories {
+		i := info
+		i.CagesRepository = other
+		rs = append(rs, checkCagesRepository(ctx, gh, i))
+	}
 	return rs
 }
 
-// Ready reports whether every result holds.
+// Ready reports whether every result holds, or only warns.
 func Ready(rs []Result) bool {
-	return !slices.ContainsFunc(rs, func(r Result) bool { return r.State != Holds })
+	return !slices.ContainsFunc(rs, func(r Result) bool { return r.State != Holds && r.State != Warns })
 }
 
 type addFunc func(check string, s State, format string, a ...any)
@@ -204,9 +216,9 @@ func checkGateRequired(ctx context.Context, gh *GitHub, info Info, r Repository,
 // checkSignatures: every branch requires signed commits, and no
 // agent's App may bypass it. It holds when one active ruleset requires
 // them on ~ALL branches, with no exclusion, and lets no agent's App by.
-func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, add addFunc) {
+// rulesets are the repository's, or err why they could not be read.
+func checkSignatures(info Info, rulesets []Ruleset, err error, add addFunc) {
 	const check = "signatures-required"
-	rulesets, err := gh.Rulesets(ctx, repo)
 	if err != nil {
 		add(check, Undecided, "%v", err)
 		return
@@ -229,10 +241,69 @@ func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, ad
 	add(check, Fails, "no active ruleset requires signed commits on all branches (~ALL, nothing excluded)")
 }
 
+// checkTags: no agent makes, moves or deletes a release tag. The
+// developer's token may write contents, so without a ruleset it can make v*
+// tags, and releases of them, that no review saw: rulesets on branches say
+// nothing of tags. It only warns: a project that releases by other means has
+// nothing here to protect, and the agents run as they did without it.
+func checkTags(info Info, rulesets []Ruleset, err error, add addFunc) {
+	const check = "release-tags"
+	if err != nil {
+		add(check, Warns, "cannot tell whether agents can make release tags: %v", err)
+		return
+	}
+	var open, why []string
+	for _, rule := range []string{"creation", "update", "deletion"} {
+		closed := false
+		for _, rs := range rulesets {
+			if rs.Target != "tag" || rs.Enforcement != "active" || !coversReleaseTags(rs) ||
+				!slices.ContainsFunc(rs.Rules, func(r Rule) bool { return r.Type == rule }) {
+				continue
+			}
+			if s, reason := agentBypass(info, rs); s != Holds {
+				if !slices.Contains(why, reason) {
+					why = append(why, reason)
+				}
+				continue
+			}
+			closed = true
+			break
+		}
+		if !closed {
+			open = append(open, rule)
+		}
+	}
+	if len(open) == 0 {
+		add(check, Holds, "rulesets keep agents from making, moving and deleting v* tags")
+		return
+	}
+	reason := "no active ruleset on the tags refs/tags/v* (or ~ALL, nothing excluded) restricts their " + strings.Join(open, ", ") +
+		": the developer's token can publish a release that nobody reviewed"
+	if len(why) > 0 {
+		reason += " (" + strings.Join(why, "; ") + ")"
+	}
+	add(check, Warns, "%s", reason)
+}
+
+// coversReleaseTags reports whether the tag ruleset rs is on every v* tag.
+func coversReleaseTags(rs Ruleset) bool {
+	rn := rs.Conditions.RefName
+	return rn != nil && len(rn.Exclude) == 0 && slices.ContainsFunc(rn.Include, func(p string) bool {
+		return slices.Contains([]string{"~ALL", "refs/tags/*", "refs/tags/**", "refs/tags/**/*", "refs/tags/v*", "refs/tags/v**"}, p)
+	})
+}
+
+// agentWrites are the permissions a policy may give an agent's role to
+// write. Not among them: checks and statuses, which are the gate's word, and
+// what changes the settings that hold the agents (administration, which
+// deletes the rulesets checked here, secrets, environments, hooks and the
+// like), including any that GitHub adds later.
+var agentWrites = []string{"actions", "contents", "discussions", "issues", "packages", "pull_requests", "workflows"}
+
 // checkPolicy evaluates the role's ghmint policy in repo as ghmint would,
 // for a token of this machine: it must take cages.yaml's issuer, give the
-// role's App, allow this machine, give an agent's role no write on checks
-// or statuses, give the gate's role a read of Actions, and give a role
+// role's App, allow this machine, give an agent's role no write beyond
+// agentWrites, give the gate's role a read of Actions, and give a role
 // that only reads (the planner, the reviewer agent) nothing but reads.
 func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo RepositoryInfo, add addFunc) {
 	check := "ghmint-" + role.Policy
@@ -284,10 +355,10 @@ func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo
 		// by the workflow run it is a job of.
 		bad = append(bad, "it gives no actions: read, which the gate needs to read the CI check's workflow run")
 	}
-	if role.Agent {
-		for _, p := range []string{"checks", "statuses"} {
-			if lvl, ok := v.Permissions[p]; ok && lvl != "read" {
-				bad = append(bad, fmt.Sprintf("it gives %s: %s", p, lvl))
+	if role.Agent && !role.ReadOnly {
+		for _, p := range slices.Sorted(maps.Keys(v.Permissions)) {
+			if lvl := v.Permissions[p]; lvl != "read" && !(lvl == "write" && slices.Contains(agentWrites, p)) {
+				bad = append(bad, fmt.Sprintf("it gives %s: %s, which an agent's role must not have", p, lvl))
 			}
 		}
 	}

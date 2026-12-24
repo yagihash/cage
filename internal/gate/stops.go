@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,7 +27,8 @@ import (
 // request: the user's, from cage.yaml.
 type StopCommand struct {
 	Name string `yaml:"name" json:"name"`
-	// Command is the program and its arguments; no shell.
+	// Command is the program and its arguments; no shell. It runs outside
+	// the sandbox with a small environment (stopEnv).
 	Command []string `yaml:"command" json:"command"`
 	// OnMain runs it when main's head changes; Every, at that interval.
 	// One of the two.
@@ -268,7 +270,7 @@ func (c *CommandStops) result(ctx context.Context, cmd StopCommand, head string,
 	defer remove()
 	x := exec.CommandContext(ctx, cmd.Command[0], cmd.Command[1:]...)
 	x.Dir = dir
-	x.Env = append(os.Environ(), "CAGE_MAIN_SHA="+sha, "CAGE_REPOSITORY="+c.Repo)
+	x.Env = append(stopEnv(), "CAGE_MAIN_SHA="+sha, "CAGE_REPOSITORY="+c.Repo)
 	var stdout, stderr tail
 	x.Stdout, x.Stderr = &stdout, &stderr
 	// A group of its own, ended as one at the timeout, and after the run:
@@ -312,6 +314,26 @@ func (c *CommandStops) result(ctx context.Context, cmd StopCommand, head string,
 		}
 	}
 	return state.StopResult{MainSHA: sha, Reason: clipReason(reason)}
+}
+
+// stopEnvNames are what a stop command gets of cage's own environment, with
+// the LC_* names: what programs need to run and to find the user's files.
+var stopEnvNames = []string{
+	"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ",
+	"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+}
+
+// stopEnv is the environment of a stop command. It runs what is on main,
+// outside the sandbox, and agents write most of that: the tokens and agent
+// sockets of the shell that started cage are not for it.
+func stopEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); slices.Contains(stopEnvNames, name) || strings.HasPrefix(name, "LC_") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 // tail keeps the last bytes written to it: enough for the last line.

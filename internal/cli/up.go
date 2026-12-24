@@ -169,9 +169,14 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	if ctx.Err() != nil {
 		return stopped() // Ctrl-C while checking: its answers are not the GitHub side's
 	}
+	for _, r := range rs {
+		if r.State == project.Warns {
+			ulog.Warn("a check warns; cage up starts all the same", "repository", r.Repository, "check", r.Check, "reason", r.Reason)
+		}
+	}
 	if !project.Ready(rs) {
 		for _, r := range rs {
-			if r.State != project.Holds {
+			if r.State != project.Holds && r.State != project.Warns {
 				ulog.Error("a check does not hold", "state", r.State, "repository", r.Repository, "check", r.Check, "reason", r.Reason)
 			}
 		}

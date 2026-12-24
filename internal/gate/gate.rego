@@ -53,11 +53,21 @@ key_paths contains p if some p in data.cage.project.key_paths
 
 key_paths_existing := {p | some p in data.cage.project.key_paths_existing}
 
+# Key places match in any case: macOS's file system does not tell claude.md
+# from CLAUDE.md, so on the user's Mac the one is the other. The match as
+# written stays beside it: folding [!A] narrows it. upper first takes in
+# the letters whose only fold is by way of the capital (a long s).
+fold(s) := lower(upper(s))
+
+in_place(p, f) if glob.match(p, ["/"], f)
+
+in_place(p, f) if glob.match(fold(p), ["/"], fold(f))
+
 # Any change to these needs the user.
 any_change_files contains f if {
 	some f in input.files
 	some p in key_paths
-	glob.match(p, ["/"], f)
+	in_place(p, f)
 }
 
 # A file the pull request adds. A renamed file is not added (and its old
@@ -69,12 +79,20 @@ added(f) if {
 }
 
 # Only a change to an existing file needs the user: a modified,
-# removed or renamed file, on both of a rename's paths.
+# removed or renamed file, on both of a rename's paths. One added at the
+# place in another case is not let off: on a Mac it may take an existing
+# file's place.
 existing_change_files contains f if {
 	some f in input.files
 	some p in key_paths_existing
+	in_place(p, f)
+	not added_as_written(f)
+}
+
+added_as_written(f) if {
+	added(f)
+	some p in key_paths_existing
 	glob.match(p, ["/"], f)
-	not added(f)
 }
 
 key_files := any_change_files | existing_change_files

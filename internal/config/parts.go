@@ -1,12 +1,14 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -122,10 +124,12 @@ func DeveloperPart(l layout.Layout) string { return filepath.Join(PartsDir(l), "
 
 // DefaultAllowRead is what the agents of every project may read besides
 // cage.yaml's allow_read, and DefaultPath what is put on their PATH: the tools the agents are told to
-// run, installed by the user's mise outside the sandbox.
+// run, installed by the user's mise outside the sandbox. arbitre was named
+// jactionlint before, and a Mac may still have only that one; a place that
+// is not there does no harm.
 var (
-	DefaultAllowRead = []string{"~/.local/share/mise/installs/jactionlint"}
-	DefaultPath      = []string{"~/.local/share/mise/installs/jactionlint/latest"}
+	DefaultAllowRead = []string{"~/.local/share/mise/installs/arbitre", "~/.local/share/mise/installs/jactionlint"}
+	DefaultPath      = []string{"~/.local/share/mise/installs/arbitre/latest", "~/.local/share/mise/installs/jactionlint/latest"}
 	// DeveloperSkills are the skills cage ships that the developer is given.
 	DeveloperSkills = []string{"pr"}
 )
@@ -291,7 +295,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	}
 	defer os.RemoveAll(tmp)
 	for _, f := range files {
-		b, err := yaml.Marshal(f.v)
+		b, err := marshalPart(f.v)
 		if err != nil {
 			return Parts{}, fmt.Errorf("%s: %w", f.path, err)
 		}
@@ -314,6 +318,29 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		}
 	}
 	return ps, nil
+}
+
+// marshalPart writes a part's configuration so that the part reads the same
+// values back: every string is quoted (JSON is YAML), since the encoder
+// writes some strings plain that the decoder changes (a tab goes, .inf
+// becomes +Inf). What still would not come back the same is refused.
+func marshalPart(v any) ([]byte, error) {
+	b, err := yaml.MarshalWithOptions(v, yaml.JSON())
+	if err != nil {
+		return nil, err
+	}
+	back := reflect.New(reflect.TypeOf(v))
+	if err := yaml.UnmarshalWithOptions(b, back.Interface(), yaml.DisallowUnknownField()); err != nil {
+		return nil, err
+	}
+	again, err := yaml.MarshalWithOptions(back.Elem().Interface(), yaml.JSON())
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(b, again) {
+		return nil, errors.New("a value of cages.yaml or cage.yaml cannot be written so that it reads back the same (is it all UTF-8?)")
+	}
+	return b, nil
 }
 
 // gatePolicy returns the project's gate policy, or "" when the project has
