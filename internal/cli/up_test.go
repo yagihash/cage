@@ -721,3 +721,25 @@ func TestUpRefusesASecondOne(t *testing.T) {
 		t.Errorf("after the first ended: code %d, stderr %q", code, errb.String())
 	}
 }
+
+// The line of a cage up's end has its pid, by which cage watch tells whose
+// end it is.
+func TestUpEndHasThePid(t *testing.T) {
+	stubUp(t, map[string]error{"gate": errors.New("boom")}, nil, nil)
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	env, _, _ := testEnv(writeProject(t))
+	Main(context.Background(), []string{"cage", "up"}, env)
+	ended, stop := context.WithCancel(context.Background())
+	stop()
+	Main(ended, []string{"cage", "up"}, env)
+	log, err := os.ReadFile(filepath.Join(data, "cage", "projects", "rivus", "logs", "up.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`msg="cage up ended" component=up err="gate: boom" pid=%d`, `msg=stopped component=up pid=%d`} {
+		if want = fmt.Sprintf(want, os.Getpid()); !strings.Contains(string(log), want) {
+			t.Errorf("up.log has no %q:\n%s", want, log)
+		}
+	}
+}

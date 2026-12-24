@@ -98,7 +98,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// keeps it too, in the same form as the rest.
 	defer func() {
 		if err != nil {
-			newLogger(upLog).Error("cage up ended", "component", "up", "err", err)
+			newLogger(upLog).Error("cage up ended", "component", "up", "err", err, "pid", os.Getpid())
 		}
 	}()
 	// On a terminal, with the log open, cage up shows the screen, drawn
@@ -137,7 +137,8 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	// and up.log read alike. Each run starts with this line.
 	ulog := newLogger(env.Stderr).With("component", "up")
 	// The pid tells a reader of the log (the TUI) whether this run is still
-	// alive: one killed writes no "stopped" line.
+	// alive: one killed writes no "stopped" line. The line of the end has it
+	// too, to tell whose end it is.
 	ulog.Info("cage up started", "version", Version, "project", w.Project.Name, "pid", os.Getpid())
 	// A rotation drops the oldest file, and with it, at last, the line
 	// above: each new file starts with what it said.
@@ -152,7 +153,7 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		return err
 	}
 	stopped := func() error {
-		ulog.Info("stopped")
+		ulog.Info("stopped", "pid", os.Getpid())
 		return nil
 	}
 	// The GitHub side must hold, all of it: a check that cannot

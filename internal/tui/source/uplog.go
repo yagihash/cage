@@ -169,8 +169,12 @@ func (p *Parts) add(r Record) {
 		started, _ := time.Parse(time.RFC3339Nano, r.Attr("started"))
 		p.Up = Up{Started: started, PID: pid, Version: r.Attr("version")}
 	}
+	// The end of another cage up in the same log is not this one's. An older
+	// cage's line has no pid: it is taken as this one's.
 	if r.Component == "up" && (r.Msg == stopMsg || r.Msg == endMsg) {
-		p.Up.Stopped = r.Time
+		if pid := r.Attr("pid"); pid == "" || p.Up.PID == 0 || pid == strconv.Itoa(p.Up.PID) {
+			p.Up.Stopped = r.Time
+		}
 	}
 	if p.Parts == nil {
 		p.Parts = map[string]Part{}
