@@ -275,7 +275,7 @@ func TestAgentCleanMovesTheTask(t *testing.T) {
 	names, _ = c.TaskNames()
 	merged, closed, open := names[0], names[1], names[2]
 	pulls := pullsFake{
-		"o:cage/" + merged: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`,
+		"o:cage/" + merged: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`,
 		"o:cage/" + closed: `[{"state":"closed"}]`,
 		"o:cage/" + open:   `[{"state":"open"}]`,
 	}
@@ -889,7 +889,7 @@ func TestAgentCleanOfARevisedAndAnUnknownTask(t *testing.T) {
 		t.Helper()
 		env, out, errb := testEnv(dir)
 		ghToken(&env)
-		env.HTTPClient = &http.Client{Transport: pullsFake{"o:cage/" + name: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`}}
+		env.HTTPClient = &http.Client{Transport: pullsFake{"o:cage/" + name: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`}}
 		if code := Main(context.Background(), append([]string{"cage", "agent", "clean"}, extra...), env); code != 0 {
 			t.Errorf("clean %q: %s", extra, errb)
 		}

@@ -64,6 +64,17 @@ const maxRateWait = 5 * time.Minute
 // send it again at once. A variable for tests.
 var minRateWait = 10 * time.Second
 
+// encode is v as JSON with < > & as they are, which json.Marshal writes in
+// six bytes each. What implements json.Marshaler has to use it too: the
+// encoder around it does not undo the escape.
+func encode(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(v)
+	return buf.Bytes(), err
+}
+
 // do sends one request. When GitHub refuses it for its rate limit (the
 // request was not carried out), it waits as GitHub says and sends it
 // again, longer each time, up to maxRateWait for the whole push: a push
@@ -72,13 +83,10 @@ var minRateWait = 10 * time.Second
 func (a *api) do(ctx context.Context, method, path string, in, out any) (int, error) {
 	var body []byte
 	if in != nil {
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false) // < > & as they are: smaller requests
-		if err := enc.Encode(in); err != nil {
+		var err error
+		if body, err = encode(in); err != nil {
 			return 0, err
 		}
-		body = buf.Bytes()
 	}
 	var last time.Duration
 	for retried := false; ; {
@@ -228,7 +236,7 @@ func (e treeEntry) MarshalJSON() ([]byte, error) {
 	} else {
 		m["sha"] = e.SHA
 	}
-	return json.Marshal(m)
+	return encode(m)
 }
 
 func (a *api) createTree(ctx context.Context, base string, entries []treeEntry) (string, error) {

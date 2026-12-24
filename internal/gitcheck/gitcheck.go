@@ -96,11 +96,11 @@ const (
 	maxConfig = 1 << 20
 )
 
-// readSmall reads the file at path, which the agent may have made
+// ReadSmall reads the file at path, which the agent may have made
 // anything: only a regular file of at most max bytes is read. A FIFO would
 // hold an open or a read for ever, a link would lead elsewhere, and a file
 // without end would be read into memory whole.
-func readSmall(path string, max int64) ([]byte, error) {
+func ReadSmall(path string, max int64) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func checkGitDir(gitDir string, keyOK func(string) bool, bad func(string, ...any
 			bad(".git/%s is not a directory", d)
 		}
 	}
-	if b, err := readSmall(filepath.Join(gitDir, "HEAD"), maxHead); err != nil || !headPattern.Match(b) {
+	if b, err := ReadSmall(filepath.Join(gitDir, "HEAD"), maxHead); err != nil || !headPattern.Match(b) {
 		bad(".git/HEAD is not a branch or a commit")
 	}
 	if info, err := readDir(filepath.Join(gitDir, "objects", "info"), bad); err == nil {
@@ -195,8 +195,10 @@ func checkGitDir(gitDir string, keyOK func(string) bool, bad func(string, ...any
 	}
 }
 
-// noLinks reports symbolic links under dir (git follows them out), and any
-// repository there: a clone has none in refs, logs or objects.
+// noLinks reports symbolic links under dir (git follows them out), what is
+// neither a file nor a directory (git would wait on a FIFO), and any
+// repository, dir itself included: a clone has none of them in refs, logs
+// or objects.
 func noLinks(dir, shown string, bad func(string, ...any)) {
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -209,8 +211,10 @@ func noLinks(dir, shown string, bad func(string, ...any)) {
 			bad("%s/%s is a symbolic link", shown, rel)
 		case p != dir && strings.EqualFold(d.Name(), ".git"):
 			bad("%s/%s is a repository's .git", shown, rel)
-		case p != dir && d.IsDir() && looksBare(p):
-			bad("%s/%s has the layout of a bare repository", shown, rel)
+		case d.IsDir() && looksBare(p):
+			bad("%s has the layout of a bare repository", filepath.Join(shown, rel))
+		case !d.IsDir() && !d.Type().IsRegular():
+			bad("%s/%s is not a file", shown, rel)
 		}
 		return nil
 	})
@@ -218,7 +222,7 @@ func noLinks(dir, shown string, bad func(string, ...any)) {
 
 // checkTree reports anything below the worktree that git would take for a
 // repository of its own: a .git in a subdirectory, in any case, or the
-// layout of a bare repository (HEAD, objects, refs), which git finds when
+// layout of a bare repository (looksBare), which git finds when
 // .git is broken, through symbolic links too. What cannot be read is a
 // finding: git may still reach it by its path.
 func checkTree(worktree string, bad func(string, ...any)) {
@@ -287,29 +291,30 @@ func inGitDir(top, target string) bool {
 	return strings.EqualFold(first, ".git")
 }
 
-// looksBare reports whether dir has what git looks for in a bare
-// repository, following links as git does.
+// looksBare reports whether dir has what git looks for in a repository's
+// git dir. git takes more than a clone has: a HEAD that is a link to a ref
+// that is not there, objects and refs that are any file it may execute, and
+// both of them elsewhere, by a commondir. So the names alone count here:
+// what is behind them could change after the check too.
 func looksBare(dir string) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
 	}
-	var head, objects, refs bool
+	var head, objects, refs, common bool
 	for _, e := range entries {
-		fi, err := os.Stat(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		switch {
-		case strings.EqualFold(e.Name(), "HEAD") && !fi.IsDir():
-			head = true
-		case strings.EqualFold(e.Name(), "objects") && fi.IsDir():
+		switch name := e.Name(); {
+		case strings.EqualFold(name, "HEAD"):
+			head = head || !e.IsDir() // both cases of the name may be there
+		case strings.EqualFold(name, "objects"):
 			objects = true
-		case strings.EqualFold(e.Name(), "refs") && fi.IsDir():
+		case strings.EqualFold(name, "refs"):
 			refs = true
+		case strings.EqualFold(name, "commondir"):
+			common = true
 		}
 	}
-	return head && objects && refs
+	return head && (common || objects && refs)
 }
 
 // readDir is os.ReadDir, reporting a directory it cannot read.
@@ -333,7 +338,7 @@ func rel(base, p string) string {
 // (section.subsection.name; the subsection keeps its case). It does not
 // follow includes: an include is itself a key, which is refused.
 func configKeys(path string) ([]string, error) {
-	b, err := readSmall(path, maxConfig)
+	b, err := ReadSmall(path, maxConfig)
 	if err != nil {
 		return nil, err
 	}

@@ -42,7 +42,7 @@ func TestForceCancelRunningTask(t *testing.T) {
 			body = `[{"ref":"refs/heads/cage/` + name + `/1","object":{"sha":"a1"}},{"ref":"refs/heads/cage/` + name + `/2","object":{"sha":"a2"}}]`
 		case r.URL.Path == "/repos/o/r/pulls" && r.URL.Query().Get("state") == "all" && r.URL.Query().Get("head") == "o:cage/"+name+"/1":
 			// An earlier pull request of the first branch merged.
-			body = `[{"number":8,"state":"closed","merged_at":"2026-12-01T00:00:00Z"}]`
+			body = `[{"number":8,"state":"closed","merged_at":"2026-12-01T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`
 		case r.URL.Path == "/repos/o/r/pulls" && r.URL.Query().Get("state") == "all":
 		case r.URL.Path == "/repos/o/r/pulls" && r.URL.Query().Get("head") == "o:cage/"+name+"/1" && !closed["9"]:
 			body = `[{"number":9,"head":{"sha":"a1"},"base":{"ref":"main"}}]`
