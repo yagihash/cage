@@ -51,7 +51,7 @@ func TestFollowUps(t *testing.T) {
 }
 
 func TestTheSafetyCatchHandsOverAndWaits(t *testing.T) {
-	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", HeadRepo: "o/r", HeadRef: "cage/00001-keen-otter", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}}}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "d", Repo: "o/r", HeadRepo: "o/r", HeadRef: "cage/00001-keen-otter", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}}}
 	handed, launched := 0, 0
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: "yagihash", Log: quiet(),
 		HandOver: func(_ context.Context, tg Target) error {

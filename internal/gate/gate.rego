@@ -83,6 +83,13 @@ key_change if count(key_files) > 0
 
 needs_user if key_change
 
+# A pull request from another repository (a fork's) is not the project's
+# own: anyone may open one, and nothing it holds was written under the
+# project's roles. It needs the user, in both modes, whatever it changes.
+needs_user if input.outside
+
+key_reasons contains "the pull request comes from another repository" if input.outside
+
 # The lines (additions plus deletions) of the changed files that are not
 # in not_code. Without a max_code_lines in the project's policy there is
 # no limit.

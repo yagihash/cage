@@ -46,6 +46,10 @@ func runGate(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	ciWorkflow := cfg.CIWorkflow
+	if ciWorkflow == "" {
+		ciWorkflow = gate.DefaultCIWorkflow
+	}
 	var tok func(context.Context, string) (string, error)
 	if *dryRun {
 		// Only to read, and nothing is reported: the user's own login,
@@ -70,6 +74,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 		GitHub: &gate.GitHub{
 			Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
 			App: cfg.App, CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Reactions: true,
+			CIWorkflow: ciWorkflow,
 		},
 		Repositories: cfg.GitHub.Repositories,
 		Interval:     cfg.IntervalDuration(),

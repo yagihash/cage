@@ -108,11 +108,10 @@ func TestRoundReviewsWhatWaitsAndGivesUp(t *testing.T) {
 
 func TestRoundSkipsTagprsRelease(t *testing.T) {
 	release := gate.PullRequest{HeadSHA: "a", CIOK: true, Repo: "o/r", Author: "yagihash-ghmint[bot]", HeadRepo: "o/r", HeadRef: "tagpr-from-v1.2.3"}
-	byActions, fork, other := release, release, release
+	byActions, other := release, release
 	byActions.HeadSHA, byActions.Author = "b", "github-actions[bot]"
-	fork.HeadSHA, fork.HeadRepo = "c", "x/r"
 	other.HeadSHA, other.HeadRef = "d", "feat/tagpr-from-v1"
-	f := &fakeReader{pulls: map[int]gate.PullRequest{1: release, 2: byActions, 3: fork, 4: other}}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: release, 2: byActions, 4: other}}
 	var launched []string
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
 		Launch: func(_ context.Context, t Target) (bool, error) {
@@ -123,8 +122,45 @@ func TestRoundSkipsTagprsRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(launched)
-	if want := "o/r#3@c o/r#4@d"; strings.Join(launched, " ") != want {
+	if want := "o/r#4@d"; strings.Join(launched, " ") != want {
 		t.Errorf("launched %v, want %s", launched, want)
+	}
+}
+
+// A pull request from another repository is reviewed only on a head the
+// user approved, or when the user opened it: a review runs what the head
+// holds. A fork's tagpr-from-* branch is no release, and is one of them.
+func TestRoundWaitsForTheUserOnAPullRequestFromAnotherRepository(t *testing.T) {
+	const user = "yagihash"
+	fork := gate.PullRequest{HeadSHA: "a", CIOK: true, Repo: "o/r", Author: "someone", HeadRepo: "x/r", HeadRef: "fix"}
+	gone, tagpr, approved, stale, own, byReviewer := fork, fork, fork, fork, fork, fork
+	gone.HeadSHA, gone.HeadRepo = "b", "" // the fork was deleted
+	tagpr.HeadSHA, tagpr.HeadRef = "c", "tagpr-from-v1.2.3"
+	approved.HeadSHA, approved.Reviews = "d", []gate.Review{{Login: "YagiHash", State: "APPROVED", CommitID: "d"}}
+	stale.HeadSHA, stale.Reviews = "e", []gate.Review{{Login: user, State: "APPROVED", CommitID: "old"}}
+	own.HeadSHA, own.Author = "f", user
+	byReviewer.HeadSHA, byReviewer.Reviews = "g", []gate.Review{{Login: "someone", State: "APPROVED", CommitID: "g"}}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: fork, 2: gone, 3: tagpr, 4: approved, 5: stale, 6: own, 7: byReviewer}}
+	var launched []string
+	var out strings.Builder
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: user, Log: quiet(),
+		Launch: func(_ context.Context, t Target) (bool, error) {
+			launched = append(launched, t.String())
+			return true, nil
+		}}
+	if err := w.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(launched)
+	if want := "o/r#4@d o/r#6@f"; strings.Join(launched, " ") != want {
+		t.Errorf("launched %v, want %s", launched, want)
+	}
+	w.DryRun, w.Out = true, &out
+	if err := w.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "o/r#1@a comes from another repository (x/r)") {
+		t.Errorf("the dry run does not say why #1 is not reviewed:\n%s", out.String())
 	}
 }
 

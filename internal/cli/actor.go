@@ -235,9 +235,12 @@ func (a *AgentActor) freshMessage(ctx context.Context, t state.Task, wake string
 	return b.String()
 }
 
-// startArgs starts a new session, whose id cage chose (newSession).
+// startArgs starts a new session, whose id cage chose (newSession). The
+// message comes after "--": it starts with the task's title, which the
+// planner or the user wrote, and claude would read one that starts with "-"
+// as an option (--settings=... replaces the settings cage gives it).
 func (a *AgentActor) startArgs(session, message string) []string {
-	return []string{"--session-id", session, "-p", message}
+	return []string{"--session-id", session, "-p", "--", message}
 }
 
 // newSession chooses the id of a new session of the task's developer and
@@ -261,7 +264,7 @@ func (a *AgentActor) newSession(ctx context.Context, name string) (string, error
 }
 
 func (a *AgentActor) resumeArgs(session, message string) []string {
-	return []string{"--resume", session, "-p", message}
+	return []string{"--resume", session, "-p", "--", message}
 }
 
 // endSchema is the JSON schema of the developer's structured output: how

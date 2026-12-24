@@ -435,7 +435,7 @@ func TestWritePartsWithUserReview(t *testing.T) {
 	if err != nil || d.CIWorkflowPath() != ".github/workflows/test.yml" || d.CI != g.CI {
 		t.Errorf("dispatch = %+v, %v; gate's CI %+v", d, err, g.CI)
 	}
-	for _, bad := range []string{"gate: {user_review: some}\n", "gate: {ci_workflow: .github/workflows/test.yml}\n"} {
+	for _, bad := range []string{"gate: {user_review: some}\n", "gate: {ci_workflow: ../test.yml}\n"} {
 		d := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+bad+agents)
 		if _, err := Load(d); err == nil || !strings.Contains(err.Error(), "gate.") {
 			t.Errorf("%q: %v", bad, err)

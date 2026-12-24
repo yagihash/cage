@@ -7,10 +7,12 @@ issuer := "{{issuer}}"
 
 app := "{{app}}"
 
-# Read the pull requests, their files, reviews and timeline, and the CI's check runs; write only check runs. Nothing that
-# changes code, pull requests or settings: the gate decides, GitHub's auto-merge merges.
+# Read the pull requests, their files, reviews and timeline, the CI's check runs, and the workflow runs and jobs those
+# check runs are of (actions: the CI check counts only as a job of the pull request's own run of the CI workflow); write
+# only check runs. Nothing that changes code, pull requests or settings: the gate decides, GitHub's auto-merge merges.
 permissions := {
 	"checks": "write",
+	"actions": "read",
 	"pull_requests": "read",
 	"contents": "read",
 	"issues": "read",
