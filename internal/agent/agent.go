@@ -24,6 +24,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
+	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/proxy"
 	"github.com/yagihash/cage/internal/remotehelper"
 )
@@ -826,13 +827,21 @@ func cacheKey(worktree string) string {
 	return filepath.Base(worktree) + "-" + hex.EncodeToString(h[:4])
 }
 
-// maxAlternatesDepth is how deep git follows alternates.
-const maxAlternatesDepth = 5
+const (
+	// maxAlternatesDepth is how deep git follows alternates.
+	maxAlternatesDepth = 5
+	// maxAlternates and maxAlternatesFile bound what checkAlternates looks
+	// at: a clone has one or two, a line each.
+	maxAlternates     = 64
+	maxAlternatesFile = 16 << 10
+)
 
 // checkAlternates refuses a worktree whose git objects come from somewhere
 // the sandbox does not open (a git clone --shared): git would
-// fail there. It follows alternates as git does. It only checks them and
-// never opens what they name: the agent can write these files.
+// fail there. It follows alternates as git does, but the agent can write
+// these files, and this runs outside the sandbox: it goes on only into what
+// the agent may read itself, through no link, and reads only small regular
+// files.
 func checkAlternates(worktree string, allowRead, fences []string) error {
 	gitDir := filepath.Join(worktree, ".git")
 	fi, err := os.Lstat(gitDir)
@@ -859,7 +868,19 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 	seen := map[string]bool{}
 	var walk func(objects string, depth int) error
 	walk = func(objects string, depth int) error {
-		b, err := os.ReadFile(filepath.Join(objects, "info", "alternates"))
+		info := filepath.Join(objects, "info")
+		for _, d := range []string{objects, info} {
+			fi, err := os.Lstat(d)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				return nil
+			case err != nil:
+				return err
+			case !fi.IsDir():
+				return fmt.Errorf("%s is not a directory", d)
+			}
+		}
+		b, err := gitcheck.ReadSmall(filepath.Join(info, "alternates"), maxAlternatesFile)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -879,12 +900,17 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 				continue
 			}
 			seen[l] = true
+			if len(seen) > maxAlternates {
+				return fmt.Errorf("%s has more than %d alternates", gitDir, maxAlternates)
+			}
 			switch {
 			case slices.ContainsFunc(open, func(a string) bool { return within(l, realPath(a)) }):
 			case checkAllowRead(l, fences) != nil:
 				closed = append(closed, l)
+				continue
 			default:
 				missing = append(missing, l)
+				continue
 			}
 			if depth+1 < maxAlternatesDepth {
 				if err := walk(l, depth+1); err != nil {

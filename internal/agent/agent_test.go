@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -448,6 +449,86 @@ func TestAlternatesMustBeOpened(t *testing.T) {
 	os.WriteFile(filepath.Join(c.Worktree, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
 	if err := checkAlternates(c.Worktree, nil, nil); err == nil || !strings.Contains(err.Error(), "not a directory") {
 		t.Errorf("a .git file: %v", err)
+	}
+}
+
+// The agent can make its alternates anything, and what they name. The check
+// runs outside the sandbox: it never waits on one, reads without end, or
+// shows what is in a file it was led to.
+func TestAlternatesAreReadWithCare(t *testing.T) {
+	fifo := func(t *testing.T, at string) {
+		if err := syscall.Mkfifo(at, 0o600); err != nil {
+			t.Skip("no FIFO here:", err)
+		}
+	}
+	link := func(t *testing.T, to, at string) {
+		if err := os.Symlink(to, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// outside is info/alternates of a directory the agent cannot read.
+	outside := func(t *testing.T) string {
+		dir := t.TempDir()
+		os.Mkdir(filepath.Join(dir, "info"), 0o700)
+		if err := os.WriteFile(filepath.Join(dir, "info", "alternates"), []byte("/secret/line\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for name, c := range map[string]struct {
+		do   func(t *testing.T, w, info string)
+		want string
+	}{
+		"a FIFO": {func(t *testing.T, w, info string) { fifo(t, filepath.Join(info, "alternates")) }, "is not a file"},
+		"a FIFO one level down": {func(t *testing.T, w, info string) {
+			os.WriteFile(filepath.Join(info, "alternates"), []byte(w+"/x\n"), 0o600)
+			os.MkdirAll(filepath.Join(w, "x", "info"), 0o700)
+			fifo(t, filepath.Join(w, "x", "info", "alternates"))
+		}, "is not a file"},
+		"a link to a file without end": {func(t *testing.T, w, info string) { link(t, "/dev/zero", filepath.Join(info, "alternates")) }, "alternates"},
+		"a file without end": {func(t *testing.T, w, info string) {
+			f := filepath.Join(info, "alternates")
+			os.WriteFile(f, nil, 0o600)
+			if err := os.Truncate(f, 64<<30); err != nil {
+				t.Skip("no file of that size here:", err)
+			}
+		}, "more than"},
+		"a link to the user's file": {func(t *testing.T, w, info string) {
+			link(t, filepath.Join(outside(t), "info", "alternates"), filepath.Join(info, "alternates"))
+		}, "alternates"},
+		"info is a link": {func(t *testing.T, w, info string) {
+			os.Remove(info)
+			link(t, filepath.Join(outside(t), "info"), info)
+		}, "is not a directory"},
+		"a line that names the user's directory": {func(t *testing.T, w, info string) {
+			os.WriteFile(filepath.Join(info, "alternates"), []byte(outside(t)+"\n"), 0o600)
+		}, "cannot open"},
+		"too many": {func(t *testing.T, w, info string) {
+			var b strings.Builder
+			for i := range maxAlternates + 1 {
+				fmt.Fprintf(&b, "%s/%d\n", w, i)
+			}
+			os.WriteFile(filepath.Join(info, "alternates"), []byte(b.String()), 0o600)
+		}, "more than"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := setup(t, "proxy: proxy.yaml\nworktree: work\n")
+			info := filepath.Join(cfg.Worktree, ".git", "objects", "info")
+			if err := os.MkdirAll(info, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			c.do(t, cfg.Worktree, info)
+			done := make(chan error, 1)
+			go func() { done <- checkAlternates(cfg.Worktree, nil, nil) }()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "/secret/line") {
+					t.Errorf("err = %v, want one with %q and nothing of the user's file", err, c.want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the check waits on the file")
+			}
+		})
 	}
 }
 
