@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the release archives into dist/. tagpr.yml (release-binaries) and ci.yml (release-build, on pull requests) run it.
+# Builds the release archives into dist/. The jobs release-build of tagpr.yml and of ci.yml (on pull requests) run it.
 #
 # usage: scripts/build-release-archives.sh <version without v, e.g. 1.2.3> [<ref>]
 # <ref> is the Git ref the source tarball is made from (HEAD by default; a release passes the tag v<version>).
