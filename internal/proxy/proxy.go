@@ -531,6 +531,9 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger, gh *GitHub, local
 			s.log().Error("cannot write the access log; entries are being lost", "path", cfg.Log.Path, "error", err)
 		}
 		s.Log.OnRecover = func() { s.log().Info("writing the access log again", "path", cfg.Log.Path) }
+		s.Log.OnRotateError = func(err error) {
+			s.log().Warn("cannot rotate the access log; trying again later", "path", cfg.Log.Path, "error", err)
+		}
 	}
 	var lns []Listener
 	defer func() {
