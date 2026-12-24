@@ -263,3 +263,101 @@ func TestTheWaitEndsWithTheTask(t *testing.T) {
 		t.Error("the timer stayed after the task ended")
 	}
 }
+
+// A request for changes that comes while the developer waits wakes it, also
+// on the head it was last woken on: it ended there to wait, not without a
+// push, and the request is news.
+func TestARequestForChangesDuringAWaitWakesOnTheHeadOfTheLastWake(t *testing.T) {
+	r, n, _, _ := waitRig(t)
+	if err := r.store.RecordWake(ctx, n, "h1", true); err != nil {
+		t.Fatal(err)
+	}
+	var talk []gate.Talk
+	r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+		return TaskSnapshot{
+			Pulls:    []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "h1"}, Talk: talk}},
+			Branches: map[string]string{agent.StackBranch(tk.Name, 1): "h1"},
+		}, Developer, "the user requested changes on the head", nil
+	}
+	r.round(t)
+	if len(r.actor.wakes) != 0 {
+		t.Fatalf("woken before the request: %v", r.actor.wakes)
+	}
+	talk = []gate.Talk{{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 1}}
+	r.round(t)
+	if len(r.actor.wakes) != 1 || r.state(t, n) == state.DesignQuestion {
+		t.Fatalf("%d wakes, state %s; want one wake", len(r.actor.wakes), r.state(t, n))
+	}
+	// The developer ends again without a push, and the request stands:
+	// waking it once more would not mend the task.
+	r.round(t)
+	if len(r.actor.wakes) != 1 || r.state(t, n) != state.DesignQuestion {
+		t.Errorf("after it ended on the same head and request: %d wakes, state %s", len(r.actor.wakes), r.state(t, n))
+	}
+}
+
+// With no wait: the developer ended as ready on the head it was woken on,
+// and the reviewer requested changes on it before a round saw the
+// reviewer's turn. The request is a new event on the same head.
+func TestARequestForChangesOnTheHeadOfTheLastWakeWakes(t *testing.T) {
+	r := newRig(t, 1)
+	n := r.add(t, state.PROpen)
+	r.d.Reviewer, r.d.User = "rev[bot]", "usr"
+	if err := r.store.RecordWake(ctx, n, "h1", true); err != nil {
+		t.Fatal(err)
+	}
+	r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+		return TaskSnapshot{
+			Pulls: []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "h1"},
+				Talk: []gate.Talk{{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 5}}}},
+			Branches: map[string]string{agent.StackBranch(tk.Name, 1): "h1"},
+		}, Developer, "the reviewer requested changes on the head", nil
+	}
+	r.round(t)
+	if len(r.actor.wakes) != 1 {
+		t.Fatalf("%d wakes, state %s; want one wake", len(r.actor.wakes), r.state(t, n))
+	}
+	r.round(t)
+	if len(r.actor.wakes) != 1 || r.state(t, n) != state.DesignQuestion {
+		t.Errorf("after it ended on the same head and request: %d wakes, state %s", len(r.actor.wakes), r.state(t, n))
+	}
+}
+
+// A wait that follows a request for changes is not cancelled by it, but is
+// by each later one on the same head: the reviewer's after the user's, and
+// the user's second.
+func TestALaterRequestForChangesOnTheSameHeadCancelsTheWait(t *testing.T) {
+	r, n, _, clock := waitRig(t)
+	talk := []gate.Talk{{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 1}}
+	r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+		return TaskSnapshot{
+			Pulls:    []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "h1"}, Talk: talk}},
+			Branches: map[string]string{agent.StackBranch(tk.Name, 1): "h1"},
+		}, Developer, "the user requested changes on the head", nil
+	}
+	r.round(t)
+	if len(r.actor.wakes) != 0 {
+		t.Fatalf("woken for the request the wait followed: %v", r.actor.wakes)
+	}
+	wait := func() {
+		t.Helper()
+		if _, err := r.store.SetTimer(ctx, state.Timer{Kind: KindWake, Task: n, Due: clock.Add(time.Hour), Ref: waitRef{Heads: "h1", Reason: "the release"}.String()}); err != nil {
+			t.Fatal(err)
+		}
+		r.round(t) // the round that notes what stands
+	}
+	talk = append(talk, gate.Talk{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 2})
+	r.round(t)
+	if len(r.actor.wakes) != 1 {
+		t.Fatalf("the reviewer's request after the user's: %d wakes", len(r.actor.wakes))
+	}
+	wait()
+	if len(r.actor.wakes) != 1 {
+		t.Fatalf("woken for the requests the second wait followed: %v", r.actor.wakes)
+	}
+	talk = append(talk, gate.Talk{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 3})
+	r.round(t)
+	if len(r.actor.wakes) != 2 {
+		t.Errorf("the user's second request: %d wakes, state %s", len(r.actor.wakes), r.state(t, n))
+	}
+}

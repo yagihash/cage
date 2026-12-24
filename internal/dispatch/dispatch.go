@@ -432,9 +432,16 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// Such a request is a new event on the same heads, which may come
 	// before this round sees the reviewer's turn between (cage review reads
 	// the head again as soon as the ask is posted).
+	// So is any request for changes that stands on a head: the developer
+	// may have ended on that head with nothing left to do (as ready, or to
+	// wait), and the request came after, with no round between that saw
+	// someone else's turn.
 	seen := head
 	if r := d.rereads(s); r != "" && head != "" {
 		seen += " " + r
+	}
+	if a := d.asks(s); a != "" && head != "" {
+		seen += " " + a
 	}
 	w, err := d.Store.Wakes(ctx, t.Name)
 	if err != nil {
