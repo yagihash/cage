@@ -229,9 +229,15 @@ jobs:
           set -euo pipefail
           repo=yagihash/homebrew-tap
           path=Formula/cage.rb
-          if ! blob=$(gh api "repos/${repo}/contents/${path}" --jq .sha 2>/dev/null); then
-            echo "::warning::${repo} has no ${path} yet; add it by hand with the url and sha256 of ${TAG}"
-            exit 0
+          # Only an answer of 404 means that the formula is not there yet. Any other failure (the token, the rate limit, the
+          # network) fails the job: the formula would otherwise stay at the earlier version with only a warning.
+          if ! blob=$(gh api "repos/${repo}/contents/${path}" --jq .sha 2>"$RUNNER_TEMP/formula.err"); then
+            if grep -q 'HTTP 404' "$RUNNER_TEMP/formula.err"; then
+              echo "::warning::${repo} has no ${path} yet; add it by hand with the url and sha256 of ${TAG}"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/formula.err" >&2
+            exit 1
           fi
           url="https://github.com/yagihash/cage/releases/download/${TAG}/cage_${TAG#v}_source.tar.gz"
           sha=$(sha256sum "$TARBALL" | cut -d' ' -f1)
