@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/review"
@@ -41,6 +43,11 @@ type waitRef struct {
 	// a request is not cancelled by it, only by a new one.
 	Seen  bool   `json:"seen,omitempty"`
 	Asked string `json:"asked,omitempty"`
+	// Asks is the requests for changes that stood on the heads then, each
+	// by its review (Dispatcher.asks): another request on the same head,
+	// of the same login or the other, is a new one. A wait kept before
+	// Asks was has only Asked, and is compared by it.
+	Asks string `json:"asks,omitempty"`
 }
 
 func (r waitRef) String() string {
@@ -89,6 +96,26 @@ func waitDue(now time.Time, o Outcome) (time.Time, error) {
 	return due, nil
 }
 
+// MaxWaitReason is the longest reason for a wait that is kept, in bytes.
+const MaxWaitReason = 500
+
+// cleanReason is the developer's reason for a wait as cage keeps it: one
+// line, with no control character, of MaxWaitReason at most. It is shown
+// to the user (cage task show) and given back to the developer in the
+// message that wakes it.
+func cleanReason(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, strings.Join(strings.Fields(s), " "))
+	if len(s) > MaxWaitReason {
+		s = strings.ToValidUTF8(s[:MaxWaitReason], "") + "…"
+	}
+	return s
+}
+
 // endWait keeps the wait a developer ended with: the task is not woken
 // until the time, however the pull requests stand (see waitingTurn). It
 // holds no place of the developers: unlike a wait for CI, which is
@@ -96,7 +123,7 @@ func waitDue(now time.Time, o Outcome) (time.Time, error) {
 // keep another from starting. The wake that follows is made as any is, and
 // needs a free place then.
 func (d *Dispatcher) endWait(ctx context.Context, name string, o Outcome, heads string) error {
-	reason := o.WaitReason
+	reason := cleanReason(o.WaitReason)
 	if reason == "" {
 		reason = "(the developer gave no reason)"
 	}
@@ -176,7 +203,13 @@ func (d *Dispatcher) waiting(tm state.Timer, s TaskSnapshot, m Mover, why string
 	case s.Heads() != ref.Heads:
 		return Developer, fmt.Sprintf("the pull requests moved while you waited until %s for %s: that wait is cancelled; end with wait again if it still applies", tm.Due.Format(time.RFC3339), reason), true, false, false
 	}
-	if ask := d.askedOnHead(s); ask != "" && ask != ref.Asked {
+	ask, isNew := d.askedOnHead(s), false
+	if asks := d.asks(s); ref.Asks != "" || ref.Asked == "" {
+		isNew = asks != "" && asks != ref.Asks
+	} else {
+		isNew = ask != "" && ask != ref.Asked
+	}
+	if isNew {
 		return Developer, fmt.Sprintf("%s while you waited until %s for %s: that wait is cancelled; end with wait again if it still applies", ask, tm.Due.Format(time.RFC3339), reason), true, false, false
 	}
 	if m == Developer || m == CIPassed {
@@ -205,6 +238,25 @@ func (d *Dispatcher) askedOnHead(s TaskSnapshot) string {
 	return ""
 }
 
+// asks names every request for changes that stands on the head of one of
+// the task's open pull requests, the user's and the reviewer's, by its
+// review: "" for none. Two requests on one head differ.
+func (d *Dispatcher) asks(s TaskSnapshot) string {
+	var out []string
+	for _, p := range s.Pulls {
+		pr := gate.PullRequest{Number: p.Pull.Number, HeadSHA: p.Pull.Head, Talk: p.Talk}
+		for _, w := range []struct{ who, login string }{{"user", d.User}, {"reviewer", d.Reviewer}} {
+			if w.login == "" {
+				continue
+			}
+			if prev, ok := review.PreviousOf(pr, w.login); ok && prev.State == "CHANGES_REQUESTED" && prev.CommitID == p.Pull.Head {
+				out = append(out, fmt.Sprintf("#%d:%s-asked-%d", p.Pull.Number, w.who, prev.ReviewID))
+			}
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 // markWait notes, at the first round that sees the wait, the request for
 // changes that stands on the head, so that only a later one cancels it.
 func (d *Dispatcher) markWait(ctx context.Context, tm state.Timer, s TaskSnapshot) (state.Timer, error) {
@@ -213,7 +265,7 @@ func (d *Dispatcher) markWait(ctx context.Context, tm state.Timer, s TaskSnapsho
 	if ref.Seen || d.DryRun {
 		return tm, nil
 	}
-	ref.Seen, ref.Asked = true, d.askedOnHead(s)
+	ref.Seen, ref.Asked, ref.Asks = true, d.askedOnHead(s), d.asks(s)
 	tm.Ref = ref.String()
 	return d.Store.SetTimer(ctx, tm)
 }

@@ -140,7 +140,12 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 		var limit *gate.RateLimitError
 		if errors.As(err, &limit) {
 			d.Log.Warn("waiting for GitHub's rate limit", "until", limit.Reset)
-			wait = time.Until(limit.Reset)
+			// A reset that is already past (the clocks differ, or GitHub
+			// refuses for another limit and names no later time) is no
+			// time to wait for: the loop waits the interval, not nothing.
+			if until := time.Until(limit.Reset); until > 0 {
+				wait = until
+			}
 		} else {
 			wait = d.waitFor(ctx, wait)
 		}
@@ -432,9 +437,16 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// Such a request is a new event on the same heads, which may come
 	// before this round sees the reviewer's turn between (cage review reads
 	// the head again as soon as the ask is posted).
+	// So is any request for changes that stands on a head: the developer
+	// may have ended on that head with nothing left to do (as ready, or to
+	// wait), and the request came after, with no round between that saw
+	// someone else's turn.
 	seen := head
 	if r := d.rereads(s); r != "" && head != "" {
 		seen += " " + r
+	}
+	if a := d.asks(s); a != "" && head != "" {
+		seen += " " + a
 	}
 	w, err := d.Store.Wakes(ctx, t.Name)
 	if err != nil {
@@ -696,6 +708,31 @@ func (d *Dispatcher) move(ctx context.Context, t state.Task, to state.State) {
 	}
 	if err := d.Store.DropTimers(ctx, t.Name); err != nil {
 		d.Log.Warn("cannot drop the timers of the ended task", "task", t.Name, "err", err)
+	}
+	if to == state.Closed {
+		d.tellBlocked(ctx, t)
+	}
+}
+
+// tellBlocked tells the user of the tasks that wait on t, which ended
+// without being merged: they do not start, and nothing else says so. It is
+// told once, as the task ends; a task the user cancelled is the user's own
+// doing, and cage task says what waits on it there.
+func (d *Dispatcher) tellBlocked(ctx context.Context, t state.Task) {
+	tasks, err := d.Store.List(ctx)
+	if err != nil {
+		d.Log.Warn("cannot read the tasks that wait on the closed one", "task", t.Name, "err", err)
+		return
+	}
+	for _, w := range tasks {
+		if w.State != state.Waiting {
+			continue
+		}
+		for _, dep := range w.DependsOn {
+			if dep.Name == t.Name {
+				d.Notify.Notify(ctx, w, notice.TaskBlocked, fmt.Sprintf("the task waits on %s, whose pull request was closed without a merge: it does not start. Take the dependency away (cage task depend %s --remove %s), make it wait on another task, or cancel it", t.Name, w.Name, t.Name))
+			}
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1246,5 +1247,25 @@ func TestAskedOnHeadTellsAReadingAgainApart(t *testing.T) {
 	b := d.askedOnHead(snap(first, gate.Talk{Login: "dev[bot]", Body: "<!-- cage:rereview --> x"}, gate.Talk{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "H", ReviewID: 2}))
 	if a == "" || b == "" || a == b {
 		t.Errorf("asked = %q and %q; want two different ones", a, b)
+	}
+}
+
+// GitHub's rate limit with a reset that is already past does not make the
+// loop spin: it waits the interval at least.
+func TestRunWaitsTheIntervalWhenTheRateLimitsResetIsPast(t *testing.T) {
+	r := newRig(t, 1)
+	r.add(t, state.PROpen)
+	var rounds atomic.Int64
+	r.d.Look = func(context.Context, state.Task) (TaskSnapshot, Mover, string, error) {
+		rounds.Add(1)
+		return TaskSnapshot{}, "", "", &gate.RateLimitError{Reset: time.Now().Add(-3 * time.Second)}
+	}
+	c, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if err := r.d.Run(c); err != nil {
+		t.Fatal(err)
+	}
+	if n := rounds.Load(); n != 1 {
+		t.Errorf("%d rounds in less than the interval (%s), want 1", n, r.cfg.interval)
 	}
 }

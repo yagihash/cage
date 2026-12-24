@@ -25,6 +25,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // File is the file's name, in the project's state directory.
@@ -48,6 +49,9 @@ const (
 	// UserReview is a pull request that waits for the user to review or
 	// approve its head.
 	UserReview Kind = "user_review"
+	// TaskBlocked is a task that waits on one that ended without being
+	// merged: it does not start until the user changes what it waits on.
+	TaskBlocked Kind = "task_blocked"
 )
 
 // Notice is one line of the file.
@@ -62,9 +66,23 @@ type Notice struct {
 }
 
 // Line is the notice as one line, for a person or a background command to read: the
-// time, the kind, the task, and the text with its line breaks folded.
+// time, the kind, the task, and the text with its line breaks folded and
+// its control characters replaced.
 func (n Notice) Line() string {
-	return fmt.Sprintf("%s %s %s: %s", n.Time.Local().Format(time.RFC3339), n.Kind, n.Task, strings.Join(strings.Fields(n.Text), " "))
+	return fmt.Sprintf("%s %s %s: %s", n.Time.Local().Format(time.RFC3339), oneLine(string(n.Kind)), oneLine(n.Task), oneLine(n.Text))
+}
+
+// oneLine is s on one line, for a terminal: its line breaks folded, and
+// every other control character replaced. The text is an agent's, or a
+// pull request's: an escape sequence in it would rewrite the screen of
+// whoever reads the notices.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, strings.Join(strings.Fields(s), " "))
 }
 
 // Cursor points at one notice in the file: its time, and which of the
@@ -259,9 +277,18 @@ func appendLocked(path string, n Notice) error {
 		// grows until the next try.
 		_ = os.Rename(path, path+".1")
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
+	}
+	// A write cut short (a crash, a full disk) leaves a line without its
+	// end: the notice starts a line of its own, or Read would take the two
+	// for one line that is no notice, and skip both.
+	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, fi.Size()-1); err == nil && last[0] != '\n' {
+			b = append([]byte{'\n'}, b...)
+		}
 	}
 	if _, err := f.Write(append(b, '\n')); err != nil {
 		f.Close()

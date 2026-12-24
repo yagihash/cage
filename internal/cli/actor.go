@@ -61,6 +61,9 @@ type AgentActor struct {
 	// Ended is told how each run of a developer ended, once it has and its
 	// session is kept; nil tells nobody.
 	Ended func(ctx context.Context, name string, o dispatch.Outcome) error
+	// EndedRetry are the waits before Ended is told again after it failed
+	// (nil: endedRetry). The task stays the actor's (Running) meanwhile.
+	EndedRetry []time.Duration
 
 	wg sync.WaitGroup
 	// inflight counts the runs the actor has in the background for a task,
@@ -650,11 +653,42 @@ func (a *AgentActor) ended(name, path string) {
 		s := r.Structured
 		o = dispatch.Outcome{Status: s.Status, Question: s.Question, Report: reportText(s.Report), WaitReason: s.WaitReason, WakeAt: s.WakeAt, WaitMinutes: s.WaitMinutes}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := a.Ended(ctx, name, o); err != nil {
-		a.Log.Warn("cannot check how the developer ended", "task", name, "result", path, "err", err)
+	// The developer says how it ended once: an end that is not applied
+	// (as ready, to wait) is lost, and the next round takes the task for
+	// one whose developer ended without a word. Ended reads GitHub, which
+	// fails now and then, so it is told again; the run is still the
+	// actor's, so no round looks at the task between.
+	waits := a.EndedRetry
+	if waits == nil {
+		waits = endedRetry
 	}
+	for i := 0; ; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		err := a.Ended(ctx, name, o)
+		cancel()
+		if err == nil {
+			return
+		}
+		if i >= len(waits) || errors.Is(err, state.ErrNotFound) || a.isStopping() {
+			a.Log.Warn("cannot check how the developer ended: its end is not applied", "task", name, "result", path, "status", o.Status, "err", err)
+			return
+		}
+		a.Log.Warn("cannot check how the developer ended: trying again", "task", name, "in", waits[i], "err", err)
+		// In steps: a stop of cage is not held up by the wait.
+		for end := time.Now().Add(waits[i]); time.Now().Before(end) && !a.isStopping(); {
+			time.Sleep(min(time.Second, time.Until(end)))
+		}
+	}
+}
+
+// endedRetry are the waits between the tries to apply a developer's end:
+// some minutes in all, past a short failure of GitHub's.
+var endedRetry = []time.Duration{5 * time.Second, 15 * time.Second, time.Minute, 2 * time.Minute}
+
+func (a *AgentActor) isStopping() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stopping
 }
 
 // reportText is the developer's report as text, or "" when it is not a

@@ -67,6 +67,20 @@ func TestEveryIsWrittenAsAPersonWould(t *testing.T) {
 	}
 }
 
+// Nor a reference written another way (GH-12), a character reference that
+// GitHub turns into @ or #, or a character that is not shown.
+func TestCleanDefusesReferencesAndHiddenCharacters(t *testing.T) {
+	got := clean("see GH-12 gh-13, &commat;octocat &#64;octocat &num;12 &#35;12, \u202Eright to left\u202C zero\u200bwidth \x1b[31mred\x07")
+	for _, bad := range []string{"GH-12", "gh-13", "&commat;", "&#64;", "&num;", "&#35;", "\u202e", "\u202c", "o\u200bw", "\x1b", "\x07"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q is in %q", bad, got)
+		}
+	}
+	if want := "see GH\u200b-12 gh\u200b-13, &amp;commat;octocat &amp;#\u200b64;octocat &amp;num;12 &amp;#\u200b35;12, right to left zerowidth (31mred"; got != want {
+		t.Errorf("clean = %q, want %q", got, want)
+	}
+}
+
 // Text from an agent or the model cannot become a link, a mention or a style.
 func TestCleanDefusesWhatGitHubRenders(t *testing.T) {
 	got := clean("see https://evil.example/x www.evil.example *b* _i_ ~s~ a|b @all #1 [x](u) <b>")

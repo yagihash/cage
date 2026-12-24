@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/yagihash/cage/internal/state"
@@ -70,7 +71,14 @@ func clean(s string) string { return cleanTo(s, reportMaxText) }
 
 // cleanTo is clean with the length that the text may have.
 func cleanTo(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+	// No character that is not shown: a direction override would reorder
+	// what the reader sees, and a zero-width one would hide in a word.
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, strings.Join(strings.Fields(s), " "))
 	if utf8.RuneCountInString(s) > n {
 		s = string([]rune(s)[:n]) + "…"
 	}
@@ -80,7 +88,11 @@ func cleanTo(s string, n int) string {
 	return markdownless.Replace(s)
 }
 
-var markdownless = strings.NewReplacer("@", "@\u200b", "#", "#\u200b", "`", "'", "<", "‹", ">", "›", "[", "(", "]", ")",
+// A character reference (&commat;, &#35;) would write a mention or a
+// reference the other rules took away, and GH-12 refers to an issue as #12
+// does.
+var markdownless = strings.NewReplacer("&", "&amp;", "GH-", "GH\u200b-", "gh-", "gh\u200b-", "Gh-", "Gh\u200b-", "gH-", "gH\u200b-",
+	"@", "@\u200b", "#", "#\u200b", "`", "'", "<", "‹", ">", "›", "[", "(", "]", ")",
 	"://", ":\u200b//", "www.", "www\u200b.", "*", "\\*", "_", "\\_", "~", "\\~", "|", "\\|")
 
 // pullNumbers are the pull requests the task has shown: those it ended as

@@ -2,6 +2,7 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -38,6 +39,28 @@ func read(t *testing.T, s *Store) map[string]time.Time {
 		}
 	}
 	return m
+}
+
+// manyPlanTasks are n tasks, each waiting on the one before it.
+func manyPlanTasks(n int) []PlanTask {
+	var ts []PlanTask
+	for i := range n {
+		k := PlanTask{Key: fmt.Sprintf("k%d", i), Title: "t"}
+		if i > 0 {
+			k.DependsOn = []string{fmt.Sprintf("k%d", i-1)}
+		}
+		ts = append(ts, k)
+	}
+	return ts
+}
+
+// A plan as large as the limits is taken.
+func TestApplyPlanAtTheLimit(t *testing.T) {
+	s, _, _ := open(t)
+	names, err := s.ApplyPlan(ctx, Plan{Tasks: manyPlanTasks(MaxPlanTasks)}, read(t, s))
+	if err != nil || len(names) != MaxPlanTasks {
+		t.Fatalf("%d names, %v", len(names), err)
+	}
 }
 
 // A plan adds its tasks with their
@@ -110,6 +133,8 @@ func TestApplyPlanRefuses(t *testing.T) {
 		"no title":          {Tasks: []PlanTask{{Key: "x"}}},
 		"twice":             {Order: []string{a.Name, a.Name}},
 		"key a name":        {Tasks: []PlanTask{{Key: a.Name, Title: "x"}}},
+		"too many tasks":    {Tasks: manyPlanTasks(MaxPlanTasks + 1)},
+		"too many deps":     {Tasks: []PlanTask{{Key: "x", Title: "x", DependsOn: slices.Repeat([]string{a.Name}, MaxPlanDeps+1)}}},
 	} {
 		if _, err := s.ApplyPlan(ctx, p, read(t, s)); !errors.Is(err, ErrPlan) {
 			t.Errorf("%s: %v", name, err)

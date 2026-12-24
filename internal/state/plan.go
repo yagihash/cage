@@ -34,6 +34,14 @@ var ErrPlan = errors.New("the plan does not hold")
 // maxKey bounds a plan task's key.
 const maxKey = 64
 
+// A plan adds at most MaxPlanTasks tasks, each with at most MaxPlanDeps
+// dependencies: the answer is an agent's, and one transaction writes all
+// of it while every other reader of the store waits.
+const (
+	MaxPlanTasks = 50
+	MaxPlanDeps  = 20
+)
+
 // ApplyPlan writes the plan in one transaction, or nothing of it. waited are the tasks that waited when the
 // planner read the list, with when each was last changed then.
 //
@@ -48,8 +56,14 @@ const maxKey = 64
 // its place, and a new task not in the order goes to the bottom. It
 // returns the names of the new tasks, by key.
 func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited map[string]time.Time) (map[string]string, error) {
+	if len(p.Tasks) > MaxPlanTasks {
+		return nil, fmt.Errorf("the plan adds %d tasks; the limit is %d: %w", len(p.Tasks), MaxPlanTasks, ErrPlan)
+	}
 	keys := map[string]bool{}
 	for _, t := range p.Tasks {
+		if len(t.DependsOn) > MaxPlanDeps {
+			return nil, fmt.Errorf("%q has %d dependencies; the limit is %d: %w", t.Key, len(t.DependsOn), MaxPlanDeps, ErrPlan)
+		}
 		if t.Key == "" || keys[t.Key] || len(t.Key) > maxKey || CheckText(t.Key, "") != nil {
 			return nil, fmt.Errorf("a task's key %q is empty, too long, not text, or given twice: %w", t.Key, ErrPlan)
 		}

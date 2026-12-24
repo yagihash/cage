@@ -119,13 +119,14 @@ func TestFollowUpsReadsTheFileNotGitHub(t *testing.T) {
 	for _, r := range []review.Record{
 		{Repo: "o/r", N: 1, Head: "a", State: "open", Item: "old", Time: at},
 		{Repo: "o/r", N: 1, Head: "b", State: "open", Item: "new", Time: at.Add(time.Hour)},
-		{Repo: "o/r", N: 2, Head: "c", State: "merged", Item: "late", Time: at},
+		// The reviewer's text is printed with no control character.
+		{Repo: "o/r", N: 2, Head: "c", State: "merged", Item: "la\x1b[2Kte\ro/r#9\tforged", Time: at},
 	} {
 		if err := review.Append(file, []review.Record{r}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for state, want := range map[string]string{"all": "o/r#1\tnew\no/r#2\tlate\n", "open": "o/r#1\tnew\n", "closed": "o/r#2\tlate\n"} {
+	for state, want := range map[string]string{"all": "o/r#1\tnew\no/r#2\tla?[2Kte?o/r#9 forged\n", "open": "o/r#1\tnew\n", "closed": "o/r#2\tla?[2Kte?o/r#9 forged\n"} {
 		env, out, errb := testEnv(dir)
 		env.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			t.Error("GitHub was read")
