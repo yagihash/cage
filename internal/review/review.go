@@ -34,6 +34,11 @@ type Target struct {
 	// Head so far; else 0. Each reading of a head is a target of its own, with
 	// its own tries.
 	Reread int
+	// Reviews is how many reviews of the reviewer's the pull request had. A
+	// target that got one is another target if it waits again (the user
+	// answered, or the review was dismissed): Watcher.Attempts counts the
+	// runs that leave none.
+	Reviews int
 	// BaseChanges is how many times the pull request's base was changed
 	// (gate.PullRequest): a head whose base changed is a target of its
 	// own, with its own tries, since what it would merge is another diff.
@@ -304,9 +309,10 @@ func (w *Watcher) round(ctx context.Context) error {
 			}
 			if progress.Rereview {
 				key.Reread = changesOn(pr, w.Reviewer)
-				current[key] = true
-				t = key
 			}
+			key.Reviews = reviewsOf(pr, w.Reviewer)
+			current[key] = true
+			t = key
 			stopAfter := w.StopAfter
 			if stopAfter == 0 {
 				stopAfter = 3
@@ -397,7 +403,7 @@ func (w *Watcher) round(ctx context.Context) error {
 			if w.held() {
 				continue
 			}
-			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
+			t.Previous, t.HasPrevious = previousFor(pr, w.Reviewer, w.User)
 			t.Base, t.HeadRewrites = pr.Base, pr.HeadRewrites
 			if progress.Rereview {
 				t.Replies = strings.Join(progress.Replies, "\n\n---\n\n")
@@ -552,6 +558,18 @@ func changesOn(pr gate.PullRequest, reviewer string) int {
 	n := 0
 	for _, t := range pr.Talk {
 		if strings.EqualFold(t.Login, reviewer) && t.State == "CHANGES_REQUESTED" && t.CommitID == pr.HeadSHA {
+			n++
+		}
+	}
+	return n
+}
+
+// reviewsOf is the number of the reviewer's reviews in pr's timeline, in any
+// state.
+func reviewsOf(pr gate.PullRequest, reviewer string) int {
+	n := 0
+	for _, t := range pr.Talk {
+		if strings.EqualFold(t.Login, reviewer) && t.State != "" {
 			n++
 		}
 	}
