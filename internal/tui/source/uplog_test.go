@@ -215,3 +215,16 @@ func TestLogEndOfAnotherRun(t *testing.T) {
 		}
 	}
 }
+
+func TestClean(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\u202eb\u2066c\u2069d\u200e\u200f\u061c": "a\uFFFDb\uFFFDc\uFFFDd\uFFFD\uFFFD\uFFFD",
+		"a\u2028b\u2029c\nd\te":                    "a b c d e",
+		"\x1b[2J\u009b2J":                          "\uFFFD[2J\uFFFD2J",
+		"日本語 👩\u200d💻":                             "日本語 👩\u200d💻",
+	} {
+		if got := Clean(in); got != want {
+			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

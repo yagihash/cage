@@ -106,14 +106,16 @@ func token(s string, stop byte) (string, string, bool) {
 }
 
 // Clean is s with its control characters (escapes, carriage returns, the
-// C1 range) replaced by U+FFFD, so that text an agent wrote cannot drive the
-// terminal it is shown on. Tabs and newlines become spaces.
+// C1 range) and those that turn the direction of the text around replaced by
+// U+FFFD, so that text an agent wrote cannot drive the terminal it is shown
+// on, nor reorder the rest of its row. Tabs and what ends a line become
+// spaces. The other format characters stay: emoji are joined with U+200D.
 func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r == '\t' || r == '\n':
+		case r == '\t' || r == '\n' || r == '\u2028' || r == '\u2029':
 			return ' '
-		case unicode.IsControl(r):
+		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r):
 			return '\uFFFD'
 		}
 		return r
