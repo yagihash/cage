@@ -95,6 +95,13 @@ func embeddedIPv4(addr netip.Addr) []netip.Addr {
 // own or on one of its links.
 func isInternal(addr netip.Addr) bool {
 	addr = addr.Unmap()
+	// A zone names one of this Mac's links, so the address is meant for
+	// that link, whatever its bits say. No prefix below contains an
+	// address with a zone ("::%en0" is not even unspecified), so without
+	// this every check would let it through.
+	if addr.Zone() != "" {
+		return true
+	}
 	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
 		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
 		return true
