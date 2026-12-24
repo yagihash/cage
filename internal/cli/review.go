@@ -217,8 +217,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 // verdictPoster is what cage review posts the reviewer's verdict with
 // (gate.GitHub, with cage review's own token).
 type verdictPoster interface {
-	State(ctx context.Context, repo string, n int) (string, error)
-	Head(ctx context.Context, repo string, n int) (string, error)
+	Position(ctx context.Context, repo string, n int) (gate.Position, error)
 	RequestReview(ctx context.Context, repo string, n int, login string) error
 	Review(ctx context.Context, repo string, n int, sha, event, body string, comments []gate.LineComment) error
 	ThreadComment(ctx context.Context, repo string, id int64) (gate.ThreadComment, error)
@@ -233,25 +232,30 @@ var verdictRetry = []time.Duration{5 * time.Second, 30 * time.Second}
 // postVerdict posts the reviewer's verdict v on t's head: the review, the
 // user's review asked for, and the replies to the reviewer's own threads.
 // It posts nothing, and returns false, when the pull request is no longer
-// open or its head is no longer the commit the reviewer read. reviewer is
-// the reviewer App's login.
+// open, or its head or its base moved since the review started, even if it
+// is back where it was: what the reviewer read of the pull request on GitHub
+// may then be another diff than the one the review would count for. reviewer
+// is the reviewer App's login.
 //
 // The user is asked before the review is posted: with the order the other
 // way, an Approve whose ask failed would stand alone, and the gate would
 // not wait for the user. The replies come last and are not posted again
 // after a failure, so a review tried again answers no thread twice.
 func postVerdict(ctx context.Context, gh verdictPoster, reviewer, user string, t review.Target, v review.Verdict, log *slog.Logger, waits []time.Duration) (bool, error) {
-	state, err := gh.State(ctx, t.Repo, t.N)
-	if err != nil {
-		return false, err
+	read := gate.Position{State: gate.StateOpen, Head: t.Head, Base: t.Base, BaseChanges: t.BaseChanges, HeadRewrites: t.HeadRewrites}
+	stands := func() (bool, error) {
+		now, err := gh.Position(ctx, t.Repo, t.N)
+		if err != nil {
+			return false, err
+		}
+		if now != read {
+			log.Info("the pull request moved on while the reviewer read it: its verdict is not posted", "pr", t.String(), "state", now.State, "head", now.Head, "base", now.Base,
+				"base_changes", now.BaseChanges-read.BaseChanges, "force_pushes", now.HeadRewrites-read.HeadRewrites)
+		}
+		return now == read, nil
 	}
-	head, err := gh.Head(ctx, t.Repo, t.N)
-	if err != nil {
+	if ok, err := stands(); !ok || err != nil {
 		return false, err
-	}
-	if state != gate.StateOpen || head != t.Head {
-		log.Info("the pull request moved on while the reviewer read it: its verdict is not posted", "pr", t.String(), "state", state, "head", head)
-		return false, nil
 	}
 	if v.RequestUserReview {
 		// GitHub refuses to ask a pull request's author (the user's own
@@ -268,7 +272,7 @@ func postVerdict(ctx context.Context, gh verdictPoster, reviewer, user string, t
 	}
 	body := v.Body
 	for i := 0; ; {
-		err = gh.Review(ctx, t.Repo, t.N, t.Head, v.Event(), body, comments)
+		err := gh.Review(ctx, t.Repo, t.N, t.Head, v.Event(), body, comments)
 		if err == nil {
 			break
 		}
@@ -289,6 +293,9 @@ func postVerdict(ctx context.Context, gh verdictPoster, reviewer, user string, t
 		case <-time.After(waits[i]):
 		}
 		i++
+		if ok, err := stands(); !ok || err != nil {
+			return false, err
+		}
 	}
 	for _, r := range v.Replies {
 		// Only a thread the reviewer started on this pull request: the

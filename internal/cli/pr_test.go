@@ -37,13 +37,15 @@ func prProject(t *testing.T, approve bool) (dir, body string) {
 
 // prGH answers as GitHub would for login and the pull request pr (JSON),
 // and records the review posted.
-func prGH(login, pr string, posted *[]string) func(context.Context, ...string) ([]byte, error) {
+func prGH(login, pr string, posted *[]string, baseChanges ...string) func(context.Context, ...string) ([]byte, error) {
 	return func(_ context.Context, args ...string) ([]byte, error) {
 		switch a := strings.Join(args, " "); {
 		case a == "api --hostname github.com user --jq .login":
 			return []byte(login + "\n"), nil
 		case a == "api --hostname github.com repos/yagihash/rivus/pulls/7":
 			return []byte(pr), nil
+		case strings.HasPrefix(a, "api --hostname github.com --paginate repos/yagihash/rivus/issues/7/timeline"):
+			return []byte(strings.Join(baseChanges, "\n")), nil
 		case strings.HasPrefix(a, "api --hostname github.com --method POST repos/yagihash/rivus/pulls/7/reviews "):
 			*posted = append(*posted, a)
 			return []byte("{}"), nil
@@ -52,7 +54,7 @@ func prGH(login, pr string, posted *[]string) func(context.Context, ...string) (
 	}
 }
 
-const cagePR = `{"state":"open","user":{"login":"a-dev[bot]"},"head":{"ref":"cage/00012-x","sha":"` + prHead + `","repo":{"full_name":"yagihash/rivus"}}}`
+const cagePR = `{"state":"open","base":{"ref":"main"},"user":{"login":"a-dev[bot]"},"head":{"ref":"cage/00012-x","sha":"` + prHead + `","repo":{"full_name":"yagihash/rivus"}}}`
 
 func TestPRApprove(t *testing.T) {
 	dir, body := prProject(t, true)
@@ -81,6 +83,33 @@ func TestPRRequestChangesFromStdin(t *testing.T) {
 	}
 	if len(posted) != 1 || !strings.Contains(posted[0], "-f event=REQUEST_CHANGES -f body=Fix the test.") {
 		t.Errorf("posted %q", posted)
+	}
+}
+
+// The same head merges another diff into another base: once the base was
+// changed, the operator says which one the diff was read against.
+func TestPRApproveNamesTheBaseOnceItWasChanged(t *testing.T) {
+	for name, c := range map[string]struct {
+		flags   []string
+		changes []string
+		want    string // of the refusal; empty: it is posted
+	}{
+		"never changed":                       {nil, nil, ""},
+		"never changed, and named":            {[]string{"--base", "main"}, nil, ""},
+		"changed, and not named":              {nil, []string{"automatic_base_change_succeeded"}, "name it with --base"},
+		"changed, and named":                  {[]string{"--base", "main"}, []string{"base_ref_changed"}, ""},
+		"read against the base it had before": {[]string{"--base", "cage/00012-x/1"}, []string{"base_ref_changed"}, "goes into main now, not cage/00012-x/1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, body := prProject(t, true)
+			env, _, errb := testEnv(dir)
+			var posted []string
+			env.GH = prGH("alice", cagePR, &posted, c.changes...)
+			code := Main(context.Background(), append(append([]string{"cage", "pr", "approve"}, c.flags...), "7", "0123456", body), env)
+			if ok := c.want == ""; ok != (code == 0) || ok != (len(posted) == 1) || !strings.Contains(errb.String(), c.want) {
+				t.Errorf("code %d, posted %q, stderr %q", code, posted, errb.String())
+			}
+		})
 	}
 }
 

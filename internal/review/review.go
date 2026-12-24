@@ -38,6 +38,10 @@ type Target struct {
 	// (gate.PullRequest): a head whose base changed is a target of its
 	// own, with its own tries, since what it would merge is another diff.
 	BaseChanges int
+	// HeadRewrites is how many times the head was force-pushed when the
+	// review started (gate.PullRequest). It is not part of what makes a
+	// target its own: a head that comes back gets no fresh tries.
+	HeadRewrites int
 	// Previous is the reviewer's latest verdict, if any: the next review
 	// looks at what changed since it. Its commit is empty when it was
 	// made before the base was last changed.
@@ -394,7 +398,7 @@ func (w *Watcher) round(ctx context.Context) error {
 				continue
 			}
 			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
-			t.Base = pr.Base
+			t.Base, t.HeadRewrites = pr.Base, pr.HeadRewrites
 			if progress.Rereview {
 				t.Replies = strings.Join(progress.Replies, "\n\n---\n\n")
 			}

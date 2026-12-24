@@ -458,6 +458,39 @@ func (g *GitHub) Head(ctx context.Context, repo string, n int) (string, error) {
 	return p.Head.SHA, err
 }
 
+// Position is where a pull request stands: its state, what it would merge
+// into what, and how often either moved. Two that are equal, read at two
+// times, say that neither moved between them, also not away and back.
+type Position struct {
+	State, Head, Base string
+	// BaseChanges and HeadRewrites are PullRequest's.
+	BaseChanges, HeadRewrites int
+}
+
+// Position reads where pull request n of repo stands now.
+func (g *GitHub) Position(ctx context.Context, repo string, n int) (Position, error) {
+	p, err := g.pullFresh(ctx, repo, n)
+	if err != nil {
+		return Position{}, err
+	}
+	s := Position{State: p.state(), Head: p.Head.SHA, Base: p.Base.Ref}
+	events, err := list[struct {
+		Event string `json:"event"`
+	}](ctx, g, repo, "/repos/"+repo+"/issues/"+strconv.Itoa(n)+"/timeline")
+	if err != nil {
+		return Position{}, err
+	}
+	for _, e := range events {
+		switch e.Event {
+		case "base_ref_changed", "automatic_base_change_succeeded":
+			s.BaseChanges++
+		case "head_ref_force_pushed":
+			s.HeadRewrites++
+		}
+	}
+	return s, nil
+}
+
 func (g *GitHub) pull(ctx context.Context, repo string, n int) (ghPull, error) {
 	var p ghPull
 	err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/pulls/"+strconv.Itoa(n), nil, &p)
@@ -624,6 +657,8 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 			for i := range pr.Talk {
 				pr.Talk[i].CommitID = ""
 			}
+		case "head_ref_force_pushed":
+			pr.HeadRewrites++
 		case "review_requested":
 			pr.Requests = append(pr.Requests, ReviewRequest{Actor: e.Actor.Login, Requested: e.RequestedReviewer.Login})
 		case "review_dismissed":
