@@ -121,7 +121,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	c.dir = realPath(filepath.Dir(abs))
 	c.path = filepath.Join(c.dir, filepath.Base(abs))
-	paths := []*string{&c.Proxy, &c.Worktree, &c.DataDir, &c.Skills, &c.Tasks.Base, &c.Tasks.Worktrees}
+	paths := []*string{&c.Proxy, &c.DataDir, &c.Skills, &c.Tasks.Base, &c.Tasks.Worktrees}
 	if c.Claude != "" && strings.ContainsRune(c.Claude, '/') {
 		paths = append(paths, &c.Claude)
 	}
@@ -135,6 +135,9 @@ func LoadConfig(path string) (Config, error) {
 		if *p, err = c.resolve(*p); err != nil {
 			return c, fmt.Errorf("%s: %w", path, err)
 		}
+	}
+	if c.Worktree, err = c.resolveWorktree(c.Worktree); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	var errs []error
 	if err := CheckEffort(c.Effort); err != nil {
@@ -181,6 +184,27 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func (c Config) resolve(p string) (string, error) {
+	p, err := c.absolute(p)
+	if p == "" || err != nil {
+		return "", err
+	}
+	return realPath(p), nil
+}
+
+// resolveWorktree is resolve but for a link at p itself, which stays: the
+// agent writes the worktree and so can put a link in its place, and what
+// that names is not the worktree to remove, clone into or open to the next
+// run. gitcheck refuses to run on a link.
+func (c Config) resolveWorktree(p string) (string, error) {
+	p, err := c.absolute(p)
+	if p == "" || err != nil {
+		return "", err
+	}
+	return filepath.Join(realPath(filepath.Dir(p)), filepath.Base(p)), nil
+}
+
+// absolute is p from the home directory or from agent.yaml's directory.
+func (c Config) absolute(p string) (string, error) {
 	if p == "" {
 		return "", nil
 	}
@@ -196,7 +220,7 @@ func (c Config) resolve(p string) (string, error) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(c.dir, p)
 	}
-	return realPath(filepath.Clean(p)), nil
+	return filepath.Clean(p), nil
 }
 
 // realPath resolves the symlinks in p, as far as p exists: the sandbox
