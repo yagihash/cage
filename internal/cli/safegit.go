@@ -42,7 +42,10 @@ func newSafeGitBase(ctx context.Context, dir string) (*safeGit, error) {
 
 func newSafeGitFor(ctx context.Context, dir string, check func(string) error, keyOK func(string) bool) (*safeGit, error) {
 	g := &safeGit{ctx: ctx, dir: dir, keyOK: keyOK}
-	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
+	// GIT_NO_REPLACE_OBJECTS: a ref under refs/replace/ makes git read
+	// another object in place of the one it names, so that the commit
+	// cage checked by its id would not be the tree that is checked out.
+	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1"}
 	if dir != "" {
 		if err := check(dir); err != nil {
 			return nil, err

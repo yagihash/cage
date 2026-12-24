@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -609,8 +610,8 @@ func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 }
 
 // reviewTask returns the name of the review row of t's pull request, and
-// makes its worktree when there is none: the way a developer's task is made, from the base clone, with the same guarded git and checks. The
-// next head of the pull request finds it there.
+// makes its worktree anew: the way a developer's task is made, from the base clone, with the same guarded git and checks. The
+// next head of the pull request finds the row and its generated files, and gets a worktree of its own.
 // The row is in the review queue of the state store,
 // which names it; a pull request opened again gets a new one. A row made
 // here whose worktree cannot be made is removed, not left behind. The
@@ -639,7 +640,16 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 		}
 		name, made = k.Name, true
 	}
-	if fi, err := os.Lstat(ac.TaskWorktree(name)); err != nil || !fi.IsDir() {
+	// A worktree an earlier review ran in is not used again: what that
+	// review ran could write all of it, .git too, and git would read what
+	// it left there for the next head (a replace ref that names it, a
+	// bit in the index that hides a file, a lock that stops every
+	// checkout). It is removed without running git in it, as an ended
+	// pull request's is, and made again from the base clone.
+	if err := removeReviewWorktree(ac, name); err != nil {
+		return "", fmt.Errorf("worktree of %s: %w", t.String(), err)
+	}
+	if _, err := os.Lstat(ac.TaskWorktree(name)); err != nil {
 		if err := createTask(ctx, ac, name, agent.TaskBranch(name), func(ctx context.Context) (string, error) { return tok(ctx, ac.Tasks.Repository) }); err != nil {
 			err = fmt.Errorf("worktree of %s: %w", t.String(), err)
 			if made {
@@ -651,6 +661,25 @@ func reviewTask(ctx context.Context, ac agent.Config, t review.Target, tok func(
 		}
 	}
 	return name, nil
+}
+
+// removeReviewWorktree removes the worktree of the review name, and leaves
+// its generated files. It refuses while an agent runs in it (a reviewer
+// that outlived the cage review that started it).
+func removeReviewWorktree(ac agent.Config, name string) error {
+	wt := ac.TaskWorktree(name)
+	if _, err := os.Lstat(wt); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := ac.EnsureClaim(name); err != nil {
+		return err
+	}
+	lock, err := ac.LockTask(name)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return agent.RemoveAll(wt)
 }
 
 // cleanReviews removes the worktree and generated files of each open review

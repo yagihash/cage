@@ -2,13 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/review"
@@ -67,17 +70,43 @@ func TestEachPullRequestHasItsOwnWorktree(t *testing.T) {
 	if ts, _ := store.List(ctx); len(ts) != 0 {
 		t.Errorf("tasks %+v", ts)
 	}
-	// What the first review left in its worktree stays for the next head,
-	// and is not made again.
-	if err := os.WriteFile(c.TaskWorktree(one)+"/left", []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
+	// The next head keeps the review, and gets a worktree made anew:
+	// nothing the first review left in it is there, in .git either.
+	wt := c.TaskWorktree(one)
+	for _, left := range []string{"left", ".git/index.lock", ".git/refs/replace/" + strings.Repeat("a", 40)} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(wt, left)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, left), []byte(newMain+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	again, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 1, Head: strings.Repeat("a", 40)}, reviewToken)
 	if err != nil || again != one {
 		t.Fatalf("the next head got %s, %v; want %s", again, err, one)
 	}
-	if _, err := os.Stat(c.TaskWorktree(one) + "/left"); err != nil {
-		t.Errorf("the worktree was made again: %v", err)
+	for _, left := range []string{"left", ".git/index.lock", ".git/refs/replace"} {
+		if _, err := os.Lstat(filepath.Join(wt, left)); err == nil {
+			t.Errorf("%s of the earlier review is still there", left)
+		}
+	}
+	if err := gitcheck.Check(wt); err != nil {
+		t.Errorf("the worktree made again is not a plain clone: %v", err)
+	}
+	if got := git(t, wt, "rev-parse", "HEAD"); got != newMain {
+		t.Errorf("the worktree made again is at %s, want origin/main", got)
+	}
+	// Not under a reviewer that still runs in it.
+	lock, err := c.LockTask(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reviewTask(ctx, c, review.Target{Repo: "o/r", N: 1, Head: sha}, reviewToken); !errors.Is(err, agent.ErrTaskBusy) {
+		t.Errorf("with a reviewer running in the worktree: %v, want ErrTaskBusy", err)
+	}
+	lock.Close()
+	if _, err := os.Lstat(wt); err != nil {
+		t.Errorf("the worktree of a running reviewer was removed: %v", err)
 	}
 	if _, err := reviewTask(ctx, c, review.Target{Repo: "-o/r", N: 1, Head: sha}, reviewToken); err == nil {
 		t.Error("a repository that looks like an option was taken")
