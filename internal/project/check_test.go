@@ -181,6 +181,13 @@ func TestCheckFindings(t *testing.T) {
 		{"the reviewer may write statuses", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-reviewer.rego"] = ghmintPolicy("a-review", "review", `{"statuses": "write"}`)
 		}, nil, "ghmint-cage-reviewer", Fails, "statuses: write"},
+		// It could delete the rulesets the other checks have just read.
+		{"the developer may change the settings", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-developer.rego"] = ghmintPolicy("a-dev", "dev", `{"contents": "write", "administration": "write"}`)
+		}, nil, "ghmint-cage-developer", Fails, "administration: write"},
+		{"the reviewer may write a permission cage does not know", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-reviewer.rego"] = ghmintPolicy("a-review", "review", `{"pull_requests": "write", "new_settings": "write"}`)
+		}, nil, "ghmint-cage-reviewer", Fails, "new_settings: write"},
 		// The reviewer agent's own token must not be able to post a review.
 		{"the reviewer agent's policy writes", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-reviewer-read.rego"] = ghmintPolicy("a-review", "review", `{"pull_requests": "write", "contents": "read"}`)
@@ -338,6 +345,16 @@ func TestCheckThePlanner(t *testing.T) {
 		if !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q", c.name, got)
 		}
+	}
+}
+
+// What setup's template and a wider policy give the developer passes.
+func TestCheckTakesTheWritesOfAnAgentsRole(t *testing.T) {
+	r := goodRoutes()
+	r["repos/o/r/contents/.github/ghmint/cage-developer.rego"] = ghmintPolicy("a-dev", "dev",
+		`{"contents": "write", "pull_requests": "write", "issues": "write", "actions": "write", "workflows": "write", "administration": "read", "checks": "read"}`)
+	if rs := Check(context.Background(), fakeGitHub(t, r), testInfo(), mintOK); !Ready(rs) {
+		t.Errorf("not ready: %+v", rs)
 	}
 }
 

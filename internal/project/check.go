@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -234,10 +235,17 @@ func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, ad
 	add(check, Fails, "no active ruleset requires signed commits on all branches (~ALL, nothing excluded)")
 }
 
+// agentWrites are the permissions a policy may give an agent's role to
+// write. Not among them: checks and statuses, which are the gate's word, and
+// what changes the settings that hold the agents (administration, which
+// deletes the rulesets checked here, secrets, environments, hooks and the
+// like), including any that GitHub adds later.
+var agentWrites = []string{"actions", "contents", "discussions", "issues", "packages", "pull_requests", "workflows"}
+
 // checkPolicy evaluates the role's ghmint policy in repo as ghmint would,
 // for a token of this machine: it must take cages.yaml's issuer, give the
-// role's App, allow this machine, give an agent's role no write on checks
-// or statuses, give the gate's role a read of Actions, and give a role
+// role's App, allow this machine, give an agent's role no write beyond
+// agentWrites, give the gate's role a read of Actions, and give a role
 // that only reads (the planner, the reviewer agent) nothing but reads.
 func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo RepositoryInfo, add addFunc) {
 	check := "ghmint-" + role.Policy
@@ -289,10 +297,10 @@ func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo
 		// by the workflow run it is a job of.
 		bad = append(bad, "it gives no actions: read, which the gate needs to read the CI check's workflow run")
 	}
-	if role.Agent {
-		for _, p := range []string{"checks", "statuses"} {
-			if lvl, ok := v.Permissions[p]; ok && lvl != "read" {
-				bad = append(bad, fmt.Sprintf("it gives %s: %s", p, lvl))
+	if role.Agent && !role.ReadOnly {
+		for _, p := range slices.Sorted(maps.Keys(v.Permissions)) {
+			if lvl := v.Permissions[p]; lvl != "read" && !(lvl == "write" && slices.Contains(agentWrites, p)) {
+				bad = append(bad, fmt.Sprintf("it gives %s: %s, which an agent's role must not have", p, lvl))
 			}
 		}
 	}
