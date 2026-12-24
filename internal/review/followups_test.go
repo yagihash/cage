@@ -9,20 +9,12 @@ import (
 	"time"
 )
 
-func TestResultTextAndRecords(t *testing.T) {
-	got, err := ResultText([]byte(`{"type":"result","is_error":false,"result":"ok\n<!-- cage:follow-ups -->\n- a\n- b\n"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestRecordsOfAReview(t *testing.T) {
+	got := "ok\n<!-- cage:follow-ups -->\n- a\n- b\n"
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	recs := RecordsOf(got, Target{Repo: "o/r", N: 3, Head: "abc"}, "open", now)
 	if len(recs) != 2 || recs[1] != (Record{Repo: "o/r", N: 3, Head: "abc", State: "open", Item: "b", Time: now}) {
 		t.Errorf("records = %+v", recs)
-	}
-	for _, bad := range []string{"", "not json", `{"type":"result"}`} {
-		if _, err := ResultText([]byte(bad)); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
 	}
 	if recs := RecordsOf("no section", Target{}, "open", now); len(recs) != 0 {
 		t.Errorf("no section gave %+v", recs)

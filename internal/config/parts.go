@@ -53,7 +53,12 @@ const (
 const (
 	developerPolicy = "cage-developer"
 	reviewerPolicy  = "cage-reviewer"
-	gatePolicy      = "cage-gate"
+	// ReviewerReadPolicy is the reviewer agent's, in its sandbox: read
+	// only. The reviews it decides are posted by cage review, outside the
+	// sandbox, with reviewerPolicy's token, so that nothing the agent
+	// runs from a pull request can post one.
+	ReviewerReadPolicy = "cage-reviewer-read"
+	gatePolicy         = "cage-gate"
 	// PlannerPolicy is the planner's: it names no App, and gives read
 	// only.
 	PlannerPolicy = "cage-planner"
@@ -235,7 +240,7 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	}
 	roles := map[string]proxy.RoleConfig{
 		DeveloperRole: {Listen: fmt.Sprintf("127.0.0.1:%d", p.Developer.Port), Policy: developerPolicy},
-		ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: reviewerPolicy},
+		ReviewerRole:  {Listen: fmt.Sprintf("127.0.0.1:%d", p.Reviewer.Port), Policy: ReviewerReadPolicy},
 	}
 	if p.Planner != nil {
 		// The planner reads the tasks it is not given whole (their bodies,

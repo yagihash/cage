@@ -208,7 +208,7 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 		if len(msg) > 200 {
 			msg = msg[:200]
 		}
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, msg)
+		return &StatusError{Code: resp.StatusCode, text: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, msg)}
 	}
 	if out == nil {
 		return nil
@@ -350,6 +350,71 @@ func (g *GitHub) Pulls(ctx context.Context, repo, state string, limit int) ([]in
 // decides nothing.
 func (g *GitHub) Comment(ctx context.Context, repo string, n int, sha, body string) error {
 	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews", map[string]any{"commit_id": sha, "event": "COMMENT", "body": body}, nil)
+}
+
+// StatusError is an answer that refuses the request, other than a rate
+// limit or 404.
+type StatusError struct {
+	// Code is the answer's HTTP status.
+	Code int
+	text string
+}
+
+func (e *StatusError) Error() string { return e.text }
+
+// IsUnprocessable reports whether GitHub refused what the request said
+// (422): sending the same again fails the same way.
+func IsUnprocessable(err error) bool {
+	var s *StatusError
+	return errors.As(err, &s) && s.Code == http.StatusUnprocessableEntity
+}
+
+// Review posts one review of pull request n on commit sha: event is
+// APPROVE, REQUEST_CHANGES or COMMENT, and comments are on lines of the
+// new side of the diff.
+func (g *GitHub) Review(ctx context.Context, repo string, n int, sha, event, body string, comments []LineComment) error {
+	req := map[string]any{"commit_id": sha, "event": event, "body": body}
+	if len(comments) > 0 {
+		cs := make([]map[string]any, 0, len(comments))
+		for _, c := range comments {
+			cs = append(cs, map[string]any{"path": c.Path, "line": c.Line, "side": "RIGHT", "body": c.Body})
+		}
+		req["comments"] = cs
+	}
+	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews", req, nil)
+}
+
+// ThreadComment is a comment on a line of a pull request's diff.
+type ThreadComment struct {
+	// Author is the login of who wrote it.
+	Author string
+	// Pull is the number of the pull request it is on.
+	Pull int
+	// Reply says that it answers another comment: a thread is replied to
+	// at its first comment.
+	Reply bool
+}
+
+// ThreadComment reads the line comment id of repo.
+func (g *GitHub) ThreadComment(ctx context.Context, repo string, id int64) (ThreadComment, error) {
+	var c struct {
+		User struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		PullRequestURL string `json:"pull_request_url"`
+		InReplyTo      int64  `json:"in_reply_to_id"`
+	}
+	if err := g.doFresh(ctx, repo, "/repos/"+repo+"/pulls/comments/"+strconv.FormatInt(id, 10), &c); err != nil {
+		return ThreadComment{}, err
+	}
+	// .../repos/<owner>/<name>/pulls/<n>
+	n, _ := strconv.Atoi(c.PullRequestURL[strings.LastIndex(c.PullRequestURL, "/")+1:])
+	return ThreadComment{Author: c.User.Login, Pull: n, Reply: c.InReplyTo != 0}, nil
+}
+
+// Reply answers the thread that line comment id of pull request n starts.
+func (g *GitHub) Reply(ctx context.Context, repo string, n int, id int64, body string) error {
+	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/comments/"+strconv.FormatInt(id, 10)+"/replies", map[string]any{"body": body}, nil)
 }
 
 // LineComment is a review's comment on a line of the diff.

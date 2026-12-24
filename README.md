@@ -3,7 +3,7 @@
 cage is a harness that lets AI coding agents develop software on your Mac. Each agent runs in a sandbox, as a GitHub App of its own, separate from you.
 
 - **developer**: implements a task and opens a pull request.
-- **reviewer**: reviews pull requests.
+- **reviewer**: reviews pull requests. Its agent, in the sandbox, has a token that only reads; it says what its review is, and `cage review`, outside the sandbox, posts it on the commit the agent read.
 - **gate**: decides whether a pull request may be merged, and reports the `cage/gate` check. It is not an LLM.
 - **planner** (optional): reads the project's goals and stacks the next tasks, and reorders the waiting ones. It only reads GitHub.
 
@@ -159,7 +159,7 @@ operator: {approve: true}            # optional: the operator reviews cage's pul
   - **The fix itself:** to merge the pull request that fixes the failure, add your +1 to its description: a +1 lifts the stops for that pull request only.
 - `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
 - `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); the cage-ops-setup skill's [templates](skills/cage-ops-setup/templates/) are the policies and workflows to fill in with them.
-- `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens, each App ID in `cage.yaml` being that App's, and no ghmint policy in the cages repository that takes cage's ID tokens (an agent must get no token for it).
+- `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens (among them `cage-reviewer-read`, the reviewer agent's own, which must give nothing but reads), each App ID in `cage.yaml` being that App's, and no ghmint policy in the cages repository that takes cage's ID tokens (an agent must get no token for it).
 
 ## Shell completion
 

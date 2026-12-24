@@ -1,0 +1,203 @@
+package review
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The reviewer's verdicts (Verdict.Verdict).
+const (
+	VerdictApprove        = "approve"
+	VerdictRequestChanges = "request_changes"
+	// VerdictAskUser hands the pull request to the user: a comment that
+	// starts with AskUserMarker, and the user's review asked for.
+	VerdictAskUser = "ask_user"
+)
+
+// Bounds of a verdict: what GitHub takes in one review, and what one
+// review may reasonably say.
+const (
+	maxVerdictBody = 60000
+	maxLineBody    = 20000
+	maxLines       = 50
+	maxReplies     = 50
+	maxPath        = 1024
+)
+
+// FixedPrefix starts the reviewer's reply to a thread of its own that the
+// head fixes: the developer resolves the threads so answered.
+const FixedPrefix = "Fixed in "
+
+// Verdict is the reviewer's answer: what cage review posts for it. The
+// reviewer has no token that writes; it says what the review is, and cage
+// review, outside the sandbox, posts it on the commit it started the
+// reviewer on.
+type Verdict struct {
+	Verdict string `json:"verdict"`
+	// Body is the review's text; it ends with the follow-ups section.
+	Body string `json:"body"`
+	// Comments are the blocking findings, each on a line of the diff.
+	Comments []VerdictComment `json:"comments"`
+	// Replies answer threads the reviewer started on an earlier review.
+	Replies []VerdictReply `json:"replies"`
+	// RequestUserReview asks the user for a review beside an Approve.
+	RequestUserReview bool `json:"request_user_review"`
+}
+
+// VerdictComment is a blocking finding on a line of the new side of the
+// diff.
+type VerdictComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Body string `json:"body"`
+}
+
+// VerdictReply answers the thread that the line comment CommentID starts.
+type VerdictReply struct {
+	CommentID int64  `json:"comment_id"`
+	Body      string `json:"body"`
+}
+
+// VerdictSchema is the JSON schema of the reviewer's answer (claude
+// --json-schema).
+const VerdictSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "body", "comments", "replies", "request_user_review"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["approve", "request_changes", "ask_user"], "description": "approve, request_changes, or ask_user (hand the pull request to the user)"},
+    "body": {"type": "string", "minLength": 1, "maxLength": 60000, "description": "the review's text, ending with the follow-ups section"},
+    "comments": {"type": "array", "maxItems": 50, "description": "blocking findings only, each on a line of the new side of the diff", "items": {
+      "type": "object", "additionalProperties": false, "required": ["path", "line", "body"],
+      "properties": {"path": {"type": "string", "minLength": 1}, "line": {"type": "integer", "minimum": 1}, "body": {"type": "string", "minLength": 1, "maxLength": 20000}}}},
+    "replies": {"type": "array", "maxItems": 50, "description": "for each thread you started that the head fixes: the id of its first comment, and a body starting with 'Fixed in <short sha>: '", "items": {
+      "type": "object", "additionalProperties": false, "required": ["comment_id", "body"],
+      "properties": {"comment_id": {"type": "integer", "minimum": 1}, "body": {"type": "string", "minLength": 1, "maxLength": 20000}}}},
+    "request_user_review": {"type": "boolean", "description": "ask the user for a review beside an approve"}
+  }
+}`
+
+// ErrNoVerdict is returned when the reviewer ended without an answer.
+var ErrNoVerdict = errors.New("the reviewer ended without a verdict")
+
+// ReadVerdict reads the reviewer's answer from claude's JSON output
+// (--output-format json with VerdictSchema), checked and made safe to
+// post: the answer is an agent's, written after reading a pull request
+// that anyone may have opened.
+func ReadVerdict(out []byte) (Verdict, error) {
+	var r struct {
+		IsError    bool     `json:"is_error"`
+		Structured *Verdict `json:"structured_output"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
+		return Verdict{}, fmt.Errorf("the reviewer's output is not JSON: %w", err)
+	}
+	if r.IsError || r.Structured == nil {
+		return Verdict{}, ErrNoVerdict
+	}
+	return checkVerdict(*r.Structured)
+}
+
+func checkVerdict(v Verdict) (Verdict, error) {
+	switch v.Verdict {
+	case VerdictApprove, VerdictRequestChanges, VerdictAskUser:
+	default:
+		return Verdict{}, fmt.Errorf("the reviewer's verdict %q is none cage knows", clip(v.Verdict))
+	}
+	v.Body = strings.TrimSpace(plain(v.Body))
+	// The marker is cage's to put: it decides who the pull request waits
+	// for, and only ask_user says that.
+	for strings.HasPrefix(v.Body, AskUserMarker) {
+		v.Body = strings.TrimSpace(strings.TrimPrefix(v.Body, AskUserMarker))
+	}
+	if v.Body == "" || len(v.Body) > maxVerdictBody {
+		return Verdict{}, fmt.Errorf("the reviewer's review body is empty or longer than %d bytes", maxVerdictBody)
+	}
+	if len(v.Comments) > maxLines || len(v.Replies) > maxReplies {
+		return Verdict{}, fmt.Errorf("the reviewer's verdict has %d line comments and %d replies; the limits are %d and %d", len(v.Comments), len(v.Replies), maxLines, maxReplies)
+	}
+	for i := range v.Comments {
+		c := &v.Comments[i]
+		c.Body = strings.TrimSpace(plain(c.Body))
+		if c.Path == "" || len(c.Path) > maxPath || plain(c.Path) != c.Path || strings.ContainsAny(c.Path, "\n\t") || c.Line < 1 || c.Body == "" || len(c.Body) > maxLineBody {
+			return Verdict{}, fmt.Errorf("the reviewer's line comment %d is not one to post (its path, line or body)", i+1)
+		}
+	}
+	for i := range v.Replies {
+		r := &v.Replies[i]
+		r.Body = strings.TrimSpace(plain(r.Body))
+		if r.CommentID < 1 || len(r.Body) > maxLineBody || !strings.HasPrefix(r.Body, FixedPrefix) {
+			return Verdict{}, fmt.Errorf("the reviewer's reply %d is not one to post: it names no comment, or does not start with %q", i+1, FixedPrefix)
+		}
+	}
+	if v.Verdict == VerdictAskUser {
+		v.Body = AskUserMarker + "\n" + v.Body
+		v.RequestUserReview = true
+	}
+	// The user is asked to look at what the reviewer approves: never
+	// beside a request for changes, which is the developer's to answer.
+	if v.Verdict == VerdictRequestChanges {
+		v.RequestUserReview = false
+	}
+	return v, nil
+}
+
+// Event is the verdict as GitHub's review event.
+func (v Verdict) Event() string {
+	switch v.Verdict {
+	case VerdictApprove:
+		return "APPROVE"
+	case VerdictRequestChanges:
+		return "REQUEST_CHANGES"
+	}
+	return "COMMENT"
+}
+
+// Folded is the review's body with the line comments put before it, for a
+// review whose line comments GitHub refuses (a line that is not in the
+// diff). The body stays at the end, where its follow-ups section is read.
+func (v Verdict) Folded() string {
+	var b strings.Builder
+	b.WriteString("Blocking findings (GitHub did not take their lines, so they are here):")
+	for _, c := range v.Comments {
+		at := fmt.Sprintf("\n\n**%s:%d**\n\n", c.Path, c.Line)
+		if b.Len()+len(at)+len(c.Body) > maxVerdictBody {
+			b.WriteString("\n\n(more findings did not fit)")
+			break
+		}
+		b.WriteString(at + c.Body)
+	}
+	body := v.Body
+	lead := ""
+	if rest, ok := strings.CutPrefix(body, AskUserMarker); ok {
+		lead, body = AskUserMarker+"\n", strings.TrimSpace(rest)
+	}
+	return lead + b.String() + "\n\n---\n\n" + body
+}
+
+// plain is s as valid text without control characters, other than newline
+// and tab.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r == utf8.RuneError || unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+}
+
+func clip(s string) string {
+	s = plain(s)
+	if len(s) > 40 {
+		s = strings.ToValidUTF8(s[:40], "")
+	}
+	return s
+}

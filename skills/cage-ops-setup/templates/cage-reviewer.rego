@@ -1,9 +1,11 @@
 package ghmint
 
-# The reviewer role of cage: the reviewer agent, in its sandbox on the user's Mac, reads pull requests and
-# their CI, and submits GitHub reviews (Approve or Request changes); it asks the user for a review when the change needs a
-# person. cage review reads pull requests with the same token, to find the ones that wait for a review. The ID token is
-# signed by cage with the Secure Enclave key of the machine and verified against the JWKS published at the issuer.
+# The reviewer role of cage, outside the sandbox: cage review, on the user's Mac, reads pull requests with this token, to
+# find the ones that wait for a review, and posts what the reviewer agent decided: the GitHub review (Approve or Request
+# changes), the replies to its threads, and the request for the user's review. The reviewer agent itself, in its sandbox,
+# never gets this token: its own is cage-reviewer-read.rego's, which only reads, so that nothing it runs from a pull
+# request can post a review. The ID token is signed by cage with the Secure Enclave key of the machine and verified
+# against the JWKS published at the issuer.
 issuer := "{{issuer}}"
 
 app := "{{app}}"

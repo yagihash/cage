@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -170,29 +169,22 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 func TestRecordFollowUpsKeepsTheReportsItems(t *testing.T) {
 	dir := t.TempDir()
-	logPath := filepath.Join(dir, "log.json")
 	report := "done\n<!-- cage:follow-ups -->\n- one\n- two\n"
-	b, _ := json.Marshal(map[string]any{"type": "result", "result": report})
-	if err := os.WriteFile(logPath, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	gh := &gate.GitHub{Base: "https://api.github.com", Token: func(context.Context, string) (string, error) { return "t", nil },
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			body := `{"number":4,"state":"closed","merged":true,"base":{"repo":{"full_name":"o/r"}}}`
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
 		})}}
 	file := filepath.Join(dir, "state", "f.jsonl")
-	if err := recordFollowUps(context.Background(), gh, file, logPath, review.Target{Repo: "o/r", N: 4, Head: sha}); err != nil {
+	if err := recordFollowUps(context.Background(), gh, file, report, review.Target{Repo: "o/r", N: 4, Head: sha}); err != nil {
 		t.Fatal(err)
 	}
 	recs, _, err := review.ReadRecords(file)
 	if err != nil || len(recs) != 2 || recs[0].Item != "one" || recs[0].State != "merged" || recs[0].Head != sha || recs[0].N != 4 || recs[0].Repo != "o/r" {
 		t.Errorf("records = %+v, err %v", recs, err)
 	}
-	// A report without the section is an error and writes nothing.
-	b, _ = json.Marshal(map[string]any{"result": "no section"})
-	os.WriteFile(logPath, b, 0o600)
-	if err := recordFollowUps(context.Background(), gh, file, logPath, review.Target{Repo: "o/r", N: 4, Head: sha}); err == nil {
+	// A review without the section is an error and writes nothing.
+	if err := recordFollowUps(context.Background(), gh, file, "no section", review.Target{Repo: "o/r", N: 4, Head: sha}); err == nil {
 		t.Error("a report without the section was accepted")
 	}
 }

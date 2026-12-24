@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,21 +28,6 @@ type Record struct {
 	// Ended marks the record cage review adds when it finds the pull
 	// request merged or closed: it has no item, and is no review.
 	Ended bool `json:"ended,omitempty"`
-}
-
-// ResultText returns the "result" field of claude's JSON output
-// (--output-format json): the reviewer's last message.
-func ResultText(out []byte) (string, error) {
-	var r struct {
-		Result *string `json:"result"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
-		return "", fmt.Errorf("the reviewer's output is not JSON: %w", err)
-	}
-	if r.Result == nil {
-		return "", errors.New("the reviewer's output has no result")
-	}
-	return *r.Result, nil
 }
 
 // RecordsOf returns the follow-ups in the reviewer's report, as records of
