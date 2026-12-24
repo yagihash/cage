@@ -2,11 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/project"
 )
 
 // cagesRepository is the first of cagesRepositories.
@@ -82,5 +87,22 @@ func TestCagesRepositoriesFindsEveryRemote(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A check that only warns is told and keeps nothing from starting.
+func TestUpStartsWithAWarning(t *testing.T) {
+	f, _ := stubUp(t, nil, errors.New("ends here"), nil)
+	upCheck = func(context.Context, Env, *config.Workspace) ([]project.Result, error) {
+		return []project.Result{{Repository: "o/r", Check: "release-tags", State: project.Warns, Reason: "why"}}, nil
+	}
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	env, _, errb := testEnv(writeProject(t))
+	Main(context.Background(), []string{"cage", "up"}, env)
+	if _, ok := f.started("proxy"); !ok {
+		t.Errorf("the proxy did not start: %s", errb.String())
+	}
+	if !strings.Contains(errb.String(), "level=WARN") || !strings.Contains(errb.String(), "repository=o/r check=release-tags reason=why") {
+		t.Errorf("stderr %q", errb.String())
 	}
 }
