@@ -2,10 +2,14 @@ package cli
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
@@ -123,4 +127,48 @@ func TestDeveloperRunsWhileTheTaskIsLocked(t *testing.T) {
 		t.Error("the lock was not given back")
 	}
 
+}
+
+// One round makes no event subscription: nothing would wait for its events,
+// or delete it.
+func TestDispatchOnceSubscribesToNothing(t *testing.T) {
+	dir := dispatchFixture(t, "0")
+	st, err := state.Open(filepath.Join(dir, "state"), filepath.Join(dir, "state", "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Start(context.Background(), agent.TaskName(1)); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	env, _, errb := testEnv(dir)
+	env.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body, code := "{}", http.StatusNotFound
+		if branch, ok := strings.CutPrefix(r.URL.Path, "/repos/o/r/git/matching-refs/heads/"); ok {
+			body, code = `[{"ref":"refs/heads/`+branch+`/1","object":{"sha":"h1"}}]`, http.StatusOK
+		} else if r.URL.Path == "/repos/o/r/pulls" {
+			body, code = `[{"number":7,"head":{"sha":"h1"},"base":{"ref":"main"}}]`, http.StatusOK
+		}
+		return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})}
+	var subscribed atomic.Bool
+	env.GH = func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == "event" {
+			subscribed.Store(true)
+			return []byte("sub_1\n"), nil
+		}
+		return []byte("t\n"), nil
+	}
+	env.GHStream = func(ctx context.Context, _ func(string), _ ...string) error { <-ctx.Done(); return ctx.Err() }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	Main(ctx, []string{"cage", "dispatch", "--once"}, env)
+	pulls, err := state.ReadOpenPulls(filepath.Join(dir, "state"))
+	if err != nil || len(pulls.Pulls) != 1 {
+		t.Fatalf("the round read no pull request: %+v, %v\n%s", pulls, err, errb)
+	}
+	time.Sleep(200 * time.Millisecond) // a subscription is made beside the round
+	if subscribed.Load() {
+		t.Error("a round of --once made an event subscription")
+	}
 }

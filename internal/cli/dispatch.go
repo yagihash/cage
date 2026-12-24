@@ -120,7 +120,8 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Log:      log,
 		DryRun:   *dryRun,
 	}
-	if cfg.EventsOn() && !*dryRun {
+	// One round waits for no event: a subscription would only be left behind.
+	if cfg.EventsOn() && !*dryRun && !*once {
 		d.Events = &dispatch.Events{Source: ghEvents{env: env}, Repo: cfg.Repository, Log: log}
 	}
 	if a, ok := actor.(*AgentActor); ok {

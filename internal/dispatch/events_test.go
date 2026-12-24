@@ -154,3 +154,28 @@ func TestWakeOfRateLimit(t *testing.T) {
 		t.Fatal("wakeOf")
 	}
 }
+
+// A stop that comes before Close (in a round) still deletes the
+// subscriptions; a stream that only ended keeps its own.
+func TestEventsAreUnsubscribedWhenDispatchStops(t *testing.T) {
+	src := &fakeSource{}
+	e := newEvents(src)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.Sync(ctx, []int{1, 2})
+	eventually(t, "two subscriptions", func() bool { s, _ := src.counts(); return s == 2 })
+	cancel()
+	e.wg.Wait()
+	e.Close()
+	if s, u := src.counts(); s != 2 || u != 2 {
+		t.Errorf("subscribed %d, unsubscribed %d", s, u)
+	}
+	short := &shortSource{}
+	e = newEvents(short)
+	e.Sync(context.Background(), []int{1})
+	eventually(t, "a second subscription", func() bool { s, _ := short.counts(); return s >= 2 })
+	if _, u := short.counts(); u != 0 {
+		t.Errorf("%d deleted while the pull request is watched", u)
+	}
+	e.Close()
+}
