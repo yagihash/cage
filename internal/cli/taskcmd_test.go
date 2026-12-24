@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -806,5 +807,70 @@ func TestReadingTheTasksWritesNothing(t *testing.T) {
 		if form() != now-1 {
 			t.Fatalf("%q upgraded the store", args)
 		}
+	}
+}
+
+// cage agent clean leaves the worktree of a task that waits again (it was
+// revised), and removes one whose task the store does not have.
+func TestAgentCleanOfARevisedAndAnUnknownTask(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	c := loadTaskConfig(t, dir)
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	db := filepath.Join(c.StateDir(), state.DBFile)
+	empty, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, code := runAgentTask(t, dir, "--task", "new"); code != 0 {
+		t.Fatal(e)
+	}
+	names, _ := c.TaskNames()
+	name := names[0]
+	clean := func(extra ...string) string {
+		t.Helper()
+		env, out, errb := testEnv(dir)
+		ghToken(&env)
+		env.HTTPClient = &http.Client{Transport: pullsFake{"o:cage/" + name: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`}}
+		if code := Main(context.Background(), append([]string{"cage", "agent", "clean"}, extra...), env); code != 0 {
+			t.Errorf("clean %q: %s", extra, errb)
+		}
+		return out.String()
+	}
+	if s, err = openStore(c); err != nil {
+		t.Fatal(err)
+	}
+	title := "revised"
+	if err := errors.Join(s.AskDesign(ctx0, name, "A or B?"), s.Revise(ctx0, name, &title, nil, state.Place{})); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if out := clean(); !strings.Contains(out, name+"\tkept: the task waits") || !c.TaskPresent(name) {
+		t.Errorf("a revised task: %q, present %v", out, c.TaskPresent(name))
+	}
+	// The store from before the task was added.
+	if err := os.WriteFile(db, empty, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := clean("--dry-run"); !strings.Contains(out, name+"\twould remove: merged") || !c.TaskPresent(name) {
+		t.Errorf("a dry run of an unknown task: %q, present %v", out, c.TaskPresent(name))
+	}
+	if out := clean(); !strings.Contains(out, name+"\tremoved: merged") || c.TaskPresent(name) {
+		t.Errorf("an unknown task: %q, present %v", out, c.TaskPresent(name))
+	}
+	// A dry run makes no store.
+	if err := os.Remove(db); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(dir)
+	ghToken(&env)
+	if code := Main(context.Background(), []string{"cage", "agent", "clean", "--dry-run"}, env); code == 0 || !strings.Contains(errb.String(), "no state store yet") {
+		t.Errorf("a dry run with no store: %d %q", code, errb)
+	}
+	if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a dry run made the store: %v", err)
 	}
 }

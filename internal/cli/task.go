@@ -236,9 +236,18 @@ func cleanOne(ctx context.Context, env Env, c agent.Config, store *state.Store, 
 		return "", err
 	}
 	defer lock.Close()
+	t, err := store.Get(ctx, name)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return "", err
+	}
+	if t.State == state.Waiting {
+		// Revised after a design question: a developer goes on in the
+		// worktree, whatever became of the pull requests.
+		return "kept: the task waits for a developer", nil
+	}
 	// A cancelled task is done with, whatever became of its pull requests:
 	// its files go without asking GitHub.
-	if t, err := store.Get(ctx, name); err == nil && t.State == state.Cancelled {
+	if t.State == state.Cancelled {
 		if dryRun {
 			return "would remove: cancelled", nil
 		}
@@ -313,9 +322,13 @@ func (tc taskCleaner) Clean(ctx context.Context, t state.Task, to state.State) (
 }
 
 // endTask moves the task name to merged or closed. A task the store has
-// already ended stays as it is.
+// already ended stays as it is, and one it does not have has nothing to
+// move: its worktree is all that is left of it.
 func endTask(ctx context.Context, s *state.Store, name string, to state.State) error {
 	t, err := s.Get(ctx, name)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
