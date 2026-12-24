@@ -655,7 +655,7 @@ func TestTaskListShowsThePlanner(t *testing.T) {
 // cage task list says which stop commands stop every pull request.
 func TestTaskListShowsStops(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
-	cageTask(t, dir, "", "list")
+	cageTask(t, dir, "", "add", "t")
 	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -684,7 +684,7 @@ func TestTaskListShowsStops(t *testing.T) {
 // again, it says nothing.
 func TestTaskListShowsTheUsageHold(t *testing.T) {
 	dir := agentFixture(t, "/nonexistent/claude")
-	cageTask(t, dir, "", "list")
+	cageTask(t, dir, "", "add", "t")
 	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -742,5 +742,69 @@ func TestTaskShowSaysWhatTheDeveloperWaitsFor(t *testing.T) {
 	out, _, code := cageTask(t, dir, "", "show", tk.Name)
 	if want := "waits until 2026-12-06 14:00:00Z, then the developer is woken"; code != 0 || !strings.Contains(out, want) || !strings.Contains(out, ": the release of o/dep\n") {
 		t.Errorf("show: %d %q", code, out)
+	}
+}
+
+// The commands that only show the store make nothing, and leave a store of
+// an older form as it is: a cage up of the older cage may run on it. So does
+// the shell's completion, which runs them.
+func TestReadingTheTasksWritesNothing(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	dir := writeProject(t)
+	reads := [][]string{
+		{"task", "list"}, {"task", "list", "--json"}, {"task", "show", "00001-x-y"},
+		{"review", "list"}, {"review", "list", "--json"},
+		{completeCommand, "task", "show", ""}, {completeCommand, "review", "retry", ""},
+	}
+	run := func(args []string) (string, string, int) {
+		env, out, errb := testEnv(dir)
+		code := Main(context.Background(), append([]string{"cage"}, args...), env)
+		return out.String(), errb.String(), code
+	}
+	for _, args := range reads {
+		out, e, code := run(args)
+		switch {
+		case args[1] == "show":
+			if code == 0 || !strings.Contains(e, "no such task") {
+				t.Errorf("%q with no store: %d %q", args, code, e)
+			}
+		case args[0] == completeCommand:
+			if out != "" {
+				t.Errorf("%q with no store: %q", args, out)
+			}
+		case code != 0 || strings.TrimSpace(out) != map[bool]string{true: "[]"}[args[len(args)-1] == "--json"]:
+			t.Errorf("%q with no store: %d %q %q", args, code, out, e)
+		}
+		if es, _ := os.ReadDir(data); len(es) != 0 {
+			t.Fatalf("%q made %v", args, es)
+		}
+	}
+
+	if _, e, code := cageTask(t, dir, "", "add", "one"); code != 0 {
+		t.Fatal(e)
+	}
+	db := filepath.Join(data, "cage", "projects", "rivus", "state", state.DBFile)
+	form := func() byte { // user_version, in the header of the database
+		b, err := os.ReadFile(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b[63]
+	}
+	now := form()
+	b, _ := os.ReadFile(db)
+	b[63] = now - 1
+	if err := os.WriteFile(db, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range reads {
+		out, e, code := run(args)
+		if out != "" || args[0] != completeCommand && (code == 0 || !strings.Contains(e, "cage up does, and any cage task command that changes a task")) {
+			t.Errorf("%q of an older form: %d %q %q", args, code, out, e)
+		}
+		if form() != now-1 {
+			t.Fatalf("%q upgraded the store", args)
+		}
 	}
 }

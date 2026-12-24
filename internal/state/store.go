@@ -232,6 +232,9 @@ func dbPath(stateDir string) (string, error) {
 	return path, nil
 }
 
+// ErrNoStore means the project has no state store yet: nothing wrote one.
+var ErrNoStore = fmt.Errorf("no state store yet: %w", os.ErrNotExist)
+
 // ErrStoreInUse means MoveOld did not move the old store: another process
 // has it open.
 var ErrStoreInUse = errors.New("another process has the state store open")
@@ -581,13 +584,15 @@ func (s *Store) useWAL() error {
 
 // OpenReadOnly opens the store of the state directory to read it, and
 // changes nothing: it makes no file and does not upgrade the form. A store that is missing or not
-// of this cage's form is refused. It is what a dry run reads.
+// of this cage's form is refused. It is what a dry run reads, and the
+// commands that only show what the store holds: an older cage may be
+// running on it.
 func OpenReadOnly(stateDir string) (*Store, error) {
 	path, err := dbPath(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	return openReadOnly(path, "a dry run does not make it")
+	return openReadOnly(path, "only a command that writes makes it")
 }
 
 // OpenCurrentReadOnly is OpenReadOnly of the store under its current name
@@ -601,8 +606,10 @@ func OpenCurrentReadOnly(stateDir string) (*Store, error) {
 // openReadOnly opens the store at path to read it; hint says, of a store
 // that is not there, what makes it.
 func openReadOnly(path, hint string) (*Store, error) {
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("state store %s: %w (%s)", path, err, hint)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("state store %s: %w (%s)", path, ErrNoStore, hint)
+	} else if err != nil {
+		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
 	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?mode=ro&_pragma=busy_timeout(15000)")
 	if err != nil {
@@ -621,7 +628,7 @@ func openReadOnly(path, hint string) (*Store, error) {
 	}
 	if v != schemaVersion {
 		db.Close()
-		return nil, fmt.Errorf("state store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
+		return nil, fmt.Errorf("state store %s is of form %d; this cage reads form %d, and does not upgrade it to read it (cage up does, and any cage task command that changes a task)", path, v, schemaVersion)
 	}
 	return &Store{db: db, dir: filepath.Dir(path)}, nil
 }

@@ -197,7 +197,11 @@ func runAgentClean(ctx context.Context, env Env, args []string) error {
 		return fmt.Errorf("gh auth token: %w", err)
 	}
 	tok := strings.TrimSpace(string(out))
-	store, err := openStore(c)
+	open := openStore
+	if *dryRun {
+		open = func(c agent.Config) (*state.Store, error) { return state.OpenReadOnly(c.StateDir()) }
+	}
+	store, err := open(c)
 	if err != nil {
 		return err
 	}
