@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -196,6 +200,60 @@ func (v Verdict) Folded() string {
 		body = cut + string(text[len(text)-left+len(cut):])
 	}
 	return lead + findings + sep + body
+}
+
+const logTime = "20060102T150405Z"
+
+// LogName is the name of the file that keeps the output of the run on t
+// that started at now, in Config.LogDir.
+func LogName(t Target, now time.Time) string {
+	return fmt.Sprintf("%s%.12s-%s.json", logPrefix(t), t.Head, now.UTC().Format(logTime))
+}
+
+func logPrefix(t Target) string {
+	return fmt.Sprintf("%s-%d-", strings.ReplaceAll(t.Repo, "/", "-"), t.N)
+}
+
+// Kept finds, among the outputs that cage keeps in dir, the verdict that was
+// posted as t.Previous, a request for changes. GitHub's copy is not enough
+// to start the next review from: whoever may write to the pull request can
+// edit or delete the line comments. The output does not say whether it was
+// posted, so the one is taken whose text is the review's; false for none.
+func Kept(dir string, t Target) (Verdict, bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return Verdict{}, false, err
+	}
+	// The latest first: the names of one pull request's differ in the
+	// commit and the time.
+	type run struct{ name, at string }
+	var runs []run
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), logPrefix(t))
+		commit, at, ok2 := strings.Cut(rest, "-")
+		if !ok || !ok2 || len(commit) != 12 || len(at) != len(logTime+".json") {
+			continue
+		}
+		// The commit is empty when the base was changed since.
+		if t.Previous.CommitID == "" || strings.HasPrefix(t.Previous.CommitID, commit) {
+			runs = append(runs, run{e.Name(), at})
+		}
+	}
+	slices.SortFunc(runs, func(a, b run) int { return strings.Compare(b.at, a.at) })
+	same := func(posted string) bool {
+		return strings.TrimSpace(posted) == strings.TrimSpace(plain(t.Previous.Body))
+	}
+	for _, r := range runs {
+		out, err := os.ReadFile(filepath.Join(dir, r.name))
+		if err != nil {
+			return Verdict{}, false, err
+		}
+		v, err := ReadVerdict(out)
+		if err == nil && v.Verdict == VerdictRequestChanges && (same(v.Body) || same(v.Folded())) {
+			return v, true, nil
+		}
+	}
+	return Verdict{}, false, nil
 }
 
 // plain is s as valid text without control characters, other than newline

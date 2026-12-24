@@ -194,6 +194,10 @@ type Previous struct {
 	// ReviewID and Body are the review's.
 	ReviewID int64
 	Body     string
+	// Lost says that cage has no record of what the review said: Body and
+	// the line comments are as GitHub has them now, where others may have
+	// edited or deleted them.
+	Lost bool
 }
 
 // previousFor is PreviousOf for the next review: a request for changes that

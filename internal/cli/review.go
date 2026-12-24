@@ -168,11 +168,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err != nil {
 				return true, err // counted as a try: it will not mend itself
 			}
-			var blocking []gate.LineComment
-			if t.HasPrevious && t.Previous.State == "CHANGES_REQUESTED" {
-				if blocking, err = gh.ReviewComments(ctx, t.Repo, t.N, t.Previous.ReviewID); err != nil {
-					return false, err // a read: tried again next round
-				}
+			t, blocking, err := previousFindings(ctx, gh, cfg.LogDir, t, log)
+			if err != nil {
+				return false, err // a read: tried again next round
 			}
 			if err := checkOut(ctx, ac.TaskWorktree(name), t, tok); err != nil {
 				return false, err
@@ -212,6 +210,47 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return w.Round(ctx)
 	}
 	return w.Run(ctx)
+}
+
+// lineReader reads a review's line comments (gate.GitHub).
+type lineReader interface {
+	ReviewComments(ctx context.Context, repo string, n int, id int64) ([]gate.LineComment, error)
+}
+
+// maxFindings bounds, in bytes, the line comments taken from GitHub: they
+// may be others' text by now, of any length.
+const maxFindings = 200000
+
+// previousFindings returns the line comments of the reviewer's previous
+// request for changes, if that is t's previous verdict, and t with the
+// verdict as cage kept it. Without a record of it they are GitHub's, and t
+// says so (Previous.Lost): the next review then reads everything again.
+func previousFindings(ctx context.Context, gh lineReader, logDir string, t review.Target, log *slog.Logger) (review.Target, []gate.LineComment, error) {
+	if !t.HasPrevious || t.Previous.State != "CHANGES_REQUESTED" {
+		return t, nil, nil
+	}
+	v, ok, err := review.Kept(logDir, t)
+	if ok {
+		t.Previous.Body = v.Body
+		blocking := make([]gate.LineComment, 0, len(v.Comments))
+		for _, c := range v.Comments {
+			blocking = append(blocking, gate.LineComment{Path: c.Path, Line: c.Line, Body: c.Body})
+		}
+		return t, blocking, nil
+	}
+	log.Warn("no record of the reviewer's previous findings: all of the pull request is reviewed", "pr", t.String(), "review", t.Previous.ReviewID, "err", err)
+	t.Previous.Lost = true
+	blocking, err := gh.ReviewComments(ctx, t.Repo, t.N, t.Previous.ReviewID)
+	if err != nil {
+		return t, nil, err
+	}
+	size := 0
+	for i, c := range blocking {
+		if size += len(c.Path) + len(c.Body); size > maxFindings {
+			return t, blocking[:i], nil
+		}
+	}
+	return t, blocking, nil
 }
 
 // verdictPoster is what cage review posts the reviewer's verdict with
@@ -476,8 +515,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
 		return "", err
 	}
-	file := fmt.Sprintf("%s-%d-%.12s-%s.json", strings.ReplaceAll(t.Repo, "/", "-"), t.N, t.Head, time.Now().UTC().Format("20060102T150405Z"))
-	logPath := filepath.Join(cfg.LogDir, file)
+	logPath := filepath.Join(cfg.LogDir, review.LogName(t, time.Now()))
 	out, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
