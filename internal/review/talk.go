@@ -1,6 +1,8 @@
 package review
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -34,7 +36,10 @@ type Progress struct {
 	// requested changes on, and one more for each time it requested
 	// changes again on a head it read again at the developer's ask
 	// (Rereview). The safety catch (Watcher.StopAfter) counts them, so the
-	// asks on one head are bounded too.
+	// asks on one head are bounded too. One that was made before the base
+	// was changed, or that someone other than the user dismissed, counts by
+	// itself, whatever its head: the developer can do both, and must not
+	// reset the count so.
 	Rounds int
 	// WaitsForUser says the pull request was handed to the user (a review
 	// starting with AskUserMarker) and the user has not spoken since.
@@ -62,13 +67,21 @@ func ProgressOf(pr gate.PullRequest, reviewer, developer, user string) Progress 
 	var asks []string // the developer's asks since the reviewer's last verdict
 	asked := ""       // the head of the reviewer's latest verdict, if it was a change request
 	var reread int64  // that verdict's ID, if it answered an ask on the same head
-	for _, t := range pr.Talk {
+	for i, t := range pr.Talk {
 		switch {
 		case user != "" && strings.EqualFold(t.Login, user):
 			heads, again, p.WaitsForUser = map[string]bool{}, 0, false
 		case strings.EqualFold(t.Login, reviewer):
 			if strings.HasPrefix(strings.TrimSpace(t.Body), AskUserMarker) {
 				p.WaitsForUser = true
+			}
+			if dismissed(pr, t) {
+				// No verdict any more, so it is left out of what the
+				// developer's asks are read against.
+				if objected(pr, t, user) {
+					heads[fmt.Sprintf("review %d", i)] = true
+				}
+				continue
 			}
 			switch t.State {
 			case "APPROVED":
@@ -78,10 +91,14 @@ func ProgressOf(pr gate.PullRequest, reviewer, developer, user string) Progress 
 				if asked == t.CommitID && len(asks) > 0 {
 					reread = t.ReviewID
 				}
-				if heads[t.CommitID] && len(asks) > 0 {
+				head := t.CommitID
+				if head == "" { // from before the base was changed
+					head = fmt.Sprintf("review %d", i)
+				}
+				if heads[head] && len(asks) > 0 {
 					again++
 				}
-				heads[t.CommitID] = true
+				heads[head] = true
 				asks, asked = nil, t.CommitID
 			}
 		case developer != "" && strings.EqualFold(t.Login, developer) && strings.HasPrefix(strings.TrimSpace(t.Body), RereviewMarker):
@@ -98,6 +115,23 @@ func ProgressOf(pr gate.PullRequest, reviewer, developer, user string) Progress 
 		p.Reread = reread
 	}
 	return p
+}
+
+// dismissed reports whether t, a review in pr's timeline, was dismissed.
+func dismissed(pr gate.PullRequest, t gate.Talk) bool {
+	return t.State == "DISMISSED" || dismissal(pr, t)
+}
+
+// dismissal reports whether pr's timeline has the event that dismissed t.
+func dismissal(pr gate.PullRequest, t gate.Talk) bool {
+	return t.ReviewID != 0 && slices.ContainsFunc(pr.Dismissals, func(d gate.Dismissal) bool { return d.ReviewID == t.ReviewID })
+}
+
+// objected reports whether t, a dismissed review of the reviewer's, was a
+// request for changes (or may have been) that someone other than the user
+// dismissed: the rule by which the gate keeps the user's own.
+func objected(pr gate.PullRequest, t gate.Talk, user string) bool {
+	return dismissal(pr, t) && gate.UserHolds([]gate.Review{{Login: user, State: "DISMISSED", ID: t.ReviewID}}, pr.Dismissals, user)
 }
 
 // FollowUps returns the items listed under FollowUpsMarker in body: the
@@ -160,6 +194,26 @@ type Previous struct {
 	// ReviewID and Body are the review's.
 	ReviewID int64
 	Body     string
+	// Lost says that cage has no record of what the review said: Body and
+	// the line comments are as GitHub has them now, where others may have
+	// edited or deleted them.
+	Lost bool
+}
+
+// previousFor is PreviousOf for the next review: a request for changes that
+// someone other than the user dismissed is still what it starts from, so
+// that the developer cannot have its findings forgotten.
+func previousFor(pr gate.PullRequest, reviewer, user string) (Previous, bool) {
+	talk := slices.Clone(pr.Talk)
+	for i, t := range talk {
+		if strings.EqualFold(t.Login, reviewer) && t.State != "" && dismissed(pr, t) {
+			talk[i].State = "DISMISSED"
+			if objected(pr, t, user) {
+				talk[i].State = "CHANGES_REQUESTED"
+			}
+		}
+	}
+	return PreviousOf(gate.PullRequest{Talk: talk}, reviewer)
 }
 
 // PreviousOf returns the reviewer's latest verdict in pr's timeline, or
