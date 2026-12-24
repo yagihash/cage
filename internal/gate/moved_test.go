@@ -46,10 +46,10 @@ func ranAt(run map[string]any, at string) map[string]any {
 	return run
 }
 
-// A CI run is of the merge into the base the pull request had when the run
-// was made. One that may be of another base does not count, and the check
-// says why it waits.
-func TestCIOfAnotherBaseDoesNotCount(t *testing.T) {
+// CI from before a change of the base counts, as nothing runs it again. A run
+// that may be another pull request's does not, and the check says why it
+// waits.
+func TestCIOfAnotherPullRequestDoesNotCount(t *testing.T) {
 	const ci = DefaultCIWorkflow
 	changed := []map[string]any{{"event": "base_ref_changed", "created_at": "2026-12-01T10:00:00Z"}}
 	other := func(closed any) []map[string]any {
@@ -65,10 +65,9 @@ func TestCIOfAnotherBaseDoesNotCount(t *testing.T) {
 		why                 string
 	}{
 		"no change of the base":                    {nil, nil, []map[string]any{early}, nil, true, ""},
-		"it ran before the change":                 {changed, nil, []map[string]any{early}, nil, false, "CI ran before the base was changed to main"},
+		"it ran before the change":                 {changed, nil, []map[string]any{early}, nil, true, ""},
 		"it ran after the change":                  {changed, nil, []map[string]any{late}, nil, true, ""},
-		"it ran in the second of the change":       {changed, nil, []map[string]any{ranAt(ciRun(500, ci, "pull_request", 7), "2026-12-01T10:00:00Z")}, nil, false, "CI ran before"},
-		"it failed before, and passed after":       {changed, nil, []map[string]any{early, late}, []map[string]any{ciCheckRun(500, "failure"), ciCheckRun(501, "success")}, true, ""},
+		"it failed before, and passed after":       {changed, nil, []map[string]any{early, late}, []map[string]any{ciCheckRun(500, "failure"), ciCheckRun(501, "success")}, false, ""},
 		"it passed before, and failed after":       {changed, nil, []map[string]any{early, late}, []map[string]any{ciCheckRun(500, "success"), ciCheckRun(501, "failure")}, false, ""},
 		"another open pull request of the branch":  {nil, other(nil), []map[string]any{early}, nil, false, "may be of #8, which has the same branch and may have another base: close #8 and push"},
 		"another, closed since":                    {nil, other("2026-12-01T09:40:00Z"), []map[string]any{early}, nil, false, "may be of #8, which has the same branch and may have another base: push"},

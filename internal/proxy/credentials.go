@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"path"
 	"strings"
 )
 
@@ -61,6 +62,29 @@ func isGitHubHost(host string) bool {
 		return true
 	}
 	return false
+}
+
+// refusal is why a request of role in a tunnel to target must not go
+// upstream with its token, or "":
+//
+//   - TRACE: a server that answers it as RFC 9110 9.3.8 says sends the
+//     request back, the token with it, to the agent;
+//   - /installation/token, which revokes the token the request carries: the
+//     one every agent of the role has. It is refused with any method, as
+//     GitHub may read the method from a header, and however the path is
+//     spelled, as GitHub may clean it.
+func (g *GitHub) refusal(r *http.Request, target, role string) string {
+	host, port, err := net.SplitHostPort(target)
+	if g == nil || role == "" || err != nil || port != "443" || !isGitHubHost(host) {
+		return ""
+	}
+	if r.Method == http.MethodTrace {
+		return "TRACE would send the token back"
+	}
+	if host != "github.com" && strings.EqualFold(path.Clean(r.URL.Path), "/installation/token") {
+		return "it would revoke the role's token"
+	}
+	return ""
 }
 
 // addCredentials sets the Authorization header of r, a request decrypted in
