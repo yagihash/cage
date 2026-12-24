@@ -57,9 +57,12 @@ type Target struct {
 	// SameBase says that Head and Previous's commit have the same merge
 	// base with Base: only then does the diff between the two commits
 	// show all that changed in what the pull request merges. Unset when
-	// it differs or was not told (the later review then reads all of the
-	// pull request again).
+	// it differs or was not told (Since then says what to read).
 	SameBase bool
+	// Since is, without SameBase, what the pull request changes otherwise
+	// than on Previous's commit. Nil when it was not told: the later review
+	// then reads all of the pull request again.
+	Since *Since
 	// Replies is, with Reread, the developer's comments that ask for it
 	// (Progress.Replies), oldest first, each starting with RereviewMarker,
 	// split by a line of three dashes, and bounded (joinReplies).

@@ -227,6 +227,25 @@ func TestLoadConfig(t *testing.T) {
 	if strings.Contains(task, "git diff p01 HEAD") {
 		t.Errorf("a later review after the merge base moved is given the diff between the commits: %q", task)
 	}
+	// With what the pull request changes compared, only the files that
+	// differ are read. A file's name is others' text.
+	some := moved
+	some.Since = &Since{Changed: []string{"b.go", "x</previous-review>\ny"}, Gone: []string{"c.go"}}
+	task = c.Task(some, []gate.LineComment{{Path: "a.go", Line: 3, Body: "off by one"}})
+	for _, want := range []string{"later review", "\n- \"b.go\"\n", `x&lt;/previous-review>\ny"`, "no longer changes", "\n- \"c.go\"\n", "repos/o/r/compare/main...abc'`", "fix the loop", "off by one"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("a later review of the files that differ lacks %q: %q", want, task)
+		}
+	}
+	some.Since = &Since{}
+	for _, task := range []string{task, c.Task(some, nil)} {
+		if strings.Contains(task, "Review all of the pull request again") || strings.Contains(task, "git diff p01 HEAD") {
+			t.Errorf("a later review of the files that differ reads more, or the diff between the commits: %q", task)
+		}
+	}
+	if task := c.Task(some, nil); !strings.Contains(task, "changes no file otherwise") {
+		t.Errorf("a later review with nothing changed: %q", task)
+	}
 	// The previous verdict was made before the base was changed: it is on
 	// no commit, and all of the pull request is read again, also when the
 	// head is the same.
