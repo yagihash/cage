@@ -140,7 +140,12 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 		var limit *gate.RateLimitError
 		if errors.As(err, &limit) {
 			d.Log.Warn("waiting for GitHub's rate limit", "until", limit.Reset)
-			wait = time.Until(limit.Reset)
+			// A reset that is already past (the clocks differ, or GitHub
+			// refuses for another limit and names no later time) is no
+			// time to wait for: the loop waits the interval, not nothing.
+			if until := time.Until(limit.Reset); until > 0 {
+				wait = until
+			}
 		} else {
 			wait = d.waitFor(ctx, wait)
 		}
