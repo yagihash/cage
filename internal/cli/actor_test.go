@@ -528,6 +528,40 @@ func TestAgentActorTellsHowTheRunEnded(t *testing.T) {
 	}
 }
 
+// An end that cannot be applied (GitHub fails as it is read) is told again:
+// the developer says it once, and the task stays the actor's until it is
+// applied or given up.
+func TestAgentActorTellsTheEndAgainAfterAFailure(t *testing.T) {
+	for name, c := range map[string]struct {
+		fails, tries int
+	}{
+		"a failure that passes": {2, 3},
+		"one that does not":     {10, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newActorRig(t, `echo '{"type":"result","session_id":"s","structured_output":{"status":"ready","report":"r"}}'`, true)
+			r.a.EndedRetry = []time.Duration{time.Millisecond, time.Millisecond}
+			tries, whileRunning := 0, true
+			tk, _ := r.store.Add(ctx0, "the title", "")
+			r.a.Ended = func(_ context.Context, n string, o dispatch.Outcome) error {
+				tries++
+				whileRunning = whileRunning && r.a.Running(n) && o.Status == "ready"
+				if tries <= c.fails {
+					return errors.New("502 Bad Gateway")
+				}
+				return nil
+			}
+			if err := r.a.Start(ctx0, tk); err != nil {
+				t.Fatal(err)
+			}
+			r.a.Wait()
+			if tries != c.tries || !whileRunning {
+				t.Errorf("told %d times (the task the actor's each time: %v), want %d", tries, whileRunning, c.tries)
+			}
+		})
+	}
+}
+
 // A run with no session did not run the developer: Ended is not told, so
 // that it does not take the pull request as the developer left it.
 func TestAgentActorDoesNotTellARunThatDidNotRun(t *testing.T) {
