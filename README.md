@@ -157,7 +157,7 @@ operator: {approve: true}            # optional: the operator reviews cage's pul
   - **The fix itself:** to merge the pull request that fixes the failure, add your +1 to its description: a +1 lifts the stops for that pull request only.
 - `cage jwks export --out .pages`, run at the root, reads the issuer from `cages.yaml`.
 - `cage project info` prints the values the GitHub side needs (repository and owner IDs, this machine's sub, each role's App and ghmint policy name); the cage-ops-setup skill's [templates](skills/cage-ops-setup/templates/) are the policies and workflows to fill in with them.
-- `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens (among them `cage-reviewer-read`, the reviewer agent's own, which must give nothing but reads), each App ID in `cage.yaml` being that App's, and no ghmint policy in the cages repository that takes cage's ID tokens (an agent must get no token for it).
+- `cage project check` lists what the GitHub side needs: `cage/gate` required from the gate App, signed commits on all branches, auto-merge allowed, no bypass for the developer or reviewer App, the ghmint policies and tokens (among them `cage-reviewer-read`, the reviewer agent's own, which must give nothing but reads), each App ID in `cage.yaml` being that App's, and no ghmint policy in the cages repository (each GitHub repository its remotes name) that takes cage's ID tokens (an agent must get no token for it).
 
 ## Shell completion
 

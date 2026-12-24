@@ -340,3 +340,22 @@ func TestCheckThePlanner(t *testing.T) {
 		}
 	}
 }
+
+// Every GitHub repository the cages repository's remotes name is looked at.
+func TestCheckTheOtherCagesRepositories(t *testing.T) {
+	info := testInfo()
+	info.CagesRepository, info.OtherCagesRepositories = "o/cages", []string{"o/mirror"}
+	r := goodRoutes()
+	r["repos/o/mirror/contents/.github/ghmint"] = js([]any{map[string]any{"name": "cage.rego", "type": "file"}})
+	r["repos/o/mirror/contents/.github/ghmint/cage.rego"] = "package ghmint\nissuer := \"" + issuer + "\"\n"
+	got := map[string]State{}
+	rs := Check(context.Background(), fakeGitHub(t, r), info, mintOK)
+	for _, r := range rs {
+		if r.Check == "cages-repository-closed" {
+			got[r.Repository] = r.State
+		}
+	}
+	if len(got) != 2 || got["o/cages"] != Holds || got["o/mirror"] != Fails || Ready(rs) {
+		t.Errorf("%v", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -94,8 +95,16 @@ func projectInfo(ctx context.Context, env Env, w *config.Workspace) (project.Inf
 	if err != nil {
 		return project.Info{}, err
 	}
-	cages, cagesErr := cagesRepository(ctx, w.RootDir)
-	return project.Gather(ctx, projectGitHub(env), w, aud, project.Machine{UUID: machine, Host: host}, cages, cagesErr)
+	cages, cagesErr := cagesRepositories(ctx, w.RootDir)
+	first := ""
+	if len(cages) > 0 {
+		first = cages[0]
+	}
+	info, err := project.Gather(ctx, projectGitHub(env), w, aud, project.Machine{UUID: machine, Host: host}, first, cagesErr)
+	if err == nil && len(cages) > 1 {
+		info.OtherCagesRepositories = cages[1:]
+	}
+	return info, err
 }
 
 // projectMint asks ghmint for each role's token with the machine's key, as
@@ -127,12 +136,33 @@ func projectMint(env Env, w *config.Workspace, info project.Info) project.Mint {
 	}
 }
 
-// cagesGitDir is where the config of the cages repository at root lives: its
-// .git directory, or for a linked worktree (what herdr makes) the common
-// directory its .git file points to. "" means root is not a git repository.
-// It only reads files: the cages repository is the user's own, not a place
-// an agent writes (that is about an agent's worktree).
+// cagesGitDir is where the config of the repository that holds root lives:
+// its .git directory, or for a linked worktree (what herdr makes) the common
+// directory its .git file points to. As git does, it looks in root and then
+// in each directory above it: the cages may be a part of a repository. ""
+// means that none is a git repository. It only reads files: the cages
+// repository is the user's own, not a place an agent writes (that is about
+// an agent's worktree).
 func cagesGitDir(root string) (string, error) {
+	dir, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	for {
+		gitDir, err := gitDirAt(dir)
+		if gitDir != "" || err != nil {
+			return gitDir, err
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return "", nil
+		}
+		dir = up
+	}
+}
+
+// gitDirAt is cagesGitDir for a repository whose top is root, or "".
+func gitDirAt(root string) (string, error) {
 	dotGit := filepath.Join(root, ".git")
 	fi, err := os.Lstat(dotGit)
 	if errors.Is(err, os.ErrNotExist) {
@@ -141,7 +171,15 @@ func cagesGitDir(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		if fi, err = os.Stat(dotGit); err != nil {
+			return "", err
+		}
+	}
 	if fi.IsDir() {
+		if _, err := os.Lstat(filepath.Join(dotGit, "HEAD")); errors.Is(err, os.ErrNotExist) {
+			return "", nil // not a repository's: git goes on above it too
+		}
 		return dotGit, nil
 	}
 	if !fi.Mode().IsRegular() {
@@ -180,35 +218,55 @@ func cagesGitDir(root string) (string, error) {
 // githubRemote is a GitHub URL of a repository, over HTTPS or SSH.
 var githubRemote = regexp.MustCompile(`(?i)^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?)(?:\.git)?/?$`)
 
-// cagesRepository is the GitHub repository of the cages repository at
-// root: its origin. It reads the config file as a file; no git runs in the
-// repository. "" means it has none on GitHub: no origin, or a local one.
-// An origin cage cannot place (another host, an SSH alias, a shorthand) is
-// an error: it may be GitHub.
-func cagesRepository(ctx context.Context, root string) (string, error) {
+// cagesRepositories are the GitHub repositories of the cages repository at
+// root, one for each that a remote of it fetches from or pushes to, origin's
+// first. It reads the config file as a file, with what that includes; no git
+// runs in the repository. None means it is not on GitHub: it has no remote,
+// or only local ones. A remote cage cannot place (another host, an SSH
+// alias, a shorthand) is an error: it may be GitHub.
+func cagesRepositories(ctx context.Context, root string) ([]string, error) {
 	gitDir, err := cagesGitDir(root)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if gitDir == "" {
-		return "", nil // not a git repository: nothing on GitHub
+		return nil, nil // not a git repository: nothing on GitHub
 	}
-	out, err := exec.CommandContext(ctx, "git", "config", "--file", filepath.Join(gitDir, "config"), "--get", "remote.origin.url").Output()
+	// git reads a file that is not there as one that says nothing.
+	file := filepath.Join(gitDir, "config")
+	if _, err := os.Stat(file); err != nil {
+		return nil, fmt.Errorf("reading the remotes: %w", err)
+	}
+	out, err := exec.CommandContext(ctx, "git", "config", "--file", file, "--includes", "--null", "--get-regexp", `^remote\..*\.(url|pushurl)$`).Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return "", nil // no origin
+		return nil, nil // no remote
 	}
 	if err != nil {
-		return "", fmt.Errorf("reading origin: %w", err)
+		return nil, fmt.Errorf("reading the remotes: %w", err)
 	}
-	u := strings.TrimSpace(string(out))
-	if m := githubRemote.FindStringSubmatch(u); m != nil {
-		return m[1], nil
+	var origin, others []string
+	for _, kv := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		key, u, _ := strings.Cut(kv, "\n")
+		remote := strings.TrimPrefix(key[:strings.LastIndex(key, ".")], "remote.")
+		m := githubRemote.FindStringSubmatch(u)
+		switch {
+		case m != nil && remote == "origin":
+			origin = append(origin, m[1])
+		case m != nil:
+			others = append(others, m[1])
+		case strings.HasPrefix(u, "/"), strings.HasPrefix(u, "./"), strings.HasPrefix(u, "../"), strings.HasPrefix(strings.ToLower(u), "file://"):
+		default:
+			return nil, fmt.Errorf("the remote %s, %q, is not a GitHub URL cage knows", printable(remote), printable(u))
+		}
 	}
-	if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "./") || strings.HasPrefix(u, "../") || strings.HasPrefix(strings.ToLower(u), "file://") {
-		return "", nil
+	var repos []string
+	for _, r := range append(origin, others...) {
+		if !slices.ContainsFunc(repos, func(x string) bool { return strings.EqualFold(x, r) }) {
+			repos = append(repos, r)
+		}
 	}
-	return "", fmt.Errorf("origin %q is not a GitHub URL cage knows", printable(u))
+	return repos, nil
 }
 
 func printResults(env Env, rs []project.Result) {

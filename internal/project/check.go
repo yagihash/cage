@@ -102,6 +102,11 @@ func Check(ctx context.Context, gh *GitHub, info Info, mint Mint) []Result {
 	}
 	rs = append(rs, checkAppIDs(ctx, gh, info, appTokens)...)
 	rs = append(rs, checkCagesRepository(ctx, gh, info))
+	for _, other := range info.OtherCagesRepositories {
+		i := info
+		i.CagesRepository = other
+		rs = append(rs, checkCagesRepository(ctx, gh, i))
+	}
 	return rs
 }
 
