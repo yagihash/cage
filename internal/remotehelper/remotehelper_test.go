@@ -56,6 +56,11 @@ type fakeGitHub struct {
 	// limited refuses that many requests for the secondary rate limit
 	// before serving any.
 	limited int
+	// onCommit is called once, when a commit is made: the push is under way.
+	onCommit func()
+	// onUpdate is called before a branch is updated; true refuses the
+	// request for the rate limit.
+	onUpdate func(force bool) bool
 }
 
 func (f *fakeGitHub) git(stdin string, env []string, args ...string) (string, error) {
@@ -166,6 +171,10 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(201, sha, err)
 	case r.Method == "POST" && path == "/git/commits":
 		f.commits = append(f.commits, in)
+		if f.onCommit != nil {
+			f.onCommit()
+			f.onCommit = nil
+		}
 		args := []string{"commit-tree", in["tree"].(string)}
 		for _, p := range in["parents"].([]any) {
 			args = append(args, "-p", p.(string))
@@ -183,7 +192,14 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "PATCH" && strings.HasPrefix(path, "/git/refs/"):
 		ref := strings.TrimPrefix(path, "/git/")
 		sha := in["sha"].(string)
-		if force, _ := in["force"].(bool); !force {
+		force, _ := in["force"].(bool)
+		if f.onUpdate != nil && f.onUpdate(force) {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"You have exceeded a secondary rate limit"}`)
+			return
+		}
+		if !force {
 			if _, err := f.git("", nil, "merge-base", "--is-ancestor", ref, sha); err != nil {
 				reply(0, "", fmt.Errorf("Update is not a fast forward"))
 				return
@@ -643,5 +659,191 @@ func TestALongRateLimitFailsWithWhen(t *testing.T) {
 	_, err := newAPI("o/r").createBlob(context.Background(), []byte("x"))
 	if err == nil || !strings.Contains(err.Error(), "used up until") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// moveOnGitHub adds a commit to the branch on GitHub from elsewhere.
+func (f *fixture) moveOnGitHub(branch string) string {
+	f.t.Helper()
+	tree, err := f.fake.git("", nil, "rev-parse", branch+"^{tree}")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	id := []string{"GIT_AUTHOR_NAME=x", "GIT_AUTHOR_EMAIL=x@x", "GIT_COMMITTER_NAME=x", "GIT_COMMITTER_EMAIL=x@x"}
+	sha, err := f.fake.git("elsewhere", id, "commit-tree", tree, "-p", branch, "-F", "-")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.fake.git("", nil, "update-ref", "refs/heads/"+branch, sha); err != nil {
+		f.t.Fatal(err)
+	}
+	return sha
+}
+
+// git gives a lease as an option and no + on the refspec: the push is
+// forced where the branch is still what was expected, and only there.
+func TestForceWithLease(t *testing.T) {
+	// The second name comes C-quoted in the option.
+	for _, branch := range []string{"feat", "feat-é"} {
+		f := newFixture(t)
+		f.git("switch", "-q", "-c", branch)
+		f.write("a.txt", "a\n", 0o644)
+		f.commit("a")
+		f.git("push", "-q", "-u", "origin", branch)
+
+		f.git("commit", "-q", "--amend", "-m", "amended")
+		f.git("push", "-q", "--force-with-lease")
+		head := f.inSync(branch)
+		if got := f.git("log", "-1", "--format=%s", head); got != "amended" {
+			t.Errorf("%s: the head is %q", branch, got)
+		}
+
+		// A lease on one branch does not force another.
+		f.git("switch", "-q", "-c", "other")
+		f.git("commit", "-q", "--allow-empty", "-m", "other")
+		f.git("push", "-q", "-u", "origin", "other")
+		f.git("commit", "-q", "--amend", "--allow-empty", "-m", "other amended")
+		before := f.remote("refs/heads/other")
+		out, err := tryRun(f.work, f.env, "git", "push", "--force-with-lease="+branch, "origin", branch, "other")
+		if err == nil || !strings.Contains(out, "non-fast-forward") || f.remote("refs/heads/other") != before {
+			t.Errorf("%s: a push of a branch without a lease: %v\n%s", branch, err, out)
+		}
+		f.git("switch", "-q", branch)
+
+		// Moved before the push: git itself refuses it.
+		moved := f.moveOnGitHub(branch)
+		f.git("commit", "-q", "--amend", "-m", "again")
+		out, err = tryRun(f.work, f.env, "git", "push", "--force-with-lease")
+		if err == nil || !strings.Contains(out, "stale info") || f.remote("refs/heads/"+branch) != moved {
+			t.Errorf("%s: a push over a moved branch: %v\n%s", branch, err, out)
+		}
+	}
+}
+
+// A branch that moves after git listed the refs is not overwritten: only
+// the helper can see that.
+func TestForceWithLeaseSeesAMoveDuringThePush(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "a\n", 0o644)
+	f.commit("a")
+	f.git("push", "-q", "-u", "origin", "feat")
+	f.git("commit", "-q", "--amend", "-m", "amended")
+	var moved string
+	f.fake.set(func(g *fakeGitHub) { g.onCommit = func() { moved = f.moveOnGitHub("feat") } })
+	out, err := tryRun(f.work, f.env, "git", "push", "--force-with-lease")
+	if err == nil || !strings.Contains(out, "stale info") {
+		t.Errorf("git push: %v\n%s", err, out)
+	}
+	if moved == "" || f.remote("refs/heads/feat") != moved {
+		t.Errorf("GitHub's branch is at %s, want %s", f.remote("refs/heads/feat"), moved)
+	}
+}
+
+// An empty expectation is a lease on the ref not being there.
+func TestForceWithLeaseOnANewBranch(t *testing.T) {
+	f := newFixture(t)
+	f.git("switch", "-q", "-c", "feat")
+	f.write("a.txt", "a\n", 0o644)
+	f.commit("a")
+	f.fake.set(func(g *fakeGitHub) {
+		g.onCommit = func() { g.git("", nil, "update-ref", "refs/heads/feat", "main") }
+	})
+	out, err := tryRun(f.work, f.env, "git", "push", "--force-with-lease=feat:", "origin", "feat")
+	if err == nil || !strings.Contains(out, "stale info") || f.remote("refs/heads/feat") != f.remote("main") {
+		t.Errorf("a push over a branch made meanwhile: %v\n%s", err, out)
+	}
+	f.fake.git("", nil, "update-ref", "-d", "refs/heads/feat")
+	f.git("push", "-q", "--force-with-lease=feat:", "origin", "feat")
+	f.inSync("feat")
+
+	// A delete takes a lease too.
+	f.git("push", "-q", "--force-with-lease", "origin", ":feat")
+	if f.remote("refs/heads/feat") != "" {
+		t.Error("the branch is still on GitHub")
+	}
+}
+
+// Git's options as the helper reads them, and what the lease is checked
+// against.
+func TestLeases(t *testing.T) {
+	f := newFixture(t)
+	head := f.remote("main")
+	// A ref whose name ends in the other's.
+	f.fake.git("", nil, "update-ref", "refs/heads/x/refs/heads/gone", "main")
+	old := gitURL
+	defer func() { gitURL = old }()
+	gitURL = func(string) string { return f.fake.bare }
+	h := &helper{repo: "o/r"}
+	zero := strings.Repeat("0", 40)
+	for opt, want := range map[string]string{
+		"verbosity 1":                            "unsupported",
+		"cas refs/heads/b:" + head:               "ok",
+		`cas "refs/heads/\303\251:` + head + `"`: "ok",
+		"cas refs/heads/b":                       "error cannot read the lease refs/heads/b",
+	} {
+		if got := h.option(opt); got != want {
+			t.Errorf("option %s = %q, want %q", opt, got, want)
+		}
+	}
+	if h.leases["refs/heads/é"] != head || h.leases["refs/heads/b"] != head {
+		t.Errorf("leases = %v", h.leases)
+	}
+	for _, tt := range []struct {
+		ref, expect string
+		want        error
+	}{
+		{"refs/heads/main", head, nil},
+		{"refs/heads/main", strings.Repeat("1", 40), errStale},
+		{"refs/heads/main", zero, errStale},
+		{"refs/heads/gone", zero, nil},
+		{"refs/heads/gone", head, errStale},
+	} {
+		if err := h.checkLease(context.Background(), tt.ref, tt.expect); err != tt.want {
+			t.Errorf("%s at %s: %v, want %v", tt.ref, short(tt.expect), err, tt.want)
+		}
+	}
+}
+
+// The branch moves after the lease was checked: while the update waits for
+// the rate limit, or right before an update that is a fast forward.
+func TestForceWithLeaseAfterTheCheck(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		amend   bool
+		limited bool
+	}{
+		{"during the wait for the rate limit", true, true},
+		{"before a fast forward", false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.git("switch", "-q", "-c", "feat")
+			f.write("a.txt", "a\n", 0o644)
+			f.commit("a")
+			f.git("push", "-q", "-u", "origin", "feat")
+			if tt.amend {
+				f.git("commit", "-q", "--amend", "-m", "amended")
+			} else {
+				f.git("commit", "-q", "--allow-empty", "-m", "b")
+			}
+			var moved string
+			f.fake.set(func(g *fakeGitHub) {
+				g.onUpdate = func(force bool) bool {
+					if moved != "" || force != tt.amend {
+						return false
+					}
+					moved = f.moveOnGitHub("feat")
+					return tt.limited
+				}
+			})
+			out, err := tryRun(f.work, f.env, "git", "push", "--force-with-lease")
+			if err == nil || !strings.Contains(out, "stale info") {
+				t.Errorf("git push: %v\n%s", err, out)
+			}
+			if moved == "" || f.remote("refs/heads/feat") != moved {
+				t.Errorf("GitHub's branch is at %s, want %s", f.remote("refs/heads/feat"), moved)
+			}
+		})
 	}
 }

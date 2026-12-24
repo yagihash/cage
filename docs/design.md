@@ -265,7 +265,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
   - git が push のあとに古い SHA で更新する追跡ブランチは、cage が用意する `reference-transaction` hook で向け直す。
   - 古い SHA と作り直した SHA の対応を `git rev-parse --git-common-dir` の下に残し、stacked PR の子を push するときに親を作り直さない。
   - 通常の `git-receive-pack` で push した、Verified でないコミットは、全部のブランチの署名つきコミットの必須（ruleset）で GitHub が拒否する。
-  - 扱えるのは、ブランチの push（新しいブランチ、追加、force push、stacked PR）、ブランチの削除、マージコミット（1 つ目の親の tree を土台に作り直し、親は全部、作り直した SHA に置き換える）である。タグ、根のコミット、サブモジュールは扱わず、push を失敗させる。
+  - 扱えるのは、ブランチの push（新しいブランチ、追加、force push（`--force-with-lease` は、更新の直前に GitHub の ref が期待どおりかを確かめ、違えば `stale info` で断る）、stacked PR）、ブランチの削除、マージコミット（1 つ目の親の tree を土台に作り直し、親は全部、作り直した SHA に置き換える）である。タグ、根のコミット、サブモジュールは扱わず、push を失敗させる。
   - remote helper はトークンを持たない。GitHub の API への通信は、cage の proxy が役割のトークンを差し込む。proxy の外で使うときは `GH_TOKEN` を使う。
 
 ## gate とマージ
