@@ -257,6 +257,17 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 				return
 			}
 		}
+		// Inside a tunnel the request names a path of the tunnel's host and
+		// nothing else. A target with a scheme ("x:http://other/...", which
+		// Go reads as an opaque URL with no host, so the Host check above
+		// says nothing of it) would go upstream as an absolute URL, with
+		// the tunnel's token beside another host's name.
+		if r.URL.Scheme != "" || r.URL.Opaque != "" || r.URL.Host != "" || !strings.HasPrefix(r.URL.Path, "/") {
+			s.log().Warn("refused a request", "target", target, "reason", "the request names more than a path")
+			s.logRefused(r, "https", target, http.StatusBadRequest, "the request target is not a path")
+			http.Error(w, "cage proxy: inside a tunnel the request target must be a path", http.StatusBadRequest)
+			return
+		}
 		if s.refuseUpgrade(w, r, "https", target) {
 			return
 		}
@@ -551,8 +562,8 @@ func Serve(ctx context.Context, s *Server, lns ...Listener) error {
 		srv := &http.Server{
 			Handler:           s,
 			ReadHeaderTimeout: readHeaderTimeout,
-			ErrorLog:          log.New(io.Discard, "", 0),
-			BaseContext:       func(net.Listener) context.Context { return withRole(context.Background(), role) },
+			ErrorLog:    log.New(io.Discard, "", 0),
+			BaseContext: func(net.Listener) context.Context { return withRole(context.Background(), role) },
 		}
 		srvs = append(srvs, srv)
 		go func() { errc <- srv.Serve(l.Listener) }()
