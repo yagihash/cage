@@ -36,6 +36,10 @@ type Runner struct {
 	// that waits for the user (Gate.WaitsForUser), at every round it does:
 	// it writes the notice once per head. Nil tells nothing.
 	Notify func(ctx context.Context, repo string, pr PullRequest, d Decision)
+
+	// passed are the commits whose check this run of the gate set to a
+	// pass and has not taken back, by pull request (repo#n): see left.
+	passed map[string]map[string]bool
 }
 
 // Run does rounds until ctx is done. A round that fails is logged, and the
@@ -159,6 +163,9 @@ func (r *Runner) Round(ctx context.Context) error {
 				errs = append(errs, fmt.Errorf("%s#%d: %w", repo, n, err))
 			}
 		}
+		if err := r.closed(ctx, repo, pulls); err != nil {
+			errs = append(errs, err)
+		}
 		if round > 0 {
 			if err := r.Records.GateForget(ctx, repo, pulls); err != nil {
 				r.Log.Warn("cannot forget the records of closed pull requests", "repo", repo, "err", err)
@@ -192,6 +199,17 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		// A task that cannot be read is not decided on: it does not pass.
 		pr.Task, err = r.Tasks(ctx, repo, pr.HeadRepo, pr.HeadRef, pr.Number)
 	}
+	if err == nil {
+		// Before the head is decided on: a pass on a commit the pull
+		// request has left must not outlive this round.
+		if lerr := r.left(ctx, repo, n, pr.HeadSHA, notTheHead); lerr != nil {
+			var limit *RateLimitError
+			if errors.As(lerr, &limit) {
+				return lerr
+			}
+			r.Log.Warn("cannot take a pass back: tried again next round", "repo", repo, "pr", n, "err", lerr)
+		}
+	}
 	var d Decision
 	if err == nil {
 		d, err = r.Gate.Decide(ctx, pr, stops)
@@ -224,6 +242,7 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 	if err != nil {
 		return err
 	}
+	r.remember(repo, n, pr.HeadSHA, d.Pass)
 	if changed {
 		r.Log.Info("reported", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "pass", d.Pass, "missing", d.Missing)
 	}
@@ -231,6 +250,94 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		r.Notify(ctx, repo, pr, d)
 	}
 	return nil
+}
+
+// Why a pass is taken back from a commit that is not what would merge.
+const (
+	notTheHead = "this commit is no longer the head of the pull request"
+	wasClosed  = "the pull request was closed"
+)
+
+func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
+
+// remember keeps, or drops, sha as a commit of pull request n whose check
+// the gate set to a pass.
+func (r *Runner) remember(repo string, n int, sha string, pass bool) {
+	key := pullKey(repo, n)
+	if !pass {
+		delete(r.passed[key], sha)
+		return
+	}
+	if r.passed == nil {
+		r.passed = map[string]map[string]bool{}
+	}
+	if r.passed[key] == nil {
+		r.passed[key] = map[string]bool{}
+	}
+	r.passed[key][sha] = true
+}
+
+// left takes the pass back from every commit of pull request n the gate
+// passed, other than head: the check is a commit's, and GitHub would merge
+// a pull request whose head came back to such a commit (a force push)
+// before the gate's next round looked at it. A commit whose check cannot
+// be set is tried again next round. Only what this run of the gate passed
+// is known here; Withdraw sees to the head at start.
+func (r *Runner) left(ctx context.Context, repo string, n int, head, why string) error {
+	key := pullKey(repo, n)
+	var errs []error
+	for sha := range r.passed[key] {
+		if sha == head {
+			continue
+		}
+		if _, err := r.GitHub.Report(ctx, repo, sha, Decision{Missing: []string{why}}); err != nil {
+			var limit *RateLimitError
+			if errors.As(err, &limit) {
+				return err
+			}
+			errs = append(errs, fmt.Errorf("take the pass back from %s: %w", short(sha), err))
+			continue
+		}
+		r.Log.Info("took the pass back", "repo", repo, "pr", n, "commit", short(sha), "why", why)
+		delete(r.passed[key], sha)
+	}
+	if len(r.passed[key]) == 0 {
+		delete(r.passed, key)
+	}
+	return errors.Join(errs...)
+}
+
+// closed takes the passes back from the pull requests of repo that are no
+// longer open and did not merge: one that is opened again must be decided
+// on first. A merged one is forgotten.
+func (r *Runner) closed(ctx context.Context, repo string, open []int) error {
+	var errs []error
+	for key := range r.passed {
+		name, num, ok := strings.Cut(key, "#")
+		var n int
+		if _, err := fmt.Sscanf(num, "%d", &n); !ok || err != nil || name != repo {
+			continue
+		}
+		isOpen := false
+		for _, o := range open {
+			isOpen = isOpen || o == n
+		}
+		if isOpen {
+			continue
+		}
+		state, err := r.GitHub.State(ctx, repo, n)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+		case state == StateMerged:
+			delete(r.passed, key)
+		case state == StateClosed:
+			if err := r.left(ctx, repo, n, "", wasClosed); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", key, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // cannotDecide sets the head commit's check back to waiting.
