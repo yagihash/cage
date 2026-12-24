@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -262,13 +261,8 @@ func (r *replayer) changes(ctx context.Context, parent, c string) ([]treeEntry, 
 // jsonSize is the length of s as a request's JSON writes it: control
 // characters take six bytes each.
 func jsonSize(s string) (int, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(s); err != nil {
-		return 0, err
-	}
-	return buf.Len(), nil
+	b, err := encode(s)
+	return len(b), err
 }
 
 // blob creates the blob of path and checks that GitHub made it as want.

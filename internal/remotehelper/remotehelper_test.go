@@ -546,6 +546,23 @@ func TestPushSendsTextInTheTree(t *testing.T) {
 	}
 }
 
+// The bounds on a tree's request count its content as it is sent: < > & are
+// one byte each, not six.
+func TestATreesContentIsSentAsLongAsItIsCounted(t *testing.T) {
+	text := strings.Repeat("<&>", 1000)
+	size, err := jsonSize(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := encode(map[string]any{"tree": []treeEntry{{Path: "a", Mode: "100644", Type: "blob", Content: &text}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > size+200 {
+		t.Errorf("the request has %d bytes for content counted as %d", len(b), size)
+	}
+}
+
 // If GitHub wrote the content otherwise than it was sent, the files are
 // sent again one by one, and the push still makes the same tree.
 func TestPushFallsBackToBlobs(t *testing.T) {
