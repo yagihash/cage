@@ -728,3 +728,48 @@ func TestDependsOnSpellings(t *testing.T) {
 		t.Errorf("unreadable = %q, want %q", bad, want)
 	}
 }
+
+// The user's Mac does not tell the case of a file's name: a key place is
+// one in any case, the project's own too. What lets a file off (added at
+// an existing-only place, not code) holds only as written.
+func TestKeyPlacesInAnotherCase(t *testing.T) {
+	const project = "package cage.project\n\nkey_paths := {\"docs/ADR/**\", \"x/[!A]*\"}\nkey_paths_existing := {\"decisions/**\"}\n" +
+		"not_code := {\"docs/**\"}\nmax_code_lines := 10\n"
+	for _, c := range []struct {
+		mode, file, status string
+		user               bool
+	}{
+		{UserReviewAll, "CLAUDE.md", "added", true},
+		{UserReviewAll, "claude.md", "added", true},
+		{UserReviewAll, ".Claude/settings.json", "added", true},
+		{UserReviewAll, ".GitHub", "added", true},
+		{UserReviewAll, ".github/wor\u212aflows/ci.yml", "added", true},
+		{UserReviewAll, "docs/claude.md", "added", false},
+		{UserReviewGuards, ".github/GHMINT/cage-developer.rego", "added", true},
+		{UserReviewGuards, ".github/worKflowS/CI.yml", "modified", true},
+		{UserReviewGuards, ".github/workflow\u017f/ci.yml", "modified", true},
+		{UserReviewGuards, "claude.md", "added", false},
+		{UserReviewAll, "docs/adr/1.md", "added", true},
+		// Folded, this pattern leaves out a file that it names as written.
+		{UserReviewAll, "x/apple", "added", true},
+		{UserReviewAll, "decisions/1.md", "added", false},
+		{UserReviewAll, "decisions/1.md", "modified", true},
+		{UserReviewAll, "Decisions/1.md", "added", true},
+		{UserReviewAll, "Decisions/1.md", "removed", true},
+	} {
+		g, err := New(context.Background(), Who{User: user, Reviewer: reviewer}, &policy.Module{Name: "p.rego", Source: project}, WithUserReview(c.mode, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pr := ready()
+		pr.Files, pr.Changes, pr.ChangedFiles = []string{c.file}, []FileChange{{Path: c.file, Status: c.status}}, 1
+		if d := decide(t, g, pr); d.NeedsUser != c.user || d.Pass == c.user {
+			t.Errorf("%s: %s %s: needs_user %v pass %v (%v), want needs_user %v", c.mode, c.status, c.file, d.NeedsUser, d.Pass, d.Missing, c.user)
+		}
+	}
+	pr := ready()
+	pr.Files, pr.Changes, pr.ChangedFiles = []string{"DOCS/a.go"}, []FileChange{{Path: "DOCS/a.go", Status: "added", Additions: 11}}, 1
+	if d := decide(t, newGate(t, &policy.Module{Name: "p.rego", Source: project}), pr); d.Pass {
+		t.Error("not_code let off a file in another case")
+	}
+}
