@@ -101,7 +101,7 @@ func goodRoutes() map[string]string {
 		}),
 		"repos/o/r/contents/.github/ghmint/cage-developer.rego": ghmintPolicy("a-dev", "dev", `{"contents": "write", "checks": "read"}`),
 		"repos/o/r/contents/.github/ghmint/cage-reviewer.rego":  ghmintPolicy("a-review", "review", `{"pull_requests": "write"}`),
-		"repos/o/r/contents/.github/ghmint/cage-gate.rego":      ghmintPolicy("a-gate", "gate", `{"checks": "write"}`),
+		"repos/o/r/contents/.github/ghmint/cage-gate.rego":      ghmintPolicy("a-gate", "gate", `{"checks": "write", "actions": "read"}`),
 		"apps/a-dev":    js(map[string]any{"id": 1, "slug": "a-dev"}),
 		"apps/a-review": js(map[string]any{"id": 2, "slug": "a-review"}),
 		"apps/a-gate":   js(map[string]any{"id": 3, "slug": "a-gate"}),
@@ -182,6 +182,9 @@ func TestCheckFindings(t *testing.T) {
 		{"another App", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = ghmintPolicy("other", "gate", `{"checks": "write"}`)
 		}, nil, "ghmint-cage-gate", Fails, `its app is "other"`},
+		{"the gate may not read Actions", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = ghmintPolicy("a-gate", "gate", `{"checks": "write"}`)
+		}, nil, "ghmint-cage-gate", Fails, "actions: read"},
 		{"not for this machine's role", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = ghmintPolicy("a-gate", "dev", `{"checks": "write"}`)
 		}, nil, "ghmint-cage-gate", Fails, "does not allow"},

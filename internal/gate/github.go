@@ -39,6 +39,12 @@ type GitHub struct {
 	CIApp string
 	// CICheck is the name of that check (ci-ok).
 	CICheck string
+	// CIWorkflow is the workflow whose job the CI check must be (a glob,
+	// as CIWorkflowGlob matches it). With it, PullRequest counts a check
+	// only when it is a job of a run of that workflow, made by a
+	// pull_request event of the pull request itself (ciJobs): the token
+	// must read Actions. Empty: any check of CIApp named CICheck counts.
+	CIWorkflow string
 	// Log gets the things worth a line (slog.Default when nil).
 	Log *slog.Logger
 
@@ -483,7 +489,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		login := strings.ToLower(r.User.Login)
 		pr.PlusOnes[login] = append(pr.PlusOnes[login], r.ID)
 	}
-	if pr.CIOK, err = g.ciPassed(ctx, repo, pr.HeadSHA); err != nil {
+	if pr.CIOK, err = g.ciPassed(ctx, repo, pr); err != nil {
 		return PullRequest{}, err
 	}
 	again, err := g.pull(ctx, repo, n)
@@ -555,17 +561,33 @@ func (g *GitHub) CheckRuns(ctx context.Context, repo, sha, name string) ([]Check
 	return g.checkRuns(ctx, repo, sha, name)
 }
 
-// ciPassed reports whether the CI App's check passed on sha: there is one,
-// and every latest run of it (one per workflow run) succeeded.
-func (g *GitHub) ciPassed(ctx context.Context, repo, sha string) (bool, error) {
-	runs, err := g.checkRuns(ctx, repo, sha, g.CICheck)
+// ciPassed reports whether the CI App's check passed on pr's head: there is
+// one, and every latest run of it (one per workflow run) succeeded. With
+// CIWorkflow, a check run that is not a job of the pull request's own CI
+// run is not the CI check at all (ciJobs).
+func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (bool, error) {
+	runs, err := g.checkRuns(ctx, repo, pr.HeadSHA, g.CICheck)
 	if err != nil {
 		return false, err
 	}
+	var jobs map[int64]bool
 	seen := false
 	for _, r := range runs {
 		if r.App.Slug != g.CIApp {
 			continue
+		}
+		if g.CIWorkflow != "" {
+			// Read only when a check is there: most rounds of a pull
+			// request whose CI has not ended cost no more than before.
+			if jobs == nil {
+				if jobs, err = g.ciJobs(ctx, repo, pr); err != nil {
+					return false, err
+				}
+			}
+			if !jobs[r.ID] {
+				g.logger().Warn("a check with the CI check's name is not a job of the pull request's CI workflow run: it does not count", "repo", repo, "pr", pr.Number, "sha", pr.HeadSHA, "check_run", r.ID)
+				continue
+			}
 		}
 		seen = true
 		if r.Status != "completed" || r.Conclusion != "success" {
@@ -573,6 +595,90 @@ func (g *GitHub) ciPassed(ctx context.Context, repo, sha string) (bool, error) {
 		}
 	}
 	return seen, nil
+}
+
+// ciJobs are the ids of the jobs named CICheck in the runs of the CI
+// workflow that a pull_request event of pr made on its head. A job's id is
+// its check run's id.
+//
+// The name and the App of a check run say little: any workflow run's token
+// with checks: write makes a check run of any name on any commit of the
+// repository, and it is github-actions's. So does a job named CICheck in
+// another workflow, or in a run that another event made (a push of a
+// branch, whose workflow file is that branch's). Only a job of a run can
+// be listed here, and the run tells its workflow, its event and its pull
+// request.
+func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[int64]bool, error) {
+	workflow, err := CIWorkflowGlob(g.CIWorkflow)
+	if err != nil {
+		return nil, err
+	}
+	var got struct {
+		TotalCount int `json:"total_count"`
+		Runs       []struct {
+			ID           int64  `json:"id"`
+			Path         string `json:"path"`
+			Event        string `json:"event"`
+			HeadSHA      string `json:"head_sha"`
+			HeadBranch   string `json:"head_branch"`
+			PullRequests []struct {
+				Number int `json:"number"`
+			} `json:"pull_requests"`
+			HeadRepository struct {
+				FullName string `json:"full_name"`
+			} `json:"head_repository"`
+		} `json:"workflow_runs"`
+	}
+	path := "/repos/" + repo + "/actions/runs?event=pull_request&per_page=100&head_sha=" + url.QueryEscape(pr.HeadSHA)
+	if err := g.do(ctx, repo, http.MethodGet, path, nil, &got); err != nil {
+		return nil, fmt.Errorf("read the workflow runs of %s (the gate's token needs actions: read): %w", pr.HeadSHA, err)
+	}
+	if got.TotalCount > len(got.Runs) {
+		return nil, fmt.Errorf("%s has %d workflow runs of pull_request events: more than one page", pr.HeadSHA, got.TotalCount)
+	}
+	fork := !strings.EqualFold(pr.HeadRepo, repo)
+	jobs := map[int64]bool{}
+	for _, r := range got.Runs {
+		// A run's path may end in @ref (a reusable or dynamic workflow).
+		p, _, _ := strings.Cut(r.Path, "@")
+		if r.Event != "pull_request" || r.HeadSHA != pr.HeadSHA || !workflow.Match(p) {
+			continue
+		}
+		// The run is of this pull request, not of another one with the
+		// same head (whose base, and so whose workflow file, may differ).
+		// GitHub lists no pull request for a run of a fork's: the head's
+		// repository and branch tell it then.
+		mine := false
+		if fork {
+			mine = pr.HeadRepo != "" && strings.EqualFold(r.HeadRepository.FullName, pr.HeadRepo) && r.HeadBranch == pr.HeadRef
+		} else {
+			for _, of := range r.PullRequests {
+				mine = mine || of.Number == pr.Number
+			}
+		}
+		if !mine {
+			continue
+		}
+		var list struct {
+			TotalCount int `json:"total_count"`
+			Jobs       []struct {
+				ID   int64  `json:"id"`
+				Name string `json:"name"`
+			} `json:"jobs"`
+		}
+		if err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(r.ID, 10)+"/jobs?filter=latest&per_page=100", nil, &list); err != nil {
+			return nil, fmt.Errorf("read the jobs of workflow run %d (the gate's token needs actions: read): %w", r.ID, err)
+		}
+		if list.TotalCount > len(list.Jobs) {
+			return nil, fmt.Errorf("workflow run %d has %d jobs: more than one page", r.ID, list.TotalCount)
+		}
+		for _, j := range list.Jobs {
+			if j.Name == g.CICheck {
+				jobs[j.ID] = true
+			}
+		}
+	}
+	return jobs, nil
 }
 
 // Passed reports whether the gate's latest check on sha has passed.

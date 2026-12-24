@@ -234,7 +234,8 @@ const (
 	// tagpr's release pull request.
 	UserReviewGuards = "guards"
 	// DefaultCIWorkflow is the CI workflow when gate.ci_workflow names none:
-	// the one the guards mode guards, and whose runs dispatch waits for.
+	// the one whose job the CI check must be, the one the guards mode
+	// guards, and whose runs dispatch waits for.
 	DefaultCIWorkflow = ".github/workflows/ci.yml"
 )
 
@@ -244,9 +245,6 @@ func ValidateUserReview(mode, ciWorkflow string) error {
 	case "", UserReviewAll, UserReviewGuards:
 	default:
 		return fmt.Errorf("user_review %q must be %q or %q", mode, UserReviewAll, UserReviewGuards)
-	}
-	if ciWorkflow != "" && mode != UserReviewGuards {
-		return errors.New("ci_workflow needs user_review: guards")
 	}
 	// The value is a glob matched against the paths GitHub lists: a form
 	// that never matches one would switch the guard off.

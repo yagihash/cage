@@ -281,7 +281,7 @@ func TestEveryCIRunMustPass(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"check_runs": c.runs})
 		}))
 		g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"}
-		got, err := g.ciPassed(context.Background(), repo, head)
+		got, err := g.ciPassed(context.Background(), repo, PullRequest{HeadSHA: head})
 		srv.Close()
 		if err != nil || got != c.want {
 			t.Errorf("%s: %v, %v; want %v", name, got, err, c.want)

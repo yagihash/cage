@@ -48,8 +48,9 @@ type Config struct {
 	Stops []StopCommand `yaml:"stops,omitempty"`
 	// UserReview is "all" (the default) or "guards": see UserReviewGuards.
 	UserReview string `yaml:"user_review,omitempty"`
-	// CIWorkflow is the CI workflow the guards mode asks the user for; empty
-	// means DefaultCIWorkflow.
+	// CIWorkflow is the CI workflow: the CI check counts only as a job of
+	// its run for the pull request, and the guards mode asks the user for
+	// a change to it; empty means DefaultCIWorkflow.
 	CIWorkflow string `yaml:"ci_workflow,omitempty"`
 
 	interval time.Duration

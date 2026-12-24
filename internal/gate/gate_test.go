@@ -595,7 +595,7 @@ func TestValidateUserReview(t *testing.T) {
 		ok       bool
 	}{
 		{"", "", true}, {"all", "", true}, {"guards", "", true}, {"guards", ".github/workflows/test.yml", true},
-		{"some", "", false}, {"all", ".github/workflows/ci.yml", false}, {"guards", "/ci.yml", false}, {"guards", "./ci.yml", false}, {"guards", ".github/ci/", false},
+		{"all", ".github/workflows/ci.yml", true}, {"some", "", false}, {"guards", "/ci.yml", false}, {"guards", "./ci.yml", false}, {"guards", ".github/ci/", false},
 	} {
 		if err := ValidateUserReview(c.mode, c.ci); (err == nil) != c.ok {
 			t.Errorf("%q %q: %v", c.mode, c.ci, err)
