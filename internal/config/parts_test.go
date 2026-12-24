@@ -74,14 +74,14 @@ func TestWriteParts(t *testing.T) {
 		t.Errorf("proxy = %+v", p)
 	}
 
-	for _, tt := range []struct{ path, model, effort, worktree, b string }{
-		{ps.Developer, "m-dev", "high", "dev", "dev"}, {ps.Reviewer, "m-review", "", "review", "project"},
+	for _, tt := range []struct{ path, model, effort, cacheTTL, worktree, b string }{
+		{ps.Developer, "m-dev", "high", "", "dev", "dev"}, {ps.Reviewer, "m-review", "", "5m", "review", "project"},
 	} {
 		a, err := agent.LoadConfig(tt.path)
 		if err != nil {
 			t.Fatalf("agent: %v", err)
 		}
-		if a.Proxy != ps.Proxy || a.Model != tt.model || a.Effort != tt.effort || a.Claude != filepath.Join(home, "bin", "claude") ||
+		if a.Proxy != ps.Proxy || a.Model != tt.model || a.Effort != tt.effort || a.CacheTTL != tt.cacheTTL || a.Claude != filepath.Join(home, "bin", "claude") ||
 			a.DataDir != l.Base || a.Worktree != filepath.Join(l.Worktrees(), tt.worktree) ||
 			a.Tasks.Repository != "yagihash/rivus" || a.Tasks.Base != base ||
 			strings.Join(a.AllowRead, " ") != strings.Join([]string{filepath.Join(base, ".git", "objects"),
@@ -249,7 +249,7 @@ func TestWritePartsWithAPlanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := agent.LoadConfig(ps.Planner)
-	if err != nil || a.Model != "m-plan" || a.Effort != "low" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" || len(a.Env) != 0 || !a.TaskLookup {
+	if err != nil || a.Model != "m-plan" || a.Effort != "low" || a.CacheTTL != "" || a.Worktree != filepath.Join(l.Worktrees(), PlannerRole) || a.Tasks.Repository != "" || len(a.Env) != 0 || !a.TaskLookup {
 		t.Errorf("planner = %+v, %v", a, err)
 	}
 	// The planner reads the tasks through its proxy; no other role does.

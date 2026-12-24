@@ -208,6 +208,13 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		if role == DeveloperRole {
 			c.DefaultSkills = DeveloperSkills
 		}
+		if role == ReviewerRole {
+			// A review is one session that is not resumed and seldom waits
+			// 5 minutes between calls: the dearer 1h cache writes are not
+			// earned back. A developer waits for tests and is resumed after
+			// CI, and keeps claude's default.
+			c.CacheTTL = "5m"
+		}
 		return c
 	}
 	reviewCfg := review.Config{
