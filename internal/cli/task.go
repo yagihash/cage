@@ -16,11 +16,13 @@ import (
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/project"
 	"github.com/yagihash/cage/internal/state"
 )
 
-// taskBase is the branch a task's branch is cut from.
-const taskBase = "main"
+// taskBase is the branch a task's branch is cut from: cage project check
+// holds only when it is the repository's default branch.
+const taskBase = project.BaseBranch
 
 // cloneArgs make the clone share the base clone's objects. A
 // variable for tests: the sandbox's rules refuse a base clone in a temp
