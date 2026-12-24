@@ -274,7 +274,7 @@ func TestAgentCleanMovesTheTask(t *testing.T) {
 	names, _ = c.TaskNames()
 	merged, closed, open := names[0], names[1], names[2]
 	pulls := pullsFake{
-		"o:cage/" + merged: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`,
+		"o:cage/" + merged: `[{"state":"closed","merged_at":"2026-01-01T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`,
 		"o:cage/" + closed: `[{"state":"closed"}]`,
 		"o:cage/" + open:   `[{"state":"open"}]`,
 	}

@@ -34,6 +34,11 @@ type Target struct {
 	// Head so far; else 0. Each reading of a head is a target of its own, with
 	// its own tries.
 	Reread int
+	// Reviews is how many reviews of the reviewer's the pull request had. A
+	// target that got one is another target if it waits again (the user
+	// answered, or the review was dismissed): Watcher.Attempts counts the
+	// runs that leave none.
+	Reviews int
 	// BaseChanges is how many times the pull request's base was changed
 	// (gate.PullRequest): a head whose base changed is a target of its
 	// own, with its own tries, since what it would merge is another diff.
@@ -57,7 +62,7 @@ type Target struct {
 	SameBase bool
 	// Replies is, with Reread, the developer's comments that ask for it
 	// (Progress.Replies), oldest first, each starting with RereviewMarker,
-	// split by a line of three dashes.
+	// split by a line of three dashes, and bounded (joinReplies).
 	Replies string
 }
 
@@ -304,9 +309,10 @@ func (w *Watcher) round(ctx context.Context) error {
 			}
 			if progress.Rereview {
 				key.Reread = changesOn(pr, w.Reviewer)
-				current[key] = true
-				t = key
 			}
+			key.Reviews = reviewsOf(pr, w.Reviewer)
+			current[key] = true
+			t = key
 			stopAfter := w.StopAfter
 			if stopAfter == 0 {
 				stopAfter = 3
@@ -397,10 +403,10 @@ func (w *Watcher) round(ctx context.Context) error {
 			if w.held() {
 				continue
 			}
-			t.Previous, t.HasPrevious = PreviousOf(pr, w.Reviewer)
+			t.Previous, t.HasPrevious = previousFor(pr, w.Reviewer, w.User)
 			t.Base, t.HeadRewrites = pr.Base, pr.HeadRewrites
 			if progress.Rereview {
-				t.Replies = strings.Join(progress.Replies, "\n\n---\n\n")
+				t.Replies = joinReplies(progress.Replies)
 			}
 			w.mu.Lock()
 			w.running[pull] = true
@@ -556,6 +562,43 @@ func changesOn(pr gate.PullRequest, reviewer string) int {
 		}
 	}
 	return n
+}
+
+// reviewsOf is the number of the reviewer's reviews in pr's timeline, in any
+// state.
+func reviewsOf(pr gate.PullRequest, reviewer string) int {
+	n := 0
+	for _, t := range pr.Talk {
+		if strings.EqualFold(t.Login, reviewer) && t.State != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// maxQuoted is how many bytes of others' text one task takes at most:
+// the developer writes as many comments as it likes, and a task that
+// outgrows what the reviewer can read would keep it from starting.
+const maxQuoted = 200000
+
+// joinReplies joins the developer's comments, oldest first. Past maxQuoted
+// the oldest are left out, and the text says so.
+func joinReplies(replies []string) string {
+	const sep = "\n\n---\n\n"
+	from, size := len(replies), 0
+	for from > 0 && size+len(sep)+len(replies[from-1]) <= maxQuoted {
+		from--
+		size += len(sep) + len(replies[from])
+	}
+	if from == 0 {
+		return strings.Join(replies, sep)
+	}
+	kept := replies[from:]
+	if len(kept) == 0 { // the last one alone is too long
+		from--
+		kept = []string{strings.ToValidUTF8(replies[from][:maxQuoted], "") + "\n(cut here: too long)"}
+	}
+	return strings.Join(append([]string{fmt.Sprintf("(%d earlier comments left out: too long)", from)}, kept...), sep)
 }
 
 // waitForRoom returns when fewer than parallel reviewers run, or false when

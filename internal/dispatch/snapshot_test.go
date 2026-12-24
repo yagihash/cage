@@ -110,7 +110,7 @@ func TestSnapshotOfAnEndedTask(t *testing.T) {
 	testenv.NeedsPorts(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("state") == "all" {
-			w.Write([]byte(`[{"state":"closed","merged_at":"2026-01-01T00:00:00Z"}]`))
+			w.Write([]byte(`[{"state":"closed","merged_at":"2026-01-01T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`))
 			return
 		}
 		w.Write([]byte(`[]`))
@@ -131,7 +131,7 @@ func TestSnapshotOfAnEndedTask(t *testing.T) {
 // one merged.
 func TestSnapshotOfAStackWhoseBaseEnded(t *testing.T) {
 	testenv.NeedsPorts(t)
-	below := `[{"state":"closed","merged_at":"2026-12-04T00:00:00Z"}]`
+	below := `[{"state":"closed","merged_at":"2026-12-04T00:00:00Z","base":{"ref":"main","repo":{"default_branch":"main"}}}]`
 	r := newRig(t, 2)
 	n := r.add(t, state.PROpen)
 	b1, b2 := agent.StackBranch(n, 1), agent.StackBranch(n, 2)
