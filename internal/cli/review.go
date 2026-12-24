@@ -175,7 +175,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err := checkOut(ctx, ac.TaskWorktree(name), t, tok); err != nil {
 				return false, err
 			}
-			t.SameBase = sameBase(ctx, gh, t, log)
+			if t.SameBase = sameBase(ctx, gh, t, log); !t.SameBase {
+				t.Since = since(ctx, gh, t, log)
+			}
 			logPath, err := launchReviewer(ctx, self, cfg, name, string(prompt), cfg.Task(t, blocking), t, env)
 			if err != nil {
 				return true, err
@@ -368,8 +370,7 @@ type mergeBaser interface {
 // previous verdict have the same merge base with the pull request's base
 // branch, as GitHub tells it (not the worktree's git, which the agent can
 // write). Only then may a later review read the diff between the two
-// commits alone. What cannot be read is not the same: the review is then
-// of the whole pull request, which is never wrong.
+// commits alone. What cannot be read is not the same.
 func sameBase(ctx context.Context, gh mergeBaser, t review.Target, log *slog.Logger) bool {
 	if !t.HasPrevious || t.Base == "" || t.Previous.CommitID == "" {
 		return false
@@ -384,8 +385,31 @@ func sameBase(ctx context.Context, gh mergeBaser, t review.Target, log *slog.Log
 			return was == is
 		}
 	}
-	log.Warn("cannot tell whether the merge base moved since the previous review: all of the pull request is reviewed", "pr", t.String(), "err", err)
+	log.Warn("cannot tell whether the merge base moved since the previous review", "pr", t.String(), "err", err)
 	return false
+}
+
+// changer reads what a commit changes against a branch (gate.GitHub).
+type changer interface {
+	Changes(ctx context.Context, repo, base, commit string) (map[string]string, error)
+}
+
+// since compares what t's pull request changes with what it changed on the
+// commit of the reviewer's previous verdict, as GitHub tells it. Nil when
+// that cannot be told: the review is then of the whole pull request.
+func since(ctx context.Context, gh changer, t review.Target, log *slog.Logger) *review.Since {
+	if !t.HasPrevious || t.Base == "" || t.Previous.CommitID == "" {
+		return nil
+	}
+	was, err := gh.Changes(ctx, t.Repo, t.Base, t.Previous.CommitID)
+	if err == nil {
+		var is map[string]string
+		if is, err = gh.Changes(ctx, t.Repo, t.Base, t.Head); err == nil {
+			return review.SinceOf(was, is)
+		}
+	}
+	log.Warn("cannot tell what changed in the pull request since the previous review: all of it is reviewed", "pr", t.String(), "err", err)
+	return nil
 }
 
 // handOver is the watcher's HandOver: a comment that hands the pull

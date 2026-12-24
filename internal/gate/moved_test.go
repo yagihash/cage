@@ -46,35 +46,27 @@ func ranAt(run map[string]any, at string) map[string]any {
 	return run
 }
 
-// CI from before a change of the base counts, as nothing runs it again. A run
-// that may be another pull request's does not, and the check says why it
-// waits.
-func TestCIOfAnotherPullRequestDoesNotCount(t *testing.T) {
+// CI from before a change of the base counts, and so does a run that may be
+// of another pull request of the branch: nothing runs it again. A run of
+// another branch does not.
+func TestCIOfTheBranchCounts(t *testing.T) {
 	const ci = DefaultCIWorkflow
 	changed := []map[string]any{{"event": "base_ref_changed", "created_at": "2026-12-01T10:00:00Z"}}
-	other := func(closed any) []map[string]any {
-		return []map[string]any{{"number": 7, "created_at": "2026-12-01T07:00:00Z"}, {"number": 8, "created_at": "2026-12-01T09:00:00Z", "closed_at": closed}}
-	}
 	early, late := ranAt(ciRun(500, ci, "pull_request", 7), "2026-12-01T09:30:00Z"), ranAt(ciRun(501, ci, "pull_request", 7), "2026-12-01T10:00:02Z")
 	otherBranch := ranAt(ciRun(500, ci, "pull_request", 7), "2026-12-01T09:30:00Z")
 	otherBranch["head_branch"] = "cage/y"
 	for name, c := range map[string]struct {
-		events, pulls, runs []map[string]any
-		checks              []map[string]any
-		ok                  bool
-		why                 string
+		events, runs []map[string]any
+		checks       []map[string]any
+		ok           bool
 	}{
-		"no change of the base":                    {nil, nil, []map[string]any{early}, nil, true, ""},
-		"it ran before the change":                 {changed, nil, []map[string]any{early}, nil, true, ""},
-		"it ran after the change":                  {changed, nil, []map[string]any{late}, nil, true, ""},
-		"it failed before, and passed after":       {changed, nil, []map[string]any{early, late}, []map[string]any{ciCheckRun(500, "failure"), ciCheckRun(501, "success")}, false, ""},
-		"it passed before, and failed after":       {changed, nil, []map[string]any{early, late}, []map[string]any{ciCheckRun(500, "success"), ciCheckRun(501, "failure")}, false, ""},
-		"another open pull request of the branch":  {nil, other(nil), []map[string]any{early}, nil, false, "may be of #8, which has the same branch and may have another base: close #8 and push"},
-		"another, closed since":                    {nil, other("2026-12-01T09:40:00Z"), []map[string]any{early}, nil, false, "may be of #8, which has the same branch and may have another base: push"},
-		"another, closed just before the run":      {nil, other("2026-12-01T09:29:58Z"), []map[string]any{early}, nil, false, "may be of #8"},
-		"another, closed long before the run":      {nil, other("2026-12-01T09:10:00Z"), []map[string]any{early}, nil, true, ""},
-		"another, opened after the run":            {nil, other(nil), []map[string]any{ranAt(ciRun(500, ci, "pull_request", 8, 7), "2026-12-01T08:00:00Z")}, nil, true, ""},
-		"a run of another branch at the same head": {nil, nil, []map[string]any{otherBranch}, nil, false, ""},
+		"no change of the base":                    {nil, []map[string]any{early}, nil, true},
+		"it ran before the change":                 {changed, []map[string]any{early}, nil, true},
+		"it ran after the change":                  {changed, []map[string]any{late}, nil, true},
+		"it failed before, and passed after":       {changed, []map[string]any{early, late}, []map[string]any{ciCheckRun(500, "failure"), ciCheckRun(501, "success")}, false},
+		"it passed before, and failed after":       {changed, []map[string]any{early, late}, []map[string]any{ciCheckRun(500, "success"), ciCheckRun(501, "failure")}, false},
+		"another pull request of the branch":       {nil, []map[string]any{ranAt(ciRun(500, ci, "pull_request", 8, 7), "2026-12-01T08:00:00Z")}, nil, true},
+		"a run of another branch at the same head": {nil, []map[string]any{otherBranch}, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &ciFake{headRepo: "o/r", headRef: "cage/x", checks: c.checks, runs: c.runs, jobs: map[string][]map[string]any{}}
@@ -84,17 +76,13 @@ func TestCIOfAnotherPullRequestDoesNotCount(t *testing.T) {
 					f.checks = append(f.checks, ciCheckRun(r["id"].(int), "success"))
 				}
 			}
-			g := with(t, f, map[string]any{"/repos/o/r/issues/7/timeline": c.events, "/repos/o/r/pulls": c.pulls})
+			g := with(t, f, map[string]any{"/repos/o/r/issues/7/timeline": c.events})
 			pr, err := g.PullRequest(context.Background(), repo, 7)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pr.CIOK != c.ok || (c.why == "") != (pr.OldCI == "") || !strings.Contains(pr.OldCI, c.why) {
-				t.Errorf("CIOK = %v, OldCI = %q; want %v, %q", pr.CIOK, pr.OldCI, c.ok, c.why)
-			}
-			d := decide(t, newGate(t, nil), pr)
-			if c.why != "" && !slices.Contains(d.Missing, pr.OldCI) {
-				t.Errorf("the check does not say why: %q", d.Missing)
+			if pr.CIOK != c.ok {
+				t.Errorf("CIOK = %v, want %v", pr.CIOK, c.ok)
 			}
 		})
 	}

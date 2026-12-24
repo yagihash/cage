@@ -207,6 +207,12 @@ func (c Config) Task(t Target, blocking []gate.LineComment) string {
 		// first time.
 		task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was made before the base branch of the pull request was changed to %s: it was of what the pull request would have merged into its earlier base, and counts for nothing now, also if the head commit is the same. What the pull request merges may now hold commits you never read. Review all of the pull request again, as on a first review (with the command above), and check whether the blocking findings below are fixed.",
 			t.Previous.State, t.Base)
+	case !t.SameBase && t.Since != nil:
+		// What each commit changes against the base is compared, file by
+		// file: a change of the base's that the branch dropped is then a
+		// change of the pull request's own, and its file is listed.
+		task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was on %s. Since then the branch took in its base branch or was rebuilt, so the diff from that commit to the head is not what changed in the pull request: do not go by it. cage compared what the pull request changes against its base then and now, file by file. %s Look only at whether the blocking findings below are fixed, and at the files listed as changed, if any: read all that the pull request changes in them (with the command above), as on a first review, for a change of the base's that it drops too. Do not review the rest of the pull request again, also where the prompt says to review the whole of it after the branch took in its base: anything new there is a follow-up, not a blocking finding.",
+			t.Previous.State, t.Previous.CommitID, t.Since.text())
 	case !t.SameBase:
 		// The diff between the two commits is not what changed in the
 		// pull request: after a merge of the base branch into it, a

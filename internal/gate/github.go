@@ -133,9 +133,10 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 	if err != nil {
 		return err
 	}
+	diff, isDiff := out.(*diffText)
 	key := method + " " + req.URL.String()
 	var prev cached
-	if method == http.MethodGet && useCache {
+	if method == http.MethodGet && useCache && !isDiff {
 		g.mu.Lock()
 		prev = g.etags[key]
 		g.mu.Unlock()
@@ -145,6 +146,9 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if isDiff {
+		req.Header.Set("Accept", "application/vnd.github.diff")
+	}
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -172,7 +176,7 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 	}
 	if resp.StatusCode == http.StatusNotModified && prev.etag != "" {
 		b = prev.body
-	} else if resp.StatusCode/100 == 2 && method == http.MethodGet {
+	} else if resp.StatusCode/100 == 2 && method == http.MethodGet && !isDiff { // a diff is large, and read once
 		if et := resp.Header.Get("ETag"); et != "" {
 			g.mu.Lock()
 			if g.etags == nil {
@@ -212,6 +216,10 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 		return &StatusError{Code: resp.StatusCode, text: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, msg)}
 	}
 	if out == nil {
+		return nil
+	}
+	if isDiff {
+		*diff = diffText(b)
 		return nil
 	}
 	if err := json.Unmarshal(b, out); err != nil {
@@ -709,7 +717,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		login := strings.ToLower(r.User.Login)
 		pr.PlusOnes[login] = append(pr.PlusOnes[login], r.ID)
 	}
-	if pr.CIOK, pr.OldCI, err = g.ciPassed(ctx, repo, pr); err != nil {
+	if pr.CIOK, err = g.ciPassed(ctx, repo, pr); err != nil {
 		return PullRequest{}, err
 	}
 	again, err := g.pull(ctx, repo, n)
@@ -784,14 +792,13 @@ func (g *GitHub) CheckRuns(ctx context.Context, repo, sha, name string) ([]Check
 // ciPassed reports whether the CI App's check passed on pr's head: there is
 // one, and every latest run of it (one per workflow run) succeeded. With
 // CIWorkflow, a check run that is not a job of the pull request's own CI
-// run is not the CI check at all (ciJobs). When no check counts, old says why
-// one that is there does not, if it is one of the pull request's CI.
-func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (ok bool, old string, err error) {
+// run is not the CI check at all (ciJobs).
+func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (bool, error) {
 	runs, err := g.checkRuns(ctx, repo, pr.HeadSHA, g.CICheck)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
-	var jobs map[int64]string
+	var jobs map[int64]bool
 	seen := false
 	for _, r := range runs {
 		if r.App.Slug != g.CIApp {
@@ -802,28 +809,20 @@ func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (ok 
 			// request whose CI has not ended cost no more than before.
 			if jobs == nil {
 				if jobs, err = g.ciJobs(ctx, repo, pr); err != nil {
-					return false, "", err
+					return false, err
 				}
 			}
-			why, known := jobs[r.ID]
-			if why != "" {
-				old = why
-				continue
-			}
-			if !known {
+			if !jobs[r.ID] {
 				g.logger().Warn("a check with the CI check's name is not a job of the pull request's CI workflow run: it does not count", "repo", repo, "pr", pr.Number, "sha", pr.HeadSHA, "check_run", r.ID)
 				continue
 			}
 		}
 		seen = true
 		if r.Status != "completed" || r.Conclusion != "success" {
-			return false, "", nil
+			return false, nil
 		}
 	}
-	if seen {
-		old = ""
-	}
-	return seen, old, nil
+	return seen, nil
 }
 
 // ciJobs are the ids of the jobs named CICheck in the runs of the CI
@@ -842,8 +841,13 @@ func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (ok 
 // and counts after the base is changed too: a change of the base starts no
 // CI, and the pull request above in a stack would wait for a push. So the
 // merge into the new base may be untested, as it is when the base moves on.
-// The value of a job is why its run does not count, or "" when it does.
-func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[int64]string, error) {
+//
+// GitHub does not say which pull request's event made a run: it lists the
+// open pull requests with its head. So a run of another pull request of the
+// same branch, open then or closed just before, counts too, whatever its
+// base was: as above, or a branch opened again as a new pull request would
+// wait for a push.
+func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[int64]bool, error) {
 	workflow, err := CIWorkflowGlob(g.CIWorkflow)
 	if err != nil {
 		return nil, err
@@ -851,12 +855,11 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 	var got struct {
 		TotalCount int `json:"total_count"`
 		Runs       []struct {
-			ID           int64     `json:"id"`
-			Path         string    `json:"path"`
-			Event        string    `json:"event"`
-			HeadSHA      string    `json:"head_sha"`
-			HeadBranch   string    `json:"head_branch"`
-			CreatedAt    time.Time `json:"created_at"`
+			ID           int64  `json:"id"`
+			Path         string `json:"path"`
+			Event        string `json:"event"`
+			HeadSHA      string `json:"head_sha"`
+			HeadBranch   string `json:"head_branch"`
 			PullRequests []struct {
 				Number int `json:"number"`
 			} `json:"pull_requests"`
@@ -873,19 +876,16 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 		return nil, fmt.Errorf("%s has %d workflow runs of pull_request events: more than one page", pr.HeadSHA, got.TotalCount)
 	}
 	fork := !strings.EqualFold(pr.HeadRepo, repo)
-	jobs := map[int64]string{}
-	var others []otherPull
-	read := false
+	jobs := map[int64]bool{}
 	for _, r := range got.Runs {
 		// A run's path may end in @ref (a reusable or dynamic workflow).
 		p, _, _ := strings.Cut(r.Path, "@")
 		if r.Event != "pull_request" || r.HeadSHA != pr.HeadSHA || !workflow.Match(p) {
 			continue
 		}
-		// The run is of this pull request, not of another one with the
-		// same head (whose base, and so whose workflow file, may differ).
-		// GitHub lists no pull request for a run of a fork's: the head's
-		// repository and branch tell it then.
+		// The run is of this pull request's branch, not of another one
+		// with the same head. GitHub lists no pull request for a run of a
+		// fork's: the head's repository and branch tell it then.
 		if r.HeadBranch != pr.HeadRef {
 			continue
 		}
@@ -899,22 +899,6 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 		}
 		if !mine {
 			continue
-		}
-		if !read {
-			if others, err = g.othersOfBranch(ctx, repo, pr); err != nil {
-				return nil, err
-			}
-			read = true
-		}
-		why := ""
-		for _, o := range others {
-			if o.mayHaveMade(r.CreatedAt) {
-				do := "push a commit"
-				if o.ClosedAt == nil {
-					do = fmt.Sprintf("close #%d and push a commit", o.Number)
-				}
-				why = fmt.Sprintf("the CI run may be of #%d, which has the same branch and may have another base: %s", o.Number, do)
-			}
 		}
 		var list struct {
 			TotalCount int `json:"total_count"`
@@ -931,40 +915,11 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 		}
 		for _, j := range list.Jobs {
 			if j.Name == g.CICheck {
-				jobs[j.ID] = why
+				jobs[j.ID] = true
 			}
 		}
 	}
 	return jobs, nil
-}
-
-// otherPull is another pull request with the same head branch.
-type otherPull struct {
-	Number    int        `json:"number"`
-	CreatedAt time.Time  `json:"created_at"`
-	ClosedAt  *time.Time `json:"closed_at"`
-}
-
-// runDelay is how long after its event a workflow run may be made.
-const runDelay = time.Minute
-
-// mayHaveMade reports whether a run made at t may be of an event of o: o was
-// open then, or was closed just before.
-func (o otherPull) mayHaveMade(t time.Time) bool {
-	return !t.Before(o.CreatedAt) && (o.ClosedAt == nil || !t.After(o.ClosedAt.Add(runDelay)))
-}
-
-// othersOfBranch lists the other pull requests, open or closed, from pr's
-// head branch. A run lists the open pull requests with its head, not the one
-// whose event made it, so a run of one of these, against its own base, looks
-// like a run of pr.
-func (g *GitHub) othersOfBranch(ctx context.Context, repo string, pr PullRequest) ([]otherPull, error) {
-	owner, _, _ := strings.Cut(pr.HeadRepo, "/")
-	all, err := list[otherPull](ctx, g, repo, "/repos/"+repo+"/pulls?state=all&head="+url.QueryEscape(owner+":"+pr.HeadRef))
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(all, func(o otherPull) bool { return o.Number == pr.Number }), nil
 }
 
 // Passed reports whether the gate's latest check on sha has passed.
