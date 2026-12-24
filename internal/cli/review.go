@@ -734,7 +734,8 @@ func gaveUp(ctx context.Context, ac agent.Config, t review.Target, dry bool) (bo
 }
 
 // giveUp keeps t's head on its pull request's review row as the head cage
-// review gave up on.
+// review gave up on. A pull request whose worktree could never be made has
+// no row (reviewTask): it gets one, or nobody but the log would be told.
 func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 	s, err := openStore(ac)
 	if err != nil {
@@ -746,7 +747,9 @@ func giveUp(ctx context.Context, ac agent.Config, t review.Target) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%s has no review", t)
+		if k, err = s.Reviews().Add(ctx, t.Repo, t.N); err != nil {
+			return err
+		}
 	}
 	return s.Reviews().SetGaveUp(ctx, k.Name, t.Head)
 }
