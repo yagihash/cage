@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"compress/gzip"
 	"io"
 	"log/slog"
 	"net/http"
@@ -119,5 +120,40 @@ func TestNoteRateLimitIgnores(t *testing.T) {
 	s.noteRateLimit(limitResponse("api.anthropic.com:443", http.StatusTooManyRequests, map[string]string{"Retry-After": "30"}, "rate limit"))
 	if buf.Len() != 0 {
 		t.Errorf("said something: %s", buf.String())
+	}
+}
+
+// gh and git ask for gzip, and the body goes through as GitHub sent it:
+// a secondary rate limit that is said only there is read in a gzip body
+// too, the client still gets the body byte for byte, and a body that only
+// claims to be gzip says nothing.
+func TestNoteSecondaryRateLimitInAGzipBody(t *testing.T) {
+	text := `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`
+	zip := func(s string) string {
+		var b bytes.Buffer
+		zw := gzip.NewWriter(&b)
+		io.WriteString(zw, s)
+		zw.Close()
+		return b.String()
+	}
+	long := zip(text + strings.Repeat(" padding that does not compress well: "+text[20:60], 400))
+	for name, c := range map[string]struct {
+		body string
+		said bool
+	}{
+		"a short body":               {zip(text), true},
+		"a body longer than is read": {long, true},
+		"another refusal":            {zip(`{"message":"Resource not accessible by integration"}`), false},
+		"not gzip at all":            {text, false},
+	} {
+		s, buf, _ := limitServer()
+		resp := limitResponse("api.github.com:443", http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4200", "Content-Encoding": "gzip"}, c.body)
+		s.noteRateLimit(resp)
+		if got := strings.Contains(buf.String(), "secondary "+said); got != c.said {
+			t.Errorf("%s: said = %v, want %v: %s", name, got, c.said, buf.String())
+		}
+		if got, _ := io.ReadAll(resp.Body); string(got) != c.body {
+			t.Errorf("%s: the client got another body than GitHub sent", name)
+		}
 	}
 }

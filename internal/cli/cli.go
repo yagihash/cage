@@ -654,6 +654,11 @@ func newGitHub(ctx context.Context, env Env, cfg proxy.Config) (*proxy.GitHub, e
 			}
 			return cache.Token(ctx, token.Request{Role: role, Repository: repo, Policy: rc.Policy})
 		},
+		Refused: func(role, repo, tok string) {
+			if rc, ok := cfg.Roles[role]; ok {
+				cache.Forget(token.Request{Role: role, Repository: repo, Policy: rc.Policy}, tok)
+			}
+		},
 	}, nil
 }
 

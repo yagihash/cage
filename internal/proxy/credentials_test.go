@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -180,5 +181,62 @@ func TestRepositoriesInPaths(t *testing.T) {
 		if name, isGit := gitRepository(path); name != want.name || isGit != want.isGit {
 			t.Errorf("gitRepository(%q) = %q, %v; want %q, %v", path, name, isGit, want.name, want.isGit)
 		}
+	}
+}
+
+// GitHub's 401 to a request that carried one of cage's tokens says the
+// token is dead: Refused is told which, so that it is not given again. A
+// 401 to a request that got no token, or any other answer, tells nothing.
+func TestARefusedTokenIsReported(t *testing.T) {
+	testenv.NeedsPorts(t)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/dead"):
+			http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+		case strings.HasSuffix(r.URL.Path, "/forbidden"):
+			http.Error(w, "no", http.StatusForbidden)
+		default:
+			io.WriteString(w, "ok")
+		}
+	}))
+	defer upstream.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(upstream.Certificate())
+	var mu sync.Mutex
+	var refused []string
+	f := startProxySetUp(t, nil, Config{Roles: map[string]RoleConfig{"dev": {}}}, func(s *Server) {
+		s.Transport = upstreamFor(upstream.Listener.Addr().String(), pool)
+		s.GitHub = &GitHub{
+			Repositories: []string{"yagihash/cage", "yagihash/cages"},
+			Token:        func(_ context.Context, role, repo string) (string, error) { return "tok-" + role + "-" + repo, nil },
+			Refused: func(role, repo, tok string) {
+				mu.Lock()
+				defer mu.Unlock()
+				refused = append(refused, role+" "+repo+" "+tok)
+			},
+		}
+	})
+	dev := f.as(t, "dev")
+	for url, want := range map[string]int{
+		"https://api.github.com/repos/yagihash/cage/ok":        http.StatusOK,
+		"https://api.github.com/repos/yagihash/cage/forbidden": http.StatusForbidden,
+		"https://api.github.com/repos/someone/else/dead":       http.StatusUnauthorized, // no token went
+		"https://example.com/dead":                             http.StatusUnauthorized, // not GitHub
+		"https://api.github.com/repos/yagihash/cages/dead":     http.StatusUnauthorized,
+	} {
+		resp, err := dev.client().Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s: status %d, want %d", url, resp.StatusCode, want)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"dev yagihash/cages tok-dev-yagihash/cages"}; !slices.Equal(refused, want) {
+		t.Errorf("refused = %q, want %q", refused, want)
 	}
 }
