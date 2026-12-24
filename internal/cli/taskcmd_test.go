@@ -838,6 +838,33 @@ func TestTaskJSONEscapesControls(t *testing.T) {
 	}
 }
 
+// --body is a file: an empty name (an unset variable of the shell) is a
+// mistake, not an empty body.
+func TestAnEmptyBodyPathIsRefused(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	body := filepath.Join(t.TempDir(), "body.md")
+	os.WriteFile(body, []byte("keep me\n"), 0o600)
+	if _, e, code := cageTask(t, dir, "", "add", "t", "--body", body); code != 0 {
+		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"revise", agent.TaskName(1), "--body", ""}, {"revise", agent.TaskName(1), "--title", "u", "--body="}, {"add", "u", "--body", ""}} {
+		if _, e, code := cageTask(t, dir, "", args...); code == 0 || !strings.Contains(e, "--body") {
+			t.Errorf("%q: %d %q", args, code, e)
+		}
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", agent.TaskName(1)); !strings.Contains(out, "title: t\n") || !strings.HasSuffix(out, "keep me\n") {
+		t.Errorf("the task changed: %q", out)
+	}
+	// An empty file still empties it.
+	os.WriteFile(body, nil, 0o600)
+	if _, e, code := cageTask(t, dir, "", "revise", agent.TaskName(1), "--body", body); code != 0 {
+		t.Error(e)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", agent.TaskName(1)); strings.Contains(out, "keep me") {
+		t.Errorf("an empty file left the body: %q", out)
+	}
+}
+
 // cage agent clean leaves the worktree of a task that waits again (it was
 // revised), and removes one whose task the store does not have.
 func TestAgentCleanOfARevisedAndAnUnknownTask(t *testing.T) {

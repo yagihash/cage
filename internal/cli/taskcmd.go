@@ -274,6 +274,14 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		return remoteTasks(ctx, env.Stdout, u, name, *asJSON, filter)
 	}
 	var text string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "body" && *body == "" {
+			err = errors.New("--body is empty: give a file (an empty file for an empty body)")
+		}
+	})
+	if err != nil {
+		return err
+	}
 	if (sub == "add" || sub == "revise") && *body != "" {
 		if text, err = readBody(*body); err != nil {
 			return err
