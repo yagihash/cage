@@ -337,7 +337,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--review", taskName, "--",
-		"--append-system-prompt", prompt, "--output-format", "json", "-p", task)
+		"--append-system-prompt", prompt, "--output-format", "json", "-p", "--", task)
 	// Its own process group: on the timeout, SIGTERM goes to claude as well,
 	// and whatever is left of the group after the run is killed, so no
 	// reviewer outlives its launch and two never share the worktree.

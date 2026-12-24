@@ -91,7 +91,7 @@ func TestAgentActorStartsAndKeepsTheSession(t *testing.T) {
 		t.Fatalf("no session id chosen: %q", lines)
 	}
 	want := []string{"agent", "run", "--config", filepath.Join(r.dir, "agent.yaml"), "--role", "dev", "--task", tk.Name, "--pausable", "--",
-		"--append-system-prompt", "You are the developer.", "", "--output-format", "stream-json", "--verbose", "--json-schema", endSchema, "--session-id", lines[i+1], "-p", "the title", "", "the body"}
+		"--append-system-prompt", "You are the developer.", "", "--output-format", "stream-json", "--verbose", "--json-schema", endSchema, "--session-id", lines[i+1], "-p", "--", "the title", "", "the body"}
 	if string(args) != strings.Join(want, "\n")+"\n" {
 		t.Errorf("args:\n%s\nwant\n%s", args, strings.Join(want, "\n"))
 	}
@@ -276,7 +276,7 @@ func TestAgentActorWakeResumes(t *testing.T) {
 	}
 	r.a.Wait()
 	args, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
-	if !strings.Contains(string(args), "--resume\nsess-1\n-p\n"+w.Message+"\n") || !strings.Contains(string(args), "--append-system-prompt") {
+	if !strings.Contains(string(args), "--resume\nsess-1\n-p\n--\n"+w.Message+"\n") || !strings.Contains(string(args), "--append-system-prompt") {
 		t.Errorf("args:\n%s", args)
 	}
 	if got, _ := r.store.Get(ctx0, tk.Name); got.Session != "sess-1" {

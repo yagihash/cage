@@ -251,6 +251,17 @@ func (w *Watcher) round(ctx context.Context) error {
 				}
 				continue // the gate asks for no review of it
 			}
+			// A pull request from another repository is reviewed only
+			// on a head the user approved (or when the user opened it):
+			// a review runs what the head holds, with the reviewer's
+			// token within reach, and anyone may open such a pull
+			// request. The gate asks the user for it in any case.
+			if gate.IsOutside(pr) && !strings.EqualFold(pr.Author, w.User) && !gate.ApprovedOn(pr.Reviews, w.User, pr.HeadSHA) {
+				if w.DryRun {
+					fmt.Fprintf(w.Out, "%s comes from another repository (%s): not reviewed before the user approves its head\n", t, pr.HeadRepo)
+				}
+				continue
+			}
 			if !Waits(pr, w.Reviewer, w.Developer) {
 				w.askUser(ctx, pr, t)
 				continue

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/policy"
 )
 
@@ -214,8 +215,8 @@ func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, ad
 
 // checkPolicy evaluates the role's ghmint policy in repo as ghmint would,
 // for a token of this machine: it must take cages.yaml's issuer, give the
-// role's App, allow this machine, and give an agent's role no write on
-// checks or statuses.
+// role's App, allow this machine, give an agent's role no write on checks
+// or statuses, and give the gate's role a read of Actions.
 func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo RepositoryInfo, add addFunc) {
 	check := "ghmint-" + role.Policy
 	path := ".github/ghmint/" + role.Policy + ".rego"
@@ -260,6 +261,11 @@ func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo
 	}
 	if !v.Allow {
 		bad = append(bad, "it does not allow this machine's "+role.CageRole+" token")
+	}
+	if role.CageRole == config.GateRole && v.Permissions["actions"] == "" {
+		// The gate tells the CI check from a check run of the same name
+		// by the workflow run it is a job of.
+		bad = append(bad, "it gives no actions: read, which the gate needs to read the CI check's workflow run")
 	}
 	if role.Agent {
 		for _, p := range []string{"checks", "statuses"} {

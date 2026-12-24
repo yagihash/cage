@@ -40,6 +40,19 @@ func TestAgentRunDryRun(t *testing.T) {
 	}
 }
 
+// The "--" that keeps a message from being read as an option of claude is
+// passed on: cage takes only the first one for itself.
+func TestAgentRunKeepsTheSecondDoubleDash(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	env, out, errb := testEnv(dir)
+	if code := Main(context.Background(), []string{"cage", "agent", "run", "--role", "dev", "--dry-run", "--", "-p", "--", "--settings={}"}, env); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	if got := out.String(); !strings.Contains(got, "-p -- '--settings={}'") && !strings.Contains(got, "-p -- --settings={}") {
+		t.Errorf("the message is not after \"--\":\n%s", got)
+	}
+}
+
 func TestAgentRunPassesTheExitCode(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
 	os.WriteFile(fake, []byte("#!/bin/sh\nexit 7\n"), 0o755)
