@@ -56,8 +56,13 @@ jobs:
               - '.github/ghalint.yaml'
               - '.github/ghalint.yml'
             # go: Go のソースとモジュール、それを検査する CI 自身。
+            # cmd/ と internal/ は Go 以外のファイルも見る: //go:embed でバイナリに入るもの（gate の判定規則
+            # internal/gate/gate.rego、エージェントに配る internal/agent/skills/）や testdata は、Go のファイルを
+            # 変えなくても cage の動作とテストの結果を変える。
             go:
               - '**/*.go'
+              - 'cmd/**'
+              - 'internal/**'
               - 'go.mod'
               - 'go.sum'
               - '.github/workflows/ci.yml'
