@@ -284,6 +284,9 @@ gate と reviewer は、Phase 5 より先に作る。
 - 判定の条件（すべて最新のコミットについて）:
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない）。
   - CI の `ci-ok` が通っていること。`ci-ok` は、その PR の `pull_request` イベントで動いた CI ワークフロー（`.github/workflows/ci.yml`、または `gate.ci_workflow`）の実行のジョブであるものだけを数える。名前と App（`github-actions`）だけでは、`checks: write` を持つ別のワークフローの実行が API で作った check run や、別のワークフローの同名のジョブと区別できない。このために gate のトークンは `actions: read` を持つ。
+    - 実行は、それが作られたときの base へのマージを試したものなので、base が最後に変わったあとに作られた実行だけを数える。やり直し（re-run）は、元の実行の時刻のままなので数えない。CI の `pull_request` の `types` に `edited` がないと、base の変更で CI が動かず、stacked PR の上の PR は、次に push されるまで通らない。
+    - 同じブランチの別の PR が開いていた間（閉じた直後も含む）に作られた実行も数えない。GitHub の実行の一覧は、どの PR のイベントで動いたかを示さないからである。
+    - どちらの場合も、check の文に理由を書く。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - 別のリポジトリ（fork）からの PR は、何を変えていても、どちらのモードでもユーザーの Approve が要る。誰でも開けるので、プロジェクトのロールの下で書かれたものではない。reviewer も、ユーザーがその head を GitHub で Approve する（またはユーザー自身が開いた PR である）まで起動しない。レビューは head の中身（ビルドやテスト）を動かすため。

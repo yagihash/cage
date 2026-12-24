@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -477,12 +478,78 @@ var errNotFound = errors.New("not found")
 // thing (or none the token may see).
 func IsNotFound(err error) bool { return errors.Is(err, errNotFound) }
 
-// errMoved is returned when a pull request's head moved while it was read.
-var errMoved = errors.New("the head commit moved while the pull request was read")
+// errMoved is returned when a pull request's head or base moved while it
+// was read.
+var errMoved = errors.New("the head commit or the base moved while the pull request was read")
+
+// ghFile is a changed file as GitHub lists it, for a pull request or a
+// comparison.
+type ghFile struct {
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename"`
+	Status           string `json:"status"`
+	Additions        int    `json:"additions"`
+	Deletions        int    `json:"deletions"`
+	// ContentsURL ends in ?ref=<commit>: the head the list was made for,
+	// except for a removed file, which the head does not have.
+	ContentsURL string `json:"contents_url"`
+}
+
+// at is the commit f is listed at, or "" when f does not tell.
+func (f ghFile) at() string {
+	u, err := url.Parse(f.ContentsURL)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get("ref")
+}
+
+// maxCompareFiles is how many files a comparison lists at most.
+const maxCompareFiles = 300
+
+// filesAtHead lists the files pr changes, at pr.HeadSHA. GitHub lists the
+// files of whatever the head is at that moment. The head may leave and come
+// back between the two reads of it in PullRequest, so that the head is the
+// same before and after says nothing of the list: each file tells the commit
+// it was listed at. A page of removed files only does not, and the files
+// are then read from the comparison with the commit itself.
+func (g *GitHub) filesAtHead(ctx context.Context, repo string, pr PullRequest) ([]ghFile, error) {
+	files, err := list[ghFile](ctx, g, repo, "/repos/"+repo+"/pulls/"+strconv.Itoa(pr.Number)+"/files")
+	if err != nil {
+		return nil, err
+	}
+	told := true
+	for page := range slices.Chunk(files, 100) { // as list reads them
+		tells := false
+		for _, f := range page {
+			if f.Status == "removed" {
+				continue
+			}
+			if at := f.at(); at != pr.HeadSHA {
+				return nil, fmt.Errorf("the changed files were listed at %q, not at the head commit %s", at, pr.HeadSHA)
+			}
+			tells = true
+		}
+		told = told && tells
+	}
+	if told {
+		return files, nil
+	}
+	var cmp struct {
+		Files []ghFile `json:"files"`
+	}
+	if err := g.do(ctx, repo, http.MethodGet, "/repos/"+repo+"/compare/"+url.PathEscape(pr.Base)+"..."+url.PathEscape(pr.HeadSHA)+"?per_page=1", nil, &cmp); err != nil {
+		return nil, err
+	}
+	if len(cmp.Files) >= maxCompareFiles {
+		return nil, fmt.Errorf("cannot tell which commit the changed files were listed at: the comparison lists %d files or more", maxCompareFiles)
+	}
+	return cmp.Files, nil
+}
 
 // PullRequest reads what the gate decides on. Everything is read for one
-// head commit: if the head moves meanwhile, it fails with errMoved, and the
-// next round reads it again.
+// head commit and one base: if either moves meanwhile, it fails with
+// errMoved, and the next round reads it again.
 func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullRequest, error) {
 	p, err := g.pull(ctx, repo, n)
 	if err != nil {
@@ -496,13 +563,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		DefaultBranch: p.Base.Repo.DefaultBranch, HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref, HeadRepo: p.Head.Repo.FullName, Body: p.Body,
 		ChangedFiles: p.ChangedFiles, FilesAt: p.Head.SHA,
 	}
-	files, err := list[struct {
-		Filename         string `json:"filename"`
-		PreviousFilename string `json:"previous_filename"`
-		Status           string `json:"status"`
-		Additions        int    `json:"additions"`
-		Deletions        int    `json:"deletions"`
-	}](ctx, g, repo, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/files")
+	files, err := g.filesAtHead(ctx, repo, pr)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -554,6 +615,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		case "base_ref_changed", "automatic_base_change_succeeded":
 			pr.BaseChanges++
 			rebased = e.CreatedAt
+			pr.BaseChangedAt = e.CreatedAt
 			for _, t := range pr.Talk {
 				if t.ReviewID != 0 {
 					old[t.ReviewID] = true
@@ -613,14 +675,14 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		login := strings.ToLower(r.User.Login)
 		pr.PlusOnes[login] = append(pr.PlusOnes[login], r.ID)
 	}
-	if pr.CIOK, err = g.ciPassed(ctx, repo, pr); err != nil {
+	if pr.CIOK, pr.OldCI, err = g.ciPassed(ctx, repo, pr); err != nil {
 		return PullRequest{}, err
 	}
 	again, err := g.pull(ctx, repo, n)
 	if err != nil {
 		return PullRequest{}, err
 	}
-	if again.Head.SHA != pr.HeadSHA {
+	if again.Head.SHA != pr.HeadSHA || again.Base.Ref != pr.Base {
 		return PullRequest{}, errMoved
 	}
 	pr.Merged = func(dep int) (bool, error) {
@@ -688,13 +750,14 @@ func (g *GitHub) CheckRuns(ctx context.Context, repo, sha, name string) ([]Check
 // ciPassed reports whether the CI App's check passed on pr's head: there is
 // one, and every latest run of it (one per workflow run) succeeded. With
 // CIWorkflow, a check run that is not a job of the pull request's own CI
-// run is not the CI check at all (ciJobs).
-func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (bool, error) {
+// run is not the CI check at all (ciJobs). When no check counts, old says why
+// one that is there does not, if it is one of the pull request's CI.
+func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (ok bool, old string, err error) {
 	runs, err := g.checkRuns(ctx, repo, pr.HeadSHA, g.CICheck)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
-	var jobs map[int64]bool
+	var jobs map[int64]string
 	seen := false
 	for _, r := range runs {
 		if r.App.Slug != g.CIApp {
@@ -705,20 +768,28 @@ func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (boo
 			// request whose CI has not ended cost no more than before.
 			if jobs == nil {
 				if jobs, err = g.ciJobs(ctx, repo, pr); err != nil {
-					return false, err
+					return false, "", err
 				}
 			}
-			if !jobs[r.ID] {
+			why, known := jobs[r.ID]
+			if why != "" {
+				old = why
+				continue
+			}
+			if !known {
 				g.logger().Warn("a check with the CI check's name is not a job of the pull request's CI workflow run: it does not count", "repo", repo, "pr", pr.Number, "sha", pr.HeadSHA, "check_run", r.ID)
 				continue
 			}
 		}
 		seen = true
 		if r.Status != "completed" || r.Conclusion != "success" {
-			return false, nil
+			return false, "", nil
 		}
 	}
-	return seen, nil
+	if seen {
+		old = ""
+	}
+	return seen, old, nil
 }
 
 // ciJobs are the ids of the jobs named CICheck in the runs of the CI
@@ -732,7 +803,11 @@ func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (boo
 // branch, whose workflow file is that branch's). Only a job of a run can
 // be listed here, and the run tells its workflow, its event and its pull
 // request.
-func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[int64]bool, error) {
+//
+// A run is of the merge into the base the pull request had when it was made.
+// The value of a job is why its run does not count for the base pr has now,
+// or "" when it does.
+func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[int64]string, error) {
 	workflow, err := CIWorkflowGlob(g.CIWorkflow)
 	if err != nil {
 		return nil, err
@@ -740,11 +815,12 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 	var got struct {
 		TotalCount int `json:"total_count"`
 		Runs       []struct {
-			ID           int64  `json:"id"`
-			Path         string `json:"path"`
-			Event        string `json:"event"`
-			HeadSHA      string `json:"head_sha"`
-			HeadBranch   string `json:"head_branch"`
+			ID           int64     `json:"id"`
+			Path         string    `json:"path"`
+			Event        string    `json:"event"`
+			HeadSHA      string    `json:"head_sha"`
+			HeadBranch   string    `json:"head_branch"`
+			CreatedAt    time.Time `json:"created_at"`
 			PullRequests []struct {
 				Number int `json:"number"`
 			} `json:"pull_requests"`
@@ -761,7 +837,9 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 		return nil, fmt.Errorf("%s has %d workflow runs of pull_request events: more than one page", pr.HeadSHA, got.TotalCount)
 	}
 	fork := !strings.EqualFold(pr.HeadRepo, repo)
-	jobs := map[int64]bool{}
+	jobs := map[int64]string{}
+	var others []otherPull
+	read := false
 	for _, r := range got.Runs {
 		// A run's path may end in @ref (a reusable or dynamic workflow).
 		p, _, _ := strings.Cut(r.Path, "@")
@@ -772,9 +850,12 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 		// same head (whose base, and so whose workflow file, may differ).
 		// GitHub lists no pull request for a run of a fork's: the head's
 		// repository and branch tell it then.
+		if r.HeadBranch != pr.HeadRef {
+			continue
+		}
 		mine := false
 		if fork {
-			mine = pr.HeadRepo != "" && strings.EqualFold(r.HeadRepository.FullName, pr.HeadRepo) && r.HeadBranch == pr.HeadRef
+			mine = pr.HeadRepo != "" && strings.EqualFold(r.HeadRepository.FullName, pr.HeadRepo)
 		} else {
 			for _, of := range r.PullRequests {
 				mine = mine || of.Number == pr.Number
@@ -782,6 +863,29 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 		}
 		if !mine {
 			continue
+		}
+		if !read {
+			if others, err = g.othersOfBranch(ctx, repo, pr); err != nil {
+				return nil, err
+			}
+			read = true
+		}
+		// A re-run keeps the time and the merge of the run it repeats. A run
+		// of an event from seconds before the change may be made after it;
+		// the run that the change itself makes (the type edited) then has to
+		// pass too, as every run that counts has.
+		why := ""
+		if pr.BaseChanges > 0 && !r.CreatedAt.After(pr.BaseChangedAt) {
+			why = fmt.Sprintf("CI ran before the base was changed to %s: it has to run again (the CI workflow's pull_request needs the type edited)", pr.Base)
+		}
+		for _, o := range others {
+			if o.mayHaveMade(r.CreatedAt) {
+				do := "push a commit"
+				if o.ClosedAt == nil {
+					do = fmt.Sprintf("close #%d and push a commit", o.Number)
+				}
+				why = fmt.Sprintf("the CI run may be of #%d, which has the same branch and may have another base: %s", o.Number, do)
+			}
 		}
 		var list struct {
 			TotalCount int `json:"total_count"`
@@ -798,11 +902,40 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 		}
 		for _, j := range list.Jobs {
 			if j.Name == g.CICheck {
-				jobs[j.ID] = true
+				jobs[j.ID] = why
 			}
 		}
 	}
 	return jobs, nil
+}
+
+// otherPull is another pull request with the same head branch.
+type otherPull struct {
+	Number    int        `json:"number"`
+	CreatedAt time.Time  `json:"created_at"`
+	ClosedAt  *time.Time `json:"closed_at"`
+}
+
+// runDelay is how long after its event a workflow run may be made.
+const runDelay = time.Minute
+
+// mayHaveMade reports whether a run made at t may be of an event of o: o was
+// open then, or was closed just before.
+func (o otherPull) mayHaveMade(t time.Time) bool {
+	return !t.Before(o.CreatedAt) && (o.ClosedAt == nil || !t.After(o.ClosedAt.Add(runDelay)))
+}
+
+// othersOfBranch lists the other pull requests, open or closed, from pr's
+// head branch. A run lists the open pull requests with its head, not the one
+// whose event made it, so a run of one of these, against its own base, looks
+// like a run of pr.
+func (g *GitHub) othersOfBranch(ctx context.Context, repo string, pr PullRequest) ([]otherPull, error) {
+	owner, _, _ := strings.Cut(pr.HeadRepo, "/")
+	all, err := list[otherPull](ctx, g, repo, "/repos/"+repo+"/pulls?state=all&head="+url.QueryEscape(owner+":"+pr.HeadRef))
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(o otherPull) bool { return o.Number == pr.Number }), nil
 }
 
 // Passed reports whether the gate's latest check on sha has passed.
