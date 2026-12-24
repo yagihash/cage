@@ -46,6 +46,16 @@ func Write(l Launch) error {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
+		// A directory itself, not a link to one: the sandbox lets the
+		// agent write gh and its cache, and what it may write it may be
+		// able to replace. A link there would be followed by the chmod
+		// below, and the next sandbox would let the agent write where
+		// the link leads.
+		if fi, err := os.Lstat(d); err != nil {
+			return err
+		} else if !fi.IsDir() {
+			return fmt.Errorf("%s is not a directory (%v): remove it", d, fi.Mode().Type())
+		}
 		if err := os.Chmod(d, 0o700); err != nil {
 			return err
 		}
