@@ -514,19 +514,14 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		}
 	}
 	reviews, err := list[struct {
-		ID       int64  `json:"id"`
-		User     ghUser `json:"user"`
-		State    string `json:"state"`
-		CommitID string `json:"commit_id"`
+		ID          int64     `json:"id"`
+		User        ghUser    `json:"user"`
+		State       string    `json:"state"`
+		CommitID    string    `json:"commit_id"`
+		SubmittedAt time.Time `json:"submitted_at"`
 	}](ctx, g, repo, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/reviews")
 	if err != nil {
 		return PullRequest{}, err
-	}
-	for _, r := range reviews {
-		if r.State == "PENDING" {
-			continue // a draft review, which only its author sees
-		}
-		pr.Reviews = append(pr.Reviews, Review{Login: r.User.Login, State: r.State, CommitID: r.CommitID, ID: r.ID})
 	}
 	events, err := list[struct {
 		Event             string `json:"event"`
@@ -536,17 +531,37 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 			ReviewID int64  `json:"review_id"`
 			State    string `json:"state"`
 		} `json:"dismissed_review"`
-		ID       int64  `json:"id"`
-		User     ghUser `json:"user"` // of a reviewed event
-		State    string `json:"state"`
-		CommitID string `json:"commit_id"`
-		Body     string `json:"body"`
+		ID        int64     `json:"id"`
+		User      ghUser    `json:"user"` // of a reviewed event
+		State     string    `json:"state"`
+		CommitID  string    `json:"commit_id"`
+		Body      string    `json:"body"`
+		CreatedAt time.Time `json:"created_at"`
 	}](ctx, g, repo, "/repos/"+repo+"/issues/"+strconv.Itoa(n)+"/timeline")
 	if err != nil {
 		return PullRequest{}, err
 	}
+	// A review is of what the pull request would merge into the base it
+	// had then. One made before the base was last changed is of another
+	// diff, with the same head: it stays in the record, on no commit, so
+	// that nothing takes it for a review of the head. The timeline is in
+	// the order things happened; the time is for a review it does not
+	// hold.
+	var rebased time.Time
+	old := map[int64]bool{}
 	for _, e := range events {
 		switch e.Event {
+		case "base_ref_changed", "automatic_base_change_succeeded":
+			pr.BaseChanges++
+			rebased = e.CreatedAt
+			for _, t := range pr.Talk {
+				if t.ReviewID != 0 {
+					old[t.ReviewID] = true
+				}
+			}
+			for i := range pr.Talk {
+				pr.Talk[i].CommitID = ""
+			}
 		case "review_requested":
 			pr.Requests = append(pr.Requests, ReviewRequest{Actor: e.Actor.Login, Requested: e.RequestedReviewer.Login})
 		case "review_dismissed":
@@ -558,6 +573,19 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		case "commented":
 			pr.Talk = append(pr.Talk, Talk{Login: e.Actor.Login, Body: e.Body})
 		}
+	}
+	for _, r := range reviews {
+		if r.State == "PENDING" {
+			continue // a draft review, which only its author sees
+		}
+		commit := r.CommitID
+		if old[r.ID] || pr.BaseChanges > 0 && !r.SubmittedAt.After(rebased) {
+			commit = ""
+			if r.State == "APPROVED" {
+				pr.OldApprovals++
+			}
+		}
+		pr.Reviews = append(pr.Reviews, Review{Login: r.User.Login, State: r.State, CommitID: commit, ID: r.ID})
 	}
 	var reactions []struct {
 		ID      int64  `json:"id"`

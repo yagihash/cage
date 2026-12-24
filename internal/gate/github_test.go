@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -542,6 +543,11 @@ type fakeRecords struct {
 	seen   [][]int64
 	forgot []int
 	fail   error
+	// moved is what GateSee says of the base; passes are the commits
+	// GatePassed keeps (repo#n@sha), and passFail what it fails with.
+	moved    bool
+	passes   map[string]bool
+	passFail error
 }
 
 func (f *fakeRecords) GateRound(context.Context) (int64, error) {
@@ -549,9 +555,39 @@ func (f *fakeRecords) GateRound(context.Context) (int64, error) {
 	return f.round, f.fail
 }
 
-func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _ string, ids []int64, _ int64) (bool, error) {
+func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _, _ string, ids []int64, _ int64) (bool, bool, error) {
 	f.seen = append(f.seen, ids)
-	return f.stands, nil
+	return f.stands, f.moved, nil
+}
+
+func (f *fakeRecords) GatePassed(_ context.Context, repo string, n int, sha string, pass bool) error {
+	if f.passFail != nil {
+		return f.passFail
+	}
+	if f.passes == nil {
+		f.passes = map[string]bool{}
+	}
+	if key := fmt.Sprintf("%s#%d@%s", repo, n, sha); pass {
+		f.passes[key] = true
+	} else {
+		delete(f.passes, key)
+	}
+	return nil
+}
+
+func (f *fakeRecords) GatePasses(_ context.Context, repo string) (map[int][]string, error) {
+	out := map[int][]string{}
+	for key := range f.passes {
+		var n int
+		var sha string
+		if name, rest, _ := strings.Cut(key, "#"); name == repo {
+			num, s, _ := strings.Cut(rest, "@")
+			fmt.Sscan(num, &n)
+			sha = s
+			out[n] = append(out[n], sha)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeRecords) GateForget(_ context.Context, _ string, open []int) error {

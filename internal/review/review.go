@@ -34,8 +34,13 @@ type Target struct {
 	// Head so far; else 0. Each reading of a head is a target of its own, with
 	// its own tries.
 	Reread int
+	// BaseChanges is how many times the pull request's base was changed
+	// (gate.PullRequest): a head whose base changed is a target of its
+	// own, with its own tries, since what it would merge is another diff.
+	BaseChanges int
 	// Previous is the reviewer's latest verdict, if any: the next review
-	// looks at what changed since it.
+	// looks at what changed since it. Its commit is empty when it was
+	// made before the base was last changed.
 	Previous    Previous
 	HasPrevious bool
 	// Base is the branch the pull request goes into.
@@ -265,7 +270,7 @@ func (w *Watcher) round(ctx context.Context) error {
 				w.Log.Warn("cannot read", "repo", repo, "pr", n, "err", err)
 				continue
 			}
-			key := Target{Repo: repo, N: n, Head: pr.HeadSHA, HeadRepo: pr.HeadRepo, Branch: pr.HeadRef}
+			key := Target{Repo: repo, N: n, Head: pr.HeadSHA, HeadRepo: pr.HeadRepo, Branch: pr.HeadRef, BaseChanges: pr.BaseChanges}
 			current[key] = true
 			t := key
 			if gate.IsRelease(pr) {
@@ -520,7 +525,8 @@ func (w *Watcher) askUser(ctx context.Context, pr gate.PullRequest, t Target) {
 // closed pull request is not reviewed, and an unread state is not open),
 // not a draft, CI passed
 // on its head, and no verdict of the reviewer's (Approve or Request
-// changes) on its head, unless the developer (its App's login) has asked
+// changes) on its head since the base was last changed (an older one is
+// on no commit: gate.Review), unless the developer (its App's login) has asked
 // since a change request on it that the reviewer read it again
 // (Progress.Rereview). A comment alone, or a review that was dismissed,
 // is no verdict.

@@ -84,24 +84,34 @@ func (s *Store) GateRound(ctx context.Context) (int64, error) {
 // whether one of those +1s stands for the head:
 //
 //   - A head is recorded with the round it was first seen in.
+//
 //   - A +1 is bound, when first seen, to the head then, if that head was
 //     seen in an earlier round; else to none, for good: what the user saw
 //     cannot be told.
+//
 //   - A +1 stands while the head it is bound to is the head. A new head
 //     unbinds every +1: one never stands again, even if the head comes
 //     back.
 //
+//   - A new base branch does the same as a new head: the user gave the +1
+//     to what the pull request would merge into the base it had then.
+//
+// base is the branch the pull request goes into. moved says that the gate
+// has seen the pull request with another base before (now or in an earlier
+// round): reviews made before the change are then of another diff, and the
+// caller must be able to tell them (gate.Runner). A record without a base,
+// from a store of an earlier form, takes the base it is given.
+//
 // The caller reads the head before the reactions, reads every reaction,
 // and reads the head again after: a head that moved in between is not
 // recorded (gate.GitHub.PullRequest does so). round is one GateRound gave.
-func (s *Store) GateSee(ctx context.Context, repo string, n int, head string, plusOnes []int64, round int64) (bool, error) {
+func (s *Store) GateSee(ctx context.Context, repo string, n int, head, base string, plusOnes []int64, round int64) (stands, moved bool, err error) {
 	if head == "" {
-		return false, errors.New("no head")
+		return false, false, errors.New("no head")
 	}
 	repo = strings.ToLower(repo)
-	stands := false
-	err := s.gateTx(ctx, func(tx *sql.Tx) error {
-		stands = false
+	err = s.gateTx(ctx, func(tx *sql.Tx) error {
+		stands, moved = false, false
 		var last int64
 		if err := tx.QueryRowContext(ctx, "SELECT n FROM gate_round WHERE id = 1").Scan(&last); err != nil {
 			return fmt.Errorf("no round started: %w", err)
@@ -109,21 +119,27 @@ func (s *Store) GateSee(ctx context.Context, repo string, n int, head string, pl
 		if round <= 0 || round > last {
 			return fmt.Errorf("round %d was not started (the last is %d)", round, last)
 		}
-		var was string
+		var was, wasBase string
 		var since int64
-		err := tx.QueryRowContext(ctx, "SELECT head, head_round FROM gate_pulls WHERE repo = ? AND number = ?", repo, n).Scan(&was, &since)
+		err := tx.QueryRowContext(ctx, "SELECT head, head_round, base, base_moved FROM gate_pulls WHERE repo = ? AND number = ?", repo, n).Scan(&was, &since, &wasBase, &moved)
+		rebased := err == nil && wasBase != "" && wasBase != base
+		moved = moved || rebased
 		switch {
-		case errors.Is(err, sql.ErrNoRows) || (err == nil && was != head):
+		case errors.Is(err, sql.ErrNoRows) || (err == nil && (was != head || rebased)):
 			since = round
 			if _, err := tx.ExecContext(ctx, "UPDATE gate_plus_ones SET head = '' WHERE repo = ? AND number = ?", repo, n); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO gate_pulls (repo, number, head, head_round) VALUES (?, ?, ?, ?)
-				ON CONFLICT (repo, number) DO UPDATE SET head = excluded.head, head_round = excluded.head_round`, repo, n, head, round); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gate_pulls (repo, number, head, head_round, base, base_moved) VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT (repo, number) DO UPDATE SET head = excluded.head, head_round = excluded.head_round, base = excluded.base, base_moved = excluded.base_moved`, repo, n, head, round, base, moved); err != nil {
 				return err
 			}
 		case err != nil:
 			return err
+		case wasBase == "" && base != "":
+			if _, err := tx.ExecContext(ctx, "UPDATE gate_pulls SET base = ? WHERE repo = ? AND number = ?", base, repo, n); err != nil {
+				return err
+			}
 		}
 		for _, id := range plusOnes {
 			bound := ""
@@ -144,7 +160,46 @@ func (s *Store) GateSee(ctx context.Context, repo string, n int, head string, pl
 		}
 		return nil
 	})
-	return stands, err
+	return stands, moved, err
+}
+
+// GatePassed records, or with pass false forgets, that the gate set the
+// check of commit sha of pull request n to a pass. The records outlive
+// the pull request's other ones (GateForget): a pass on a pull request
+// that was closed is still to be taken back.
+func (s *Store) GatePassed(ctx context.Context, repo string, n int, sha string, pass bool) error {
+	if sha == "" {
+		return errors.New("no commit")
+	}
+	repo = strings.ToLower(repo)
+	return s.gateTx(ctx, func(tx *sql.Tx) error {
+		q := "DELETE FROM gate_passes WHERE repo = ? AND number = ? AND sha = ?"
+		if pass {
+			q = "INSERT INTO gate_passes (repo, number, sha) VALUES (?, ?, ?) ON CONFLICT (repo, number, sha) DO NOTHING"
+		}
+		_, err := tx.ExecContext(ctx, q, repo, n, sha)
+		return err
+	})
+}
+
+// GatePasses returns the commits recorded with GatePassed, by pull request
+// of repo.
+func (s *Store) GatePasses(ctx context.Context, repo string) (map[int][]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT number, sha FROM gate_passes WHERE repo = ? ORDER BY number, sha", strings.ToLower(repo))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int][]string{}
+	for rows.Next() {
+		var n int
+		var sha string
+		if err := rows.Scan(&n, &sha); err != nil {
+			return nil, err
+		}
+		out[n] = append(out[n], sha)
+	}
+	return out, rows.Err()
 }
 
 // GateForget removes the gate's records of the pull requests of repo that
@@ -194,7 +249,7 @@ func (s *Store) GateForgetRepos(ctx context.Context, keep []string) error {
 		k[strings.ToLower(r)] = true
 	}
 	return s.gateTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT repo FROM gate_pulls UNION SELECT DISTINCT repo FROM gate_plus_ones")
+		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT repo FROM gate_pulls UNION SELECT DISTINCT repo FROM gate_plus_ones UNION SELECT DISTINCT repo FROM gate_passes")
 		if err != nil {
 			return err
 		}
@@ -214,7 +269,7 @@ func (s *Store) GateForgetRepos(ctx context.Context, keep []string) error {
 			return err
 		}
 		for _, r := range gone {
-			for _, q := range []string{"DELETE FROM gate_plus_ones WHERE repo = ?", "DELETE FROM gate_pulls WHERE repo = ?"} {
+			for _, q := range []string{"DELETE FROM gate_plus_ones WHERE repo = ?", "DELETE FROM gate_pulls WHERE repo = ?", "DELETE FROM gate_passes WHERE repo = ?"} {
 				if _, err := tx.ExecContext(ctx, q, r); err != nil {
 					return err
 				}

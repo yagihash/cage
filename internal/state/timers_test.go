@@ -12,7 +12,10 @@ var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 func TestUpgradeFromForm18MakesTheTimers(t *testing.T) {
 	s, st, claims := open(t)
 	d, _ := s.Add(ctx, "a", "")
-	for _, q := range []string{"DROP TABLE timers", "PRAGMA user_version = 18"} {
+	for _, q := range []string{
+		"DROP TABLE gate_passes", "ALTER TABLE gate_pulls DROP COLUMN base_moved", "ALTER TABLE gate_pulls DROP COLUMN base",
+		"DROP TABLE timers", "PRAGMA user_version = 18",
+	} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -25,7 +28,7 @@ func TestUpgradeFromForm18MakesTheTimers(t *testing.T) {
 	defer s.Close()
 	var v int
 	s.db.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != schemaVersion || schemaVersion != 19 {
+	if v != schemaVersion {
 		t.Errorf("form %d, want %d", v, schemaVersion)
 	}
 	if _, err := s.Get(ctx, d.Name); err != nil {
