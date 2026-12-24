@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.19.18](https://github.com/yagihash/cage/compare/v0.19.17...v0.19.18) - 2026-12-24
+
+### Bug Fixes
+- Let git push --force-with-lease through git-remote-cage by @yagihash in https://github.com/yagihash/cage/pull/396
+### Dependencies
+- fix(deps): update module charm.land/bubbletea/v2 to v2.4.1 by @renovate[bot] in https://github.com/yagihash/cage/pull/393
+- fix(deps): update module github.com/open-policy-agent/opa to v1.23.3 by @renovate[bot] in https://github.com/yagihash/cage/pull/395
+
 ## [v0.19.17](https://github.com/yagihash/cage/compare/v0.19.16...v0.19.17) - 2026-12-23
 
 ### Features
