@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,12 +28,14 @@ const (
 	PlanReached = state.PlanReached
 )
 
-// planSchema is the JSON schema of the planner's structured output.
-const planSchema = `{"type":"object","properties":{` +
+// planSchema is the JSON schema of the planner's structured output. Its
+// limits are the store's (state.MaxPlanTasks, state.MaxPlanDeps), which
+// refuses an answer beyond them.
+var planSchema = `{"type":"object","properties":{` +
 	`"status":{"type":"string","enum":["stack","wait","reached"]},` +
-	`"tasks":{"type":"array","items":{"type":"object","properties":{` +
+	`"tasks":{"type":"array","maxItems":` + strconv.Itoa(state.MaxPlanTasks) + `,"items":{"type":"object","properties":{` +
 	`"key":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},` +
-	`"depends_on":{"type":"array","items":{"type":"string"}}},"required":["key","title","body"]}},` +
+	`"depends_on":{"type":"array","maxItems":` + strconv.Itoa(state.MaxPlanDeps) + `,"items":{"type":"string"}}},"required":["key","title","body"]}},` +
 	`"order":{"type":"array","items":{"type":"string"}},` +
 	`"report":{"type":"string"}},` +
 	`"required":["status","report"]}`
