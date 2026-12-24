@@ -53,6 +53,11 @@ type Config struct {
 	// before it compacts, and every call reads all of it. 0 means
 	// DefaultCompactWindow; at least MinCompactWindow.
 	CompactWindow int `yaml:"compact_window"`
+	// CacheTTL is how long the API keeps the session's prompt cache: 5m or
+	// 1h (CLAUDE_CODE_PROMPT_CACHE_TTL). A write for 1h costs 2 times the
+	// input price, one for 5m 1.25 times. Empty leaves it to claude: 1h on
+	// a subscription.
+	CacheTTL string `yaml:"cache_ttl,omitempty"`
 	// AllowRead adds places the agent may read: directories, with all
 	// under them, or files.
 	AllowRead []string `yaml:"allow_read"`
@@ -139,6 +144,9 @@ func LoadConfig(path string) (Config, error) {
 	var errs []error
 	if err := CheckEffort(c.Effort); err != nil {
 		errs = append(errs, err)
+	}
+	if c.CacheTTL != "" && c.CacheTTL != "5m" && c.CacheTTL != "1h" {
+		errs = append(errs, fmt.Errorf("cache_ttl %q must be 5m or 1h", c.CacheTTL))
 	}
 	if c.CompactWindow != 0 && c.CompactWindow < MinCompactWindow {
 		errs = append(errs, fmt.Errorf("compact_window %d is below %d, the least Claude Code takes", c.CompactWindow, MinCompactWindow))
@@ -604,6 +612,9 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 		// A second switch, as autoMemoryEnabled in the settings: each
 		// turns auto memory off alone, so it stays off if one is ignored.
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+	}
+	if c.CacheTTL != "" {
+		env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = c.CacheTTL
 	}
 	for _, k := range []string{"TERM", "LANG", "COLORTERM"} {
 		if v, ok := os.LookupEnv(k); ok {
