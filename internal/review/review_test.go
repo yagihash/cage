@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -304,5 +305,54 @@ func TestGivingUpIsKeptOutside(t *testing.T) {
 	}
 	if launches != 4 || len(gaveUp) != 1 {
 		t.Errorf("after the retry: %d launches, gave up on %v", launches, gaveUp)
+	}
+}
+
+// A head on which the reviewer cannot even be started (its worktree cannot
+// be made, the fetch is refused) is waited out for a while, then given up
+// on like a head left without a review: the user reads of it, and it does
+// not fail in the log alone for ever. A start that works in between
+// forgets the failures before it.
+func TestRoundGivesUpOnAHeadThatNeverStarts(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "a", CIOK: true}}}
+	launches, gaveUp := 0, 0
+	fail := true
+	var mu sync.Mutex
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(context.Context, Target) (bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			launches++
+			if fail {
+				return false, errors.New("cannot check out")
+			}
+			return true, nil
+		},
+		GiveUp: func(context.Context, Target) error { gaveUp++; return nil },
+	}
+	round := func() {
+		t.Helper()
+		if err := w.Round(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		w.Wait()
+	}
+	for i := 0; i < maxUnstarted-1; i++ {
+		round()
+	}
+	// One start that works: the count of failures begins again.
+	fail = false
+	round()
+	fail = true
+	for i := 0; i < maxUnstarted-1; i++ {
+		round()
+	}
+	if gaveUp != 0 {
+		t.Fatalf("gave up after %d launches, with a start that worked in between", launches)
+	}
+	round()
+	round() // the round after the last failure gives up
+	if gaveUp != 1 {
+		t.Errorf("gave up %d times after %d launches, want once", gaveUp, launches)
 	}
 }

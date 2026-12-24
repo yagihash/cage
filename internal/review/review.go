@@ -46,6 +46,11 @@ type Target struct {
 
 func (t Target) String() string { return fmt.Sprintf("%s#%d@%.12s", t.Repo, t.N, t.Head) }
 
+// maxUnstarted is how many launches of one head may fail in a row before
+// the reviewer ran (Watcher.Launch). A round is a minute or so: a network
+// that is down for less is waited out.
+const maxUnstarted = 10
+
 // Watcher finds pull requests that wait for the reviewer and starts it on
 // them: up to Parallel at once, and never two on one pull request.
 type Watcher struct {
@@ -58,7 +63,11 @@ type Watcher struct {
 	Developer string
 	// Launch runs the reviewer on t and returns when it has finished.
 	// started says whether the reviewer itself ran: a failure before it
-	// (a fetch) is tried again next round without counting.
+	// (a fetch) is tried again next round without counting as a try. One
+	// head that fails so maxUnstarted times in a row is not one that mends
+	// itself: it then counts as left without a review, so that cage
+	// review gives up on it where the user reads it, and does not go on
+	// failing in the log alone.
 	Launch func(ctx context.Context, t Target) (started bool, err error)
 	// Attempts is how many times the reviewer is started on one head
 	// commit that it leaves without a review. 0 means 2. Then cage review
@@ -114,6 +123,9 @@ type Watcher struct {
 	// freed tells the round that a reviewer has finished.
 	freed chan struct{}
 	tried map[Target]int
+	// unstarted counts the launches of each head that failed before the
+	// reviewer ran, in a row.
+	unstarted map[Target]int
 	// handed counts the hand-overs tried on each head: a stale read of the
 	// timeline may not show the comment yet, so one that succeeded is not
 	// repeated, and a failing one is tried Attempts times, as Launch is. A
@@ -196,6 +208,9 @@ func (w *Watcher) round(ctx context.Context) error {
 	if w.running == nil {
 		w.running = map[string]bool{}
 		w.freed = make(chan struct{}, 1)
+	}
+	if w.unstarted == nil {
+		w.unstarted = map[Target]int{}
 	}
 	if w.tried == nil {
 		w.tried = map[Target]int{}
@@ -369,10 +384,22 @@ func (w *Watcher) round(ctx context.Context) error {
 				started, err := w.Launch(ctx, t)
 				w.mu.Lock()
 				delete(w.running, pull)
-				if started {
+				stuck := false
+				switch {
+				case started:
 					w.tried[key]++
+					delete(w.unstarted, key)
+				case err != nil && ctx.Err() == nil:
+					if w.unstarted[key]++; w.unstarted[key] >= maxUnstarted {
+						stuck = true
+						w.tried[key] = max
+						delete(w.unstarted, key)
+					}
 				}
 				w.mu.Unlock()
+				if stuck {
+					w.Log.Warn("the reviewer could not be started on the head, many times in a row: it counts as left without a review", "pr", t.String(), "tries", maxUnstarted, "err", err)
+				}
 				select {
 				case w.freed <- struct{}{}:
 				default:
@@ -397,6 +424,11 @@ func (w *Watcher) round(ctx context.Context) error {
 		for t := range w.tried {
 			if !current[t] && !unread[fmt.Sprintf("%s#%d", t.Repo, t.N)] {
 				delete(w.tried, t)
+			}
+		}
+		for t := range w.unstarted {
+			if !current[t] && !unread[fmt.Sprintf("%s#%d", t.Repo, t.N)] {
+				delete(w.unstarted, t)
 			}
 		}
 		for t := range w.handed {
