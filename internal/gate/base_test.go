@@ -94,7 +94,7 @@ func TestReviewsFromBeforeABaseChangeAreOnNoCommit(t *testing.T) {
 // it: which reviews came first cannot be told, and nothing passes.
 func TestABaseChangeTheTimelineDoesNotHoldIsNotDecided(t *testing.T) {
 	f, r := newMoving(t)
-	r.Records = &fakeRecords{moved: true}
+	r.Records = &fakeRecords{moved: 1}
 	if err := r.Round(context.Background()); err == nil {
 		t.Error("the round says nothing of it")
 	}
