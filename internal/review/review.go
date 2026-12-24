@@ -62,7 +62,7 @@ type Target struct {
 	SameBase bool
 	// Replies is, with Reread, the developer's comments that ask for it
 	// (Progress.Replies), oldest first, each starting with RereviewMarker,
-	// split by a line of three dashes.
+	// split by a line of three dashes, and bounded (joinReplies).
 	Replies string
 }
 
@@ -406,7 +406,7 @@ func (w *Watcher) round(ctx context.Context) error {
 			t.Previous, t.HasPrevious = previousFor(pr, w.Reviewer, w.User)
 			t.Base, t.HeadRewrites = pr.Base, pr.HeadRewrites
 			if progress.Rereview {
-				t.Replies = strings.Join(progress.Replies, "\n\n---\n\n")
+				t.Replies = joinReplies(progress.Replies)
 			}
 			w.mu.Lock()
 			w.running[pull] = true
@@ -574,6 +574,31 @@ func reviewsOf(pr gate.PullRequest, reviewer string) int {
 		}
 	}
 	return n
+}
+
+// maxQuoted is how many bytes of others' text one task takes at most:
+// the developer writes as many comments as it likes, and a task that
+// outgrows what the reviewer can read would keep it from starting.
+const maxQuoted = 200000
+
+// joinReplies joins the developer's comments, oldest first. Past maxQuoted
+// the oldest are left out, and the text says so.
+func joinReplies(replies []string) string {
+	const sep = "\n\n---\n\n"
+	from, size := len(replies), 0
+	for from > 0 && size+len(sep)+len(replies[from-1]) <= maxQuoted {
+		from--
+		size += len(sep) + len(replies[from])
+	}
+	if from == 0 {
+		return strings.Join(replies, sep)
+	}
+	kept := replies[from:]
+	if len(kept) == 0 { // the last one alone is too long
+		from--
+		kept = []string{strings.ToValidUTF8(replies[from][:maxQuoted], "") + "\n(cut here: too long)"}
+	}
+	return strings.Join(append([]string{fmt.Sprintf("(%d earlier comments left out: too long)", from)}, kept...), sep)
 }
 
 // waitForRoom returns when fewer than parallel reviewers run, or false when
