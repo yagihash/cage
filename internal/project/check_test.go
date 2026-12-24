@@ -78,6 +78,21 @@ func js(v any) string {
 	return string(b)
 }
 
+// tagRuleset is a ruleset that keeps release tags to the user and another
+// App, as cage asks, then changed.
+func tagRuleset(id int, change func(map[string]any)) string {
+	m := map[string]any{
+		"id": id, "name": "release tags", "target": "tag", "enforcement": "active",
+		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"refs/tags/v*"}, "exclude": []string{}}},
+		"rules":         []any{map[string]any{"type": "creation"}, map[string]any{"type": "update"}, map[string]any{"type": "deletion"}},
+		"bypass_actors": []any{map[string]any{"actor_id": 99, "actor_type": "Integration"}},
+	}
+	if change != nil {
+		change(m)
+	}
+	return js(m)
+}
+
 // goodRoutes is a repository set up as cage asks.
 func goodRoutes() map[string]string {
 	return map[string]string{
@@ -93,7 +108,8 @@ func goodRoutes() map[string]string {
 			"rules":         []any{map[string]any{"type": "required_status_checks"}},
 			"bypass_actors": []any{map[string]any{"actor_id": 5, "actor_type": "RepositoryRole"}},
 		}),
-		"repos/o/r/rulesets?includes_parents=true&per_page=100": js([]any{map[string]any{"id": 7}}),
+		"repos/o/r/rulesets?includes_parents=true&per_page=100": js([]any{map[string]any{"id": 7}, map[string]any{"id": 9}}),
+		"repos/o/r/rulesets/9?includes_parents=true":            tagRuleset(9, nil),
 		"repos/o/r/rulesets/7?includes_parents=true": js(map[string]any{
 			"id": 7, "name": "all branches", "target": "branch", "enforcement": "active",
 			"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"~ALL"}, "exclude": []string{}}},
@@ -119,7 +135,7 @@ func TestCheckHolds(t *testing.T) {
 			t.Errorf("%s: %s (%s)", r.Check, r.State, r.Reason)
 		}
 	}
-	if len(rs) != 16 || !Ready(rs) {
+	if len(rs) != 17 || !Ready(rs) {
 		t.Errorf("%d results, ready %v", len(rs), Ready(rs))
 	}
 }
@@ -269,6 +285,11 @@ func TestCheckFindings(t *testing.T) {
 					if r.State != c.want || !strings.Contains(r.Reason, c.reason) {
 						t.Errorf("%s: %s %q, want %s with %q", r.Check, r.State, r.Reason, c.want, c.reason)
 					}
+				} else if r.Check == "release-tags" && c.name == "a ruleset unreadable" {
+					// The same rulesets, which it cannot read either.
+					if r.State != Warns || !strings.Contains(r.Reason, "cannot tell") {
+						t.Errorf("%s: %s %q", r.Check, r.State, r.Reason)
+					}
 				} else if r.State != Holds && !(strings.HasPrefix(c.check, "token-") && r.Check == "app-"+strings.TrimPrefix(c.check, "token-") && r.State == Undecided) {
 					t.Errorf("%s also: %s %q", r.Check, r.State, r.Reason)
 				}
@@ -355,6 +376,78 @@ func TestCheckTakesTheWritesOfAnAgentsRole(t *testing.T) {
 		`{"contents": "write", "pull_requests": "write", "issues": "write", "actions": "write", "workflows": "write", "administration": "read", "checks": "read"}`)
 	if rs := Check(context.Background(), fakeGitHub(t, r), testInfo(), mintOK); !Ready(rs) {
 		t.Errorf("not ready: %+v", rs)
+	}
+}
+
+// Agents that can make release tags are a warning: it says so, and stops
+// nothing.
+func TestCheckReleaseTags(t *testing.T) {
+	const list, nine, ten = "repos/o/r/rulesets?includes_parents=true&per_page=100", "repos/o/r/rulesets/9?includes_parents=true", "repos/o/r/rulesets/10?includes_parents=true"
+	for _, c := range []struct {
+		name   string
+		change func(map[string]string)
+		want   State
+		reason string
+	}{
+		{"set up", nil, Holds, ""},
+		{"no tag ruleset", func(r map[string]string) { r[list] = js([]any{map[string]any{"id": 7}}) }, Warns, "restricts their creation, update, deletion"},
+		{"creation left open", func(r map[string]string) {
+			r[nine] = tagRuleset(9, func(m map[string]any) {
+				m["rules"] = []any{map[string]any{"type": "update"}, map[string]any{"type": "deletion"}, map[string]any{"type": "required_signatures"}}
+			})
+		}, Warns, "restricts their creation:"},
+		{"two rulesets together", func(r map[string]string) {
+			r[list] = js([]any{map[string]any{"id": 7}, map[string]any{"id": 9}, map[string]any{"id": 10}})
+			r[nine] = tagRuleset(9, func(m map[string]any) { m["rules"] = []any{map[string]any{"type": "creation"}} })
+			r[ten] = tagRuleset(10, func(m map[string]any) {
+				m["rules"] = []any{map[string]any{"type": "update"}, map[string]any{"type": "deletion"}}
+				m["conditions"] = map[string]any{"ref_name": map[string]any{"include": []string{"~ALL"}}}
+			})
+		}, Holds, ""},
+		{"only evaluated", func(r map[string]string) {
+			r[nine] = tagRuleset(9, func(m map[string]any) { m["enforcement"] = "evaluate" })
+		}, Warns, "no active ruleset"},
+		{"on branches", func(r map[string]string) {
+			r[nine] = tagRuleset(9, func(m map[string]any) { m["target"] = "branch" })
+		}, Warns, "no active ruleset"},
+		{"some tags only", func(r map[string]string) {
+			r[nine] = tagRuleset(9, func(m map[string]any) {
+				m["conditions"] = map[string]any{"ref_name": map[string]any{"include": []string{"refs/tags/v1.*"}}}
+			})
+		}, Warns, "no active ruleset"},
+		{"an exclusion", func(r map[string]string) {
+			r[nine] = tagRuleset(9, func(m map[string]any) {
+				m["conditions"] = map[string]any{"ref_name": map[string]any{"include": []string{"~ALL"}, "exclude": []string{"refs/tags/v9*"}}}
+			})
+		}, Warns, "no active ruleset"},
+		{"the developer bypasses it", func(r map[string]string) {
+			r[nine] = tagRuleset(9, func(m map[string]any) {
+				m["bypass_actors"] = []any{map[string]any{"actor_id": 1, "actor_type": "Integration"}}
+			})
+		}, Warns, "lets a-dev bypass"},
+		{"bypass hidden", func(r map[string]string) {
+			r[nine] = tagRuleset(9, func(m map[string]any) { delete(m, "bypass_actors") })
+		}, Warns, "does not show who may bypass"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			routes := goodRoutes()
+			if c.change != nil {
+				c.change(routes)
+			}
+			rs := Check(context.Background(), fakeGitHub(t, routes), testInfo(), mintOK)
+			found := false
+			for _, r := range rs {
+				if r.Check == "release-tags" {
+					found = true
+					if r.State != c.want || !strings.Contains(r.Reason, c.reason) {
+						t.Errorf("%s %q, want %s with %q", r.State, r.Reason, c.want, c.reason)
+					}
+				}
+			}
+			if !found || !Ready(rs) {
+				t.Errorf("found %v, ready %v", found, Ready(rs))
+			}
+		})
 	}
 }
 
