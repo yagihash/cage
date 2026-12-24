@@ -256,11 +256,14 @@ func (c *CommandStops) result(ctx context.Context, cmd StopCommand, head string,
 	}
 	dir, remove, err := c.Checkout(ctx, cmd.Name, sha)
 	if err != nil {
-		log.Warn("cannot check main out for the stop command", "err", err)
+		log.Warn("cannot check main out for the stop command", "main", sha, "err", err)
+		// The command did not run: the result names no commit, so an
+		// on-main command is due again next round, not only once main
+		// moves. It stops every pull request meanwhile.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return state.StopResult{MainSHA: sha, Reason: fmt.Sprintf("took longer than %s", timeout)}
+			return state.StopResult{Reason: fmt.Sprintf("took longer than %s", timeout)}
 		}
-		return state.StopResult{MainSHA: sha, Reason: "cannot check main out"}
+		return state.StopResult{Reason: "cannot check main out"}
 	}
 	defer remove()
 	x := exec.CommandContext(ctx, cmd.Command[0], cmd.Command[1:]...)
