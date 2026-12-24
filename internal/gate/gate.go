@@ -605,12 +605,13 @@ func Requested(requests []ReviewRequest, actor, requested string) bool {
 
 var (
 	// Markup that may come before a line's words: quotes, list items
-	// (numbered too), bold, inline code.
-	lineMarkup = regexp.MustCompile("^(?:\\s|>|[-*+]\\s|[0-9]+[.)]\\s|\\*\\*|__|`)+")
+	// (numbered too), a heading's marks, bold, inline code.
+	lineMarkup = regexp.MustCompile("^(?:\\s|>|[-*+]\\s|#{1,6}\\s|[0-9]+[.)]\\s|\\*\\*|__|`)+")
 	// A line that means to name dependencies, however it is spelled: the
-	// word, then a colon or a #. Prose that only mentions Depends-On is not
-	// one.
-	dependsOnWord = regexp.MustCompile("(?i)^depends[\\s_-]*on(?:\\*\\*|__|`)*\\s*[:#]")
+	// word (with any dash, or none), then a colon (a full-width one too),
+	// an equals sign or a #, or a dash before a #. Prose that only
+	// mentions Depends-On is not one.
+	dependsOnWord = regexp.MustCompile("(?i)^depends[\\s_\\p{Pd}]*on(?:\\*\\*|__|`)*\\s*(?:[:#=\uff1a]|\\p{Pd}\\s*#)")
 	// The one form that is read.
 	dependsOnLine = regexp.MustCompile("(?i)^depends-on(?:\\*\\*|__)?:(?:\\*\\*|__)?\\s*(.*?)[\\s`*_]*$")
 	dependsOnRef  = regexp.MustCompile(`^#([1-9][0-9]{0,8})$`)

@@ -714,3 +714,17 @@ func TestBuiltInKeyPlaces(t *testing.T) {
 		}
 	}
 }
+
+// A line that means to name a dependency is read, or told as unreadable,
+// in the spellings people and agents write: in a heading, with a
+// full-width colon, another dash, an equals sign or a dash before the
+// number. Skipped in silence, the gate would not wait for the dependency.
+func TestDependsOnSpellings(t *testing.T) {
+	deps, bad := DependsOn("## Depends-On: #5\n### Depends-On #6\nDepends-On\uff1a#7\nDepends\u2011On: #8\nDepends-On= #9\nDepends-On - #10\nThis depends on #11 being merged.\nIt depends-on-nothing: really.\n")
+	if !slices.Equal(deps, []int{5}) {
+		t.Errorf("deps = %v", deps)
+	}
+	if want := []string{"### Depends-On #6", "Depends-On\uff1a#7", "Depends\u2011On: #8", "Depends-On= #9", "Depends-On - #10"}; !slices.Equal(bad, want) {
+		t.Errorf("unreadable = %q, want %q", bad, want)
+	}
+}
