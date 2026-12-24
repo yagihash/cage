@@ -56,8 +56,13 @@ jobs:
               - '.github/ghalint.yaml'
               - '.github/ghalint.yml'
             # go: Go のソースとモジュール、それを検査する CI 自身。
+            # cmd/ と internal/ は Go 以外のファイルも見る: //go:embed でバイナリに入るもの（gate の判定規則
+            # internal/gate/gate.rego、エージェントに配る internal/agent/skills/）や testdata は、Go のファイルを
+            # 変えなくても cage の動作とテストの結果を変える。
             go:
               - '**/*.go'
+              - 'cmd/**'
+              - 'internal/**'
               - 'go.mod'
               - 'go.sum'
               - '.github/workflows/ci.yml'
@@ -278,9 +283,6 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
           filter-job: changes
-          filter-outputs: |
-            workflows
-            go
-            swift
-            licenses
-            release
+          # One line: the action reads the names from the first line only, so names on later lines would not be
+          # checked (a misspelled filter name would then skip its job with nobody told).
+          filter-outputs: workflows go swift licenses release
