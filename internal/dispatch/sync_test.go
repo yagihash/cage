@@ -250,3 +250,34 @@ func TestSyncRemovesCancelledTasks(t *testing.T) {
 		t.Fatal("a cancelled task moved")
 	}
 }
+
+// A task that waits on one whose pull request was closed without a merge
+// never starts: the user is told once, as the task ends, of each task that
+// waits on it.
+func TestTheUserIsToldOfATaskThatWaitsOnAClosedOne(t *testing.T) {
+	r, p, c := syncRig(t)
+	a := r.add(t, state.Running)
+	b, err := r.store.AddAt(ctx, "b", "", state.Place{}, []string{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.Add(ctx, "waits on nothing", ""); err != nil {
+		t.Fatal(err)
+	}
+	p.by[agent.TaskBranch(a)] = github.BranchPulls{Closed: 1, Last: github.PullClosed}
+	r.d.Cleaner = endingCleaner{r.store, c}
+	for range 3 {
+		if err := r.d.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.state(t, a); got != state.Closed {
+		t.Fatalf("a is %s, want closed", got)
+	}
+	if len(r.notify.told) != 1 || r.notify.told[0] != b.Name || !strings.Contains(r.notify.what[0], a) || !strings.Contains(r.notify.what[0], "cage task depend "+b.Name+" --remove "+a) {
+		t.Errorf("told %v: %q", r.notify.told, r.notify.what)
+	}
+	if slices.Contains(r.actor.starts, b.Name) {
+		t.Errorf("started %v", r.actor.starts)
+	}
+}

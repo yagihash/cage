@@ -48,6 +48,9 @@ const (
 	// UserReview is a pull request that waits for the user to review or
 	// approve its head.
 	UserReview Kind = "user_review"
+	// TaskBlocked is a task that waits on one that ended without being
+	// merged: it does not start until the user changes what it waits on.
+	TaskBlocked Kind = "task_blocked"
 )
 
 // Notice is one line of the file.
