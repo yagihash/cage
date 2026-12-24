@@ -349,6 +349,10 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = scheme
 			pr.Out.URL.Host = target
+			// ReverseProxy drops the parameters it cannot parse (one with
+			// a ";" or a bad "%") before Rewrite: the query goes on as it
+			// came, a signed URL's included.
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = outHost
 			// No X-Forwarded-* headers: they would tell upstream about this machine.
 		},
