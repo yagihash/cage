@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.20.0](https://github.com/yagihash/cage/compare/v0.19.18...v0.20.0) - 2026-12-24
+
+### Bug Fixes
+- Close three ways around the gate: option injection by a task's title, a forged ci-ok, and fork pull requests (changes defaults) by @yagihash in https://github.com/yagihash/cage/pull/397
+- Make the reviewer's worktree anew for each review, and read .git only as small regular files by @yagihash in https://github.com/yagihash/cage/pull/399
+- proxy: refuse addresses with a zone, relay the query unchanged, and keep token times on the wall clock by @yagihash in https://github.com/yagihash/cage/pull/401
+- gate: take a pass back from a commit that is no longer the head, review all of a pull request whose merge base moved, and more key places (changes defaults) by @yagihash in https://github.com/yagihash/cage/pull/402
+- dispatch: wake the developer for a new change request, tell its end again, bound the planner's answer (changes defaults) by @yagihash in https://github.com/yagihash/cage/pull/403
+- Tighten cage's CI and release checks, and the auto-merge template and setup order by @yagihash in https://github.com/yagihash/cage/pull/398
+- review: the reviewer agent's token only reads, and cage review posts its verdict (needs a new ghmint policy and the new reviewer prompt) by @yagihash in https://github.com/yagihash/cage/pull/404
+- Do not count approvals from before a base change; keep the gate's passes in the store (state store form 20) by @yagihash in https://github.com/yagihash/cage/pull/405
+
 ## [v0.19.18](https://github.com/yagihash/cage/compare/v0.19.17...v0.19.18) - 2026-12-24
 
 ### Bug Fixes
