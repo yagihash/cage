@@ -15,8 +15,8 @@ import (
 	"github.com/yagihash/cage/internal/gate"
 )
 
-const prUsage = `usage: cage pr approve [-R owner/name] PR HEAD BODY_FILE
-       cage pr request-changes [-R owner/name] PR HEAD BODY_FILE
+const prUsage = `usage: cage pr approve [-R owner/name] [--base BRANCH] PR HEAD BODY_FILE
+       cage pr request-changes [-R owner/name] [--base BRANCH] PR HEAD BODY_FILE
 
 In a project directory whose cage.yaml has operator: {approve: true}, the
 operator reviews a cage task's pull request in the user's place, with the
@@ -24,7 +24,9 @@ user's gh login. The review is bound to HEAD, the commit that was read (7 or
 more hex characters): a push since then means read it again. BODY_FILE is
 the review's text (what was read, and why it passes or what to change); -
 reads it from the standard input. -R is needed when the project has more
-than one repository.
+than one repository. --base is the branch the diff was read against: it is
+needed once the base of the pull request was changed, and the review is
+refused when the base is another one.
 
 It refuses unless the pull request is open, its branch is a cage/* branch of
 the repository, cage's developer App opened it, and its head still starts
@@ -45,6 +47,7 @@ func runPR(ctx context.Context, env Env, args []string) error {
 	}
 	fs := newFlagSet(env, "pr", "cage pr "+sub, prUsage)
 	repo := fs.String("R", "", "the repository, owner/name (needed when the project has more than one)")
+	base := fs.String("base", "", "the branch the diff was read against (needed once the pull request's base was changed)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -98,6 +101,9 @@ func runPR(ctx context.Context, env Env, args []string) error {
 		User  struct {
 			Login string `json:"login"`
 		} `json:"user"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
 		Head struct {
 			Ref  string `json:"ref"`
 			SHA  string `json:"sha"`
@@ -118,6 +124,20 @@ func runPR(ctx context.Context, env Env, args []string) error {
 		return fmt.Errorf("%s#%s was opened by %s, not cage's developer App %s", r, n, printable(pr.User.Login), dev)
 	case len(pr.Head.SHA) != 40 || !strings.HasPrefix(strings.ToLower(pr.Head.SHA), head):
 		return fmt.Errorf("%s#%s's head is now %.12s, not %s: read it again", r, n, printable(pr.Head.SHA), head)
+	case *base != "" && pr.Base.Ref != *base:
+		return fmt.Errorf("%s#%s goes into %s now, not %s: read it again", r, n, printable(pr.Base.Ref), printable(*base))
+	}
+	if *base == "" {
+		// With the same head, another base is another diff: which one was
+		// read is the operator's to say.
+		out, err := env.gh(ctx, "api", "--hostname", "github.com", "--paginate", "repos/"+r+"/issues/"+n+"/timeline?per_page=100",
+			"--jq", `.[] | select(.event == "base_ref_changed" or .event == "automatic_base_change_succeeded") | .event`)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(string(out)) != "" {
+			return fmt.Errorf("the base of %s#%s was changed, to %s: read the diff against it, and name it with --base", r, n, printable(pr.Base.Ref))
+		}
 	}
 	// The review names the commit, so a push after the read cannot make
 	// it count for a head that was not read.

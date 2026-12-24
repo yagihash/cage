@@ -97,7 +97,10 @@ type PullRequest struct {
 	// in (owner/name; another one for a fork).
 	HeadRef  string
 	HeadRepo string
-	Body     string
+	// HeadRewrites is how many times the head was force-pushed, as the
+	// timeline says: a head that left and came back shows only here.
+	HeadRewrites int
+	Body         string
 	// Files are the paths the pull request changes (renames: both paths),
 	// as listed at FilesAt, which must be HeadSHA.
 	Files   []string

@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -14,12 +16,15 @@ import (
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/review"
+	"github.com/yagihash/cage/internal/testenv"
 )
 
 // fakePoster is GitHub as postVerdict sees it: it keeps what was posted,
 // in order.
 type fakePoster struct {
 	state, head string
+	// position, when set, is read instead of state and head on main.
+	position func() gate.Position
 	// reviewErrs are the answers to the posts of the review, in order;
 	// then it is taken.
 	reviewErrs []error
@@ -28,8 +33,12 @@ type fakePoster struct {
 	calls      []string
 }
 
-func (f *fakePoster) State(context.Context, string, int) (string, error) { return f.state, nil }
-func (f *fakePoster) Head(context.Context, string, int) (string, error)  { return f.head, nil }
+func (f *fakePoster) Position(context.Context, string, int) (gate.Position, error) {
+	if f.position != nil {
+		return f.position(), nil
+	}
+	return gate.Position{State: f.state, Head: f.head, Base: "main"}, nil
+}
 func (f *fakePoster) RequestReview(_ context.Context, _ string, _ int, login string) error {
 	f.calls = append(f.calls, "request "+login)
 	return f.requestErr
@@ -57,7 +66,7 @@ func (f *fakePoster) Reply(_ context.Context, _ string, n int, id int64, body st
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-var verdictTarget = review.Target{Repo: "o/r", N: 7, Head: sha}
+var verdictTarget = review.Target{Repo: "o/r", N: 7, Head: sha, Base: "main"}
 
 func unprocessable() error {
 	return &gate.StatusError{Code: http.StatusUnprocessableEntity}
@@ -96,6 +105,69 @@ func TestPostVerdictPostsNothingOnAPullRequestThatMovedOn(t *testing.T) {
 		if err != nil || posted || len(gh.calls) != 0 {
 			t.Errorf("%s: posted %v, err %v, calls %q", name, posted, err, gh.calls)
 		}
+	}
+}
+
+// The head may be the commit that was read and the review still be of
+// another diff: the base is another one, or either left and came back while
+// the reviewer read. The timeline tells the last two.
+func TestPostVerdictPostsNothingWhenTheHeadOrTheBaseMovedMeanwhile(t *testing.T) {
+	forced := map[string]any{"event": "head_ref_force_pushed", "created_at": "2026-12-01T10:00:00Z"}
+	rebased := map[string]any{"event": "base_ref_changed", "created_at": "2026-12-01T10:00:00Z"}
+	merged := map[string]any{"event": "automatic_base_change_succeeded", "created_at": "2026-12-01T10:00:00Z"}
+	for name, c := range map[string]struct {
+		target review.Target
+		events []map[string]any
+		want   bool
+	}{
+		"nothing moved":                          {verdictTarget, nil, true},
+		"it all moved before the review":         {review.Target{Repo: "o/r", N: 7, Head: sha, Base: "main", BaseChanges: 1, HeadRewrites: 1}, []map[string]any{forced, rebased}, true},
+		"another base":                           {review.Target{Repo: "o/r", N: 7, Head: sha, Base: "lower"}, nil, false},
+		"the one below merged":                   {review.Target{Repo: "o/r", N: 7, Head: sha, Base: "lower"}, []map[string]any{merged}, false},
+		"the base left and came back":            {verdictTarget, []map[string]any{rebased, rebased}, false},
+		"the head was pushed away and back":      {verdictTarget, []map[string]any{forced, forced}, false},
+		"one more force push than when it began": {review.Target{Repo: "o/r", N: 7, Head: sha, Base: "main", HeadRewrites: 1}, []map[string]any{forced, forced}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testenv.NeedsPorts(t)
+			var posts []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodPost:
+					posts = append(posts, r.URL.Path)
+					w.Write([]byte("{}"))
+				case strings.HasSuffix(r.URL.Path, "/timeline"):
+					json.NewEncoder(w).Encode(c.events)
+				default:
+					json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "open", "base": map[string]any{"ref": "main"}, "head": map[string]any{"sha": sha}})
+				}
+			}))
+			defer srv.Close()
+			gh := &gate.GitHub{Base: srv.URL, HTTPClient: srv.Client(), Token: func(context.Context, string) (string, error) { return "t", nil }}
+			posted, err := postVerdict(context.Background(), gh, "a-review[bot]", "alice", c.target, review.Verdict{Verdict: review.VerdictApprove, Body: "fine", RequestUserReview: true}, quiet(), nil)
+			if err != nil || posted != c.want || (len(posts) > 0) != c.want {
+				t.Errorf("posted %v, err %v, posts %q; want %v", posted, err, posts, c.want)
+			}
+		})
+	}
+}
+
+// The wait before the review is posted again is long enough for the pull
+// request to move.
+func TestPostVerdictLooksAgainBeforeItTriesAgain(t *testing.T) {
+	gh := &fakePoster{reviewErrs: []error{errors.New("502")}}
+	reads := 0
+	gh.position = func() gate.Position {
+		reads++
+		p := gate.Position{State: gate.StateOpen, Head: sha, Base: "main"}
+		if reads > 1 {
+			p.Base = "other"
+		}
+		return p
+	}
+	posted, err := postVerdict(context.Background(), gh, "a-review[bot]", "alice", verdictTarget, review.Verdict{Verdict: review.VerdictApprove, Body: "fine"}, quiet(), []time.Duration{time.Millisecond})
+	if err != nil || posted || len(gh.calls) != 1 {
+		t.Errorf("posted %v, err %v, calls %q", posted, err, gh.calls)
 	}
 }
 
