@@ -648,7 +648,6 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 		case "base_ref_changed", "automatic_base_change_succeeded":
 			pr.BaseChanges++
 			rebased = e.CreatedAt
-			pr.BaseChangedAt = e.CreatedAt
 			for _, t := range pr.Talk {
 				if t.ReviewID != 0 {
 					old[t.ReviewID] = true
@@ -839,9 +838,11 @@ func (g *GitHub) ciPassed(ctx context.Context, repo string, pr PullRequest) (ok 
 // be listed here, and the run tells its workflow, its event and its pull
 // request.
 //
-// A run is of the merge into the base the pull request had when it was made.
-// The value of a job is why its run does not count for the base pr has now,
-// or "" when it does.
+// A run is of the merge into the base the pull request had when it was made,
+// and counts after the base is changed too: a change of the base starts no
+// CI, and the pull request above in a stack would wait for a push. So the
+// merge into the new base may be untested, as it is when the base moves on.
+// The value of a job is why its run does not count, or "" when it does.
 func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[int64]string, error) {
 	workflow, err := CIWorkflowGlob(g.CIWorkflow)
 	if err != nil {
@@ -905,14 +906,7 @@ func (g *GitHub) ciJobs(ctx context.Context, repo string, pr PullRequest) (map[i
 			}
 			read = true
 		}
-		// A re-run keeps the time and the merge of the run it repeats. A run
-		// of an event from seconds before the change may be made after it;
-		// the run that the change itself makes (the type edited) then has to
-		// pass too, as every run that counts has.
 		why := ""
-		if pr.BaseChanges > 0 && !r.CreatedAt.After(pr.BaseChangedAt) {
-			why = fmt.Sprintf("CI ran before the base was changed to %s: it has to run again (the CI workflow's pull_request needs the type edited)", pr.Base)
-		}
 		for _, o := range others {
 			if o.mayHaveMade(r.CreatedAt) {
 				do := "push a commit"

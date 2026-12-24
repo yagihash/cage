@@ -33,6 +33,9 @@ type Info struct {
 	// CagesRepository is the GitHub repository of the cages repository
 	// (owner/name), or empty when it has none.
 	CagesRepository string `json:"cages_repository"`
+	// OtherCagesRepositories are the further GitHub repositories its
+	// remotes name: cage cannot tell which of them the user pushes to.
+	OtherCagesRepositories []string `json:"other_cages_repositories,omitempty"`
 	// CagesRepositoryError says why cage cannot tell where the cages
 	// repository is on GitHub, if it cannot.
 	CagesRepositoryError string `json:"cages_repository_error,omitempty"`

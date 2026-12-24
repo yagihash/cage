@@ -80,6 +80,8 @@ GitHub 側の設定を反映する方法（gh-infra への PR か、API での�
 - cages リポジトリに、cage 用の ghmint のポリシーがない。
 - auto-merge が有効で、App がインストールされている。
 
+1 つのプロジェクトで動く `cage up` は 1 つだけ。状態ディレクトリの `up.lock` を flock で持ち、2 つ目は何も書かずに断る。落ちた `cage up` のロックは、カーネルがプロセスと一緒に放す。
+
 `cage up` は LaunchAgent にしない。マシンを再起動したら、ログイン後にユーザーが `cage up` し直す。
 
 ### パーツを単体で使う
@@ -94,7 +96,7 @@ $ cage agent run --config agent.yaml --role dev --task new      # タスクを�
 $ cage agent run --config agent.yaml --role dev --task NAME     # そのタスクの作業場所で、もう一度起動する
 $ cage agent clean --config agent.yaml                         # PR がすべて終わったタスクの作業場所と生成物（developer の stream-json も）を消し、タスクの状態に書く
 $ cage task add "タイトル" [--body FILE] --config agent.yaml   # タスクを積む（名前はデータベースが付ける）
-$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）
+$ cage task list|show NAME [--json] --config agent.yaml       # タスクを読む（タスクは developer のものだけ）。状態 DB を作らず、古い形式を上げもしない（上げるのは cage up と、タスクを変えるコマンド）
 $ cage task cancel NAME --config agent.yaml                    # 着手を待つタスク、設計の相談待ちのタスクを取り消す（作業場所も消す。消せなかった分は cage up の見回りが消す）
 $ cage task cancel NAME --force --config agent.yaml            # 終わっていないタスクを、何をしていても取り消す（developer を止め、開いている PR を閉じ、作業場所を消す。ブランチは残す）
 $ cage task move NAME --before|--after NAME2 | --top | --bottom  # 着手を待つタスクの順番を変える
@@ -214,10 +216,11 @@ cage-se (Secure Enclave) ─sign→ ID Token (ES256)
 - WebSocket などの Upgrade は通さない。内側のアドレスは、IANA の特殊用途の範囲、IPv4 を埋め込んだ IPv6、この Mac のアドレスとリンクのプレフィックスまで含めて判定する。
 - proxy は、宛先の許可と拒否のポリシーを持たない（試作は見送った）。止めるのは、内側のアドレスへの接続と、宛先のすり替え（SNI と Host の食い違い）だけである。
 - エージェントの GitHub の操作（マージ、check run と status、素の git push、cages リポジトリ）は、proxy ではなく GitHub の側（ruleset とトークンの権限）で制限する。
-- アクセスログは JSON Lines で出力する。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。
+- developer のトークンは `contents: write` を持つので、ブランチの ruleset だけでは、リリースのタグ（`v*`）と Release を、レビューなしに作れる。タグの作成・更新・削除を制限し、エージェントの App を bypass に入れない ruleset を、どのプロジェクトにも求める。`cage project check` の `release-tags` は、それがないときも、読めないときも `warning` にとどめ、`cage up` は止めない。リリースのしかたはプロジェクトごとに違い、すでに動いているプロジェクトを急に止めないためである。
+- アクセスログは JSON Lines で出力する。残すのはメタデータ（宛先、メソッド、パス、ステータス、大きさ、時間、結果）だけで、クエリ、ヘッダー、ボディは記録しない。パスは、よく知られた認証情報の形を伏せてから残す。ファイルの権限は `0600` にする。10 MB を超えたら `access.jsonl.1` に回し、古いものは 5 個まで残す。
 - GitHub が役割のレート制限（二次的な制限も含む）を使い切ったと答えたら、proxy は `up.log` に WARN を出す。役割、resource、いつまで続くかを書き、同じ制限はリセットまで 1 回だけにする。エージェントには 403 か 429 しか見えず、ユーザーにはタスクが遅いだけに見えるからである。
-- GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。
-- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`）。役割のない `listen` のポートの通信には、トークンを差し込まない。
+- GitHub: `api.github.com` には `Authorization` ヘッダーで、`github.com` の git には Basic 認証（`x-access-token`）で差し込む。エージェントには `GH_TOKEN=dummy` などのダミーを渡す。差し込んだトークンを取り消す `/installation/token` と、送ったヘッダーを返しうる TRACE は、GitHub に送らず 403 で断る（トークンは、同じ役割の全エージェントで共有する）。
+- 役割は、proxy が受け付けたポートで区別する（`proxy.yaml` の `roles`）。役割のない `listen` のポートの通信には、トークンを差し込まない。区別はポートだけで、接続してきた相手は確かめない。この Mac の loopback に接続できるほかのユーザーやコンテナは、その役割のトークンを使えるので、信頼できるものだけを動かす。
 
 ### ポリシーの層
 
@@ -239,7 +242,7 @@ cage の中で評価するポリシーには、gate、dispatch（A）、監視�
   - エージェントの settings には `autoCompactWindow` を書く（`cage.yaml` の `developer.compact_window` と `reviewer.compact_window`。既定は 150000、下限は 100000）。書かないと、1M の文脈のモデルでは約 367k まで要約されず、起こすたびに resume する developer のセッションはそこまで育ち、毎回の呼び出しがそれを全部読む。
   - `cage.yaml` の `developer.effort`・`reviewer.effort`・`planner.effort` は、`claude --effort` に渡す（`low`、`medium`、`high`、`xhigh`、`max`）。書かなければ渡さず、Claude Code のモデルごとの既定に任せる。
   - reviewer のプロンプトキャッシュは 5 分だけ持たせる（`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`）。Claude Code の既定は、サブスクリプションでは 1 時間で、書き込みの値段が入力の 2 倍になる（5 分なら 1.25 倍）。レビューは resume しない 1 つのセッションで、呼び出しの間が 5 分を超えることはほとんどないので、1 時間の分は元が取れない。developer はテストを待ち、CI のあとに resume されるので、既定のままにする。
-- 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する。Homebrew は、入れたプログラムと設定（`/opt/homebrew/etc`。プログラムが読むため）を読ませ、サービスのデータ（`/opt/homebrew/var`）は読ませない。`/dev` はサンドボックスの中のコマンドにだけ開き、サンドボックスの外で動く Read ツールには開かない（ユーザーの端末がある）。ほかに読ませたい場所（ディレクトリかファイル）は、`cage.yaml` の `allow_read` に書く。`cage.yaml` の `go_mod_cache` に Go のモジュールキャッシュを書くと、そこを読み取りだけで許し、`GOPROXY` をその `cache/download`、次に既定の proxy にする。書き込み先（`GOMODCACHE`）はタスクごとのままで、使うモジュールはそこへ展開する。キャッシュにあるモジュールの版の一覧もキャッシュが答えるので、`go get -u` はキャッシュより新しい版を見つけない。`GOPRIVATE` と `GONOPROXY` に合うモジュールは `GOPROXY` を通らない。ユーザーが mise で入れた jactionlint は、いつも読ませ、PATH にも置く。
+- 読み取りは、`/` 全体を禁止し（`sandbox.filesystem.denyRead: ["/"]`）、システムのディレクトリ、worktree、エージェント用のディレクトリ、CA の証明書、一時ディレクトリだけを許可する。Homebrew は、入れたプログラムと設定（`/opt/homebrew/etc`。プログラムが読むため）を読ませ、サービスのデータ（`/opt/homebrew/var`）は読ませない。`/dev` はサンドボックスの中のコマンドにだけ開き、サンドボックスの外で動く Read ツールには開かない（ユーザーの端末がある）。ほかに読ませたい場所（ディレクトリかファイル）は、`cage.yaml` の `allow_read` に書く。`cage.yaml` の `go_mod_cache` に Go のモジュールキャッシュを書くと、そこを読み取りだけで許し、`GOPROXY` をその `cache/download`、次に既定の proxy にする。書き込み先（`GOMODCACHE`）はタスクごとのままで、使うモジュールはそこへ展開する。キャッシュにあるモジュールの版の一覧もキャッシュが答えるので、`go get -u` はキャッシュより新しい版を見つけない。`GOPRIVATE` と `GONOPROXY` に合うモジュールは `GOPROXY` を通らない。ユーザーが mise で入れた arbitre（と、前の名前の jactionlint）は、いつも読ませ、PATH にも置く。
   - エージェントのコマンドに渡す環境変数は、`cage.yaml` の `env`（プロジェクト全体）と `developer.env`・`reviewer.env`（役割ごと）で足せる。planner には渡さない。値は文字列で直接書き、cage が設定する名前と sandbox を外しうる名前は断る。
   - Claude Code は `--settings <cage が生成したもの> --setting-sources "" --strict-mcp-config` で起動する。ユーザーとプロジェクトの設定、hooks、ユーザーの CLAUDE.md、claude.ai のコネクターは読み込ませない。developer と reviewer には、対象リポジトリの一番上の `CLAUDE.md` と `.claude/rules/**/*.md` を、cage が既定のブランチ（土台の clone に fetch したもの）から読んで、`--append-system-prompt-file` で渡す。PR の head からは読まない。これらは gate の本体に組み込む大事な場所である。skill は、cage が起動のたびに作る読み取り専用の plugin（`--plugin-dir`）で渡す。developer には cage の `pr` skill（ラベルの付け方）が既定で付き、プロジェクトの `skills/<役割>/<名前>/` で足したり、同じ名前で置き換えたりできる。
   - git は `GIT_CONFIG_GLOBAL=<エージェント用>` と `GIT_CONFIG_NOSYSTEM=1` で、cage が用意した設定だけを使わせる。エージェント用の git の設定には、`pushInsteadOf`（push を `git-remote-cage` に回す）、`core.hooksPath`（`reference-transaction` hook）、`push.default = current` を入れる。sandbox が `.git/config` への書き込みを止めるので、上流のブランチは設定せず、ブランチは同じ名前で push する。`git-remote-cage` は、エージェント用の `bin/` に cage を指すリンクとして置き、`PATH` の先頭にする（cage を入れたディレクトリは開かない）。
@@ -287,9 +290,9 @@ gate と reviewer は、Phase 5 より先に作る。
   - base が default branch であること（stacked PR の子 PR が、判定されないまま親のブランチにマージされるのを防ぐ。通ったあとで base を付け替えて、判定していない差分を main に入れることも防ぐ。GitHub の stacked PR は、このため今は使わない）。
   - gate が見た base の変更の回数が、GitHub の timeline にある回数より多くないこと。多いときは、どの Approve が最後の変更より前のものかを決められないので、判定しない。
   - CI の `ci-ok` が通っていること。`ci-ok` は、その PR の `pull_request` イベントで動いた CI ワークフロー（`.github/workflows/ci.yml`、または `gate.ci_workflow`）の実行のジョブであるものだけを数える。名前と App（`github-actions`）だけでは、`checks: write` を持つ別のワークフローの実行が API で作った check run や、別のワークフローの同名のジョブと区別できない。このために gate のトークンは `actions: read` を持つ。
-    - 実行は、それが作られたときの base へのマージを試したものなので、base が最後に変わったあとに作られた実行だけを数える。やり直し（re-run）は、元の実行の時刻のままなので数えない。CI の `pull_request` の `types` に `edited` がないと、base の変更で CI が動かず、stacked PR の上の PR は、次に push されるまで通らない。
+    - 実行は、それが作られたときの base へのマージを試したものだが、そのあと base が変わっても数える。base の変更だけでは CI は動かず、数えないと、stacked PR の上の PR が、base を取り込んで push するまで止まるからである。新しい base と組み合わせた結果は試されていないことがあるが、base が先へ進んだ PR と同じく、マージ後の CI で見つける。Approve は、base が変わると取り直しになる。CI の `pull_request` の `types` に `edited` は足さない。タイトルや本文の編集でも実行ができ、GitHub のマージの画面で、コミットを試した実行を隠すからである。
     - 同じブランチの別の PR が開いていた間（閉じた直後も含む）に作られた実行も数えない。GitHub の実行の一覧は、どの PR のイベントで動いたかを示さないからである。
-    - どちらの場合も、check の文に理由を書く。
+    - この場合は、check の文に理由を書く。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
   - 別のリポジトリ（fork）からの PR は、何を変えていても、どちらのモードでもユーザーの Approve が要る。誰でも開けるので、プロジェクトのロールの下で書かれたものではない。reviewer も、ユーザーがその head を GitHub で Approve する（またはユーザー自身が開いた PR である）まで起動しない。レビューは head の中身（ビルドやテスト）を動かすため。
@@ -298,13 +301,13 @@ gate と reviewer は、Phase 5 より先に作る。
   - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる。gate は状態 DB のタスクを読むだけで、読めないときは通さない。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである。
 - tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチの PR。作者は見ない）は、reviewer が見ない。gate は、reviewer の承認も、大事な場所のユーザーの承認も、コードの行数の上限も求めない。代わりに、変えたファイルによらず、`gate.user_review` が `all` でも `guards` でも、ユーザーの GitHub の Approve を head について求める。+1 はその代わりにならない。設定は要らない。`cage.yaml` に残った `gate.tagpr_app` は受け付けて、無視する。
 - gate が Rego に渡す入力のうち、変更したファイルは 2 つある。`files` は、パスの一覧である（名前の変更は両方のパス）。`changes` は、ファイルごとの `path`、`previous_path`（名前の変更だけ）、`status`、`additions`、`deletions` である。GitHub の PR のファイルの一覧（3000 件まで）を読む。それより多い PR は、gate が判定しない。
-- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS（`docs/CODEOWNERS` も）、一番上の `CLAUDE.md`、`.claude/**`、`.tagpr`（tagpr が自分のトークンで実行するコマンドを書ける）。`.github` と `.claude` は、その名前そのもの（シンボリックリンクや submodule として 1 エントリになったもの。GitHub はその名前だけを変更として返し、`/**` には一致しない）も含む。プロジェクトの設定（`policy/gate.rego` の `key_paths`）で足す。
+- 大事な場所は、gate が変更したファイルの一覧から決まった規則（Rego）で判定する。本体に組み込む決まりは `.github/**`、CODEOWNERS（`docs/CODEOWNERS` も）、一番上の `CLAUDE.md`、`.claude/**`、`.tagpr`（tagpr が自分のトークンで実行するコマンドを書ける）。`.github` と `.claude` は、その名前そのもの（シンボリックリンクや submodule として 1 エントリになったもの。GitHub はその名前だけを変更として返し、`/**` には一致しない）も含む。プロジェクトの設定（`policy/gate.rego` の `key_paths`）で足す。どの場所も、大文字と小文字を区別せずに当てる。macOS のファイルシステムは区別しないので、ユーザーの Mac では `claude.md` が `CLAUDE.md` になるからである。ユーザーの承認を外す側（`not_code`、`key_paths_existing` の追加したファイル）は、書いたとおりの名前にだけ当てる。
   - `cage.yaml` の `gate.user_review: guards` では、本体に組み込む大事な場所を、エージェントのトークンができることを決める ghmint のポリシー（`.github/ghmint/**`）と、マージを止める CI の workflow（`gate.ci_workflow`。既定は `.github/workflows/ci.yml`）、tagpr のトークンでコマンドを実行させられる `.tagpr`、1 エントリとしての `.github` だけにする。プロジェクトの `key_paths` は残る。ほかの `.github/`（auto-merge や tagpr の workflow）、`CLAUDE.md`、`.claude/` は、reviewer の承認だけで入る。トークンは ghmint のポリシーが許す先にしか届かないからである。reviewer は自分で Approve か Request changes を決め、ユーザーにレビューを頼むのは、それらの場所だけにする。tagpr のリリース PR は、どちらでもユーザーの承認が要る（上）。
   - 「既存のファイルへの変更だけが要る」場所は、プロジェクトの設定の `key_paths_existing` で足す。PR が追加したファイル（`changes` の `status` が `added`）は、ユーザーの承認を要らない。変更、削除、名前の変更（両方のパス）は要る。
 - GitHub を読み書きするコードは、境目で 2 つに分ける。gate の判定と check run が依存するもの（HTTP クライアント本体、gate の入力を作る読み取り、`cage/gate` の書き込み）は `internal/gate` に置く。dispatcher と `cage review` だけが使う読み取りと書き込み（CI の失敗、conflict、レビューのコメント、PR の状態など）は `internal/github` に置き、gate のクライアントの上に作る。`internal/gate` は `internal/github` を import しない（`internal/archtest` が確かめる）。後者を変えても、gate の判定は変わらない。
 - ユーザーは、PR の説明に +1 を付けて、その head を承認できる。+1 は、gate がそれより前の見回りで見ていた head に結び付き、新しい head が push されるまで効く。ユーザーの名義の PR（operator が立てたものも）が大事な場所を変えるときも、+1 で通る。+1 のある PR では、止める信号を見ない。reviewer の承認と CI は、+1 があっても要る。gate は、+1 の記録を状態 DB の gate の表に置き、それが書けないときは、どの PR も判定しない。admin の bypass でのマージも、これまでどおりできる。
 - ユーザーは、`cage.yaml` の `operator: {approve: true}` で、タスクの PR のレビューをオペレーターに任せられる。オペレーターは、プロジェクトのディレクトリで `cage pr approve`（`cage pr request-changes`）を使い、ユーザーの gh で、読んだ head のコミットを名指ししてレビューを出す。コマンドは、設定がないとき、gh のログインが `github.user` でないとき、PR が開いていないとき、そのリポジトリの `cage/*` のブランチでないとき、developer の App が開いたものでないとき、head が読んだコミットでないとき、base が変わったことがあるのに `--base`（差分を読んだときの base）がないか、今の base と違うときに断る。マージも +1 もしない。gate から見ると、それはユーザーの Approve である。
-- ユーザーは、`cage.yaml` の `gate.stops` に、止める信号を出すローカルのコマンドを書ける。gate は、main が動いたとき、または決まった間隔で、main の checkout でそれを sandbox の外で回し、失敗している間（結果がまだないときも）、どの PR も通さない。結果は状態 DB の gate の表に置き、`cage task list` にも出す。
+- ユーザーは、`cage.yaml` の `gate.stops` に、止める信号を出すローカルのコマンドを書ける。gate は、main が動いたとき、または決まった間隔で、main の checkout でそれを sandbox の外で回し、失敗している間（結果がまだないときも）、どの PR も通さない。main のコードの多くはエージェントが書いたものなので、ユーザーの環境は引き継がせず、`PATH`、`HOME`、ロケール、`TMPDIR`、`XDG_*_HOME` など決めた変数と、`CAGE_MAIN_SHA`、`CAGE_REPOSITORY` だけを渡す。結果は状態 DB の gate の表に置き、`cage task list` にも出す。
 - マージは GitHub の auto-merge に任せる。auto-merge の有効化は、守りの面では意味を持たないので、cage の外で行う（GitHub Actions のワークフローと既存の ghmint）。cage の 3 つの App は、マージに関わらない。ただし、auto-merge を付けても安全なのは、必須の check がある default branch に入る PR だけである。stacked PR の上の PR は、下の PR のブランチに入り、そこには必須の check がない。auto-merge が付いているとすぐにマージされるので、ワークフローは base が default branch の PR にだけ auto-merge を付け、ほかの base の PR では外す。tagpr のリリース PR（リポジトリの `tagpr-from-*` ブランチ）には付けず、push されるたびに外す。リリースを出すかはユーザーが決め、ユーザーがマージする。上の PR には、下の PR がマージされて base が default branch に付け替わったとき（`edited`）に付ける。
 - マージの方式は merge commit にする。依存関係のある作業は、原則として stacked PR で進める。ただし PR は base だけを積み、GitHub の stacked PR（`gh stack`）ではつながない。
 

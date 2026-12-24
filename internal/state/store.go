@@ -234,6 +234,9 @@ func dbPath(stateDir string) (string, error) {
 	return path, nil
 }
 
+// ErrNoStore means the project has no state store yet: nothing wrote one.
+var ErrNoStore = fmt.Errorf("no state store yet: %w", os.ErrNotExist)
+
 // ErrStoreInUse means MoveOld did not move the old store: another process
 // has it open.
 var ErrStoreInUse = errors.New("another process has the state store open")
@@ -256,8 +259,9 @@ var moveWait = 5 * time.Second
 // reports whether it did. cage up calls it
 // at its start, before any part runs; nothing else moves the store.
 //
-// It holds a lock only cage ups take, so two never move at once. It takes
-// the old store out of WAL mode, which works only when no other connection
+// It holds the move's lock, which no other cage up and no opener of the old
+// store may hold with it: a write between the copy and the removal would be
+// lost. It takes the old store out of WAL mode, which works only when no other connection
 // has it open: otherwise it moves nothing and returns ErrStoreInUse. On
 // the same connection, in one read of the store, it copies it to
 // backupFile (VACUUM INTO: a write meanwhile waits, and the copy is never
@@ -267,13 +271,22 @@ func MoveOld(stateDir string) (bool, error) {
 	if ok, err := exists(filepath.Join(stateDir, oldDBFile)); err != nil || !ok {
 		return false, err
 	}
-	lock, err := os.OpenFile(filepath.Join(stateDir, moveLock), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := openMoveLock(stateDir)
 	if err != nil {
 		return false, err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return false, err
+	for deadline := time.Now().Add(moveWait); ; time.Sleep(20 * time.Millisecond) {
+		err := flock(lock, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return false, err
+		}
+		if time.Now().After(deadline) {
+			return false, ErrStoreInUse
+		}
 	}
 	// Again, under the lock: another cage up may have moved it.
 	old := filepath.Join(stateDir, oldDBFile)
@@ -303,8 +316,49 @@ func MoveOld(stateDir string) (bool, error) {
 	return true, syncDir(stateDir)
 }
 
-// moveLock is the lock MoveOld holds: only cage ups take it.
+// moveLock is the lock of the move: MoveOld holds it alone, and those who
+// have the store open at its old name share it. A store at its new name
+// needs no lock.
 const moveLock = "move.lock"
+
+func openMoveLock(stateDir string) (*os.File, error) {
+	return os.OpenFile(filepath.Join(stateDir, moveLock), os.O_RDWR|os.O_CREATE, 0o600)
+}
+
+// flock is flock(2) on f, tried again when a signal interrupts it. Closing
+// f gives the lock back.
+func flock(f *os.File, how int) error {
+	for {
+		if err := syscall.Flock(int(f.Fd()), how); !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
+}
+
+// pathToWrite is dbPath for an opener that writes. For a store at the old
+// name it returns the move's lock too, held shared, which the opener keeps
+// while it has the store open: it waits for a move under way, and then
+// finds the store at its new name.
+func pathToWrite(stateDir string) (string, *os.File, error) {
+	path, err := dbPath(stateDir)
+	if err != nil || filepath.Base(path) == DBFile {
+		return path, nil, err
+	}
+	lock, err := openMoveLock(stateDir)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := flock(lock, syscall.LOCK_SH); err != nil {
+		lock.Close()
+		return "", nil, err
+	}
+	path, err = dbPath(stateDir)
+	if err != nil || filepath.Base(path) == DBFile {
+		lock.Close()
+		return path, nil, err
+	}
+	return path, lock, nil
+}
 
 // backUp takes the store at old out of WAL mode, which needs no other
 // connection to have it open, and copies it to bak in one read.
@@ -440,8 +494,9 @@ func tooNew(ctx context.Context, q queryer, v int) error {
 // Store is the open database. It is safe for use by many goroutines; many
 // processes may have it open too.
 type Store struct {
-	db  *sql.DB
-	dir string // the state directory
+	db   *sql.DB
+	dir  string   // the state directory
+	held *os.File // the move's lock, held shared, of a store at its old name; else nil
 }
 
 // Dir is the state directory the store is in.
@@ -455,23 +510,22 @@ func Open(stateDir, claimsDir string) (*Store, error) {
 	if err := layout.EnsurePrivateDir(stateDir); err != nil {
 		return nil, err
 	}
-	s, err := openAt(stateDir, claimsDir)
-	if errors.Is(err, errOldGone) {
-		// cage up moved the store in between: open it at its new name.
-		s, err = openAt(stateDir, claimsDir)
-	}
-	return s, err
-}
-
-// errOldGone means the store at the old name went away before it was
-// opened: cage up moved it.
-var errOldGone = errors.New("the state store at the old name went away")
-
-func openAt(stateDir, claimsDir string) (*Store, error) {
-	path, err := dbPath(stateDir)
+	path, move, err := pathToWrite(stateDir)
 	if err != nil {
 		return nil, err
 	}
+	s, err := openAt(path, claimsDir)
+	if err != nil {
+		if move != nil {
+			move.Close()
+		}
+		return nil, err
+	}
+	s.held = move
+	return s, nil
+}
+
+func openAt(path, claimsDir string) (*Store, error) {
 	q := "_txlock=immediate&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
 	if filepath.Base(path) == DBFile {
 		// Make the file private before the driver makes it. Only a missing
@@ -499,11 +553,6 @@ func openAt(stateDir, claimsDir string) (*Store, error) {
 	s := &Store{db: db, dir: filepath.Dir(path)}
 	if err := s.useWAL(); err != nil {
 		db.Close()
-		if filepath.Base(path) != DBFile {
-			if ok, _ := exists(path); !ok {
-				return nil, errOldGone
-			}
-		}
 		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
 	if err := s.migrate(context.Background(), claimsDir); err != nil {
@@ -537,13 +586,15 @@ func (s *Store) useWAL() error {
 
 // OpenReadOnly opens the store of the state directory to read it, and
 // changes nothing: it makes no file and does not upgrade the form. A store that is missing or not
-// of this cage's form is refused. It is what a dry run reads.
+// of this cage's form is refused. It is what a dry run reads, and the
+// commands that only show what the store holds: an older cage may be
+// running on it.
 func OpenReadOnly(stateDir string) (*Store, error) {
 	path, err := dbPath(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	return openReadOnly(path, "a dry run does not make it")
+	return openReadOnly(path, "only a command that writes makes it")
 }
 
 // OpenCurrentReadOnly is OpenReadOnly of the store under its current name
@@ -557,8 +608,10 @@ func OpenCurrentReadOnly(stateDir string) (*Store, error) {
 // openReadOnly opens the store at path to read it; hint says, of a store
 // that is not there, what makes it.
 func openReadOnly(path, hint string) (*Store, error) {
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("state store %s: %w (%s)", path, err, hint)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("state store %s: %w (%s)", path, ErrNoStore, hint)
+	} else if err != nil {
+		return nil, fmt.Errorf("state store %s: %w", path, err)
 	}
 	db, err := sql.Open("sqlite", "file:"+escapeURLPath(path)+"?mode=ro&_pragma=busy_timeout(15000)")
 	if err != nil {
@@ -577,13 +630,19 @@ func openReadOnly(path, hint string) (*Store, error) {
 	}
 	if v != schemaVersion {
 		db.Close()
-		return nil, fmt.Errorf("state store %s is of form %d; this cage reads form %d (a dry run does not upgrade it: use any cage task command first)", path, v, schemaVersion)
+		return nil, fmt.Errorf("state store %s is of form %d; this cage reads form %d, and does not upgrade it to read it (cage up does, and any cage task command that changes a task)", path, v, schemaVersion)
 	}
 	return &Store{db: db, dir: filepath.Dir(path)}, nil
 }
 
-// Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+// Close closes the database, and then lets cage up move it.
+func (s *Store) Close() error {
+	err := s.db.Close()
+	if s.held != nil {
+		err = errors.Join(err, s.held.Close())
+	}
+	return err
+}
 
 func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {

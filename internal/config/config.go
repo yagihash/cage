@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/parser"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
@@ -442,5 +445,80 @@ func decodeFile(path string, v any) error {
 	if err := yaml.NewDecoder(bytes.NewReader(b), yaml.DisallowUnknownField()).Decode(v); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
+	f, err := parser.ParseBytes(b, 0)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	var errs []error
+	if len(f.Docs) > 0 {
+		errs = changedStrings(f.Docs[0].Body, reflect.ValueOf(v), "")
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%s: %w", path, errors.Join(errs...))
+	}
 	return nil
+}
+
+// changedStrings finds the scalars of n that v, decoded from it, holds as
+// another string than the one written: YAML reads an unquoted 010 as the
+// number 8 and 3.10 as 3.1, and a string field would take that. One that
+// stays as written (18, true) passes. A null is an unset field, but in a list
+// it would be an empty string that nobody wrote.
+func changedStrings(n ast.Node, v reflect.Value, at string) []error {
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	var errs []error
+	switch n := n.(type) {
+	case *ast.AnchorNode:
+		return changedStrings(n.Value, v, at)
+	case *ast.MappingValueNode:
+		return changedStrings(ast.Mapping(n.Start, false, n), v, at)
+	case *ast.MappingNode:
+		for _, e := range n.Values {
+			key := e.Key.GetToken().Value
+			var f reflect.Value
+			switch v.Kind() {
+			case reflect.Struct:
+				f = fieldOf(v, key)
+			case reflect.Map:
+				if v.Type().Key().Kind() == reflect.String {
+					f = v.MapIndex(reflect.ValueOf(key).Convert(v.Type().Key()))
+				}
+			}
+			if f.IsValid() {
+				errs = append(errs, changedStrings(e.Value, f, strings.TrimPrefix(at+"."+key, "."))...)
+			}
+		}
+	case *ast.SequenceNode:
+		for i, e := range n.Values {
+			if v.Kind() != reflect.Slice || i >= v.Len() {
+				break
+			}
+			where := fmt.Sprintf("%s[%d]", at, i)
+			if _, null := e.(*ast.NullNode); null && v.Index(i).Kind() == reflect.String {
+				errs = append(errs, fmt.Errorf("%s: an empty value or null in a list of strings; quote it", where))
+				continue
+			}
+			errs = append(errs, changedStrings(e, v.Index(i), where)...)
+		}
+	case *ast.IntegerNode, *ast.FloatNode, *ast.BoolNode, *ast.InfinityNode, *ast.NanNode:
+		if written := n.GetToken().Value; v.Kind() == reflect.String && v.String() != written {
+			errs = append(errs, fmt.Errorf("%s: %s would be read as %q; quote it", at, written, v.String()))
+		}
+	}
+	return errs
+}
+
+// fieldOf is v's field that the YAML key names.
+func fieldOf(v reflect.Value, key string) reflect.Value {
+	for i := range v.NumField() {
+		if name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("yaml"), ","); name == key {
+			return v.Field(i)
+		}
+	}
+	return reflect.Value{}
 }

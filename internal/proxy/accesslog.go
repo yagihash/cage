@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -44,6 +45,14 @@ type Entry struct {
 	Incomplete bool `json:"incomplete,omitempty"`
 }
 
+// The access log is bounded, as cage up's own log is: past accessLogMax bytes
+// it becomes access.jsonl.1, the older ones move up, and only accessLogKeep of
+// them are kept.
+const (
+	accessLogMax  = 10 << 20
+	accessLogKeep = 5
+)
+
 // AccessLog appends entries to a JSON Lines file, one entry per line.
 // A nil *AccessLog logs nothing.
 type AccessLog struct {
@@ -53,8 +62,15 @@ type AccessLog struct {
 	// OnRecover when it works again: entries are lost in between.
 	OnError   func(error)
 	OnRecover func()
+	// OnRotateError is called when the file could not be rotated: entries
+	// still go to it, and it is tried again after another max bytes.
+	OnRotateError func(error)
 
 	mu      sync.Mutex
+	path    string
+	max     int64
+	size    int64
+	retryAt int64 // the size at which a rotation that failed is tried again
 	f       *os.File
 	failing bool
 	closed  bool
@@ -83,28 +99,59 @@ func OpenAccessLog(path string) (*AccessLog, error) {
 	if err := safeAncestors(dir); err != nil {
 		return nil, err
 	}
-	f, err := openLogFile(path)
+	f, size, err := openOwnLog(path)
 	if err != nil {
 		return nil, err
+	}
+	return &AccessLog{Redactor: &Redactor{}, path: path, max: accessLogMax, f: f, size: size, now: time.Now}, nil
+}
+
+// openOwnLog opens the file at path as OpenAccessLog says, and returns its size.
+func openOwnLog(path string) (*os.File, int64, error) {
+	f, err := openLogFile(path)
+	if err != nil {
+		return nil, 0, err
 	}
 	fi, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, err
+		return nil, 0, err
 	}
 	if !fi.Mode().IsRegular() {
 		f.Close()
-		return nil, fmt.Errorf("%s is not a regular file", path)
+		return nil, 0, fmt.Errorf("%s is not a regular file", path)
 	}
 	if err := ownedByMe(fi); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, 0, fmt.Errorf("%s: %w", path, err)
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		f.Close()
-		return nil, fmt.Errorf("%s has mode %v; it must be accessible only by its owner", path, fs.FileMode(fi.Mode().Perm()))
+		return nil, 0, fmt.Errorf("%s has mode %v; it must be accessible only by its owner", path, fs.FileMode(fi.Mode().Perm()))
 	}
-	return &AccessLog{Redactor: &Redactor{}, f: f, now: time.Now}, nil
+	return f, fi.Size(), nil
+}
+
+// rotate moves access.jsonl.N to access.jsonl.N+1 (dropping the oldest) and
+// access.jsonl to access.jsonl.1, and opens a new access.jsonl. On an error
+// l.f is still open, at the log's path.
+func (l *AccessLog) rotate() error {
+	old := func(i int) string { return fmt.Sprintf("%s.%d", l.path, i) }
+	for i := accessLogKeep - 1; i >= 1; i-- {
+		if err := os.Rename(old(i), old(i+1)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if err := os.Rename(l.path, old(1)); err != nil {
+		return err
+	}
+	f, size, err := openOwnLog(l.path)
+	if err != nil {
+		return errors.Join(err, os.Rename(old(1), l.path))
+	}
+	l.f.Close()
+	l.f, l.size, l.retryAt = f, size, 0
+	return nil
 }
 
 // Close closes the file. Entries written afterwards are dropped.
@@ -133,7 +180,16 @@ func (l *AccessLog) write(e *Entry) error {
 		// A request that outlived shutdown: its entry is dropped, not reported as a failure.
 		return nil
 	}
-	_, err = l.f.Write(b)
+	if l.size > 0 && l.size+int64(len(b)) > l.max && l.size >= l.retryAt {
+		if err := l.rotate(); err != nil {
+			l.retryAt = l.size + l.max
+			if l.OnRotateError != nil {
+				l.OnRotateError(err)
+			}
+		}
+	}
+	n, err := l.f.Write(b)
+	l.size += int64(n)
 	// Report when writing starts failing and when it works again, not on every entry.
 	switch {
 	case err != nil && !l.failing:

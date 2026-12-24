@@ -118,3 +118,36 @@ func TestLoadNotAProject(t *testing.T) {
 		t.Error("Load of a directory without cage.yaml succeeded")
 	}
 }
+
+// A string field holds what was written: a scalar YAML would turn into
+// another string is refused, one that stays the same is taken.
+func TestLoadKeepsUnquotedScalars(t *testing.T) {
+	load := func(t *testing.T, command, model string) (*Workspace, error) {
+		t.Helper()
+		return Load(writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\n"+
+			"gate:\n  stops:\n    - name: s\n      on_main: true\n      command: "+command+"\n"+
+			"developer: {port: 18201, model: "+model+"}\nreviewer:\n  port: 18202\n  model:\n"+who))
+	}
+	for _, c := range []struct{ command, model, want string }{
+		{"[go, test, -count, 010]", "opus", `gate.stops[0].command[3]: 010 would be read as "8"`},
+		{"[x, 0x1F]", "opus", "command[1]: 0x1F"},
+		{"[x, 1_000]", "opus", "command[1]: 1_000"},
+		{"[x, .inf]", "opus", "command[1]: .inf"},
+		{"\n        - x\n        - 3.10", "opus", "command[1]: 3.10"},
+		{"[x, null]", "opus", "command[1]: an empty value or null"},
+		{"[x, ~]", "opus", "command[1]: an empty value or null"},
+		{"[x]", "3.10", `developer.model: 3.10 would be read as "3.1"`},
+		{"[x]", "&m 0755", `developer.model: 0755 would be read as "493"`},
+	} {
+		if _, err := load(t, c.command, c.model); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("command %q, model %s: %v, want %q", c.command, c.model, err, c.want)
+		}
+	}
+	w, err := load(t, `[go, test, -count, 1, true, 1.5, "010", '3.10', "null", "", -5]`, "5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(w.Project.Gate.Stops[0].Command, "|"); got != "go|test|-count|1|true|1.5|010|3.10|null||-5" || w.Project.Developer.Model != "5" || w.Project.Reviewer.Model != "" {
+		t.Errorf("command %s, models %q %q", got, w.Project.Developer.Model, w.Project.Reviewer.Model)
+	}
+}
