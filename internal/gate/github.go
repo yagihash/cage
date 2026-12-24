@@ -71,6 +71,13 @@ func (e *RateLimitError) Error() string {
 
 const maxPages = 50 // 100 a page: 5000 items, past the files API's 3000
 
+const (
+	// maxAnswer is the size of the largest answer read.
+	maxAnswer = 16 << 20
+	// maxCached is the number of answers kept for conditional requests.
+	maxCached = 4096
+)
+
 func (g *GitHub) logger() *slog.Logger {
 	if g.Log != nil {
 		return g.Log
@@ -143,9 +150,14 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 		return err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return err
+	}
+	if len(b) > maxAnswer {
+		// Never a part of an answer: it does not parse, and kept with
+		// its ETag it would be what every later read gets.
+		return fmt.Errorf("%s %s: the answer is larger than %d MiB", method, path, maxAnswer>>20)
 	}
 	if resp.StatusCode == http.StatusNotModified && prev.etag != "" {
 		b = prev.body
@@ -154,6 +166,15 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 			g.mu.Lock()
 			if g.etags == nil {
 				g.etags = map[string]cached{}
+			}
+			if _, kept := g.etags[key]; !kept && len(g.etags) >= maxCached {
+				// Any one: an answer not kept only costs a read
+				// that counts. URLs come and go with pull requests
+				// and commits, so the cache would only grow.
+				for k := range g.etags {
+					delete(g.etags, k)
+					break
+				}
 			}
 			g.etags[key] = cached{etag: et, body: b}
 			g.mu.Unlock()
