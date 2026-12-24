@@ -384,3 +384,123 @@ func TestTheReasonForAWaitIsKeptAsOneShortLine(t *testing.T) {
 		t.Errorf("kept %d bytes: %q", len(got), got)
 	}
 }
+
+// lookSaying makes the rig's look a pull request on h1 with what was said
+// on it, *talk.
+func lookSaying(r *rig, talk *[]gate.Talk) {
+	r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+		return TaskSnapshot{
+			Pulls:    []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "h1"}, Talk: *talk}},
+			Branches: map[string]string{agent.StackBranch(tk.Name, 1): "h1"},
+		}, Developer, "changes were requested on the head", nil
+	}
+}
+
+// Of two requests for changes that stood when the wait began, one goes away
+// (approved since, or dismissed): nothing new was asked, and the wait goes
+// on. A new one still cancels it, and is the one the developer is told of.
+func TestARequestThatGoesAwayDoesNotCancelTheWait(t *testing.T) {
+	user := gate.Talk{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 11}
+	rev := gate.Talk{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 12}
+	for name, after := range map[string][]gate.Talk{
+		"the user's dismissed":     {rev},
+		"the user approved":        {user, rev, {Login: "usr", State: "APPROVED", CommitID: "h1", ReviewID: 13}},
+		"the reviewer's dismissed": {user},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, n, _, _ := waitRig(t)
+			talk := []gate.Talk{user, rev}
+			lookSaying(r, &talk)
+			r.round(t)
+			talk = after
+			r.round(t)
+			if len(r.actor.wakes) != 0 {
+				t.Fatalf("woken with nothing new asked: %q", r.actor.wakes[0].Why)
+			}
+			if _, ok, _ := r.store.TimerOf(ctx, KindWake, n); !ok {
+				t.Fatal("the timer went")
+			}
+			talk = append([]gate.Talk{}, user, gate.Talk{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 14})
+			r.round(t)
+			if len(r.actor.wakes) != 1 || !strings.Contains(r.actor.wakes[0].Why, "the reviewer requested changes") {
+				t.Errorf("after a new request of the reviewer's: %+v", r.actor.wakes)
+			}
+		})
+	}
+}
+
+// A timer an older cage left holds the requests as one string: those in it
+// are known, whichever of them still stands. One older still holds only
+// what was said of the first.
+func TestAWaitKeptByAnOlderCageKnowsItsRequests(t *testing.T) {
+	user := gate.Talk{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 11}
+	rev := gate.Talk{Login: "rev[bot]", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 12}
+	const both = `{"heads":"h1","reason":"x","seen":true,"asked":"#7: the user requested changes on the head","asks":"#7:user-asked-11 #7:reviewer-asked-12"}`
+	const first = `{"heads":"h1","reason":"x","seen":true,"asked":"#7: the user requested changes on the head"}`
+	for name, c := range map[string]struct {
+		ref   string
+		talk  []gate.Talk
+		wakes int
+	}{
+		"both stand":             {both, []gate.Talk{user, rev}, 0},
+		"one stands":             {both, []gate.Talk{rev}, 0},
+		"none stands":            {both, nil, 0},
+		"a new one":              {both, []gate.Talk{rev, {Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 15}}, 1},
+		"the first stands":       {first, []gate.Talk{user}, 0},
+		"none of the first":      {first, nil, 0},
+		"another than the first": {first, []gate.Talk{rev}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, n, _, clock := waitRig(t)
+			if _, err := r.store.SetTimer(ctx, state.Timer{Kind: KindWake, Task: n, Due: clock.Add(time.Hour), Ref: c.ref}); err != nil {
+				t.Fatal(err)
+			}
+			lookSaying(r, &c.talk)
+			r.round(t)
+			if len(r.actor.wakes) != c.wakes {
+				t.Errorf("%d wakes, want %d", len(r.actor.wakes), c.wakes)
+			}
+		})
+	}
+}
+
+// The requests a wait follows are those that stand when the developer ends:
+// one that comes before the first round (cage was stopped) cancels it. When
+// GitHub cannot be read at the end, the wait is kept, and the first round
+// notes them.
+func TestARequestBeforeTheFirstRoundCancelsTheWait(t *testing.T) {
+	const old = `{"event":"reviewed","id":1,"user":{"login":"usr"},"state":"changes_requested","commit_id":"h1"}`
+	for name, c := range map[string]struct {
+		timeline string
+		wakes    int
+	}{
+		"read at the end": {"[" + old + "]", 1},
+		"not read":        {"", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := endedRigSaying(t, `[{"number":7,"head":{"sha":"h1"}}]`, func() string { return c.timeline })
+			r.d.Reviewer, r.d.User = "rev[bot]", "usr"
+			n := r.add(t, state.PROpen)
+			if err := r.d.Ended(ctx, n, Outcome{Status: StatusWait, WaitMinutes: 60, WaitReason: "the release"}); err != nil {
+				t.Fatal(err)
+			}
+			talk := []gate.Talk{{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 1}}
+			if c.wakes > 0 {
+				talk = append(talk, gate.Talk{Login: "usr", State: "CHANGES_REQUESTED", CommitID: "h1", ReviewID: 2})
+			}
+			// The heads as Ended read them: both forms of the first branch.
+			r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+				s := TaskSnapshot{Pulls: []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "h1"}, Talk: talk}}}
+				_, err := r.d.openPulls(ctx, tk.Name, &s.Branches)
+				return s, Developer, "changes were requested on the head", err
+			}
+			r.round(t)
+			if len(r.actor.wakes) != c.wakes {
+				t.Fatalf("%d wakes, want %d: %+v", len(r.actor.wakes), c.wakes, r.actor.wakes)
+			}
+			if c.wakes > 0 && !strings.Contains(r.actor.wakes[0].Why, "the user requested changes") {
+				t.Errorf("why = %q", r.actor.wakes[0].Why)
+			}
+		})
+	}
+}

@@ -20,10 +20,25 @@ import (
 // pulls says (a JSON list).
 func endedRig(t *testing.T, pulls string) *rig {
 	t.Helper()
+	return endedRigSaying(t, pulls, func() string { return "[]" })
+}
+
+// endedRigSaying is endedRig whose pull requests' timelines (a JSON list)
+// are what timeline says; "" fails the read.
+func endedRigSaying(t *testing.T, pulls string, timeline func() string) *rig {
+	t.Helper()
 	testenv.NeedsPorts(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if branch, ok := strings.CutPrefix(r.URL.Path, "/repos/o/r/git/matching-refs/heads/"); ok {
 			fmt.Fprintf(w, `[{"ref":"refs/heads/%s","object":{"sha":"h1"}}]`, branch)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/") && strings.HasSuffix(r.URL.Path, "/timeline") {
+			tl := timeline()
+			if tl == "" {
+				http.Error(w, "down", http.StatusBadGateway)
+			}
+			w.Write([]byte(tl))
 			return
 		}
 		if r.URL.Path != "/repos/o/r/pulls" {
