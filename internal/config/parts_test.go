@@ -518,3 +518,49 @@ func TestWritePartsWithGoModCache(t *testing.T) {
 		t.Errorf("a directory that is no module cache: %v", err)
 	}
 }
+
+// The parts read the values cage.yaml has, whatever characters are in them.
+func TestWritePartsKeepsTheValues(t *testing.T) {
+	odd := []string{"a\tb", "\t", "a\r\nb", "\n", ".inf", "010", "null", "# x", "a: b", `\t "q" 'r'`, "\u2028", "\x1b", "é😀", " x ", ""}
+	w, err := Load(writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\nenv: {SEP: \"a\\tb\", LIMIT: \".inf\"}\n"+agents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePrompts(t, w.ProjectDir, DeveloperPrompt, ReviewerPrompt)
+	w.Project.Gate.Stops = []gate.StopCommand{{Name: "s", Command: append([]string{"x"}, odd...), OnMain: true}}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layout.Layout{Base: filepath.Join(tmp, "rivus")}
+	ps, err := w.WriteParts(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := gate.LoadConfig(ps.Gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.Stops[0].Command[1:], odd) {
+		t.Errorf("the gate runs %q, want %q", g.Stops[0].Command[1:], odd)
+	}
+	a, err := agent.LoadConfig(ps.Developer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Env["SEP"] != "a\tb" || a.Env["LIMIT"] != ".inf" {
+		t.Errorf("env = %q", a.Env)
+	}
+	// What cannot be written so is refused, and the earlier set stays.
+	before, err := os.ReadFile(ps.Gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Project.Gate.Stops[0].Command = []string{"x", "\xff"}
+	if _, err := w.WriteParts(l); err == nil || !strings.Contains(err.Error(), "reads back the same") {
+		t.Errorf("a value that is not UTF-8: %v", err)
+	}
+	if after, _ := os.ReadFile(ps.Gate); string(after) != string(before) {
+		t.Error("the refused set replaced the earlier one")
+	}
+}
