@@ -286,6 +286,7 @@ gate と reviewer は、Phase 5 より先に作る。
   - CI の `ci-ok` が通っていること。`ci-ok` は、その PR の `pull_request` イベントで動いた CI ワークフロー（`.github/workflows/ci.yml`、または `gate.ci_workflow`）の実行のジョブであるものだけを数える。名前と App（`github-actions`）だけでは、`checks: write` を持つ別のワークフローの実行が API で作った check run や、別のワークフローの同名のジョブと区別できない。このために gate のトークンは `actions: read` を持つ。
   - reviewer の App のレビューが Approve であること。
   - 大事な場所を変えている、または reviewer の App がユーザーにレビューを依頼したなら、ユーザーの Approve があること。
+  - 別のリポジトリ（fork）からの PR は、何を変えていても、どちらのモードでもユーザーの Approve が要る。誰でも開けるので、プロジェクトのロールの下で書かれたものではない。reviewer も、ユーザーがその head を GitHub で Approve する（またはユーザー自身が開いた PR である）まで起動しない。レビューは head の中身（ビルドやテスト）を動かすため。
   - PR 本文の `Depends-On: #N` に書いた PR がすべてマージ済みであること。
   - プロジェクトのポリシーが上限（`max_code_lines`）を決めているなら、コードの変更（`not_code` に当たらないファイルの追加と削除の行数の合計）がそれを超えていないこと。理由に、行数と上限を書く。
   - cage のタスクのブランチ（`cage/<名前>/<番号>`、前の形の `cage/<名前>`）の PR なら、タスクが着手中（`running`、`pr_open`、`review_stuck`）で、developer が ready で終えたときにその PR について記録した head（状態 DB の ready の head）が、PR の head と同じであること。1 つのタスクは、積み重ねた PR をいくつも持てる。gate は状態 DB のタスクを読むだけで、読めないときは通さない。gate が書くのは、自分の表（PR ごとの head と +1 の記録）だけである。

@@ -650,3 +650,45 @@ func TestWaitsForUser(t *testing.T) {
 		})
 	}
 }
+
+// A pull request from another repository needs the user, whatever it
+// changes and in both modes: anyone may open one.
+func TestAPullRequestFromAnotherRepositoryNeedsTheUser(t *testing.T) {
+	guards, err := New(context.Background(), Who{User: user, Reviewer: reviewer}, project, WithUserReview(UserReviewGuards, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, g := range map[string]*Gate{"all": newGate(t, project), "guards": guards} {
+		fork := ready()
+		fork.Repo, fork.HeadRepo, fork.HeadRef, fork.Author = "o/r", "x/r", "fix", "someone"
+		d := decide(t, g, fork)
+		if d.Pass || !d.NeedsUser || !slices.Contains(d.Missing, "the user has not approved the head commit (the pull request comes from another repository)") {
+			t.Errorf("%s: a fork's pull request: %+v", name, d)
+		}
+		gone := fork
+		gone.HeadRepo = "" // the fork was deleted
+		if d := decide(t, g, gone); d.Pass || !d.NeedsUser {
+			t.Errorf("%s: a pull request whose repository is gone: %+v", name, d)
+		}
+		approved := fork
+		approved.Reviews = append(slices.Clone(fork.Reviews), Review{Login: user, State: "APPROVED", CommitID: head})
+		if d := decide(t, g, approved); !d.Pass || !d.NeedsUser {
+			t.Errorf("%s: approved by the user: %+v", name, d)
+		}
+		stale := fork
+		stale.Reviews = append(slices.Clone(fork.Reviews), Review{Login: user, State: "APPROVED", CommitID: "old"})
+		if d := decide(t, g, stale); d.Pass {
+			t.Errorf("%s: approved on an earlier head: %+v", name, d)
+		}
+		plus := fork
+		plus.PlusOne = true
+		if d := decide(t, g, plus); !d.Pass {
+			t.Errorf("%s: the user's +1: %+v", name, d)
+		}
+		own := fork
+		own.HeadRepo = "O/R" // GitHub's names do not tell case
+		if d := decide(t, g, own); !d.Pass || d.NeedsUser {
+			t.Errorf("%s: the repository's own branch: %+v", name, d)
+		}
+	}
+}
