@@ -233,3 +233,30 @@ func TestTurnOnTheDevelopersAsk(t *testing.T) {
 		}
 	}
 }
+
+// On a head the developer ended as ready on, CI with no result is CI's turn
+// for as long as on one it waits for CI on, from when a round first saw it.
+func TestTurnOnAReadyHeadWithNoCI(t *testing.T) {
+	since := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	ready := state.Task{ReadyHeads: map[int]string{7: "h1"}}
+	counted := ready
+	counted.CISince = since
+	pull := github.OpenPull{Number: 7, Head: "h1"}
+	running := github.CIResult{Running: true}
+	for name, c := range map[string]struct {
+		t    state.Task
+		s    Snapshot
+		want Mover
+	}{
+		"not counted yet":  {ready, Snapshot{Pull: pull, At: since.Add(CIRunWait)}, CI},
+		"no result":        {counted, Snapshot{Pull: pull, At: since.Add(CIWait - time.Second)}, CI},
+		"none for long":    {counted, Snapshot{Pull: pull, At: since.Add(CIWait)}, Developer},
+		"running":          {counted, Snapshot{Pull: pull, At: since.Add(CIRunWait - time.Second), CI: running}, CI},
+		"running for long": {counted, Snapshot{Pull: pull, At: since.Add(CIRunWait), CI: running}, Developer},
+		"passed late":      {counted, Snapshot{Pull: pull, At: since.Add(CIRunWait), CI: github.CIResult{State: github.CIPassed}}, Reviewer},
+	} {
+		if got, why := Turn(c.t, c.s, "rev[bot]", "dev[bot]", "usr"); got != c.want {
+			t.Errorf("%s: %s (%s), want %s", name, got, why, c.want)
+		}
+	}
+}

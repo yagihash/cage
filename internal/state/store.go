@@ -137,6 +137,8 @@ type Task struct {
 	// CIHeads are, by pull request number, the heads the developer waits
 	// for CI on: it ended while CI runs,
 	// at CISince. Empty when it did not, and once a developer starts again.
+	// With no CIHeads, CISince is since when CI has no result on the heads
+	// the developer ended as ready on (SetCISince).
 	CIHeads map[int]string `json:"ci_heads,omitempty"`
 	CISince time.Time      `json:"ci_since,omitzero"`
 	// Question is what the task waits for while it waits for a design
@@ -1854,6 +1856,20 @@ func (s *Store) SetCIHeads(ctx context.Context, name string, pulls []Pull, start
 		_, err = tx.ExecContext(ctx, "UPDATE tasks SET ci_since = ? WHERE name = ?", at.UTC().Format(time.RFC3339Nano), name)
 		return err
 	})
+}
+
+// SetCISince keeps at as since when the task waits for CI on heads its
+// developer ended as ready on; the zero time is not at all. It changes
+// nothing of a task whose developer ended to wait for CI (SetCIHeads has the
+// time), or on which one started since the run starts.
+func (s *Store) SetCISince(ctx context.Context, name string, starts int, at time.Time) error {
+	since := ""
+	if !at.IsZero() {
+		since = at.UTC().Format(time.RFC3339Nano)
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET ci_since = ? WHERE name = ? AND starts = ?
+		AND NOT EXISTS (SELECT 1 FROM task_pulls WHERE task = tasks.name AND ci_head <> '')`, since, name, starts)
+	return err
 }
 
 // SawPulls keeps pulls as pull requests of the task that were seen open,

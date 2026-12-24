@@ -1451,3 +1451,35 @@ func TestForceCancel(t *testing.T) {
 		t.Errorf("a task that is not there: %v", err)
 	}
 }
+
+// SetCISince counts for heads the developer ended as ready on, and leaves a
+// developer that ended to wait for CI, or one started since, alone.
+func TestSetCISince(t *testing.T) {
+	s, _, _ := open(t)
+	d, _ := s.Add(ctx, "a", "")
+	if err := s.Start(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	b := agent.TaskBranch(d.Name) + "/1"
+	at := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	since := func(starts int, at, want time.Time) {
+		t.Helper()
+		if err := s.SetCISince(ctx, d.Name, starts, at); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.Get(ctx, d.Name); !got.CISince.Equal(want) {
+			t.Errorf("since %v, want %v", got.CISince, want)
+		}
+	}
+	if err := s.SetReadyHeads(ctx, d.Name, []Pull{{7, b, "h7"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	since(0, at, time.Time{})
+	since(1, at, at)
+	since(1, time.Time{}, time.Time{})
+	if err := s.SetCIHeads(ctx, d.Name, []Pull{{7, b, "h7"}}, 1, at); err != nil {
+		t.Fatal(err)
+	}
+	since(1, at.Add(time.Hour), at)
+	since(1, time.Time{}, at)
+}
