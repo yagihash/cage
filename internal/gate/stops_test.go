@@ -274,3 +274,23 @@ func TestAnOnMainStopCommandRunsAgainAfterAFailedCheckout(t *testing.T) {
 	}
 	r.c.Wait()
 }
+
+// A stop command gets what programs need to run, and nothing else of the
+// user's environment.
+func TestStopCommandsDoNotGetTheUsersEnvironment(t *testing.T) {
+	t.Setenv("GH_TOKEN", "from-the-users-shell")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+	t.Setenv("HOME", "/home/alice")
+	t.Setenv("LC_ALL", "C")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	r := newStopRig(t, &memRecords{kept: map[string]state.StopResult{}},
+		StopCommand{Name: "s", Command: []string{"sh", "-c", `echo "$GH_TOKEN|$SSH_AUTH_SOCK|$HOME|$LC_ALL|$TMPDIR|$CAGE_MAIN_SHA|$CAGE_REPOSITORY|${PATH:+path}"; exit 1`}, OnMain: true})
+	r.stops(t)
+	r.c.Wait()
+	st := r.stops(t)
+	r.c.Wait()
+	if want := "||/home/alice|C|" + tmp + "|a|o/r|path"; len(st) != 1 || st[0].Reason != want {
+		t.Errorf("a stop command sees %v, want %q", st, want)
+	}
+}
