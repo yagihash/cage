@@ -124,10 +124,12 @@ func DeveloperPart(l layout.Layout) string { return filepath.Join(PartsDir(l), "
 
 // DefaultAllowRead is what the agents of every project may read besides
 // cage.yaml's allow_read, and DefaultPath what is put on their PATH: the tools the agents are told to
-// run, installed by the user's mise outside the sandbox.
+// run, installed by the user's mise outside the sandbox. arbitre was named
+// jactionlint before, and a Mac may still have only that one; a place that
+// is not there does no harm.
 var (
-	DefaultAllowRead = []string{"~/.local/share/mise/installs/jactionlint"}
-	DefaultPath      = []string{"~/.local/share/mise/installs/jactionlint/latest"}
+	DefaultAllowRead = []string{"~/.local/share/mise/installs/arbitre", "~/.local/share/mise/installs/jactionlint"}
+	DefaultPath      = []string{"~/.local/share/mise/installs/arbitre/latest", "~/.local/share/mise/installs/jactionlint/latest"}
 	// DeveloperSkills are the skills cage ships that the developer is given.
 	DeveloperSkills = []string{"pr"}
 )

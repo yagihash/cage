@@ -27,7 +27,7 @@ Rules for every task, agreed with the user. Where the project section above says
 3. Do not wait for CI yourself. Once you have pushed and the pull request is open, end with `status: "ci"` (below). cage wakes you when CI has a result on what you pushed:
    - It passed: mark the pull request ready (step 4) and end as ready.
    - It failed: read `gh run view <run-id> --log-failed` (`gh run list --branch <branch> --limit 1` gives the run), fix, push, and end with ci again.
-   - It has had no result for a while: see whether the run started for the commit you pushed. Start it again if it did not (`gh run rerun`, or an empty commit), and end with ci again. When CI cannot run at all, end with a question.
+   - It has had no result for a while: see whether the run started for the commit you pushed. Start it again if it did not with an empty commit (your token cannot run `gh run rerun`), and end with ci again. When CI cannot run at all, end with a question.
 
    Every check costs GitHub API requests from a budget that all the developers share: never poll GitHub in a loop (`gh run watch`, `gh pr checks --watch`, `sleep`).
 4. When the work is done and CI passed, mark it ready: `gh pr ready`. That tells the reviewer to review.
