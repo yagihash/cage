@@ -178,11 +178,14 @@ func (m *Minter) Mint(ctx context.Context, r Request) (Token, error) {
 	return Token{Value: a.AccessToken, Expiry: now.Add(lifetime)}, nil
 }
 
+// now is the wall clock, without Go's monotonic reading: that one stops
+// while the Mac sleeps, and a time compared on it would take a token that
+// expired during a sleep as still good for as long as the sleep lasted.
 func (m *Minter) now() time.Time {
 	if m.Now != nil {
-		return m.Now()
+		return m.Now().Round(0)
 	}
-	return time.Now()
+	return time.Now().Round(0)
 }
 
 func (r Request) check() error {

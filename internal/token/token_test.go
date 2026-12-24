@@ -388,3 +388,57 @@ func newToken(t *testing.T, c *Cache, old string) string {
 	t.Fatal("the token was not refreshed")
 	return ""
 }
+
+// Go's monotonic clock stops while the Mac sleeps, and two times that both
+// carry its reading are compared on it: an expiry kept that way would
+// stay ahead of the clock for as long as the Mac slept, and a dead token
+// would be handed out. So neither a token's expiry nor the cache's clock
+// carries the reading, whatever clock they are given.
+func TestTimesAreOnTheWallClock(t *testing.T) {
+	monotonic := func(tm time.Time) bool { return strings.Contains(tm.String(), " m=") }
+	if !monotonic(time.Now()) {
+		t.Skip("this clock has no monotonic reading")
+	}
+	client := fakeGhmint(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3599}`, fakeToken)
+	})
+	for name, clock := range map[string]func() time.Time{"the default clock": nil, "a clock that is given": time.Now} {
+		m := minter(client)
+		m.Now = clock
+		tok, err := m.Mint(context.Background(), dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if monotonic(tok.Expiry) {
+			t.Errorf("%s: the expiry %s carries a monotonic reading", name, tok.Expiry)
+		}
+		if now := (&Cache{Now: clock}).now(); monotonic(now) {
+			t.Errorf("%s: the cache's clock %s carries a monotonic reading", name, now)
+		}
+	}
+}
+
+// A token GitHub refused is minted again at the next call, unless it was
+// replaced since or is too new for the refusal to be about its age.
+func TestCacheForgetsARefusedToken(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := &countingMinter{expiry: now.Add(time.Hour)}
+	c := &Cache{Minter: m, Now: func() time.Time { return now }}
+	ctx := context.Background()
+	c.Forget(dev, "anything") // nothing cached: nothing happens
+	a, _ := c.Token(ctx, dev)
+	c.Forget(dev, a) // just minted: a 401 now is about something else
+	if b, _ := c.Token(ctx, dev); b != a || m.calls.Load() != 1 {
+		t.Fatalf("a token just minted was forgotten: %q after %d mints", b, m.calls.Load())
+	}
+	now = now.Add(forgetAfter)
+	c.Forget(dev, "another-token") // not the one cached
+	c.Forget(Request{Role: "review", Repository: dev.Repository, Policy: "cage-reviewer"}, a)
+	if b, _ := c.Token(ctx, dev); b != a || m.calls.Load() != 1 {
+		t.Fatalf("the token was forgotten for another token or role: %q after %d mints", b, m.calls.Load())
+	}
+	c.Forget(dev, a)
+	if b, err := c.Token(ctx, dev); err != nil || b == a || m.calls.Load() != 2 {
+		t.Errorf("after the refusal: %q, %v after %d mints, want a new token from a second mint", b, err, m.calls.Load())
+	}
+}

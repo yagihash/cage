@@ -23,6 +23,29 @@ type GitHub struct {
 	Repositories []string
 	// Token gets the token for a role and a repository.
 	Token TokenFunc
+	// Refused, when set, is told that GitHub answered 401 to a request
+	// that carried token, the one Token gave for role and repository: it
+	// is dead (expired or revoked), and must not be given again.
+	Refused func(role, repository, token string)
+}
+
+// sentToken is the token addCredentials put into a request, kept in the
+// request's context for the answer (noteRefusedToken).
+type sentToken struct{ role, repository, token string }
+
+func withSentToken(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sentTokenKey, &sentToken{})
+}
+
+// noteRefusedToken tells Refused of an answer of 401 to a request that
+// carried one of cage's tokens.
+func (g *GitHub) noteRefusedToken(resp *http.Response) {
+	if g == nil || g.Refused == nil || resp.StatusCode != http.StatusUnauthorized || resp.Request == nil {
+		return
+	}
+	if sent, _ := resp.Request.Context().Value(sentTokenKey).(*sentToken); sent != nil && sent.token != "" {
+		g.Refused(sent.role, sent.repository, sent.token)
+	}
 }
 
 var (
@@ -100,6 +123,9 @@ func (g *GitHub) addCredentials(r *http.Request, target, role string) error {
 	tok, err := g.Token(r.Context(), role, repo)
 	if err != nil {
 		return errors.Join(errNoToken, err)
+	}
+	if sent, _ := r.Context().Value(sentTokenKey).(*sentToken); sent != nil {
+		*sent = sentToken{role, repo, tok}
 	}
 	if basic {
 		r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+tok)))

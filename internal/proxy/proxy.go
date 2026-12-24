@@ -260,6 +260,7 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 		if s.refuseUpgrade(w, r, "https", target) {
 			return
 		}
+		r = r.WithContext(withSentToken(r.Context()))
 		if err := s.GitHub.addCredentials(r, target, RoleFrom(r.Context())); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return
@@ -359,6 +360,7 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 		Transport: s.upstream(),
 		ModifyResponse: func(resp *http.Response) error {
 			s.noteRateLimit(resp)
+			s.GitHub.noteRefusedToken(resp)
 			return nil
 		},
 		// Pass streams on as they come. ReverseProxy already does so for server-sent events and for

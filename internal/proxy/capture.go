@@ -15,6 +15,7 @@ type ctxKey int
 const (
 	tunnelKey ctxKey = iota
 	roleKey
+	sentTokenKey
 )
 
 func withTunnel(ctx context.Context, id string) context.Context {
