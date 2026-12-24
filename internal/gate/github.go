@@ -69,6 +69,16 @@ func (e *RateLimitError) Error() string {
 	return "GitHub's rate limit is used up until " + e.Reset.Format(time.RFC3339)
 }
 
+// minLimitWait is the least time waited for the rate limit: a reset that
+// is past, or about to be (GitHub's clock is not the Mac's, and a secondary
+// limit names no time that holds), would start round after round at once.
+const minLimitWait = time.Minute
+
+// Wait is how long to wait from now before asking GitHub again.
+func (e *RateLimitError) Wait(now time.Time) time.Duration {
+	return max(e.Reset.Sub(now), minLimitWait)
+}
+
 const maxPages = 50 // 100 a page: 5000 items, past the files API's 3000
 
 const (

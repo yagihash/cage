@@ -165,7 +165,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(time.Until(limit.Reset)):
+			case <-time.After(limit.Wait(time.Now())):
 			}
 			continue
 		}

@@ -67,7 +67,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(time.Until(limit.Reset)):
+			case <-time.After(limit.Wait(time.Now())):
 			}
 			continue
 		}
@@ -350,17 +350,15 @@ func (r *Runner) cannotDecide(ctx context.Context, repo string, n int, why error
 	if err != nil || head == "" {
 		return err
 	}
-	_, err = r.GitHub.Report(ctx, repo, head, Decision{Missing: []string{"cage gate could not decide: " + oneLine(why.Error())}})
+	// The check is public, and why may hold what is the Mac's own (a path
+	// of the state store, of a checkout): it goes to the log only, with
+	// the round's error.
+	_, err = r.GitHub.Report(ctx, repo, head, Decision{Missing: []string{couldNotDecide}})
 	return err
 }
 
-func oneLine(s string) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) > 200 {
-		s = clip(s, 200)
-	}
-	return s
-}
+// couldNotDecide is all the check says of an error of cage's own.
+const couldNotDecide = "cage gate could not decide (the reason is in cage gate's log on the user's machine)"
 
 func short(sha string) string {
 	if len(sha) > 12 {
