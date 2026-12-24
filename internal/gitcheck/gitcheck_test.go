@@ -5,7 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // clone makes a plain repository with a commit and an origin, as the
@@ -235,5 +237,58 @@ func TestABaseCloneMayKeepItsObjects(t *testing.T) {
 	}
 	if err := CheckBase(dir); err == nil || !strings.Contains(err.Error(), "core.fsmonitor") {
 		t.Errorf("a base clone with core.fsmonitor: %v", err)
+	}
+}
+
+// The agent can make any file of .git anything. One the check reads is
+// read only as a small regular file: a FIFO in its place would hold the
+// check, and whoever called it, for ever, and a file without end would be
+// read into memory whole.
+func TestAFileTheCheckReadsIsNeverWaitedOn(t *testing.T) {
+	fifo := func(name string) func(t *testing.T, w string) {
+		return func(t *testing.T, w string) {
+			p := filepath.Join(w, ".git", name)
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(p, 0o600); err != nil {
+				t.Skip("no FIFO here:", err)
+			}
+		}
+	}
+	huge := func(name string) func(t *testing.T, w string) {
+		return func(t *testing.T, w string) {
+			// Sparse: it takes no room on the disk.
+			if err := os.Truncate(filepath.Join(w, ".git", name), 64<<30); err != nil {
+				t.Skip("no file of that size here:", err)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		do   func(t *testing.T, w string)
+		want string
+	}{
+		"HEAD is a FIFO":    {fifo("HEAD"), ".git/HEAD is not"},
+		"config is a FIFO":  {fifo("config"), ".git/config"},
+		"HEAD has no end":   {huge("HEAD"), ".git/HEAD is not a branch or a commit"},
+		"config has no end": {huge("config"), ".git/config"},
+		"HEAD is a long ref": {func(t *testing.T, w string) {
+			write(t, filepath.Join(w, ".git", "HEAD"), "ref: refs/heads/"+strings.Repeat("a", maxHead)+"\n")
+		}, ".git/HEAD is not a branch or a commit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := clone(t)
+			c.do(t, w)
+			done := make(chan error, 1)
+			go func() { done <- Check(w) }()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Errorf("err = %v, want one with %q", err, c.want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the check waits on the file")
+			}
+		})
 	}
 }
