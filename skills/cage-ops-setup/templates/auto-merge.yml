@@ -27,14 +27,20 @@ on:
 
 permissions: {}
 
+# One run at a time for a pull request, and the one that waits is replaced by a later one. That loses nothing, because the
+# step reads the pull request as it is when it runs, not as the event saw it. Only the events the job runs on share the
+# group (the last part is the job's condition): an event the job skips would otherwise replace a waiting run that matters.
 concurrency:
-  group: auto-merge-${{ github.event.pull_request.number }}
+  group: >-
+    auto-merge-${{ github.event.pull_request.number }}-${{ !github.event.pull_request.draft
+    && (github.event.action != 'edited' || github.event.changes.base.ref.from != '')
+    && (github.event.action != 'synchronize' || startsWith(github.event.pull_request.head.ref, 'tagpr-from-')) }}
   cancel-in-progress: false
 
 jobs:
   auto-merge:
     # edited: only a change of base, not of the title or body. synchronize: only on tagpr's release pull request (the step
-    # checks its name exactly).
+    # checks its name exactly). The same condition is in the concurrency group above: change both.
     if: >-
       ${{ !github.event.pull_request.draft
       && (github.event.action != 'edited' || github.event.changes.base.ref.from != '')
@@ -51,28 +57,54 @@ jobs:
       - id: token
         uses: yagihash/ghmint-action@be57533eef7f69550d06f0c93eede5589158281a # v1.0.0
         with:
+          hostname: {{audience}}
           scope: ${{ github.repository }}
           policy: auto-merge
 
       # Into the default branch, auto-merge goes on; into any other, and for a release pull request, it goes off. The names
       # are compared here, exactly: an expression compares strings without regard to case.
+      #
+      # What decides is the pull request as GitHub has it now, read here, not the event: a run starts some time after its
+      # event (it waits for a runner, or for an earlier run of this pull request), and the base may have moved since. With
+      # the event's base, "gh pr merge --auto" would then be given to a pull request that goes into a branch with no
+      # required check, where it merges at once. A read that fails fails the job: taking it as "auto-merge is off" would
+      # leave auto-merge on where it must go off.
       - name: Turn auto-merge on or off
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.pull_request.base.ref }}
-          DEFAULT: ${{ github.event.repository.default_branch }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
+          set -euo pipefail
+          default=$(gh api "repos/$REPO" --jq .default_branch)
+          read_pr() { gh pr view "$PR" --repo "$REPO" --json state,isDraft,baseRefName,headRefName,isCrossRepository,autoMergeRequest; }
+          pr=$(read_pr)
+          field() { jq -r "$1" <<<"$pr"; }
+          if [ -z "$default" ]; then
+            echo "cannot tell the default branch of $REPO" >&2
+            exit 1
+          fi
+          if [ "$(field .state)" != OPEN ]; then
+            echo "#$PR is $(field .state): nothing to do"
+            exit 0
+          fi
           release=false
-          if [ "$HEAD_REPO" = "$REPO" ] && [[ "$HEAD_REF" == tagpr-from-* ]]; then
+          head=$(field .headRefName)
+          if [ "$(field .isCrossRepository)" = false ] && [[ "$head" == tagpr-from-* ]]; then
             release=true
             echo "#$PR is tagpr's release pull request: no auto-merge"
           fi
-          if [ "$release" = false ] && [ "$BASE" = "$DEFAULT" ]; then
+          if [ "$release" = false ] && [ "$(field .baseRefName)" = "$default" ]; then
+            if [ "$(field .isDraft)" = true ]; then
+              echo "#$PR is a draft: nothing to do"
+              exit 0
+            fi
             gh pr merge "$PR" --repo "$REPO" --auto --merge
-          elif [ "$(gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
+            # The base may have moved between the read and the line above: read again, and take auto-merge back if so.
+            pr=$(read_pr)
+            if [ "$(field .state)" = OPEN ] && [ "$(field .baseRefName)" != "$default" ] && [ "$(field '.autoMergeRequest != null')" = true ]; then
+              gh pr merge "$PR" --repo "$REPO" --disable-auto
+            fi
+          elif [ "$(field '.autoMergeRequest != null')" = true ]; then
             gh pr merge "$PR" --repo "$REPO" --disable-auto
           fi
