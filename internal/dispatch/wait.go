@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/review"
@@ -95,6 +96,26 @@ func waitDue(now time.Time, o Outcome) (time.Time, error) {
 	return due, nil
 }
 
+// MaxWaitReason is the longest reason for a wait that is kept, in bytes.
+const MaxWaitReason = 500
+
+// cleanReason is the developer's reason for a wait as cage keeps it: one
+// line, with no control character, of MaxWaitReason at most. It is shown
+// to the user (cage task show) and given back to the developer in the
+// message that wakes it.
+func cleanReason(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, strings.Join(strings.Fields(s), " "))
+	if len(s) > MaxWaitReason {
+		s = strings.ToValidUTF8(s[:MaxWaitReason], "") + "…"
+	}
+	return s
+}
+
 // endWait keeps the wait a developer ended with: the task is not woken
 // until the time, however the pull requests stand (see waitingTurn). It
 // holds no place of the developers: unlike a wait for CI, which is
@@ -102,7 +123,7 @@ func waitDue(now time.Time, o Outcome) (time.Time, error) {
 // keep another from starting. The wake that follows is made as any is, and
 // needs a free place then.
 func (d *Dispatcher) endWait(ctx context.Context, name string, o Outcome, heads string) error {
-	reason := o.WaitReason
+	reason := cleanReason(o.WaitReason)
 	if reason == "" {
 		reason = "(the developer gave no reason)"
 	}

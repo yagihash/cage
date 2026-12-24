@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/gate"
@@ -359,5 +360,27 @@ func TestALaterRequestForChangesOnTheSameHeadCancelsTheWait(t *testing.T) {
 	r.round(t)
 	if len(r.actor.wakes) != 2 {
 		t.Errorf("the user's second request: %d wakes, state %s", len(r.actor.wakes), r.state(t, n))
+	}
+}
+
+// The reason for a wait is the developer's text, shown to the user and
+// given back to the developer: cage keeps one line of it, with no control
+// character, and no more than MaxWaitReason.
+func TestTheReasonForAWaitIsKeptAsOneShortLine(t *testing.T) {
+	r := endedRig(t, `[{"number":7,"draft":true,"head":{"sha":"h1"}}]`)
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	r.d.Now = func() time.Time { return now }
+	n := r.add(t, state.PROpen)
+	reason := "a release\n\x1b[2K\rstate:      merged\n" + strings.Repeat("あ", 1000)
+	if err := r.d.Ended(ctx, n, Outcome{Status: StatusWait, WaitMinutes: 5, WaitReason: reason}); err != nil {
+		t.Fatal(err)
+	}
+	tm, ok, err := r.store.TimerOf(ctx, KindWake, n)
+	if err != nil || !ok {
+		t.Fatalf("timer %v, %v", ok, err)
+	}
+	got := WaitReason(tm)
+	if !strings.HasPrefix(got, "a release [2K state: merged あ") || strings.ContainsAny(got, "\n\r\x1b") || len(got) > MaxWaitReason+len("…") || !utf8.ValidString(got) {
+		t.Errorf("kept %d bytes: %q", len(got), got)
 	}
 }
