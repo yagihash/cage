@@ -92,24 +92,99 @@ type PullEnd int
 
 const (
 	PullOpen PullEnd = iota
+	// PullMerged: what it merged is in the default branch.
 	PullMerged
+	// PullClosed: it was closed, or merged into another branch, from where
+	// nothing brings it to the default branch. While an open pull request
+	// may, it is PullOpen.
 	PullClosed
 )
 
-// PullEndOf reads what became of pull request n of repo.
-func (g *Client) PullEndOf(ctx context.Context, repo string, n int) (PullEnd, error) {
-	var p struct {
-		State    string `json:"state"`
-		MergedAt string `json:"merged_at"`
-	}
-	if err := g.Do(ctx, repo, http.MethodGet, "/repos/"+repo+"/pulls/"+strconv.Itoa(n), nil, &p); err != nil {
-		return PullOpen, err
-	}
+// endedPull is a pull request as both the listing and the single read give it.
+type endedPull struct {
+	Number         int    `json:"number"`
+	State          string `json:"state"`
+	MergedAt       string `json:"merged_at"`
+	MergeCommitSHA string `json:"merge_commit_sha"`
+	Base           struct {
+		Ref  string `json:"ref"`
+		Repo struct {
+			DefaultBranch string `json:"default_branch"`
+		} `json:"repo"`
+	} `json:"base"`
+}
+
+// maxMergeSteps bounds how many merges, one into the branch of the next,
+// are followed.
+const maxMergeSteps = 20
+
+// end is what became of p. Required checks are the default branch's: a
+// merge into another branch may have passed none, and is not the end of the
+// work. It is merged once the pull request of that branch merged later and
+// so came to the default branch, or once the merge commit is there; open
+// while such a pull request is; else closed.
+func (g *Client) end(ctx context.Context, repo string, p endedPull) (PullEnd, error) {
+	return g.endWithin(ctx, repo, p, maxMergeSteps)
+}
+
+func (g *Client) endWithin(ctx context.Context, repo string, p endedPull, steps int) (PullEnd, error) {
+	def := p.Base.Repo.DefaultBranch
 	switch {
 	case p.State == "open":
 		return PullOpen, nil
-	case p.MergedAt != "":
+	case p.MergedAt == "":
+		return PullClosed, nil
+	case p.Base.Ref == "" || def == "":
+		return PullOpen, fmt.Errorf("#%d of %s was merged, and GitHub does not say into what", p.Number, repo)
+	case p.Base.Ref == def:
 		return PullMerged, nil
+	case steps == 0:
+		return PullOpen, fmt.Errorf("#%d of %s: more than %d merges from branch to branch", p.Number, repo, maxMergeSteps)
 	}
-	return PullClosed, nil
+	next, err := g.pullsFrom(ctx, repo, p.Base.Ref)
+	if err != nil {
+		return PullOpen, err
+	}
+	end := PullClosed
+	for _, q := range next {
+		// One that merged before p did not take p along.
+		if q.Number == p.Number || q.State != "open" && q.MergedAt < p.MergedAt {
+			continue
+		}
+		e, err := g.endWithin(ctx, repo, q, steps-1)
+		if err != nil || e == PullMerged {
+			return e, err
+		}
+		if e == PullOpen {
+			end = PullOpen
+		}
+	}
+	if end == PullOpen {
+		return PullOpen, nil
+	}
+	if p.MergeCommitSHA == "" {
+		return PullOpen, fmt.Errorf("#%d of %s was merged, and GitHub does not say as which commit", p.Number, repo)
+	}
+	var cmp struct {
+		AheadBy *int `json:"ahead_by"`
+	}
+	if err := g.Do(ctx, repo, http.MethodGet, "/repos/"+repo+"/compare/"+url.PathEscape(def)+"..."+url.PathEscape(p.MergeCommitSHA)+"?per_page=1", nil, &cmp); err != nil {
+		return PullOpen, err
+	}
+	if cmp.AheadBy == nil {
+		return PullOpen, fmt.Errorf("the comparison of #%d's merge with %s tells nothing", p.Number, def)
+	}
+	if *cmp.AheadBy > 0 {
+		return PullClosed, nil
+	}
+	return PullMerged, nil
+}
+
+// PullEndOf reads what became of pull request n of repo.
+func (g *Client) PullEndOf(ctx context.Context, repo string, n int) (PullEnd, error) {
+	var p endedPull
+	if err := g.Do(ctx, repo, http.MethodGet, "/repos/"+repo+"/pulls/"+strconv.Itoa(n), nil, &p); err != nil {
+		return PullOpen, err
+	}
+	return g.end(ctx, repo, p)
 }
