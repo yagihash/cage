@@ -20,9 +20,9 @@ import (
 // it is started.
 type Config struct {
 	// GitHub is where cage review's token comes from (the reviewer role's:
-	// it reads pull requests, and posts the hand-over comment and the
-	// request for the user's review), as in proxy.yaml; its repositories
-	// are the ones watched.
+	// it reads pull requests, and posts the reviewer's verdict, the
+	// hand-over comment and the request for the user's review), as in
+	// proxy.yaml; its repositories are the ones watched.
 	GitHub proxy.GitHubConfig `yaml:"github"`
 	// Reviewer is the reviewer App's slug, without [bot].
 	Reviewer string `yaml:"reviewer"`
@@ -37,8 +37,9 @@ type Config struct {
 	Agent string `yaml:"agent"`
 	// Role is the reviewer's role in proxy.yaml. Empty means review.
 	Role string `yaml:"role"`
-	// TokenPolicy is the ghmint policy of the reviewer's token. Empty means
-	// cage-reviewer.
+	// TokenPolicy is the ghmint policy of cage review's token, which
+	// writes reviews; the reviewer agent's own, in proxy.yaml, only reads.
+	// Empty means cage-reviewer.
 	TokenPolicy string `yaml:"token_policy"`
 	// Prompt is the reviewer's instructions, appended to its system prompt.
 	Prompt string `yaml:"prompt"`
@@ -176,7 +177,7 @@ func (c Config) Task(t Target, blocking []gate.LineComment) string {
 		if ci == "" {
 			ci = gate.DefaultCIWorkflow
 		}
-		task += fmt.Sprintf(" The gate asks the user only for a change to ghmint's policies (.github/ghmint/), the CI workflow (%s) or .tagpr, or to a place the project section names as needing the user: decide everything else by yourself, Approve or Request changes. After an Approve, request the user's review (`gh pr edit --add-reviewer`) only for those places; for anything else never request it, whatever the prompt says about it, and skip the ask-user escalation too.", ci)
+		task += fmt.Sprintf(" The gate asks the user only for a change to ghmint's policies (.github/ghmint/), the CI workflow (%s) or .tagpr, or to a place the project section names as needing the user: decide everything else by yourself, Approve or Request changes. Set request_user_review in your answer only beside an approve, and only for those places; for anything else never set it, whatever the prompt says about it, and never answer ask_user.", ci)
 	}
 	if !t.HasPrevious {
 		return task + "\n\nThis is the first review of this pull request: review all of it."

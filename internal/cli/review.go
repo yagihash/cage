@@ -182,9 +182,27 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			if err != nil {
 				return true, err
 			}
+			// The reviewer's token only reads: it says what its review
+			// is, and the review is posted here, outside its sandbox,
+			// on the commit it was started on.
+			out, err := os.ReadFile(logPath)
+			if err != nil {
+				return true, err
+			}
+			v, err := review.ReadVerdict(out)
+			if err != nil {
+				return true, err
+			}
+			posted, err := postVerdict(ctx, gh, cfg.ReviewerLogin(), cfg.User, t, v, log, verdictRetry)
+			if err != nil {
+				return true, err
+			}
+			if !posted {
+				return true, nil
+			}
 			// The review is made; a failure to keep its follow-ups is
 			// logged and does not make it a failed try.
-			if err := recordFollowUps(ctx, gh, cfg.FollowUps, logPath, t); err != nil {
+			if err := recordFollowUps(ctx, gh, cfg.FollowUps, v.Body, t); err != nil {
 				log.Warn("cannot keep the follow-ups", "pr", t.String(), "err", err)
 			}
 			return true, nil
@@ -194,6 +212,99 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		return w.Round(ctx)
 	}
 	return w.Run(ctx)
+}
+
+// verdictPoster is what cage review posts the reviewer's verdict with
+// (gate.GitHub, with cage review's own token).
+type verdictPoster interface {
+	State(ctx context.Context, repo string, n int) (string, error)
+	Head(ctx context.Context, repo string, n int) (string, error)
+	RequestReview(ctx context.Context, repo string, n int, login string) error
+	Review(ctx context.Context, repo string, n int, sha, event, body string, comments []gate.LineComment) error
+	ThreadComment(ctx context.Context, repo string, id int64) (gate.ThreadComment, error)
+	Reply(ctx context.Context, repo string, n int, id int64, body string) error
+}
+
+// verdictRetry are the waits before the review is posted again after
+// GitHub failed (not after it refused): the review behind it took an
+// agent's whole run.
+var verdictRetry = []time.Duration{5 * time.Second, 30 * time.Second}
+
+// postVerdict posts the reviewer's verdict v on t's head: the review, the
+// user's review asked for, and the replies to the reviewer's own threads.
+// It posts nothing, and returns false, when the pull request is no longer
+// open or its head is no longer the commit the reviewer read. reviewer is
+// the reviewer App's login.
+//
+// The user is asked before the review is posted: with the order the other
+// way, an Approve whose ask failed would stand alone, and the gate would
+// not wait for the user. The replies come last and are not posted again
+// after a failure, so a review tried again answers no thread twice.
+func postVerdict(ctx context.Context, gh verdictPoster, reviewer, user string, t review.Target, v review.Verdict, log *slog.Logger, waits []time.Duration) (bool, error) {
+	state, err := gh.State(ctx, t.Repo, t.N)
+	if err != nil {
+		return false, err
+	}
+	head, err := gh.Head(ctx, t.Repo, t.N)
+	if err != nil {
+		return false, err
+	}
+	if state != gate.StateOpen || head != t.Head {
+		log.Info("the pull request moved on while the reviewer read it: its verdict is not posted", "pr", t.String(), "state", state, "head", head)
+		return false, nil
+	}
+	if v.RequestUserReview {
+		// GitHub refuses to ask a pull request's author (the user's own
+		// pull request): the review says what there is to say.
+		if err := gh.RequestReview(ctx, t.Repo, t.N, user); gate.IsUnprocessable(err) {
+			log.Warn("cannot ask the user for a review", "pr", t.String(), "err", err)
+		} else if err != nil {
+			return false, fmt.Errorf("asking the user for a review: %w", err)
+		}
+	}
+	comments := make([]gate.LineComment, 0, len(v.Comments))
+	for _, c := range v.Comments {
+		comments = append(comments, gate.LineComment{Path: c.Path, Line: c.Line, Body: c.Body})
+	}
+	body := v.Body
+	for i := 0; ; {
+		err = gh.Review(ctx, t.Repo, t.N, t.Head, v.Event(), body, comments)
+		if err == nil {
+			break
+		}
+		if gate.IsUnprocessable(err) && len(comments) > 0 {
+			// A line that is not in the diff: the findings go in the body.
+			log.Warn("GitHub refused the review's line comments: they go in its body", "pr", t.String(), "err", err)
+			body, comments = v.Folded(), nil
+			continue
+		}
+		var refused *gate.StatusError
+		if errors.As(err, &refused) && refused.Code/100 == 4 || i >= len(waits) {
+			return false, fmt.Errorf("posting the review: %w", err)
+		}
+		log.Warn("cannot post the review: trying again", "pr", t.String(), "in", waits[i], "err", err)
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(waits[i]):
+		}
+		i++
+	}
+	for _, r := range v.Replies {
+		// Only a thread the reviewer started on this pull request: the
+		// id is the agent's word.
+		c, err := gh.ThreadComment(ctx, t.Repo, r.CommentID)
+		if err == nil && (c.Pull != t.N || c.Reply || !strings.EqualFold(c.Author, reviewer)) {
+			err = errors.New("it is not the first comment of a thread of the reviewer's on this pull request")
+		}
+		if err == nil {
+			err = gh.Reply(ctx, t.Repo, t.N, r.CommentID, r.Body)
+		}
+		if err != nil {
+			log.Warn("cannot reply to the reviewer's thread", "pr", t.String(), "comment", r.CommentID, "err", err)
+		}
+	}
+	return true, nil
 }
 
 // userAsker is what cage review asks the user with on GitHub (gate.GitHub).
@@ -368,7 +479,7 @@ func launchReviewer(ctx context.Context, self string, cfg review.Config, taskNam
 	ctx, cancel := context.WithTimeout(ctx, cfg.TimeoutDuration())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", cfg.Agent, "--role", cfg.Role, "--review", taskName, "--",
-		"--append-system-prompt", prompt, "--output-format", "json", "-p", "--", task)
+		"--append-system-prompt", prompt, "--output-format", "json", "--json-schema", review.VerdictSchema, "-p", "--", task)
 	// Its own process group: on the timeout, SIGTERM goes to claude as well,
 	// and whatever is left of the group after the run is killed, so no
 	// reviewer outlives its launch and two never share the worktree.
@@ -414,20 +525,12 @@ func pullTask(t review.Target) string {
 	return ""
 }
 
-// recordFollowUps reads the reviewer's report (the result in its JSON
-// output at logPath), takes the follow-ups section from it, and appends
-// the items, with the pull request's state now, to the follow-ups file.
-func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, logPath string, t review.Target) error {
-	out, err := os.ReadFile(logPath)
-	if err != nil {
-		return err
-	}
-	report, err := review.ResultText(out)
-	if err != nil {
-		return err
-	}
+// recordFollowUps takes the follow-ups section from the body of the
+// review that was posted, and appends the items, with the pull request's
+// state now, to the follow-ups file.
+func recordFollowUps(ctx context.Context, gh *gate.GitHub, file, report string, t review.Target) error {
 	if !strings.Contains(report, review.FollowUpsMarker) {
-		return errors.New("the report has no follow-ups section")
+		return errors.New("the review has no follow-ups section")
 	}
 	state, err := gh.State(ctx, t.Repo, t.N)
 	if err != nil {

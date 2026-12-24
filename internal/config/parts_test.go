@@ -69,7 +69,7 @@ func TestWriteParts(t *testing.T) {
 		t.Fatalf("proxy: %v", err)
 	}
 	if p.Roles["dev"].Listen != "127.0.0.1:18201" || p.Roles["dev"].Policy != "cage-developer" ||
-		p.Roles["review"].Listen != "127.0.0.1:18202" || p.Roles["review"].Policy != "cage-reviewer" ||
+		p.Roles["review"].Listen != "127.0.0.1:18202" || p.Roles["review"].Policy != "cage-reviewer-read" ||
 		p.CADir != l.CA() || p.GitHub.Issuer != "https://example.github.io/cages" || p.GitHub.Repositories[0] != "yagihash/rivus" {
 		t.Errorf("proxy = %+v", p)
 	}

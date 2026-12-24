@@ -59,8 +59,8 @@ type RoleInfo struct {
 	Agent bool `json:"agent"`
 	// AppID is the App's ID: a ruleset's integration_id for its checks.
 	AppID int64 `json:"app_id"`
-	// ReadOnly says the role's policy gives read only: the planner's. Its
-	// App is empty: ghmint's default one.
+	// ReadOnly says the role's policy gives read only: the planner's
+	// (whose App is empty: ghmint's default one) and the reviewer agent's.
 	ReadOnly bool `json:"read_only,omitempty"`
 }
 
@@ -104,6 +104,10 @@ func Gather(ctx context.Context, gh *GitHub, w *config.Workspace, audience strin
 		app := w.Project.GitHub.Apps.Of(role.Name)
 		info.Roles = append(info.Roles, RoleInfo{Role: role.Name, CageRole: role.CageRole, Policy: role.Policy, App: app.Slug, AppID: app.ID, Agent: role.Agent})
 	}
+	// The reviewer agent's own token, in its sandbox: the reviewer's App,
+	// read only. The role "reviewer" above is cage review's, which posts.
+	rv := w.Project.GitHub.Apps.Of("reviewer")
+	info.Roles = append(info.Roles, RoleInfo{Role: "reviewer-agent", CageRole: config.ReviewerRole, Policy: config.ReviewerReadPolicy, App: rv.Slug, AppID: rv.ID, Agent: true, ReadOnly: true})
 	if w.Project.Planner != nil {
 		info.Roles = append(info.Roles, RoleInfo{Role: "planner", CageRole: config.PlannerRole, Policy: config.PlannerPolicy, Agent: true, ReadOnly: true})
 	}

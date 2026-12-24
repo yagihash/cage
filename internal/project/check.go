@@ -126,8 +126,10 @@ func checkAppIDs(ctx context.Context, gh *GitHub, info Info, tokens map[string]s
 		rs = append(rs, Result{Check: check, State: s, Reason: fmt.Sprintf(format, a...)})
 	}
 	for _, role := range info.Roles {
-		if role.App == "" {
-			continue // ghmint's default App: cage.yaml names no ID to check
+		if role.App == "" || role.ReadOnly {
+			// ghmint's default App: cage.yaml names no ID to check. The
+			// reviewer agent's App is the reviewer's, checked there.
+			continue
 		}
 		check := "app-" + role.Role
 		tok := tokens[role.Role]
@@ -230,7 +232,8 @@ func checkSignatures(ctx context.Context, gh *GitHub, info Info, repo string, ad
 // checkPolicy evaluates the role's ghmint policy in repo as ghmint would,
 // for a token of this machine: it must take cages.yaml's issuer, give the
 // role's App, allow this machine, give an agent's role no write on checks
-// or statuses, and give the gate's role a read of Actions.
+// or statuses, give the gate's role a read of Actions, and give a role
+// that only reads (the planner, the reviewer agent) nothing but reads.
 func checkPolicy(ctx context.Context, gh *GitHub, info Info, role RoleInfo, repo RepositoryInfo, add addFunc) {
 	check := "ghmint-" + role.Policy
 	path := ".github/ghmint/" + role.Policy + ".rego"

@@ -68,6 +68,7 @@ func testInfo() Info {
 			{Role: "developer", CageRole: "dev", Policy: "cage-developer", App: "a-dev", AppID: 1, Agent: true},
 			{Role: "reviewer", CageRole: "review", Policy: "cage-reviewer", App: "a-review", AppID: 2, Agent: true},
 			{Role: "gate", CageRole: "gate", Policy: "cage-gate", App: "a-gate", AppID: 3},
+			{Role: "reviewer-agent", CageRole: "review", Policy: "cage-reviewer-read", App: "a-review", AppID: 2, Agent: true, ReadOnly: true},
 		},
 	}
 }
@@ -99,9 +100,10 @@ func goodRoutes() map[string]string {
 			"rules":         []any{map[string]any{"type": "required_signatures"}},
 			"bypass_actors": []any{map[string]any{"actor_id": 5, "actor_type": "RepositoryRole"}},
 		}),
-		"repos/o/r/contents/.github/ghmint/cage-developer.rego": ghmintPolicy("a-dev", "dev", `{"contents": "write", "checks": "read"}`),
-		"repos/o/r/contents/.github/ghmint/cage-reviewer.rego":  ghmintPolicy("a-review", "review", `{"pull_requests": "write"}`),
-		"repos/o/r/contents/.github/ghmint/cage-gate.rego":      ghmintPolicy("a-gate", "gate", `{"checks": "write", "actions": "read"}`),
+		"repos/o/r/contents/.github/ghmint/cage-developer.rego":     ghmintPolicy("a-dev", "dev", `{"contents": "write", "checks": "read"}`),
+		"repos/o/r/contents/.github/ghmint/cage-reviewer.rego":      ghmintPolicy("a-review", "review", `{"pull_requests": "write"}`),
+		"repos/o/r/contents/.github/ghmint/cage-reviewer-read.rego": ghmintPolicy("a-review", "review", `{"pull_requests": "read", "contents": "read"}`),
+		"repos/o/r/contents/.github/ghmint/cage-gate.rego":          ghmintPolicy("a-gate", "gate", `{"checks": "write", "actions": "read"}`),
 		"apps/a-dev":    js(map[string]any{"id": 1, "slug": "a-dev"}),
 		"apps/a-review": js(map[string]any{"id": 2, "slug": "a-review"}),
 		"apps/a-gate":   js(map[string]any{"id": 3, "slug": "a-gate"}),
@@ -117,7 +119,7 @@ func TestCheckHolds(t *testing.T) {
 			t.Errorf("%s: %s (%s)", r.Check, r.State, r.Reason)
 		}
 	}
-	if len(rs) != 14 || !Ready(rs) {
+	if len(rs) != 16 || !Ready(rs) {
 		t.Errorf("%d results, ready %v", len(rs), Ready(rs))
 	}
 }
@@ -179,6 +181,13 @@ func TestCheckFindings(t *testing.T) {
 		{"the reviewer may write statuses", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-reviewer.rego"] = ghmintPolicy("a-review", "review", `{"statuses": "write"}`)
 		}, nil, "ghmint-cage-reviewer", Fails, "statuses: write"},
+		// The reviewer agent's own token must not be able to post a review.
+		{"the reviewer agent's policy writes", func(r map[string]string) {
+			r["repos/o/r/contents/.github/ghmint/cage-reviewer-read.rego"] = ghmintPolicy("a-review", "review", `{"pull_requests": "write", "contents": "read"}`)
+		}, nil, "ghmint-cage-reviewer-read", Fails, "pull_requests: write"},
+		{"no policy for the reviewer agent", func(r map[string]string) {
+			delete(r, "repos/o/r/contents/.github/ghmint/cage-reviewer-read.rego")
+		}, nil, "ghmint-cage-reviewer-read", Fails, "is not on main"},
 		{"another default branch", func(r map[string]string) {
 			r["repos/o/r"] = js(map[string]any{"id": 10, "full_name": "o/r", "default_branch": "trunk", "allow_auto_merge": true, "owner": map[string]any{"id": 20}})
 			r["repos/o/r/rules/branches/trunk?per_page=100"] = r["repos/o/r/rules/branches/main?per_page=100"]
@@ -195,8 +204,8 @@ func TestCheckFindings(t *testing.T) {
 		{"a policy that does not compile", func(r map[string]string) {
 			r["repos/o/r/contents/.github/ghmint/cage-gate.rego"] = "package ghmint\nallow if {"
 		}, nil, "ghmint-cage-gate", Undecided, "cage-gate.rego"},
-		{"ghmint gives nothing", nil, func(_ context.Context, role, _, _ string) (string, error) {
-			if role == "review" {
+		{"ghmint gives nothing", nil, func(_ context.Context, role, _, policy string) (string, error) {
+			if policy == "cage-reviewer" {
 				return "", fmt.Errorf("%w: denied", ErrRefused)
 			}
 			return "app-token-" + role, nil
