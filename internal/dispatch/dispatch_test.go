@@ -1269,3 +1269,47 @@ func TestRunWaitsTheIntervalWhenTheRateLimitsResetIsPast(t *testing.T) {
 		t.Errorf("%d rounds in less than the interval (%s), want 1", n, r.cfg.interval)
 	}
 }
+
+// A developer that ended as ready on a head whose CI never runs is woken
+// after CIWait. CI that is run again on the head long after the end has its
+// own time.
+func TestAReadyHeadWhoseCINeverRunsWakesTheDeveloper(t *testing.T) {
+	r := newRig(t, 1)
+	name := r.add(t, state.PROpen)
+	now := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	r.d.Now = func() time.Time { return now }
+	ci := github.CIResult{}
+	r.d.Look = func(_ context.Context, tk state.Task) (TaskSnapshot, Mover, string, error) {
+		s := TaskSnapshot{
+			Pulls:    []Snapshot{{Pull: github.OpenPull{Number: 7, Head: "h1"}, CI: ci}},
+			Branches: map[string]string{agent.StackBranch(tk.Name, 1): "h1"},
+			At:       now,
+		}
+		m, why := TaskTurn(tk, s, "rev[bot]", "dev[bot]", "usr")
+		return s, m, why, nil
+	}
+	if err := r.store.SetReadyHeads(ctx, name, []state.Pull{{Number: 7, Branch: agent.StackBranch(name, 1), Head: "h1"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	wakesAfter := func(d time.Duration, want int, what string) {
+		t.Helper()
+		now = now.Add(d)
+		r.round(t)
+		if len(r.actor.wakes) != want {
+			t.Fatalf("%s: %d wakes, want %d", what, len(r.actor.wakes), want)
+		}
+	}
+	wakesAfter(0, 0, "the first round")
+	wakesAfter(CIWait-time.Second, 0, "before CIWait")
+	ci.State = github.CIPassed
+	wakesAfter(time.Second, 0, "CI passed")
+	ci.State = github.CIPending
+	wakesAfter(3*CIRunWait, 0, "CI is run again")
+	wakesAfter(CIWait, 1, "no result for CIWait")
+	if why := r.actor.wakes[0].Why; !strings.Contains(why, "no result on the head for 10m0s") {
+		t.Errorf("why = %q", why)
+	}
+	if tk, _ := r.store.Get(ctx, name); !tk.CISince.IsZero() || len(tk.ReadyHeads) != 0 {
+		t.Errorf("after the wake: ready heads %v, CI since %v", tk.ReadyHeads, tk.CISince)
+	}
+}

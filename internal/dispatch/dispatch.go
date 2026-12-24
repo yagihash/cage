@@ -37,7 +37,9 @@ const MaxWakes = 10
 
 // CIWait is how long a developer that ended while CI runs waits for CI's
 // result before it is woken without one: CI that does not run (GitHub is
-// down, a workflow does not start) does not leave it asleep. A constant, not a setting, as MaxWakes.
+// down, a workflow does not start) does not leave it asleep. One that ended
+// as ready waits as long, from when a round first saw CI with no result
+// (countCI). A constant, not a setting, as MaxWakes.
 const CIWait = 10 * time.Minute
 
 // CIRunWait is how long a developer that ended while CI runs waits for
@@ -387,6 +389,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 			}
 			return false, nil
 		}
+		if err := d.countCI(ctx, t, m); err != nil {
+			return false, err
+		}
 		if err := d.Store.ForgetWakeHead(ctx, t.Name); err != nil {
 			return false, err
 		}
@@ -420,6 +425,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		d.Log.Debug("someone else's turn", "task", t.Name, "turn", m, "why", why)
 		if d.DryRun {
 			return false, nil
+		}
+		if err := d.countCI(ctx, t, m); err != nil {
+			return false, err
 		}
 		return false, d.Store.ForgetWakeHead(ctx, t.Name)
 	case Developer, CIPassed:
@@ -533,6 +541,21 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// Recorded also when cage is stopping: the developer runs, and a stop of
 	// it is recorded after this.
 	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, seen, counted)
+}
+
+// countCI keeps since when a task whose developer ended as ready waits for
+// CI, so that Turn gives CIWait and CIRunWait to it too: from the round that
+// first sees CI with no result, not from the end, as CI may be run again on
+// the head long after. A result ends the count. A developer that ended to
+// wait for CI has its own (SetCIHeads).
+func (d *Dispatcher) countCI(ctx context.Context, t state.Task, m Mover) error {
+	switch {
+	case len(t.CIHeads) > 0 || (m == CI) == !t.CISince.IsZero():
+		return nil
+	case m == CI:
+		return d.Store.SetCISince(ctx, t.Name, t.Starts, d.now())
+	}
+	return d.Store.SetCISince(ctx, t.Name, t.Starts, time.Time{})
 }
 
 // rereads names the reviewer's change requests that answered the

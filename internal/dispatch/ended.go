@@ -98,7 +98,11 @@ func (d *Dispatcher) Ended(ctx context.Context, name string, o Outcome) error {
 		return err
 	}
 	if o.Status == StatusWait {
-		return d.endWait(ctx, name, o, TaskSnapshot{Branches: branches}.Heads())
+		s := TaskSnapshot{Branches: branches}
+		for _, p := range open {
+			s.Pulls = append(s.Pulls, Snapshot{Pull: p.OpenPull, Branch: p.Branch})
+		}
+		return d.endWait(ctx, name, o, s)
 	}
 	if o.Status == StatusCI && len(open) > 0 {
 		pulls := make([]state.Pull, len(open))

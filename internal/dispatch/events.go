@@ -172,11 +172,13 @@ func (e *Events) signal() {
 	}
 }
 
-// drop deletes the subscription of a pull request that is no more watched.
+// drop deletes the subscription of a pull request that is no more watched, or
+// of any when dispatch stops (e.ctx is done, maybe before Close).
 // One that stays for a stream that only ended is the same when it is made again.
 func (e *Events) drop(n int, id string) {
 	e.mu.Lock()
 	_, kept := e.subs[n]
+	kept = kept && e.ctx.Err() == nil
 	e.mu.Unlock()
 	if kept {
 		return

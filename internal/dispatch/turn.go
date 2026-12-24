@@ -21,9 +21,8 @@ const (
 	// on the heads it waits for CI on: a wake that moves the task on, and
 	// is not counted.
 	CIPassed Mover = "ci-passed"
-	// CI: the CI check on the head has no result yet (on a head the
-	// developer waits for CI on, for up to CIWait, or CIRunWait while CI is
-	// queued or in progress).
+	// CI: the CI check on the head has no result yet, for up to CIWait, or
+	// CIRunWait while CI is queued or in progress.
 	CI Mover = "ci"
 	// Reviewer: the head waits for the reviewer's verdict.
 	Reviewer Mover = "reviewer"
@@ -89,6 +88,18 @@ func Turn(t state.Task, s Snapshot, reviewer, developer, user string) (m Mover, 
 	case s.Conflict:
 		return Developer, "the pull request conflicts with " + s.Base
 	case s.CI.State == github.CIPending:
+		// The developer ended as ready, so CISince is since a round first
+		// saw CI with no result (Dispatcher.countCI).
+		limit := CIWait
+		if s.CI.Running {
+			limit = CIRunWait
+		}
+		if !t.CISince.IsZero() && s.At.Sub(t.CISince) >= limit {
+			if s.CI.Running {
+				return Developer, fmt.Sprintf("CI on the head has stayed queued or in progress for %s: it may be stuck", limit)
+			}
+			return Developer, fmt.Sprintf("CI has had no result on the head for %s: it may not run", limit)
+		}
 		return CI, "CI has no result on the head yet"
 	case s.CI.State == github.CIFailed:
 		return Developer, "CI failed on the head"
