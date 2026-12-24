@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gobwas/glob"
 
@@ -115,10 +114,8 @@ type PullRequest struct {
 	// says, and OldApprovals how many approvals were made before the last
 	// of them (they are on no commit: see Review.CommitID).
 	BaseChanges, OldApprovals int
-	// BaseChangedAt is when the base was last changed.
-	BaseChangedAt time.Time
-	Requests      []ReviewRequest
-	Dismissals    []Dismissal
+	Requests                  []ReviewRequest
+	Dismissals                []Dismissal
 	// Talk is the reviews and comments in the timeline, in order: what
 	// cage review reads to tell how the review is going. The
 	// gate does not decide on it.
