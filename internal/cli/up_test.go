@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -284,7 +285,8 @@ func TestUpRefusesPortsInUse(t *testing.T) {
 		t.Skip(err)
 	}
 	defer ln.Close()
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
 	env, _, errb := testEnv(dir)
 	if code := Main(context.Background(), []string{"cage", "up"}, env); code != 1 || !strings.Contains(errb.String(), addr+" is in use") {
 		t.Errorf("code %d, stderr %q", code, errb.String())
@@ -292,6 +294,14 @@ func TestUpRefusesPortsInUse(t *testing.T) {
 	if _, ok := f.started("proxy"); ok {
 		t.Error("the proxy started on a port in use")
 	}
+	// The other cage up's log and the configuration its parts read are
+	// left as they are: nothing of the project is written.
+	filepath.WalkDir(data, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			t.Errorf("wrote %s", path)
+		}
+		return nil
+	})
 }
 
 // Ctrl-C while cage up starts is a stop, not a failure.

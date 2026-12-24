@@ -71,6 +71,13 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	if err := l.Ensure(); err != nil {
 		return err
 	}
+	// Before anything of the project is written: with another cage up of
+	// the project running, this one must not start a run in its log (the
+	// screen would take it for the live one) nor write the configuration
+	// its parts read again.
+	if err := portsFree(upPorts(w)); err != nil {
+		return err
+	}
 	// Everything cage up prints also goes to logs/up.log, rotated by cage.
 	// The log is best effort: one that cannot be opened or written never
 	// stops the parts nor what the terminal shows; it is tried again.
@@ -169,20 +176,12 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 		}
 		return fmt.Errorf("base clone of %s: %w", repo, err)
 	}
-	ports := []string{
-		fmt.Sprintf("127.0.0.1:%d", w.Project.Developer.Port),
-		fmt.Sprintf("127.0.0.1:%d", w.Project.Reviewer.Port),
-	}
-	if pl := w.Project.Planner; pl != nil {
-		ports = append(ports, fmt.Sprintf("127.0.0.1:%d", pl.Port))
-	}
 	// Readiness is told by the ports taking connections: something else on
-	// them would pass for this proxy.
-	for _, a := range ports {
-		if c, err := net.DialTimeout("tcp", a, time.Second); err == nil {
-			c.Close()
-			return fmt.Errorf("%s is in use already (another cage up, or a proxy started by hand?)", a)
-		}
+	// them would pass for this proxy. They were free at the start; the
+	// checks and the clone since took a while.
+	ports := upPorts(w)
+	if err := portsFree(ports); err != nil {
+		return err
 	}
 
 	// The state store of an older cage moves to its name now, before any
@@ -402,4 +401,27 @@ func lockBase(ctx context.Context, base string) (*os.File, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// upPorts are the addresses the proxy listens on for the project's roles.
+func upPorts(w *config.Workspace) []string {
+	ports := []string{
+		fmt.Sprintf("127.0.0.1:%d", w.Project.Developer.Port),
+		fmt.Sprintf("127.0.0.1:%d", w.Project.Reviewer.Port),
+	}
+	if pl := w.Project.Planner; pl != nil {
+		ports = append(ports, fmt.Sprintf("127.0.0.1:%d", pl.Port))
+	}
+	return ports
+}
+
+// portsFree fails when something takes connections on one of ports.
+func portsFree(ports []string) error {
+	for _, a := range ports {
+		if c, err := net.DialTimeout("tcp", a, time.Second); err == nil {
+			c.Close()
+			return fmt.Errorf("%s is in use already (another cage up, or a proxy started by hand?)", a)
+		}
+	}
+	return nil
 }
