@@ -30,6 +30,9 @@ type api struct {
 	client *http.Client
 	token  string
 	waited time.Duration // for the rate limit, in this push
+	// again, when set, is called after a wait for the rate limit, before the
+	// request is sent again: an error ends it.
+	again func() error
 }
 
 func newAPI(repo string) *api {
@@ -101,6 +104,11 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) (int, er
 		}
 		a.waited += wait
 		last = wait
+		if a.again != nil {
+			if err := a.again(); err != nil {
+				return code, err
+			}
+		}
 	}
 }
 

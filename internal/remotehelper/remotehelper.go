@@ -3,7 +3,7 @@
 //
 // It is used through url."cage::https://github.com/".pushInsteadOf: fetches
 // stay plain HTTPS, and only pushes come here. It supports pushing and
-// deleting branches, force pushes, stacked branches and merge commits; not
+// deleting branches, force pushes (with a lease too), stacked branches and merge commits; not
 // tags, root commits or submodules.
 package remotehelper
 
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -55,6 +56,7 @@ type helper struct {
 	out    io.Writer
 	errOut io.Writer
 	remote map[string]string // GitHub's refs, from the last list
+	leases map[string]string // what --force-with-lease expects of a ref, for the next push
 }
 
 func (h *helper) logf(format string, a ...any) {
@@ -77,7 +79,7 @@ func (h *helper) serve(ctx context.Context, in *bufio.Reader) error {
 		case line == "capabilities":
 			fmt.Fprint(h.out, "push\noption\n\n")
 		case strings.HasPrefix(line, "option "):
-			fmt.Fprint(h.out, "unsupported\n")
+			fmt.Fprintln(h.out, h.option(strings.TrimPrefix(line, "option ")))
 		case line == "list" || line == "list for-push":
 			if err := h.list(ctx); err != nil {
 				return err
@@ -99,6 +101,63 @@ func (h *helper) serve(ctx context.Context, in *bufio.Reader) error {
 			return fmt.Errorf("unknown command %q", line)
 		}
 	}
+}
+
+// errStale is a branch that is no longer what --force-with-lease expects.
+// git knows the exact words and says "rejected (stale info)".
+var errStale = errors.New("stale info")
+
+// option takes an option and returns the answer to git. Only cas is known:
+// --force-with-lease, as "cas REF:SHA" for each ref with a lease, before the
+// push. The refspec of such a push has no +.
+func (h *helper) option(opt string) string {
+	name, value, _ := strings.Cut(opt, " ")
+	if name != "cas" {
+		return "unsupported"
+	}
+	// git quotes a value with special characters as in C.
+	if strings.HasPrefix(value, `"`) {
+		v, err := strconv.Unquote(value)
+		if err != nil {
+			return "error cannot read the lease " + value
+		}
+		value = v
+	}
+	ref, sha, ok := strings.Cut(value, ":")
+	if !ok || ref == "" || sha == "" {
+		return "error cannot read the lease " + value
+	}
+	if h.leases == nil {
+		h.leases = map[string]string{}
+	}
+	h.leases[ref] = sha
+	return "ok"
+}
+
+// checkLease refuses the push when GitHub's ref is not at the commit the
+// lease expects; all zeros expects no ref. git has compared the lease with
+// the list, but the ref may have moved since: the replay takes a while.
+// GitHub's REST API cannot compare and update at once, so a move right after
+// this check is still overwritten.
+func (h *helper) checkLease(ctx context.Context, ref, expect string) error {
+	out, err := git(ctx, "ls-remote", gitURL(h.repo), ref)
+	if err != nil {
+		return err
+	}
+	now := ""
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		// The argument also matches refs that end in it.
+		if sha, name, ok := strings.Cut(l, "\t"); ok && name == ref {
+			now = sha
+		}
+	}
+	if strings.Trim(expect, "0") == "" {
+		expect = ""
+	}
+	if now != expect {
+		return errStale
+	}
+	return nil
 }
 
 func (h *helper) list(ctx context.Context) error {
@@ -167,6 +226,8 @@ func (h *helper) push(ctx context.Context, specs []string) error {
 			// The exact word: git then says "rejected (non-fast-forward)"
 			// with its usual hint.
 			fmt.Fprintf(h.out, "error %s non-fast-forward\n", dst)
+		case errors.Is(err, errStale):
+			fmt.Fprintf(h.out, "error %s stale info\n", dst)
 		case err != nil:
 			h.logf("%v", err)
 			fmt.Fprintf(h.out, "error %s %s\n", dst, oneLine(err.Error()))
@@ -174,6 +235,7 @@ func (h *helper) push(ctx context.Context, specs []string) error {
 			fmt.Fprintf(h.out, "ok %s\n", dst)
 		}
 	}
+	h.leases = nil
 	fmt.Fprintln(h.out)
 	return nil
 }
@@ -185,11 +247,30 @@ func (h *helper) pushOne(ctx context.Context, r *replayer, spec string, have []s
 		return dst, fmt.Errorf("only branches can be pushed (got %q)", dst)
 	}
 	_, exists := h.remote[dst]
+	// A + forces the push whatever the lease says, as in git itself.
+	expect, leased := h.leases[dst]
+	leased = leased && !force
+	checkLease := func() error {
+		if !leased {
+			return nil
+		}
+		return h.checkLease(ctx, dst, expect)
+	}
+	// moveRef changes the ref by f, under the lease: the branch may also
+	// move while f waits for the rate limit.
+	moveRef := func(f func() error) error {
+		if err := checkLease(); err != nil {
+			return err
+		}
+		r.api.again = checkLease
+		defer func() { r.api.again = nil }()
+		return f()
+	}
 	if src == "" {
 		if !exists {
 			return dst, fmt.Errorf("%s does not exist", dst)
 		}
-		return dst, r.api.deleteRef(ctx, dst)
+		return dst, moveRef(func() error { return r.api.deleteRef(ctx, dst) })
 	}
 	local, err := git(ctx, "rev-parse", "--verify", src+"^{commit}")
 	if err != nil {
@@ -200,11 +281,18 @@ func (h *helper) pushOne(ctx context.Context, r *replayer, spec string, have []s
 	if err != nil {
 		return dst, err
 	}
-	if exists {
-		if err := r.api.updateRef(ctx, dst, nw, force); err != nil {
-			return dst, err
+	err = moveRef(func() error {
+		if !exists {
+			return r.api.createRef(ctx, dst, nw)
 		}
-	} else if err := r.api.createRef(ctx, dst, nw); err != nil {
+		return r.api.updateRef(ctx, dst, nw, force)
+	})
+	if leased && errors.Is(err, errNotFastForward) {
+		// Forced only where it has to be: GitHub itself refuses a fast
+		// forward when the branch has moved.
+		err = moveRef(func() error { return r.api.updateRef(ctx, dst, nw, true) })
+	}
+	if err != nil {
 		return dst, err
 	}
 	h.remote[dst] = nw
