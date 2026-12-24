@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yagihash/cage/internal/gate"
@@ -108,11 +109,10 @@ func TestRoundReviewsWhatWaitsAndGivesUp(t *testing.T) {
 
 func TestRoundSkipsTagprsRelease(t *testing.T) {
 	release := gate.PullRequest{HeadSHA: "a", CIOK: true, Repo: "o/r", Author: "yagihash-ghmint[bot]", HeadRepo: "o/r", HeadRef: "tagpr-from-v1.2.3"}
-	byActions, fork, other := release, release, release
+	byActions, other := release, release
 	byActions.HeadSHA, byActions.Author = "b", "github-actions[bot]"
-	fork.HeadSHA, fork.HeadRepo = "c", "x/r"
 	other.HeadSHA, other.HeadRef = "d", "feat/tagpr-from-v1"
-	f := &fakeReader{pulls: map[int]gate.PullRequest{1: release, 2: byActions, 3: fork, 4: other}}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: release, 2: byActions, 4: other}}
 	var launched []string
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
 		Launch: func(_ context.Context, t Target) (bool, error) {
@@ -123,8 +123,45 @@ func TestRoundSkipsTagprsRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(launched)
-	if want := "o/r#3@c o/r#4@d"; strings.Join(launched, " ") != want {
+	if want := "o/r#4@d"; strings.Join(launched, " ") != want {
 		t.Errorf("launched %v, want %s", launched, want)
+	}
+}
+
+// A pull request from another repository is reviewed only on a head the
+// user approved, or when the user opened it: a review runs what the head
+// holds. A fork's tagpr-from-* branch is no release, and is one of them.
+func TestRoundWaitsForTheUserOnAPullRequestFromAnotherRepository(t *testing.T) {
+	const user = "yagihash"
+	fork := gate.PullRequest{HeadSHA: "a", CIOK: true, Repo: "o/r", Author: "someone", HeadRepo: "x/r", HeadRef: "fix"}
+	gone, tagpr, approved, stale, own, byReviewer := fork, fork, fork, fork, fork, fork
+	gone.HeadSHA, gone.HeadRepo = "b", "" // the fork was deleted
+	tagpr.HeadSHA, tagpr.HeadRef = "c", "tagpr-from-v1.2.3"
+	approved.HeadSHA, approved.Reviews = "d", []gate.Review{{Login: "YagiHash", State: "APPROVED", CommitID: "d"}}
+	stale.HeadSHA, stale.Reviews = "e", []gate.Review{{Login: user, State: "APPROVED", CommitID: "old"}}
+	own.HeadSHA, own.Author = "f", user
+	byReviewer.HeadSHA, byReviewer.Reviews = "g", []gate.Review{{Login: "someone", State: "APPROVED", CommitID: "g"}}
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: fork, 2: gone, 3: tagpr, 4: approved, 5: stale, 6: own, 7: byReviewer}}
+	var launched []string
+	var out strings.Builder
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, User: user, Log: quiet(),
+		Launch: func(_ context.Context, t Target) (bool, error) {
+			launched = append(launched, t.String())
+			return true, nil
+		}}
+	if err := w.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(launched)
+	if want := "o/r#4@d o/r#6@f"; strings.Join(launched, " ") != want {
+		t.Errorf("launched %v, want %s", launched, want)
+	}
+	w.DryRun, w.Out = true, &out
+	if err := w.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "o/r#1@a comes from another repository (x/r)") {
+		t.Errorf("the dry run does not say why #1 is not reviewed:\n%s", out.String())
 	}
 }
 
@@ -304,5 +341,54 @@ func TestGivingUpIsKeptOutside(t *testing.T) {
 	}
 	if launches != 4 || len(gaveUp) != 1 {
 		t.Errorf("after the retry: %d launches, gave up on %v", launches, gaveUp)
+	}
+}
+
+// A head on which the reviewer cannot even be started (its worktree cannot
+// be made, the fetch is refused) is waited out for a while, then given up
+// on like a head left without a review: the user reads of it, and it does
+// not fail in the log alone for ever. A start that works in between
+// forgets the failures before it.
+func TestRoundGivesUpOnAHeadThatNeverStarts(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "a", CIOK: true}}}
+	launches, gaveUp := 0, 0
+	fail := true
+	var mu sync.Mutex
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(context.Context, Target) (bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			launches++
+			if fail {
+				return false, errors.New("cannot check out")
+			}
+			return true, nil
+		},
+		GiveUp: func(context.Context, Target) error { gaveUp++; return nil },
+	}
+	round := func() {
+		t.Helper()
+		if err := w.Round(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		w.Wait()
+	}
+	for i := 0; i < maxUnstarted-1; i++ {
+		round()
+	}
+	// One start that works: the count of failures begins again.
+	fail = false
+	round()
+	fail = true
+	for i := 0; i < maxUnstarted-1; i++ {
+		round()
+	}
+	if gaveUp != 0 {
+		t.Fatalf("gave up after %d launches, with a start that worked in between", launches)
+	}
+	round()
+	round() // the round after the last failure gives up
+	if gaveUp != 1 {
+		t.Errorf("gave up %d times after %d launches, want once", gaveUp, launches)
 	}
 }

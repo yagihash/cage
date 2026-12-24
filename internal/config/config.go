@@ -182,7 +182,8 @@ type Gate struct {
 	// or "guards" (only ghmint's policies, the CI workflow, the
 	// project's own key places and tagpr's release pull request).
 	UserReview string `yaml:"user_review,omitempty"`
-	// CIWorkflow is the CI workflow: the guards mode asks the user for a
+	// CIWorkflow is the CI workflow: the CI check counts only as a job of
+	// its run for the pull request, the guards mode asks the user for a
 	// change to it, and dispatch waits longer for a run of it that is queued
 	// or in progress. Empty means .github/workflows/ci.yml.
 	CIWorkflow string `yaml:"ci_workflow,omitempty"`

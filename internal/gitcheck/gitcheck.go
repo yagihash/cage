@@ -10,11 +10,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // Check reports what in worktree is not as a plain clone has it.
@@ -82,6 +84,44 @@ var (
 	objectsInfoOK = map[string]bool{"alternates": true, "packs": true, "commit-graph": true, "commit-graphs": true}
 )
 
+// What a file read here may hold: a HEAD is a line, and a clone's config a
+// few sections.
+const (
+	maxHead   = 4 << 10
+	maxConfig = 1 << 20
+)
+
+// readSmall reads the file at path, which the agent may have made
+// anything: only a regular file of at most max bytes is read. A FIFO would
+// hold an open or a read for ever, a link would lead elsewhere, and a file
+// without end would be read into memory whole.
+func readSmall(path string, max int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", path)
+	}
+	if fi.Size() > max {
+		return nil, fmt.Errorf("%s has %d bytes, more than %d", path, fi.Size(), max)
+	}
+	// The size is of the moment it was asked: the read has its own limit.
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("%s has more than %d bytes", path, max)
+	}
+	return b, nil
+}
+
 func checkGitDir(gitDir string, keyOK func(string) bool, bad func(string, ...any)) {
 	entries, err := os.ReadDir(gitDir)
 	if err != nil {
@@ -129,7 +169,7 @@ func checkGitDir(gitDir string, keyOK func(string) bool, bad func(string, ...any
 			bad(".git/%s is not a directory", d)
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(gitDir, "HEAD")); err != nil || !headPattern.Match(b) {
+	if b, err := readSmall(filepath.Join(gitDir, "HEAD"), maxHead); err != nil || !headPattern.Match(b) {
 		bad(".git/HEAD is not a branch or a commit")
 	}
 	if info, err := readDir(filepath.Join(gitDir, "objects", "info"), bad); err == nil {
@@ -288,7 +328,7 @@ func rel(base, p string) string {
 // (section.subsection.name; the subsection keeps its case). It does not
 // follow includes: an include is itself a key, which is refused.
 func configKeys(path string) ([]string, error) {
-	b, err := os.ReadFile(path)
+	b, err := readSmall(path, maxConfig)
 	if err != nil {
 		return nil, err
 	}

@@ -234,7 +234,8 @@ const (
 	// tagpr's release pull request.
 	UserReviewGuards = "guards"
 	// DefaultCIWorkflow is the CI workflow when gate.ci_workflow names none:
-	// the one the guards mode guards, and whose runs dispatch waits for.
+	// the one whose job the CI check must be, the one the guards mode
+	// guards, and whose runs dispatch waits for.
 	DefaultCIWorkflow = ".github/workflows/ci.yml"
 )
 
@@ -244,9 +245,6 @@ func ValidateUserReview(mode, ciWorkflow string) error {
 	case "", UserReviewAll, UserReviewGuards:
 	default:
 		return fmt.Errorf("user_review %q must be %q or %q", mode, UserReviewAll, UserReviewGuards)
-	}
-	if ciWorkflow != "" && mode != UserReviewGuards {
-		return errors.New("ci_workflow needs user_review: guards")
 	}
 	// The value is a glob matched against the paths GitHub lists: a form
 	// that never matches one would switch the guard off.
@@ -340,6 +338,7 @@ type input struct {
 	UserPlusOne            bool     `json:"user_plus_one"`
 	UserPlusOneUnbound     bool     `json:"user_plus_one_unbound"`
 	Release                bool     `json:"release"`
+	Outside                bool     `json:"outside"`
 	Files                  []string `json:"files"`
 	Changes                []change `json:"changes"`
 	UnmergedDependencies   []int    `json:"unmerged_dependencies"`
@@ -396,6 +395,7 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		UserPlusOne:            pr.PlusOne,
 		UserPlusOneUnbound:     pr.PlusOneLooked && !pr.PlusOne && len(pr.PlusOnes[strings.ToLower(g.who.User)]) > 0,
 		Release:                IsRelease(pr),
+		Outside:                IsOutside(pr),
 		Files:                  append([]string{}, pr.Files...),
 		Changes:                []change{},
 		UnmergedDependencies:   []int{},
@@ -510,6 +510,15 @@ const releaseBranch = "tagpr-from-"
 // (the user's +1 does not stand for that approval).
 func IsRelease(pr PullRequest) bool {
 	return strings.HasPrefix(pr.HeadRef, releaseBranch) && pr.Repo != "" && strings.EqualFold(pr.HeadRepo, pr.Repo)
+}
+
+// IsOutside reports whether pr comes from another repository than the one
+// it goes into (a fork's, or one whose repository is gone): anyone may
+// open such a pull request. The gate asks the user for it whatever it
+// changes, and the reviewer is not started on it before the user approved
+// its head (review.Watcher), since a review runs what the head holds.
+func IsOutside(pr PullRequest) bool {
+	return !strings.EqualFold(pr.HeadRepo, pr.Repo)
 }
 
 // Standing returns the state of login's standing review: its last review
