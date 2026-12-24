@@ -512,9 +512,11 @@ func openTask(ctx context.Context, env Env, c agent.Config, name string) (agent.
 		}
 	}
 	// The move to running is the one that wins against a cancel made at
-	// the same time; if it fails, the worktree just made goes.
+	// the same time; if it fails, the worktree just made goes. One made
+	// before stays: a task that waits again (a revised one) has work in it
+	// that may not be pushed.
 	if err := s.Start(ctx, name); err != nil {
-		if t.State == state.Waiting {
+		if branch != "" {
 			c.RemoveTask(name)
 		}
 		lock.Close()
