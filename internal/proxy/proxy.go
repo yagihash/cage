@@ -274,6 +274,7 @@ func (s *Server) tunnelHandler(target string) http.Handler {
 		r = r.WithContext(withSentToken(r.Context()))
 		if err := s.GitHub.addCredentials(r, target, RoleFrom(r.Context())); err != nil {
 			if errors.Is(err, context.Canceled) {
+				answerCancelled(w)
 				return
 			}
 			s.log().Error("cannot get a token; the request is not relayed", "role", RoleFrom(r.Context()), "target", target, "error", err)
@@ -380,6 +381,7 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 		ErrorLog:      log.New(io.Discard, "", 0),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
+				answerCancelled(w)
 				return
 			}
 			var internal *internalTargetError
@@ -392,6 +394,14 @@ func (s *Server) reverseProxy(scheme, target string) *httputil.ReverseProxy {
 			http.Error(w, "cage proxy: upstream request failed", http.StatusBadGateway)
 		},
 	}
+}
+
+// answerCancelled answers a request that was given up before upstream
+// answered. A handler that returns without writing answers 200 with no
+// body, and the client is not always gone: one that closed only its side
+// for writing still reads, and would take that for upstream's answer.
+func answerCancelled(w http.ResponseWriter) {
+	http.Error(w, "cage proxy: the request was cancelled before upstream answered", http.StatusBadGateway)
 }
 
 // normalizeHostPort lowercases the host (and nothing else) and adds defaultPort when hostport has
