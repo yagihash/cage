@@ -205,36 +205,27 @@ type BranchPulls struct {
 	Last                 PullEnd
 }
 
-// PullsOfBranch reads every pull request, open or not, from branch. A
-// branch with a page of them or more is refused, not counted in part.
+// PullsOfBranch reads every pull request, open or not, from branch. One
+// that merged into another branch than the default one counts by what
+// became of it from there (PullEnd). A branch with a page of them or more
+// is refused, not counted in part.
 func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (BranchPulls, error) {
 	var st BranchPulls
-	owner, _, ok := strings.Cut(repo, "/")
-	if !ok {
-		return st, fmt.Errorf("repository %q is not owner/name", repo)
-	}
-	var pulls []struct {
-		Number   int    `json:"number"`
-		State    string `json:"state"`
-		MergedAt string `json:"merged_at"`
-	}
-	path := "/repos/" + repo + "/pulls?state=all&per_page=" + strconv.Itoa(pageMax) + "&head=" + url.QueryEscape(owner+":"+branch)
-	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
+	pulls, err := g.pullsFrom(ctx, repo, branch)
+	if err != nil {
 		return st, err
-	}
-	if len(pulls) >= pageMax {
-		return st, fmt.Errorf("branch %s has %d pull requests or more", branch, pageMax)
 	}
 	newest := 0
 	for _, p := range pulls {
-		end := PullClosed
-		switch {
-		case p.State == "open":
+		end, err := g.end(ctx, repo, p)
+		if err != nil {
+			return BranchPulls{}, err
+		}
+		switch end {
+		case PullOpen:
 			st.Open++
-			end = PullOpen
-		case p.MergedAt != "":
+		case PullMerged:
 			st.Merged++
-			end = PullMerged
 		default:
 			st.Closed++
 		}
@@ -243,4 +234,21 @@ func (g *Client) PullsOfBranch(ctx context.Context, repo, branch string) (Branch
 		}
 	}
 	return st, nil
+}
+
+// pullsFrom lists every pull request, open or not, from branch of repo.
+func (g *Client) pullsFrom(ctx context.Context, repo, branch string) ([]endedPull, error) {
+	owner, _, ok := strings.Cut(repo, "/")
+	if !ok {
+		return nil, fmt.Errorf("repository %q is not owner/name", repo)
+	}
+	var pulls []endedPull
+	path := "/repos/" + repo + "/pulls?state=all&per_page=" + strconv.Itoa(pageMax) + "&head=" + url.QueryEscape(owner+":"+branch)
+	if err := g.Do(ctx, repo, http.MethodGet, path, nil, &pulls); err != nil {
+		return nil, err
+	}
+	if len(pulls) >= pageMax {
+		return nil, fmt.Errorf("branch %s has %d pull requests or more", branch, pageMax)
+	}
+	return pulls, nil
 }
