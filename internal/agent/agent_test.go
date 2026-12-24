@@ -503,6 +503,9 @@ func TestAlternatesAreReadWithCare(t *testing.T) {
 		"a line that names the user's directory": {func(t *testing.T, w, info string) {
 			os.WriteFile(filepath.Join(info, "alternates"), []byte(outside(t)+"\n"), 0o600)
 		}, "cannot open"},
+		"a quoted path": {func(t *testing.T, w, info string) {
+			os.WriteFile(filepath.Join(info, "alternates"), []byte(`"`+outside(t)+"\"\n"), 0o600)
+		}, "quoted"},
 		"too many": {func(t *testing.T, w, info string) {
 			var b strings.Builder
 			for i := range maxAlternates + 1 {

@@ -892,6 +892,10 @@ func checkAlternates(worktree string, allowRead, fences []string) error {
 			if l == "" || strings.HasPrefix(l, "#") {
 				continue
 			}
+			if strings.HasPrefix(l, `"`) {
+				// git unquotes it: a path other than the one read here.
+				return fmt.Errorf("%s has a quoted path, which cage does not read", filepath.Join(info, "alternates"))
+			}
 			if !filepath.IsAbs(l) {
 				l = filepath.Join(objects, l)
 			}
