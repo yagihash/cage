@@ -21,8 +21,19 @@ func (s *State) Scan(dir string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	// A first scan reads no further back than the longest window.
+	// A report kept with a time that cannot be (the clock ran ahead) would
+	// hide every later one: it goes, and the streams are read again.
 	since := s.Scanned
+	if since.After(now.Add(clockSlack)) {
+		since = time.Time{}
+	}
+	for name, w := range s.Windows {
+		if !plausible(name, w, now) {
+			delete(s.Windows, name)
+			since = time.Time{}
+		}
+	}
+	// A first scan reads no further back than the longest window.
 	if since.IsZero() {
 		since = now.Add(-8 * 24 * time.Hour)
 	}
@@ -35,7 +46,7 @@ func (s *State) Scan(dir string, now time.Time) error {
 		if err != nil || fi.ModTime().Before(since) {
 			continue // removed in between, or read before
 		}
-		ws, err := readStream(f, fi.ModTime())
+		ws, err := readStream(f, fi.ModTime(), now)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -47,6 +58,50 @@ func (s *State) Scan(dir string, now time.Time) error {
 	s.Scanned = now
 	return errors.Join(errs...)
 }
+
+// clockSlack is how far past now a report may say it was written: it may be
+// written while the streams are read.
+const clockSlack = time.Minute
+
+// resetSlack is how much further away than its length a window may reset:
+// the reset is the server's time, and now this machine's.
+const resetSlack = time.Hour
+
+// windowLength is the longest the window may be. One cage does not know may
+// be a month's.
+func windowLength(name string) time.Duration {
+	switch name {
+	case FiveHour:
+		return 5 * time.Hour
+	case SevenDay:
+		return 7 * 24 * time.Hour
+	}
+	return 31 * 24 * time.Hour
+}
+
+// plausible reports whether a report of the window can be true at now: it
+// was not written later, and the window resets within its length. One that
+// is not would hold the agents, or hide the true reports, for as long as it
+// likes. The time of a stream's file (not Timed) is not checked, as it is
+// not taken to say which report is newer.
+func plausible(name string, w Window, now time.Time) bool {
+	if w.Timed && w.Seen.After(now.Add(clockSlack)) {
+		return false
+	}
+	return !w.ResetsAt.After(now.Add(windowLength(name) + resetSlack))
+}
+
+// resetTime is the time of a resetsAt, or false for one that is no time: a
+// number past what a time holds would wrap round.
+func resetTime(sec int64) (time.Time, bool) {
+	if sec <= 0 || sec > maxReset {
+		return time.Time{}, false
+	}
+	return time.Unix(sec, 0), true
+}
+
+// maxReset is the last second of the year 9999, the last that JSON keeps.
+const maxReset = 253402300799
 
 // merge is the report of a window to keep of old and w, whatever order
 // they were read in: the streams of developers that run at once
@@ -137,15 +192,16 @@ func Reports(path string) (map[string]Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readStream(path, fi.ModTime())
+	return readStream(path, fi.ModTime(), time.Now())
 }
 
 // readStream returns the last report of each window in the stream at path.
 // A report has the time claude wrote it: its line's written_at, else the
 // time of the last line before it that has one. Without either, it has mod,
 // the time of the stream's file, and is not Timed. A line that does not
-// read (one being written) is skipped.
-func readStream(path string, mod time.Time) (map[string]Window, error) {
+// read (one being written) is skipped, and so is a report that cannot be true
+// at now (plausible).
+func readStream(path string, mod, now time.Time) (map[string]Window, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -195,24 +251,33 @@ func readStream(path string, mod time.Time) (map[string]Window, error) {
 		}
 		for name, w := range e.Info.UnifiedWindows {
 			// A used-up window holds without a share.
-			if w.ResetsAt == 0 || w.Utilization == nil && w.Status != "rejected" {
+			resets, isTime := resetTime(w.ResetsAt)
+			if !isTime || w.Utilization == nil && w.Status != "rejected" {
 				continue
 			}
-			got := Window{ResetsAt: time.Unix(w.ResetsAt, 0), Status: w.Status, Seen: seen, Timed: ok}
+			got := Window{ResetsAt: resets, Status: w.Status, Seen: seen, Timed: ok}
 			if w.Utilization != nil {
 				got.Utilization = *w.Utilization
 			}
-			out[name] = later(out[name], got)
+			if plausible(name, got, now) {
+				out[name] = later(out[name], got)
+			}
 		}
 		// Without the windows, the one the event is about.
-		if name := e.Info.RateLimitType; name != "" && e.Info.UnifiedWindows[name].ResetsAt == 0 && e.Info.ResetsAt != 0 {
-			w := Window{ResetsAt: time.Unix(e.Info.ResetsAt, 0), Status: e.Info.Status, Seen: seen, Timed: ok}
+		if name := e.Info.RateLimitType; name != "" && e.Info.UnifiedWindows[name].ResetsAt == 0 {
+			resets, isTime := resetTime(e.Info.ResetsAt)
+			if !isTime {
+				continue
+			}
+			w := Window{ResetsAt: resets, Status: e.Info.Status, Seen: seen, Timed: ok}
 			if e.Info.Utilization != nil {
 				w.Utilization = *e.Info.Utilization
 			} else if e.Info.Status != "rejected" {
 				continue // nothing to measure against
 			}
-			out[name] = later(out[name], w)
+			if plausible(name, w, now) {
+				out[name] = later(out[name], w)
+			}
 		}
 	}
 	return out, nil

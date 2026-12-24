@@ -1,6 +1,8 @@
 package quota
 
 import (
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,5 +267,71 @@ func TestRejectedInTheWindowsWithoutAShare(t *testing.T) {
 	s.Decide(DefaultLimits, now)
 	if h, ok := s.Held(now); !ok || h.Window != SevenDay || h.Limit != 0 {
 		t.Errorf("held = %+v %v", h, ok)
+	}
+}
+
+// report is a rate_limit_event of the window, written at t.
+func report(window, status, u string, resets int64, t time.Time) string {
+	return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{%q:{"utilization":%s,"resetsAt":%d,"status":%q}}},"written_at":%q}`,
+		window, u, resets, status, t.UTC().Format(time.RFC3339Nano))
+}
+
+// A report from the future (the clock ran ahead), or of a window that would
+// reset later than it can, is left out: it neither holds the agents nor
+// hides the true report, and what is kept can be written.
+func TestAReportThatCannotBeTrueIsLeftOut(t *testing.T) {
+	now := reset5h.Add(-time.Hour)
+	ahead := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	truth := report(SevenDay, "allowed_warning", "0.99", reset7d.Unix(), now.Add(-time.Minute))
+	for name, c := range map[string]struct {
+		lines []string
+		held  string // the window that holds; "" for none
+	}{
+		"rejected, from the future":       {[]string{report(SevenDay, "rejected", "1", ahead.Unix(), ahead)}, ""},
+		"allowed, from the future":        {[]string{truth, report(SevenDay, "allowed", "0.1", reset7d.Unix(), ahead)}, SevenDay},
+		"resets too late":                 {[]string{report(FiveHour, "rejected", "1", now.Add(7*time.Hour).Unix(), now)}, ""},
+		"an unknown one resets too late":  {[]string{report("other", "rejected", "1", now.Add(40*24*time.Hour).Unix(), now)}, ""},
+		"resets past any year":            {[]string{report(SevenDay, "rejected", "1", 1<<60, now)}, ""},
+		"resets past what a time holds":   {[]string{report(SevenDay, "rejected", "1", math.MaxInt64, now)}, ""},
+		"resets before there was a time":  {[]string{report(SevenDay, "rejected", "1", math.MinInt64, now)}, ""},
+		"the same, of the event's window": {[]string{`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":9223372036854775807}}`}, ""},
+		"a whole window":                  {[]string{report(FiveHour, "rejected", "1", now.Add(5*time.Hour).Unix(), now)}, FiveHour},
+		"a month's window":                {[]string{report("other", "rejected", "1", now.Add(30*24*time.Hour).Unix(), now)}, "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, "a.jsonl", now, c.lines...)
+			var s State
+			if err := s.Scan(dir, now); err != nil {
+				t.Fatal(err)
+			}
+			s.Decide(DefaultLimits, now)
+			if h, _ := s.Held(now); h.Window != c.held {
+				t.Errorf("held by %q, want %q (%+v)", h.Window, c.held, s.Windows)
+			}
+			if err := Write(dir, s); err != nil {
+				t.Errorf("cannot be kept: %v", err)
+			}
+		})
+	}
+}
+
+// One kept before (by an older cage, or while the clock ran ahead) goes, and
+// the streams are read again for the true one.
+func TestAKeptReportThatCannotBeTrueGoes(t *testing.T) {
+	dir := t.TempDir()
+	now := reset5h.Add(-time.Hour)
+	ahead := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	write(t, dir, "a.jsonl", now.Add(-time.Hour), report(SevenDay, "allowed_warning", "0.99", reset7d.Unix(), now.Add(-time.Hour)))
+	for name, s := range map[string]State{
+		"written later": {Scanned: now.Add(-time.Minute), Windows: map[string]Window{SevenDay: {Utilization: 0.1, ResetsAt: reset7d, Seen: ahead, Timed: true}}},
+		"scanned later": {Scanned: ahead},
+	} {
+		if err := s.Scan(dir, now); err != nil {
+			t.Fatal(err)
+		}
+		if w := s.Windows[SevenDay]; w.Utilization != 0.99 || !s.Scanned.Equal(now) {
+			t.Errorf("%s: seven_day = %+v, scanned %v", name, w, s.Scanned)
+		}
 	}
 }
