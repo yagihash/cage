@@ -94,7 +94,7 @@ func TestReviewsFromBeforeABaseChangeAreOnNoCommit(t *testing.T) {
 // it: which reviews came first cannot be told, and nothing passes.
 func TestABaseChangeTheTimelineDoesNotHoldIsNotDecided(t *testing.T) {
 	f, r := newMoving(t)
-	r.Records = &fakeRecords{moved: true}
+	r.Records = &fakeRecords{moved: 1}
 	if err := r.Round(context.Background()); err == nil {
 		t.Error("the round says nothing of it")
 	}
@@ -152,5 +152,30 @@ func TestAPassThatCannotBeRecordedIsNotReported(t *testing.T) {
 	}
 	if got := f.latest("aaa"); got == "pass" || got == "" {
 		t.Errorf("the check: %q", got)
+	}
+}
+
+// Where a pull request stands is read twice, by a round and before a verdict
+// is posted: the two agree on one that did not move, or no verdict would be.
+func TestPositionAgreesWithPullRequest(t *testing.T) {
+	f, r := newMoving(t)
+	f.timeline("2026-12-01T09:00:00Z",
+		map[string]any{"event": "head_ref_force_pushed", "created_at": "2026-12-01T10:00:00Z"},
+		map[string]any{"event": "base_ref_changed", "created_at": "2026-12-01T10:01:00Z"},
+		map[string]any{"event": "automatic_base_change_succeeded", "created_at": "2026-12-01T10:02:00Z"},
+		map[string]any{"event": "head_ref_force_pushed", "created_at": "2026-12-01T10:03:00Z"},
+		map[string]any{"event": "head_ref_force_pushed", "created_at": "2026-12-01T10:04:00Z"},
+	)
+	pr, err := r.GitHub.PullRequest(context.Background(), repo, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.GitHub.Position(context.Background(), repo, 7)
+	want := Position{State: StateOpen, Head: "aaa", Base: "main", BaseChanges: 2, HeadRewrites: 3}
+	if err != nil || got != want {
+		t.Errorf("Position = %+v, %v; want %+v", got, err, want)
+	}
+	if of := (Position{pr.State, pr.HeadSHA, pr.Base, pr.BaseChanges, pr.HeadRewrites}); of != want {
+		t.Errorf("PullRequest says %+v; want %+v", of, want)
 	}
 }

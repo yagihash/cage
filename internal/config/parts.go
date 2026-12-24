@@ -208,6 +208,13 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 		if role == DeveloperRole {
 			c.DefaultSkills = DeveloperSkills
 		}
+		if role == ReviewerRole {
+			// A review is one session that is not resumed and seldom waits
+			// 5 minutes between calls: the dearer 1h cache writes are not
+			// earned back. A developer waits for tests and is resumed after
+			// CI, and keeps claude's default.
+			c.CacheTTL = "5m"
+		}
 		return c
 	}
 	reviewCfg := review.Config{
@@ -226,17 +233,6 @@ func (w *Workspace) WriteParts(l layout.Layout) (Parts, error) {
 	if p.Planner != nil {
 		ps.Planner = filepath.Join(dir, "agent-planner.yaml")
 		dispatchCfg.Planner, dispatchCfg.PlannerPrompt, dispatchCfg.Goals = ps.Planner, filepath.Join(w.ProjectDir, PlannerPrompt), filepath.Join(w.ProjectDir, Goals)
-	}
-	if r := p.Report; r != nil {
-		rr := dispatch.Report{Interval: r.Interval, Repository: r.Repository, Title: r.Title, Author: gate.BotLogin(who.Apps.Developer.Slug), TokenPolicy: developerPolicy}
-		if rr.Repository == "" {
-			rr.Repository = repo
-		}
-		if rr.Title == "" {
-			rr.Title = "cage progress report: " + p.Name
-		}
-		rr.GitHub = proxy.GitHubConfig{Repositories: []string{rr.Repository}, Issuer: g.Issuer, Audience: g.Audience, Endpoint: g.Endpoint}
-		dispatchCfg.Report = &rr
 	}
 	roles := map[string]proxy.RoleConfig{
 		DeveloperRole: {Listen: fmt.Sprintf("127.0.0.1:%d", p.Developer.Port), Policy: developerPolicy},

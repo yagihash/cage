@@ -43,6 +43,11 @@ func BaseCloneKey(key string) bool {
 func check(worktree string, keyOK func(string) bool) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	// The agent can put a link in the worktree's own place too, and the walk
+	// below would not go into it. (One that is missing is told of below.)
+	if fi, err := os.Lstat(worktree); err == nil && !fi.IsDir() {
+		return fmt.Errorf("gitcheck: %s is not a directory", worktree)
+	}
 	gitDir := filepath.Join(worktree, ".git")
 	fi, err := os.Lstat(gitDir)
 	switch {

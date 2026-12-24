@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -230,4 +231,51 @@ func TestThePassIsTakenBackFromAClosedPullRequest(t *testing.T) {
 			t.Errorf("%s: still remembered: %v", state, r.passed)
 		}
 	}
+}
+
+// A round that does not decide leaves no pass on a commit the pull request
+// is not known to be at: a push back to it would merge.
+func TestARoundThatDoesNotDecideTakesThePassBack(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the round fails", func(t *testing.T) {
+		f, r := newMoving(t)
+		rec := &fakeRecords{}
+		r.Records = rec
+		if err := r.Round(ctx); err != nil || f.latest("aaa") != "pass" {
+			t.Fatalf("the first head: %v, %q", err, f.latest("aaa"))
+		}
+		f.set("bbb", "open")
+		rec.moved = 1 // and the timeline does not tell of it
+		if err := r.Round(ctx); err == nil {
+			t.Error("the round says nothing of it")
+		}
+		if got := f.latest("aaa"); !strings.Contains(got, "no longer the head") {
+			t.Errorf("the commit it left: %q", got)
+		}
+		if len(rec.passes) != 0 {
+			t.Errorf("still recorded: %v", rec.passes)
+		}
+	})
+	t.Run("the head moves during every round", func(t *testing.T) {
+		f, r := newMoving(t)
+		if err := r.Round(ctx); err != nil || f.latest("aaa") != "pass" {
+			t.Fatalf("the first head: %v, %q", err, f.latest("aaa"))
+		}
+		pushes := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			if q.Method == http.MethodGet && q.URL.Path == "/repos/o/r/pulls/7" {
+				pushes++
+				f.set(fmt.Sprint("push", pushes), "open")
+			}
+			f.ServeHTTP(w, q)
+		}))
+		defer srv.Close()
+		r.GitHub.Base, r.GitHub.HTTPClient = srv.URL, srv.Client()
+		if err := r.Round(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.latest("aaa"); !strings.HasPrefix(got, "waiting") {
+			t.Errorf("the commit it left: %q", got)
+		}
+	})
 }

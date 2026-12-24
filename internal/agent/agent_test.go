@@ -857,6 +857,33 @@ func TestEffort(t *testing.T) {
 	}
 }
 
+// cache_ttl reaches claude as CLAUDE_CODE_PROMPT_CACHE_TTL; without it the
+// variable is not set, and claude keeps its own default.
+func TestCacheTTL(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{{"", ""}, {"cache_ttl: 5m\n", "5m"}, {"cache_ttl: 1h\n", "1h"}} {
+		c, p := setup(t, "proxy: proxy.yaml\nworktree: work\n"+tc.yaml)
+		os.MkdirAll(c.Worktree, 0o700)
+		l, err := Plan(c, p, "dev", "/private/tmp/cage.1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, e := range l.Env {
+			if v, ok := strings.CutPrefix(e, "CLAUDE_CODE_PROMPT_CACHE_TTL="); ok {
+				got = v
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%q: the TTL is %q, want %q", tc.yaml, got, tc.want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	os.WriteFile(path, []byte("proxy: proxy.yaml\nworktree: work\ncache_ttl: 10m\n"), 0o600)
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), `cache_ttl "10m" must be 5m or 1h`) {
+		t.Errorf("an unknown TTL: %v", err)
+	}
+}
+
 // The session compacts at compact_window, 150k when the configuration
 // gives none; less than claude takes is refused.
 func TestCompactWindow(t *testing.T) {

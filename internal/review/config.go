@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,6 +180,10 @@ func (c Config) Task(t Target, blocking []gate.LineComment) string {
 		}
 		task += fmt.Sprintf(" The gate asks the user only for a change to ghmint's policies (.github/ghmint/), the CI workflow (%s) or .tagpr, or to a place the project section names as needing the user: decide everything else by yourself, Approve or Request changes. Set request_user_review in your answer only beside an approve, and only for those places; for anything else never set it, whatever the prompt says about it, and never answer ask_user.", ci)
 	}
+	// The diff of two named commits, not `gh pr diff`: that shows the pull
+	// request as it is when it is asked, which may not be Head by then.
+	diff := fmt.Sprintf("`gh api -H 'Accept: application/vnd.github.diff' 'repos/%s/compare/%s...%s'`", t.Repo, url.PathEscape(t.Base), t.Head)
+	task += " Read what it changes with " + diff + ", also where the prompt names `gh pr diff`: that one follows the pull request as it is now, not this commit."
 	if !t.HasPrevious {
 		return task + "\n\nThis is the first review of this pull request: review all of it."
 	}
@@ -192,15 +197,15 @@ func (c Config) Task(t Target, blocking []gate.LineComment) string {
 		// A verdict from before the base was changed is of another diff,
 		// whatever commit it was on: the head is read as if for the
 		// first time.
-		task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was made before the base branch of the pull request was changed to %s: it was of what the pull request would have merged into its earlier base, and counts for nothing now, also if the head commit is the same. What the pull request merges may now hold commits you never read. Review all of the pull request again, as on a first review (`gh pr diff %d`), and check whether the blocking findings below are fixed.",
-			t.Previous.State, t.Base, t.N)
+		task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was made before the base branch of the pull request was changed to %s: it was of what the pull request would have merged into its earlier base, and counts for nothing now, also if the head commit is the same. What the pull request merges may now hold commits you never read. Review all of the pull request again, as on a first review (with the command above), and check whether the blocking findings below are fixed.",
+			t.Previous.State, t.Base)
 	case !t.SameBase:
 		// The diff between the two commits is not what changed in the
 		// pull request: after a merge of the base branch into it, a
 		// conflict resolved to the branch's side (or a rebuilt branch)
 		// drops a change of the base's without a line of that diff.
-		task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was on %s. Since then the branch took in its base branch or was rebuilt (its merge base with the base branch changed, or could not be told), so the diff from that commit does not show what the head now changes against the base: a change the base made may be gone. Review all of the pull request again, as on a first review (`gh pr diff %d`), and check whether the blocking findings below are fixed.",
-			t.Previous.State, t.Previous.CommitID, t.N)
+		task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was on %s. Since then the branch took in its base branch or was rebuilt (its merge base with the base branch changed, or could not be told), so the diff from that commit does not show what the head now changes against the base: a change the base made may be gone. Review all of the pull request again, as on a first review (with the command above), and check whether the blocking findings below are fixed.",
+			t.Previous.State, t.Previous.CommitID)
 	default:
 		task += fmt.Sprintf("\n\nThis is a later review. Your previous verdict, %s, was on %s. Look only at whether the blocking findings below are fixed, and at what changed since: `git diff %s HEAD` (if that commit is not in the working directory, after a force push: `gh api repos/%s/compare/%s...%s`). Anything new outside that diff is a follow-up, not a blocking finding.",
 			t.Previous.State, t.Previous.CommitID, t.Previous.CommitID, t.Repo, t.Previous.CommitID, t.Head)

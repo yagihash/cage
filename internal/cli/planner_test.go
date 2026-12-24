@@ -161,6 +161,41 @@ func TestRunPlannerGuards(t *testing.T) {
 	}
 }
 
+// A link a run left in the place of the planner's clone is removed, and what
+// it names stays: it is neither the clone to remove nor the next one.
+func TestRunPlannerRemovesALinkInTheClonesPlace(t *testing.T) {
+	dir := t.TempDir()
+	config, prompt := filepath.Join(dir, "plan.yaml"), filepath.Join(dir, "prompt.md")
+	for p, s := range map[string]string{config: "proxy: proxy.yaml\nworktree: plan\n", prompt: "p"} {
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Of the same name, so that the check of the name does not tell it.
+	other := filepath.Join(dir, "other", "plan")
+	keep := filepath.Join(other, "keep")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(dir, "plan")); err != nil {
+		t.Fatal(err)
+	}
+	env, _, _ := testEnv(dir)
+	// The base is no clone, so it ends right after the removal.
+	if _, _, err := runPlanner(ctx0, "cage", config, "o/r", filepath.Join(dir, "none"), prompt, "m", dir, nil, env); err == nil || !strings.Contains(err.Error(), "clone of main") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("what the link names was removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "plan")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the link stays: %v", err)
+	}
+}
+
 // With no Cage set, as under cage up, the planner and the developers run
 // this binary: an empty name would run nothing ("exec: no command").
 func TestSelfIsThisBinary(t *testing.T) {

@@ -96,22 +96,23 @@ func (s *Store) GateRound(ctx context.Context) (int64, error) {
 //   - A new base branch does the same as a new head: the user gave the +1
 //     to what the pull request would merge into the base it had then.
 //
-// base is the branch the pull request goes into. moved says that the gate
-// has seen the pull request with another base before (now or in an earlier
-// round): reviews made before the change are then of another diff, and the
-// caller must be able to tell them (gate.Runner). A record without a base,
-// from a store of an earlier form, takes the base it is given.
+// base is the branch the pull request goes into. moved is how many times the
+// gate has seen it change, now and in earlier rounds; it may have changed
+// more often, between two rounds. Reviews made before the last change are of
+// another diff, and the caller must be able to tell them (gate.Runner). A
+// record of an earlier cage says 1 for any number of changes; one without a
+// base, from a store of an earlier form, takes the base it is given.
 //
 // The caller reads the head before the reactions, reads every reaction,
 // and reads the head again after: a head that moved in between is not
 // recorded (gate.GitHub.PullRequest does so). round is one GateRound gave.
-func (s *Store) GateSee(ctx context.Context, repo string, n int, head, base string, plusOnes []int64, round int64) (stands, moved bool, err error) {
+func (s *Store) GateSee(ctx context.Context, repo string, n int, head, base string, plusOnes []int64, round int64) (stands bool, moved int, err error) {
 	if head == "" {
-		return false, false, errors.New("no head")
+		return false, 0, errors.New("no head")
 	}
 	repo = strings.ToLower(repo)
 	err = s.gateTx(ctx, func(tx *sql.Tx) error {
-		stands, moved = false, false
+		stands, moved = false, 0
 		var last int64
 		if err := tx.QueryRowContext(ctx, "SELECT n FROM gate_round WHERE id = 1").Scan(&last); err != nil {
 			return fmt.Errorf("no round started: %w", err)
@@ -123,7 +124,9 @@ func (s *Store) GateSee(ctx context.Context, repo string, n int, head, base stri
 		var since int64
 		err := tx.QueryRowContext(ctx, "SELECT head, head_round, base, base_moved FROM gate_pulls WHERE repo = ? AND number = ?", repo, n).Scan(&was, &since, &wasBase, &moved)
 		rebased := err == nil && wasBase != "" && wasBase != base
-		moved = moved || rebased
+		if rebased {
+			moved++
+		}
 		switch {
 		case errors.Is(err, sql.ErrNoRows) || (err == nil && (was != head || rebased)):
 			since = round

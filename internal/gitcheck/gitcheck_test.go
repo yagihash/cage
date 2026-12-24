@@ -151,6 +151,27 @@ func TestGitDirMustBeADirectory(t *testing.T) {
 	}
 }
 
+// The agent writes the worktree, so it can put a link in its place: what the
+// link names is not walked, and must not pass for it. A link above it is the
+// user's (/var on macOS).
+func TestTheWorktreeMustBeADirectory(t *testing.T) {
+	w := clone(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(w, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(link); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("a link: err = %v", err)
+	}
+	above := filepath.Join(t.TempDir(), "above")
+	if err := os.Symlink(filepath.Dir(w), above); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(filepath.Join(above, filepath.Base(w))); err != nil {
+		t.Errorf("a link above: err = %v", err)
+	}
+}
+
 func TestConfigKeys(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config")

@@ -88,8 +88,6 @@ type Dispatcher struct {
 	DryRun bool
 	// Plan is the project's planner (NewPlan); nil when it has none.
 	Plan *PlanRunner
-	// Report is the progress report (NewReport); nil when there is none.
-	Report *ReportRunner
 	// Sessions is where the developers' streams are; each round reads the
 	// Claude account's usage from what was written there since the last, and keeps it in quota.File in
 	// PullsDir. Empty reads none, and holds nothing.
@@ -110,11 +108,10 @@ type Dispatcher struct {
 
 	timersLeft bool      // a timer stayed due after the last round's timers
 	timersAt   time.Time // the time those timers were read at
-	usageHeld  bool      // the last round held every agent for the account's usage
 
 	last   *Config    // the last config that was read well
-	first  [13]string // what the first one fixed (Config.fixed)
-	warned [13]string // what a change was last warned of
+	first  [12]string // what the first one fixed (Config.fixed)
+	warned [12]string // what a change was last warned of
 
 	cleanFailed map[string]string // the last failure to remove a cancelled task's files, by task, logged once
 }
@@ -202,7 +199,7 @@ func (d *Dispatcher) config() (Config, error) {
 		d.warned = f // back to the start values: a new change is warned of again
 	} else if f != d.warned {
 		d.warned = f
-		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, developer, user, the planner's, the report's, events, ci, ci_workflow); restart to apply it")
+		d.Log.Warn("the config changed what is fixed at start (agent, prompt, repository, reviewer, developer, user, the planner's, events, ci, ci_workflow); restart to apply it")
 	}
 	d.last = &cfg
 	return cfg, nil
@@ -232,7 +229,6 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// developer is started or woken, and the planner is not started. A
 	// developer that runs goes on to its end.
 	held := d.checkUsage(ctx, cfg)
-	d.usageHeld = held
 	// What is shown on the screen is read after the round's work, and a
 	// failure of it (the rate limit too) never stops the round.
 	defer d.recordPulls(ctx, tasks)

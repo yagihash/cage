@@ -64,7 +64,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/repos/o/r/pulls/5":
 		json.NewEncoder(w).Encode(map[string]any{"number": 5, "merged": true})
 	case path == "/repos/o/r/pulls/7/files":
-		emptyAfterFirst([]map[string]any{{"filename": "a.go", "status": "modified", "additions": 3, "deletions": 1}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml", "status": "renamed"}})
+		emptyAfterFirst([]map[string]any{{"filename": "a.go", "status": "modified", "additions": 3, "deletions": 1, "contents_url": contentsURL("a.go", head)}, {"filename": ".github/new.yml", "previous_filename": "docs/old.yml", "status": "renamed", "contents_url": contentsURL(".github/new.yml", head)}})
 	case path == "/repos/o/r/pulls/7/reviews":
 		emptyAfterFirst([]map[string]any{
 			{"id": 3, "user": map[string]any{"login": user}, "state": "PENDING", "commit_id": head},
@@ -283,7 +283,7 @@ func TestEveryCIRunMustPass(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"check_runs": c.runs})
 		}))
 		g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client(), CIApp: "github-actions", CICheck: "ci-ok"}
-		got, err := g.ciPassed(context.Background(), repo, PullRequest{HeadSHA: head})
+		got, _, err := g.ciPassed(context.Background(), repo, PullRequest{HeadSHA: head})
 		srv.Close()
 		if err != nil || got != c.want {
 			t.Errorf("%s: %v, %v; want %v", name, got, err, c.want)
@@ -545,7 +545,7 @@ type fakeRecords struct {
 	fail   error
 	// moved is what GateSee says of the base; passes are the commits
 	// GatePassed keeps (repo#n@sha), and passFail what it fails with.
-	moved    bool
+	moved    int
 	passes   map[string]bool
 	passFail error
 }
@@ -555,7 +555,7 @@ func (f *fakeRecords) GateRound(context.Context) (int64, error) {
 	return f.round, f.fail
 }
 
-func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _, _ string, ids []int64, _ int64) (bool, bool, error) {
+func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _, _ string, ids []int64, _ int64) (bool, int, error) {
 	f.seen = append(f.seen, ids)
 	return f.stands, f.moved, nil
 }

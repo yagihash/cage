@@ -192,6 +192,11 @@ func TestLoadConfig(t *testing.T) {
 	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}, nil); !strings.Contains(task, "pull request 7 of o/r") || !strings.Contains(task, "abc") || !strings.Contains(task, "login is u") || !strings.Contains(task, "first review") {
 		t.Errorf("task = %q", task)
 	}
+	// The diff names the commit: gh pr diff shows whatever the pull request
+	// is when it is asked. A branch name does not end the quoted argument.
+	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc", Base: "cage/x'/1"}, nil); !strings.Contains(task, "'repos/o/r/compare/cage%2Fx%27%2F1...abc'") {
+		t.Errorf("the task does not name the diff of the head: %q", task)
+	}
 	later := Target{Repo: "o/r", N: 7, Head: "abc", HasPrevious: true, SameBase: true, Previous: Previous{CommitID: "p01", State: "CHANGES_REQUESTED", Body: "fix the loop"}}
 	if task := c.Task(Target{Repo: "o/r", N: 7, Head: "abc"}, nil); strings.Contains(task, "ghmint's policies") {
 		t.Errorf("the default mode forbids the request: %q", task)
@@ -212,9 +217,9 @@ func TestLoadConfig(t *testing.T) {
 	// two commits would hide what the head dropped from the base, so the
 	// whole pull request is reviewed, with the findings to check.
 	moved := later
-	moved.SameBase = false
+	moved.Base, moved.SameBase = "main", false
 	task = c.Task(moved, []gate.LineComment{{Path: "a.go", Line: 3, Body: "off by one"}})
-	for _, want := range []string{"later review", "Review all of the pull request again", "gh pr diff 7", "fix the loop", "off by one"} {
+	for _, want := range []string{"later review", "Review all of the pull request again", "repos/o/r/compare/main...abc'`", "fix the loop", "off by one"} {
 		if !strings.Contains(task, want) {
 			t.Errorf("a later review after the merge base moved lacks %q: %q", want, task)
 		}
@@ -228,12 +233,12 @@ func TestLoadConfig(t *testing.T) {
 	rebased := later
 	rebased.Base, rebased.Previous.CommitID = "main", ""
 	task = c.Task(rebased, nil)
-	for _, want := range []string{"before the base branch of the pull request was changed to main", "Review all of the pull request again", "gh pr diff 7", "fix the loop"} {
+	for _, want := range []string{"before the base branch of the pull request was changed to main", "Review all of the pull request again", "repos/o/r/compare/main...abc'`", "fix the loop"} {
 		if !strings.Contains(task, want) {
 			t.Errorf("a later review after a base change lacks %q: %q", want, task)
 		}
 	}
-	if strings.Contains(task, "git diff") || strings.Contains(task, "compare/") {
+	if strings.Contains(task, "git diff") || strings.Contains(task, "...abc`") {
 		t.Errorf("a later review after a base change is given a diff between commits: %q", task)
 	}
 	later.Previous.State = "APPROVED"
@@ -421,5 +426,20 @@ func TestRoundGivesUpOnAHeadThatNeverStarts(t *testing.T) {
 	round() // the round after the last failure gives up
 	if gaveUp != 1 {
 		t.Errorf("gave up %d times after %d launches, want once", gaveUp, launches)
+	}
+}
+
+// The target holds where the pull request stood when it was read: a verdict
+// is posted only if it stands there still.
+func TestTheTargetHoldsWhereThePullRequestStood(t *testing.T) {
+	var got Target
+	w := &Watcher{GitHub: &fakeReader{pulls: map[int]gate.PullRequest{1: {HeadSHA: "a", CIOK: true, Base: "main", BaseChanges: 1, HeadRewrites: 2}}},
+		Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
+		Launch: func(_ context.Context, t Target) (bool, error) { got = t; return true, nil }}
+	if err := w.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got.Head != "a" || got.Base != "main" || got.BaseChanges != 1 || got.HeadRewrites != 2 {
+		t.Errorf("target = %+v", got)
 	}
 }

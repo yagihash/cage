@@ -48,8 +48,8 @@ func (t Tokens) valid() bool {
 // Record is one run of an agent.
 type Record struct {
 	Time time.Time `json:"time"`
-	// Role is developer, reviewer, planner or report (the progress report,
-	// which runs the planner's agent).
+	// Role is developer, reviewer or planner. Records of an older cage may
+	// also have report: the progress report, which cage no longer makes.
 	Role string `json:"role"`
 	// Task is the developer's task; for the reviewer, the task whose pull
 	// request it reviewed, if the pull request is a task's.

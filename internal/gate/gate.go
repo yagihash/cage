@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gobwas/glob"
 
@@ -97,7 +98,10 @@ type PullRequest struct {
 	// in (owner/name; another one for a fork).
 	HeadRef  string
 	HeadRepo string
-	Body     string
+	// HeadRewrites is how many times the head was force-pushed, as the
+	// timeline says: a head that left and came back shows only here.
+	HeadRewrites int
+	Body         string
 	// Files are the paths the pull request changes (renames: both paths),
 	// as listed at FilesAt, which must be HeadSHA.
 	Files   []string
@@ -111,8 +115,10 @@ type PullRequest struct {
 	// says, and OldApprovals how many approvals were made before the last
 	// of them (they are on no commit: see Review.CommitID).
 	BaseChanges, OldApprovals int
-	Requests                  []ReviewRequest
-	Dismissals                []Dismissal
+	// BaseChangedAt is when the base was last changed.
+	BaseChangedAt time.Time
+	Requests      []ReviewRequest
+	Dismissals    []Dismissal
 	// Talk is the reviews and comments in the timeline, in order: what
 	// cage review reads to tell how the review is going. The
 	// gate does not decide on it.
@@ -122,6 +128,10 @@ type PullRequest struct {
 	ChangedFiles int
 	// CIOK is whether the required CI check (ci-ok) passed on HeadSHA.
 	CIOK bool
+	// OldCI is, when CI did not pass, why a CI check that is on HeadSHA does
+	// not count, if there is one: its run is not known to be of the merge
+	// into Base.
+	OldCI string
 	// Merged reports whether pull request n is merged, for Depends-On.
 	Merged func(n int) (bool, error)
 	// Task is the cage task whose branch the pull request is from, as the
@@ -448,6 +458,11 @@ func (g *Gate) Decide(ctx context.Context, pr PullRequest, stops []Stop) (Decisi
 		// Else the check would say that an approval is missing beside
 		// one that GitHub shows on the head.
 		d.Missing = append(d.Missing, fmt.Sprintf("the base was changed to %s after an approval: an approval made before the change is of another diff and does not count", pr.Base))
+	}
+	if !d.Pass && pr.OldCI != "" {
+		// Else the check would say that CI has not passed beside a CI
+		// check that GitHub shows as passed.
+		d.Missing = append(d.Missing, pr.OldCI)
 	}
 	return d, nil
 }
