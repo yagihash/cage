@@ -251,10 +251,22 @@ func realPath(p string) string {
 var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // systemRead is what every agent may read besides its own places: the
-// system and Homebrew, nothing of the user's.
-var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/opt/homebrew", "/etc", "/private/etc", "/dev",
+// system, what is installed for the whole Mac (/usr/local and /Library
+// too), and Homebrew's programs. Homebrew's var is not here: it holds the
+// data of the services the user runs, their databases. Its etc is, with
+// whatever the user wrote there: programs need theirs (openssl's
+// certificates).
+var systemRead = []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/etc", "/private/etc",
+	"/opt/homebrew/bin", "/opt/homebrew/sbin", "/opt/homebrew/opt", "/opt/homebrew/Cellar", "/opt/homebrew/Caskroom",
+	"/opt/homebrew/lib", "/opt/homebrew/libexec", "/opt/homebrew/Frameworks", "/opt/homebrew/include",
+	"/opt/homebrew/share", "/opt/homebrew/etc", "/opt/homebrew/Library",
 	// Symlinks only: /bin/sh picks its shell through /private/var/select/sh.
 	"/private/var/select"}
+
+// devices is what only the sandbox opens, to Bash: its commands need
+// /dev/null and its like. The Read tool runs outside the sandbox, where
+// /dev has the user's terminals too.
+const devices = "/dev"
 
 // What the agent may not write in the worktree's .git: the plainest ways to
 // make git run a command, or read its config or hooks from elsewhere, when
@@ -544,7 +556,7 @@ func Plan(c Config, p proxy.Config, role, tmpDir string, extra []string) (Launch
 			"network":                  map[string]any{"httpProxyPort": port},
 			"filesystem": map[string]any{
 				"denyRead":   []string{"/"},
-				"allowRead":  allowRead,
+				"allowRead":  append([]string{devices}, allowRead...),
 				"allowWrite": allowWrite,
 			},
 		},
