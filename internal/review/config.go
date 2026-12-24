@@ -176,7 +176,7 @@ func (c Config) Task(t Target, blocking []gate.LineComment) string {
 		if ci == "" {
 			ci = gate.DefaultCIWorkflow
 		}
-		task += fmt.Sprintf(" The gate asks the user only for a change to ghmint's policies (.github/ghmint/) or the CI workflow (%s), or to a place the project section names as needing the user: decide everything else by yourself, Approve or Request changes. After an Approve, request the user's review (`gh pr edit --add-reviewer`) only for those places; for anything else never request it, whatever the prompt says about it, and skip the ask-user escalation too.", ci)
+		task += fmt.Sprintf(" The gate asks the user only for a change to ghmint's policies (.github/ghmint/), the CI workflow (%s) or .tagpr, or to a place the project section names as needing the user: decide everything else by yourself, Approve or Request changes. After an Approve, request the user's review (`gh pr edit --add-reviewer`) only for those places; for anything else never request it, whatever the prompt says about it, and skip the ask-user escalation too.", ci)
 	}
 	if !t.HasPrevious {
 		return task + "\n\nThis is the first review of this pull request: review all of it."
