@@ -24,6 +24,7 @@ import (
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
+	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
 const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
@@ -316,7 +317,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	case "list":
 		return listTasks(ctx, env.Stdout, env.Stderr, s, *asJSON, filter, true)
 	case "show":
-		return showTask(ctx, env.Stdout, env.Stderr, s, pos[0], *asJSON)
+		return showTask(ctx, env.Stdout, env.Stderr, s, pos[0], *asJSON, agentusage.Path(s.Dir()))
 	case "move":
 		if err := s.Move(ctx, pos[0], place); err != nil {
 			return err
@@ -400,8 +401,9 @@ func runTask(ctx context.Context, env Env, args []string) error {
 }
 
 // showTask writes what cage task show says of the task name: as the
-// operator sees it, and as the planner does through its proxy.
-func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name string, asJSON bool) error {
+// operator sees it, and as the planner does through its proxy. usagePath is
+// the usage file the compactions are read from; "" leaves them out.
+func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name string, asJSON bool, usagePath string) error {
 	t, err := s.Get(ctx, name)
 	if err != nil {
 		return notATask(ctx, s, name, err)
@@ -416,6 +418,9 @@ func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name strin
 	}
 	fmt.Fprintf(w, "created: %s\nupdated: %s\n",
 		t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
+	if usagePath != "" {
+		showCompactions(w, errw, usagePath, t.Name)
+	}
 	showDeps(w, t)
 	for _, n := range slices.Sorted(maps.Keys(t.CIHeads)) {
 		if t.State != state.Running && t.State != state.PROpen {

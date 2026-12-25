@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -72,25 +73,45 @@ func runUsage(_ context.Context, env Env, args []string) error {
 // printUsage prints the total of recs, then their sums by role and by task.
 func printUsage(w io.Writer, recs []agentusage.Record) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "\tRUNS\tINPUT\tCACHE WRITE\tCACHE READ\tOUTPUT\tCOST USD\t")
+	fmt.Fprintln(tw, "\tRUNS\tINPUT\tCACHE WRITE\tCACHE READ\tOUTPUT\tCOST USD\tCOMPACTIONS\t")
 	row := func(s agentusage.Sum) {
 		// The key comes from the file: no control character reaches the terminal.
 		key := strings.ReplaceAll(printable(s.Key), "\t", " ")
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\t%.2f\t\n", key, s.Runs,
-			count(s.Input), count(s.CacheCreation), count(s.CacheRead), count(s.Output), s.CostUSD)
+		compactions := "-" // no run of it told
+		if s.Counted > 0 {
+			compactions = strconv.Itoa(s.Compactions)
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\t%.2f\t%s\t\n", key, s.Runs,
+			count(s.Input), count(s.CacheCreation), count(s.CacheRead), count(s.Output), s.CostUSD, compactions)
 	}
 	total := agentusage.Total(recs)
 	total.Key = "total"
 	row(total)
-	fmt.Fprintln(tw, "by role\t\t\t\t\t\t\t")
+	fmt.Fprintln(tw, "by role\t\t\t\t\t\t\t\t")
 	for _, s := range agentusage.By(recs, func(r agentusage.Record) string { return r.Role }) {
 		row(s)
 	}
-	fmt.Fprintln(tw, "by task\t\t\t\t\t\t\t")
+	fmt.Fprintln(tw, "by task\t\t\t\t\t\t\t\t")
 	for _, s := range agentusage.By(recs, func(r agentusage.Record) string { return r.Task }) {
 		row(s)
 	}
 	tw.Flush()
+}
+
+// showCompactions prints how often the sessions of the task's developer were
+// compacted, by the usage file at path; nothing when no run told.
+func showCompactions(w, errw io.Writer, path, task string) {
+	recs, _, err := agentusage.Read(path, time.Time{})
+	if err != nil {
+		fmt.Fprintf(errw, "cannot read what the task's runs used: %v\n", err)
+		return
+	}
+	s := agentusage.Total(slices.DeleteFunc(recs, func(r agentusage.Record) bool {
+		return r.Role != "developer" || r.Task != task
+	}))
+	if s.Counted > 0 {
+		fmt.Fprintf(w, "compactions: %d in %d of the developer's runs\n", s.Compactions, s.Counted)
+	}
 }
 
 // count is n (not negative: agentusage.FromOutput checks) with a thousands separator.

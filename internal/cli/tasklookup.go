@@ -74,7 +74,7 @@ func taskAnswers(stateDir string, logger *slog.Logger) http.Handler {
 		if list {
 			err = listTasks(r.Context(), &out, io.Discard, s, asJSON, f, false)
 		} else {
-			err = showTask(r.Context(), &out, io.Discard, s, name, asJSON)
+			err = showTask(r.Context(), &out, io.Discard, s, name, asJSON, "")
 		}
 		if err != nil {
 			logger.Error("cannot read the tasks to answer the planner", "error", err)
