@@ -62,6 +62,10 @@ type Record struct {
 	Tokens
 	CostUSD float64 `json:"total_cost_usd"`
 	Turns   int     `json:"num_turns"`
+	// Compactions is how many times claude compacted the session in the run.
+	// Nil when it was not told: a record of an older cage, or a run whose
+	// output is its result alone (the reviewer's and the planner's).
+	Compactions *int `json:"compactions,omitempty"`
 }
 
 // maxModels and maxModelName bound what a result may name.
@@ -99,7 +103,7 @@ type result struct {
 // as well, so model_usage_since_last_result, summed over the models, is
 // taken when the result has it; else modelUsage (a run that started its
 // session: the reviewer's and the planner's), else usage and
-// total_cost_usd.
+// total_cost_usd. Compactions is counted from the events of a stream.
 func FromOutput(path string, r Record) (Record, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -107,6 +111,7 @@ func FromOutput(path string, r Record) (Record, error) {
 	}
 	defer f.Close()
 	var last []byte
+	compactions, stream := 0, false
 	br := bufio.NewReader(f)
 	for {
 		line, err := br.ReadBytes('\n')
@@ -116,6 +121,18 @@ func FromOutput(path string, r Record) (Record, error) {
 			}
 			if json.Unmarshal(line, &t) == nil && t.Type == "result" {
 				last = line
+			}
+		}
+		if bytes.Contains(line, []byte(`"system"`)) {
+			var t struct {
+				Type    string `json:"type"`
+				Subtype string `json:"subtype"`
+			}
+			if json.Unmarshal(line, &t) == nil && t.Type == "system" {
+				stream = true
+				if t.Subtype == "compact_boundary" {
+					compactions++
+				}
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -136,6 +153,10 @@ func FromOutput(path string, r Record) (Record, error) {
 		return r, fmt.Errorf("the result in %s has a negative or impossible count", path)
 	}
 	r.Models, r.Tokens, r.CostUSD, r.Turns = nil, res.Usage, res.CostUSD, res.Turns
+	r.Compactions = nil
+	if stream {
+		r.Compactions = &compactions
+	}
 	models := res.SinceLast
 	if models == nil {
 		models = res.ModelUsage
@@ -238,9 +259,16 @@ type Sum struct {
 	Runs int
 	Tokens
 	CostUSD float64
+	// Compactions is the sum over the Counted runs, those whose record has it.
+	Compactions int
+	Counted     int
 }
 
 func (s *Sum) add(r Record) {
+	if r.Compactions != nil {
+		s.Compactions += *r.Compactions
+		s.Counted++
+	}
 	s.Runs++
 	s.Tokens.add(r.Tokens)
 	s.CostUSD += r.CostUSD

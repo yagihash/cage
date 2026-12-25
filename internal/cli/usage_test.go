@@ -48,9 +48,10 @@ func TestUsagePrintsSumsByRoleAndTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
+	two := 2
 	for _, r := range []agentusage.Record{
 		{Time: now.Add(-48 * time.Hour), Role: "developer", Task: "00001-old", CostUSD: 9},
-		{Time: now.Add(-time.Hour), Role: "developer", Task: "00002-new", Tokens: agentusage.Tokens{Input: 1, CacheCreation: 2, CacheRead: 1234567, Output: 4}, CostUSD: 1.5},
+		{Time: now.Add(-time.Hour), Role: "developer", Task: "00002-new", Tokens: agentusage.Tokens{Input: 1, CacheCreation: 2, CacheRead: 1234567, Output: 4}, CostUSD: 1.5, Compactions: &two},
 		{Time: now.Add(-time.Hour), Role: "reviewer", Task: "00003-r\x1b[2J", CostUSD: 0.25},
 		{Time: now.Add(-time.Hour), Role: "planner", CostUSD: 0.125},
 		// Kept by a cage that made progress reports.
@@ -67,16 +68,16 @@ func TestUsagePrintsSumsByRoleAndTask(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	fields := func(i int) string { return strings.Join(strings.Fields(lines[i]), " ") }
 	want := []string{
-		"RUNS INPUT CACHE WRITE CACHE READ OUTPUT COST USD",
-		"total 4 1 2 1,234,567 4 2.38",
+		"RUNS INPUT CACHE WRITE CACHE READ OUTPUT COST USD COMPACTIONS",
+		"total 4 1 2 1,234,567 4 2.38 2",
 		"by role",
-		"developer 1 1 2 1,234,567 4 1.50",
-		"report 1 0 0 0 0 0.50",
-		"reviewer 1 0 0 0 0 0.25",
-		"planner 1 0 0 0 0 0.12",
+		"developer 1 1 2 1,234,567 4 1.50 2",
+		"report 1 0 0 0 0 0.50 -",
+		"reviewer 1 0 0 0 0 0.25 -",
+		"planner 1 0 0 0 0 0.12 -",
 		"by task",
-		"00002-new 1 1 2 1,234,567 4 1.50",
-		"00003-r?[2J 1 0 0 0 0 0.25",
+		"00002-new 1 1 2 1,234,567 4 1.50 2",
+		"00003-r?[2J 1 0 0 0 0 0.25 -",
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("out %q", out.String())
@@ -98,7 +99,7 @@ func TestUsagePrintsSumsByRoleAndTask(t *testing.T) {
 
 // The developer's stream goes with its task; what the run used stays in state.
 func TestTheDevelopersRunKeepsItsUsage(t *testing.T) {
-	r := newActorRig(t, `echo '{"type":"system","subtype":"init"}'; echo '{"type":"result","session_id":"s","result":"done","total_cost_usd":1.5,"num_turns":4,"usage":{"output_tokens":9}}'`, true)
+	r := newActorRig(t, `echo '{"type":"system","subtype":"init"}'; echo '{"type":"system","subtype":"compact_boundary"}'; echo '{"type":"result","session_id":"s","result":"done","total_cost_usd":1.5,"num_turns":4,"usage":{"output_tokens":9}}'`, true)
 	tk, _ := r.store.Add(ctx0, "t", "")
 	if err := r.a.Start(ctx0, tk); err != nil {
 		t.Fatal(err)
@@ -108,7 +109,7 @@ func TestTheDevelopersRunKeepsItsUsage(t *testing.T) {
 	if err != nil || bad != 0 || len(recs) != 1 {
 		t.Fatalf("records %+v, bad %d, err %v\n%s", recs, bad, err, r.logged())
 	}
-	if got := recs[0]; got.Role != "developer" || got.Task != tk.Name || got.Output != 9 || got.CostUSD != 1.5 || got.Turns != 4 {
+	if got := recs[0]; got.Role != "developer" || got.Task != tk.Name || got.Output != 9 || got.CostUSD != 1.5 || got.Turns != 4 || got.Compactions == nil || *got.Compactions != 1 {
 		t.Errorf("record %+v", got)
 	}
 }
@@ -125,5 +126,34 @@ func TestPullTask(t *testing.T) {
 		if got := pullTask(c.target); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.target, got, c.want)
 		}
+	}
+}
+
+// show sums the compactions of the developer's runs of the task, and says
+// nothing of them when no run told.
+func TestTaskShowSaysTheCompactions(t *testing.T) {
+	dir, _, _ := taskFixture(t, fakeClaude(t))
+	c := loadTaskConfig(t, dir)
+	s, err := openStore(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tk, _ := s.Add(ctx0, "t", "")
+	one, two := 1, 2
+	keep := func(r agentusage.Record) {
+		if err := agentusage.Append(agentusage.Path(c.StateDir()), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep(agentusage.Record{Role: "developer", Task: tk.Name}) // an older cage's
+	keep(agentusage.Record{Role: "developer", Task: "00099-other", Compactions: &two})
+	if out, _, code := cageTask(t, dir, "", "show", tk.Name); code != 0 || strings.Contains(out, "compactions") {
+		t.Errorf("show with none told: %d %q", code, out)
+	}
+	keep(agentusage.Record{Role: "developer", Task: tk.Name, Compactions: &one})
+	keep(agentusage.Record{Role: "developer", Task: tk.Name, Compactions: &two})
+	if out, _, code := cageTask(t, dir, "", "show", tk.Name); code != 0 || !strings.Contains(out, "\ncompactions: 3 in 2 of the developer's runs\n") {
+		t.Errorf("show: %d %q", code, out)
 	}
 }

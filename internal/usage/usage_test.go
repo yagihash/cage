@@ -34,7 +34,7 @@ func TestFromOutputTakesTheLastResultOfAStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Record{Role: "developer", Task: "00001-a", Models: []string{"claude-haiku-5-5", "claude-sonnet-5-5"},
-		Tokens: Tokens{Input: 80, CacheCreation: 74700, CacheRead: 2527080, Output: 19300}, CostUSD: 0.75, Turns: 10}
+		Tokens: Tokens{Input: 80, CacheCreation: 74700, CacheRead: 2527080, Output: 19300}, CostUSD: 0.75, Turns: 10, Compactions: new(int)}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("got %+v\nwant %+v", r, want)
 	}
@@ -56,6 +56,34 @@ func TestFromOutputTakesARunNotItsSession(t *testing.T) {
 	bad := `{"type":"result","model_usage_since_last_result":{"m":{"costUSD":-1}}}`
 	if _, err := FromOutput(write(t, bad), Record{}); err == nil {
 		t.Error("a negative cost of a model passed")
+	}
+}
+
+// A stream tells each compaction with an event; the same words in a tool's
+// output are not one. A result alone does not tell.
+func TestFromOutputCountsCompactions(t *testing.T) {
+	stream := `{"type":"system","subtype":"init"}
+{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":121125}}
+{"type":"user","message":{"content":"{\"type\":\"system\",\"subtype\":\"compact_boundary\"}"}}
+{"type":"system","subtype":"compact_boundary"}
+{"type":"result","num_turns":3}
+`
+	told, err := FromOutput(write(t, stream), Record{Role: "developer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if told.Compactions == nil || *told.Compactions != 2 {
+		t.Errorf("got %v, want 2", told.Compactions)
+	}
+	alone, err := FromOutput(write(t, `{"type":"result","num_turns":3}`), Record{Role: "reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alone.Compactions != nil {
+		t.Errorf("a result alone tells %d", *alone.Compactions)
+	}
+	if s := Total([]Record{told, alone}); s.Runs != 2 || s.Counted != 1 || s.Compactions != 2 {
+		t.Errorf("sum %+v", s)
 	}
 }
 
