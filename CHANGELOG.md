@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.20.2](https://github.com/yagihash/cage/compare/v0.20.1...v0.20.2) - 2026-12-25
+
+### Features
+- skills: say what one concern is by @yagihash in https://github.com/yagihash/cage/pull/427
+- usage: count the compactions of the developers' sessions by @yagihash in https://github.com/yagihash/cage/pull/428
+
 ## [v0.20.1](https://github.com/yagihash/cage/compare/v0.20.0...v0.20.1) - 2026-12-24
 
 ### Features
