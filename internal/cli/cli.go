@@ -23,6 +23,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/events"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/identity"
 	"github.com/yagihash/cage/internal/layout"
@@ -68,6 +69,9 @@ type Env struct {
 	// Cage is the cage binary that cage dispatch runs to start a developer
 	// or the planner. Empty means this one (self).
 	Cage string
+	// events is GitHub's event subscriptions, which the parts of cage up
+	// share. Nil outside cage up, and where the project turned them off.
+	events *events.Hub
 }
 
 // self is the cage binary to run for an agent: Cage, or this one.

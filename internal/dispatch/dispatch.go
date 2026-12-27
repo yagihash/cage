@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yagihash/cage/internal/events"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/notice"
@@ -107,7 +108,7 @@ type Dispatcher struct {
 	Now func() time.Time
 	// Events, when set, runs a round as soon as GitHub tells that a pull
 	// request of a started task changed. The interval stays.
-	Events *Events
+	Events *events.Part
 
 	usage     *quota.State // what was read of the usage; nil until the first round
 	usageHold string       // the hold last logged, to log each one once

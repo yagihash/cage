@@ -66,7 +66,7 @@ func readyPulls(ns ...int) *fakeReader {
 // are busy.
 func roundInBackground(w *Watcher, ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
-	go func() { w.round(ctx); close(done) }()
+	go func() { w.round(ctx, true); close(done) }()
 	return done
 }
 
@@ -113,11 +113,11 @@ func TestParallelIsReadAtEveryRound(t *testing.T) {
 	f := readyPulls(1)
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
 		Parallel: func() int { return n }, Launch: g.launch}
-	w.round(context.Background())
+	w.round(context.Background(), true)
 	waitStarted(t, g, 1)
 	n = 3
 	f.pulls[2], f.pulls[3] = gate.PullRequest{HeadSHA: "h", CIOK: true}, gate.PullRequest{HeadSHA: "h", CIOK: true}
-	w.round(context.Background())
+	w.round(context.Background(), true)
 	waitStarted(t, g, 2)
 	close(g.release)
 	w.Wait()
@@ -133,11 +133,11 @@ func TestOnePullRequestIsNotReviewedTwiceAtOnce(t *testing.T) {
 	f := readyPulls(1)
 	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(),
 		Parallel: func() int { return 4 }, Launch: g.launch}
-	w.round(context.Background())
+	w.round(context.Background(), true)
 	waitStarted(t, g, 1)
 	f.pulls[1] = gate.PullRequest{HeadSHA: "h2", CIOK: true}
-	w.round(context.Background())
-	w.round(context.Background())
+	w.round(context.Background(), true)
+	w.round(context.Background(), true)
 	select {
 	case s := <-g.started:
 		t.Fatalf("%s started while pull request 1 was being reviewed", s)
@@ -186,10 +186,10 @@ func TestCleanupSparesOpenAndRunningPullRequests(t *testing.T) {
 				kept[n] = keep(n)
 			}
 		}}
-	w.round(context.Background())
+	w.round(context.Background(), true)
 	waitStarted(t, g, 2)
 	delete(f.pulls, 2) // 2 is not open any more
-	w.round(context.Background())
+	w.round(context.Background(), true)
 	// 1 and 2 are running (2 is not open), 3 was never there; 4 too., 3 was never there.
 	if !kept[1] || !kept[2] || kept[3] {
 		t.Errorf("keep = %v", kept)

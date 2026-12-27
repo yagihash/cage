@@ -13,6 +13,7 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/events"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/notice"
@@ -123,7 +124,11 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	}
 	// One round waits for no event: a subscription would only be left behind.
 	if cfg.EventsOn() && !*dryRun && !*once {
-		d.Events = &dispatch.Events{Source: ghEvents{env: env}, Repo: cfg.Repository, Log: log}
+		hub := env.events
+		if hub == nil { // on its own, not under cage up
+			hub = &events.Hub{Source: ghEvents{env: env}, Repo: cfg.Repository, Log: log}
+		}
+		d.Events = hub.Part(false)
 	}
 	if a, ok := actor.(*AgentActor); ok {
 		a.Ended = d.Ended

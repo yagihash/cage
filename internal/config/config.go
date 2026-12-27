@@ -138,9 +138,9 @@ type Project struct {
 	Planner *Planner `yaml:"planner"`
 	// Gate is what the gate does besides its checks.
 	Gate Gate `yaml:"gate"`
-	// Events is whether dispatch runs a round at once when GitHub tells
-	// that a pull request of a task changed (GitHub's event subscriptions,
-	// a preview; dispatch makes them with the user's gh login). Nil means
+	// Events is whether dispatch, the gate and cage review run a round at
+	// once when GitHub tells that a pull request changed (GitHub's event
+	// subscriptions, a preview; cage makes them with the user's gh login). Nil means
 	// yes; false leaves it to the interval alone.
 	Events *bool `yaml:"events"`
 	// GoalTasks is when the operator is told that a goal has many tasks

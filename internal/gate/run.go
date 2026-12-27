@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/yagihash/cage/internal/events"
 )
 
 // Runner watches open pull requests and reports the gate's check on each
@@ -36,6 +39,13 @@ type Runner struct {
 	// that waits for the user (Gate.WaitsForUser), at every round it does:
 	// it writes the notice once per head. Nil tells nothing.
 	Notify func(ctx context.Context, repo string, pr PullRequest, d Decision)
+	// Events, when set, runs a round as soon as GitHub tells that an open
+	// pull request of EventsRepo changed, besides the interval's. The runner
+	// asks for those of the repository itself: anyone may open one from
+	// another repository, and an account may have only so many
+	// subscriptions.
+	Events     *events.Part
+	EventsRepo string
 
 	// passed are the commits whose check the gate set to a pass and has
 	// not taken back, by pull request (repo#n): see left. With Records
@@ -43,6 +53,7 @@ type Runner struct {
 	// that a gate that starts again still knows them.
 	passed map[string]map[string]bool
 	loaded bool
+	inside map[int]bool // the open pull requests of EventsRepo last read as its own
 }
 
 // Run does rounds until ctx is done. A round that fails is logged, and the
@@ -51,6 +62,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.Interval <= 0 {
 		return errors.New("gate: the interval must be positive")
 	}
+	if r.Events != nil {
+		defer r.Events.Close()
+	}
 	// A pass reported before this start may no longer hold (the gate may
 	// have stopped mid-round): withdraw every one before deciding again.
 	if err := r.Withdraw(ctx); err != nil {
@@ -58,8 +72,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	t := time.NewTicker(r.Interval)
 	defer t.Stop()
+	interval := true
 	for {
-		err := r.Round(ctx)
+		err := r.round(ctx, interval)
 		if err != nil && ctx.Err() == nil {
 			r.Log.Warn("a round failed", "err", err)
 		}
@@ -72,12 +87,16 @@ func (r *Runner) Run(ctx context.Context) error {
 				return nil
 			case <-time.After(limit.Wait(time.Now())):
 			}
+			// No tick of the wait is left over: the round after the next
+			// would follow it at once, and bind a +1 to a head that came
+			// in between (round).
+			t.Reset(r.Interval)
+			interval = true
 			continue
 		}
-		select {
-		case <-ctx.Done():
+		var ok bool
+		if interval, ok = events.Next(ctx, t.C, r.Events); !ok {
 			return nil
-		case <-t.C:
 		}
 	}
 }
@@ -127,6 +146,10 @@ type Records interface {
 	// recorded commits of repo's pull requests.
 	GatePassed(ctx context.Context, repo string, n int, sha string, pass bool) error
 	GatePasses(ctx context.Context, repo string) (map[int][]string, error)
+	// GateLook says as GateSee whether a +1 stands and how often the base
+	// changed, and records nothing: pending says that a +1 waits for a round
+	// that does.
+	GateLook(ctx context.Context, repo string, n int, head, base string, plusOnes []int64) (stands, pending bool, moved int, err error)
 	// GateForget drops the records of repo's pull requests not in open.
 	GateForget(ctx context.Context, repo string, open []int) error
 	// GateForgetRepos drops the records of the repositories not in keep.
@@ -154,14 +177,26 @@ func (r *Runner) load(ctx context.Context) error {
 }
 
 // Round decides on every open pull request of every repository once.
-func (r *Runner) Round(ctx context.Context) error {
+func (r *Runner) Round(ctx context.Context) error { return r.round(ctx, true) }
+
+// maxEvents is for how many pull requests the gate asks for events: an
+// account may have 100 subscriptions, for all its projects.
+const maxEvents = 30
+
+// round is a round of the interval, or one that an event started. Only the
+// interval's records the heads and the user's +1s: a +1 counts for a head
+// seen in an earlier round, and the time between the two is what keeps a
+// +1 the user gave to the head before from counting for a new one. A round
+// that follows a push within seconds would leave none. An event's round goes
+// by what was recorded, and a +1 not recorded yet waits for the interval's.
+func (r *Runner) round(ctx context.Context, interval bool) error {
 	if err := r.load(ctx); err != nil {
 		// Without them a pass on a commit a pull request left would
 		// stand: nothing is decided (as without a round, below).
 		return fmt.Errorf("the gate's records: %w", err)
 	}
 	var round int64
-	if r.Records != nil && !r.DryRun { // a dry run writes nothing
+	if r.Records != nil && !r.DryRun && interval { // a dry run writes nothing
 		n, err := r.Records.GateRound(ctx)
 		if err != nil {
 			// The records are the gate's to keep: without them it decides
@@ -197,6 +232,19 @@ func (r *Runner) Round(ctx context.Context) error {
 				errs = append(errs, fmt.Errorf("%s#%d: %w", repo, n, err))
 			}
 		}
+		if r.Events != nil && strings.EqualFold(repo, r.EventsRepo) {
+			var own []int
+			for _, n := range pulls {
+				if r.inside[n] {
+					own = append(own, n)
+				}
+			}
+			// The latest ones, when they are many: the account's
+			// subscriptions are for the tasks' pull requests first, which
+			// dispatch asks for itself.
+			slices.Sort(own)
+			r.Events.Sync(ctx, own[max(0, len(own)-maxEvents):])
+		}
 		if err := r.closed(ctx, repo, pulls); err != nil {
 			errs = append(errs, err)
 		}
@@ -216,20 +264,35 @@ func (r *Runner) Round(ctx context.Context) error {
 
 func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, round int64) error {
 	pr, err := r.GitHub.PullRequest(ctx, repo, n)
+	pending := false // a +1 of the user's waits for the interval's round
 	if errors.Is(err, errMoved) {
 		// Read again next round. The head it came to may have passed
 		// before, and pushes that keep coming may leave every round here:
 		// no pass stands on a pull request that was not decided.
 		return r.left(ctx, repo, n, "", keepsMoving)
 	}
-	if err == nil && r.Records != nil && round > 0 && !r.DryRun {
+	if err == nil && r.Events != nil && strings.EqualFold(repo, r.EventsRepo) {
+		if r.inside == nil {
+			r.inside = map[int]bool{}
+		}
+		r.inside[n] = !IsOutside(pr)
+	}
+	if err == nil && r.Records != nil && !r.DryRun {
 		// The head is recorded whether or not the user +1'd: a +1 counts
 		// only for a head seen in an earlier round. A pull request whose
 		// record cannot be written is not decided.
 		ids := pr.PlusOnes[strings.ToLower(r.Gate.who.User)]
 		pr.PlusOneLooked = true
 		var moved int
-		if pr.PlusOne, moved, err = r.Records.GateSee(ctx, repo, n, pr.HeadSHA, pr.Base, ids, round); err != nil {
+		if round > 0 {
+			pr.PlusOne, moved, err = r.Records.GateSee(ctx, repo, n, pr.HeadSHA, pr.Base, ids, round)
+		} else {
+			// One that is not recorded yet may well count: the user is not
+			// told to give it again, nor that the pull request waits for them.
+			pr.PlusOne, pending, moved, err = r.Records.GateLook(ctx, repo, n, pr.HeadSHA, pr.Base, ids)
+			pr.PlusOneLooked = !pending
+		}
+		if err != nil {
 			err = fmt.Errorf("the gate's records: %w", err) // not decided: see below
 		} else if moved > pr.BaseChanges {
 			// The gate saw more changes of the base than GitHub's
@@ -301,7 +364,7 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 	if changed {
 		r.Log.Info("reported", "repo", repo, "pr", n, "head", short(pr.HeadSHA), "pass", d.Pass, "missing", d.Missing)
 	}
-	if r.Notify != nil && r.Gate.WaitsForUser(pr, d) {
+	if r.Notify != nil && !pending && r.Gate.WaitsForUser(pr, d) {
 		r.Notify(ctx, repo, pr, d)
 	}
 	return nil

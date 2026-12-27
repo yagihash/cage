@@ -82,6 +82,9 @@ func runGate(ctx context.Context, env Env, args []string) error {
 		DryRun:       *dryRun,
 		Out:          env.Stdout,
 	}
+	if env.events != nil && !*dryRun && !*once {
+		r.Events, r.EventsRepo = env.events.Part(true), env.events.Repo
+	}
 	if cfg.Tasks == "" && !*dryRun {
 		// The gate's records are in the state store: without one, it does not start.
 		return errors.New("the gate needs the project's state store: set tasks in gate.yaml (cage up does)")

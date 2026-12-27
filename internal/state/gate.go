@@ -166,6 +166,46 @@ func (s *Store) GateSee(ctx context.Context, repo string, n int, head, base stri
 	return stands, moved, err
 }
 
+// GateLook is GateSee without the recording, for a round that is not one of
+// those a +1 is bound by: a +1 stands if it is bound to the head already, and
+// moved counts a change of the base since the record. pending says that none
+// stands, but one was never recorded: the next round that records decides
+// whether it does.
+func (s *Store) GateLook(ctx context.Context, repo string, n int, head, base string, plusOnes []int64) (stands, pending bool, moved int, err error) {
+	if head == "" {
+		return false, false, 0, errors.New("no head")
+	}
+	repo = strings.ToLower(repo)
+	err = s.gateTx(ctx, func(tx *sql.Tx) error {
+		stands, pending, moved = false, false, 0
+		var was, wasBase string
+		err := tx.QueryRowContext(ctx, "SELECT head, base, base_moved FROM gate_pulls WHERE repo = ? AND number = ?", repo, n).Scan(&was, &wasBase, &moved)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		same := err == nil && was == head
+		if err == nil && wasBase != "" && wasBase != base {
+			moved++
+			same = false
+		}
+		for _, id := range plusOnes {
+			var b string
+			err := tx.QueryRowContext(ctx, "SELECT head FROM gate_plus_ones WHERE repo = ? AND number = ? AND reaction = ?", repo, n, id).Scan(&b)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				pending = true
+			case err != nil:
+				return err
+			default:
+				stands = stands || same && b == head
+			}
+		}
+		pending = pending && !stands
+		return nil
+	})
+	return stands, pending, moved, err
+}
+
 // GatePassed records, or with pass false forgets, that the gate set the
 // check of commit sha of pull request n to a pass. The records outlive
 // the pull request's other ones (GateForget): a pass on a pull request

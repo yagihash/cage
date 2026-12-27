@@ -462,3 +462,42 @@ func TestTheTargetHoldsWhereThePullRequestStood(t *testing.T) {
 		t.Errorf("target = %+v", got)
 	}
 }
+
+// Rounds that events start try a head once; the tries after that are the
+// interval's, so that a failure of a few seconds does not use them up.
+func TestEventsRoundsDoNotUseUpTheTries(t *testing.T) {
+	f := &fakeReader{pulls: map[int]gate.PullRequest{
+		1: {HeadSHA: "d", CIOK: true, Talk: []gate.Talk{cr("a"), cr("b"), cr("c")}}, // goes to the user
+		2: {HeadSHA: "e", CIOK: true},
+		3: {HeadSHA: "f", CIOK: true},
+	}}
+	var mu sync.Mutex
+	calls := map[int]int{}
+	count := func(n int) { mu.Lock(); calls[n]++; mu.Unlock() }
+	w := &Watcher{GitHub: f, Repositories: []string{"o/r"}, Reviewer: reviewer, Log: quiet(), Parallel: func() int { return 2 },
+		Launch: func(_ context.Context, t Target) (bool, error) {
+			count(t.N)
+			return t.N == 2, errors.New("failed") // 3 fails before the reviewer runs
+		},
+		HandOver: func(_ context.Context, t Target) error { count(t.N); return errors.New("502") }}
+	round := func(interval bool, want int) {
+		t.Helper()
+		for range 3 {
+			if err := w.round(context.Background(), interval); err != nil {
+				t.Fatal(err)
+			}
+			w.Wait()
+			if interval {
+				break
+			}
+		}
+		for n := 1; n <= 3; n++ {
+			if calls[n] != want {
+				t.Errorf("interval %v: %d tries of #%d, want %d", interval, calls[n], n, want)
+			}
+		}
+	}
+	round(false, 1)
+	round(true, 2)
+	round(false, 2)
+}

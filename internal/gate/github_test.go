@@ -538,11 +538,13 @@ func TestPullMergeableSkipsTheETagCache(t *testing.T) {
 
 // fakeRecords stands in for the gate's records in the state store.
 type fakeRecords struct {
-	round  int64
-	stands bool
-	seen   [][]int64
-	forgot []int
-	fail   error
+	round   int64
+	stands  bool
+	seen    [][]int64
+	looks   int
+	pending bool
+	forgot  []int
+	fail    error
 	// moved is what GateSee says of the base; passes are the commits
 	// GatePassed keeps (repo#n@sha), and passFail what it fails with.
 	moved    int
@@ -558,6 +560,11 @@ func (f *fakeRecords) GateRound(context.Context) (int64, error) {
 func (f *fakeRecords) GateSee(_ context.Context, _ string, _ int, _, _ string, ids []int64, _ int64) (bool, int, error) {
 	f.seen = append(f.seen, ids)
 	return f.stands, f.moved, nil
+}
+
+func (f *fakeRecords) GateLook(_ context.Context, _ string, _ int, _, _ string, _ []int64) (bool, bool, int, error) {
+	f.looks++
+	return f.stands, f.pending, f.moved, nil
 }
 
 func (f *fakeRecords) GatePassed(_ context.Context, repo string, n int, sha string, pass bool) error {
