@@ -151,6 +151,8 @@ type Task struct {
 	// Extra is set on the task that holds the extra place (GiveExtra): its
 	// developer runs beyond the number the setting allows.
 	Extra bool `json:"extra,omitempty"`
+	// Label is which goal the task is for and where it came from.
+	Label
 }
 
 // ReadyHeadOf is the ready head of the task's pull request number, whose
@@ -457,7 +459,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 20
+const schemaVersion = 21
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form: a cage too old
@@ -925,6 +927,15 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				}
 			}
 		}
+		if v < 21 {
+			// Form 21 keeps the goals, and which one each task is for
+			// (see Goal). The tasks from before are for none that is known.
+			for _, q := range []string{goalsTable, taskGoalsTable} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+		}
 		// Written only on an upgrade: a store opened at its form keeps who
 		// upgraded it.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (id, cage_version) VALUES (1, ?)
@@ -1128,6 +1139,21 @@ func (s *Store) Add(ctx context.Context, title, body string) (Task, error) {
 // AddAt is Add with a place in the order, and the tasks the new one depends
 // on. The dependencies are checked in the transaction that adds the task.
 func (s *Store) AddAt(ctx context.Context, title, body string, at Place, dependsOn []string) (Task, error) {
+	return s.add(ctx, title, body, at, dependsOn, func(*sql.Tx, string) error { return nil })
+}
+
+// AddFor is AddAt for the goal and with the origin of l, which it needs once
+// the project has an open goal (ErrLabel).
+func (s *Store) AddFor(ctx context.Context, title, body string, at Place, dependsOn []string, l Label) (Task, error) {
+	return s.add(ctx, title, body, at, dependsOn, func(tx *sql.Tx, name string) error {
+		if err := checkLabel(ctx, tx, l, true); err != nil {
+			return err
+		}
+		return setLabel(ctx, tx, name, l)
+	})
+}
+
+func (s *Store) add(ctx context.Context, title, body string, at Place, dependsOn []string, label func(tx *sql.Tx, name string) error) (Task, error) {
 	if err := CheckText(title, body); err != nil {
 		return Task{}, err
 	}
@@ -1148,6 +1174,9 @@ func (s *Store) AddAt(ctx context.Context, title, body string, at Place, depends
 		name = agent.TaskName(n)
 		if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 			n, name, title, body, Waiting, now, now, rank); err != nil {
+			return err
+		}
+		if err := label(tx, name); err != nil {
 			return err
 		}
 		// A new task has no task that depends on it, so it cannot make a
@@ -1476,8 +1505,8 @@ func headsOf(s string) (map[int]string, error) {
 	return out, nil
 }
 
-// withDeps fills in the dependencies of the tasks, and which of them holds
-// the extra place.
+// withDeps fills in what is kept of the tasks in other tables: their
+// dependencies, which of them holds the extra place, and their labels.
 func (s *Store) withDeps(ctx context.Context, ts []Task) error {
 	rows, err := s.db.QueryContext(ctx, "SELECT d.task, d.dep, t.state FROM task_deps d JOIN tasks t ON t.name = d.dep ORDER BY d.task, t.rank")
 	if err != nil {
@@ -1510,7 +1539,7 @@ func (s *Store) withDeps(ctx context.Context, ts []Task) error {
 	for i := range ts {
 		ts[i].Extra = extra != "" && ts[i].Name == extra
 	}
-	return nil
+	return s.withLabels(ctx, ts)
 }
 
 // Get returns the task name, or ErrNotFound.

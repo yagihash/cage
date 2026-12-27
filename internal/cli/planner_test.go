@@ -30,7 +30,7 @@ func TestPlanMessage(t *testing.T) {
 			DependsOn: []state.Dependency{{Name: "00002-done-task", State: state.Merged}}},
 		state.Task{Number: 32, Name: "00032-asked-task", Title: "asked", State: state.DesignQuestion, Body: "long body", Question: "which?"},
 	)
-	msg, err := planMessage("Build a todo CLI.", tasks)
+	msg, err := planMessage("Build a todo CLI.", nil, tasks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestPlanMessage(t *testing.T) {
 	for i := 33; i <= 1000; i++ {
 		more = append(more, state.Task{Number: i, Name: fmt.Sprintf("%05d-gone-task", i), Title: "gone", State: state.Closed, UpdatedAt: at})
 	}
-	big, err := planMessage("Build a todo CLI.", more)
+	big, err := planMessage("Build a todo CLI.", nil, more)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +113,11 @@ func TestReadPlan(t *testing.T) {
 // With no tasks yet, the planner is shown empty lists; titles are not
 // escaped for HTML.
 func TestPlanMessageEmptyAndPlain(t *testing.T) {
-	msg, err := planMessage("g", nil)
+	msg, err := planMessage("g", nil, nil)
 	if err != nil || strings.Count(msg, "```json\n[]\n```") != 2 {
 		t.Errorf("no tasks:\n%s (%v)", msg, err)
 	}
-	msg, _ = planMessage("g", []state.Task{{Name: "00001-a", Title: "a < b && c", State: state.Waiting}})
+	msg, _ = planMessage("g", nil, []state.Task{{Name: "00001-a", Title: "a < b && c", State: state.Waiting}})
 	if !strings.Contains(msg, "a < b && c") {
 		t.Errorf("escaped:\n%s", msg)
 	}
@@ -141,7 +141,7 @@ func TestRunPlannerGuards(t *testing.T) {
 	}
 	keep := filepath.Join(dir, "dev")
 	os.MkdirAll(keep, 0o700)
-	if _, _, err := runPlanner(ctx0, "cage", write("dev.yaml", "dev"), "o/r", dir, prompt, "m", dir, nil, env); err == nil || !strings.Contains(err.Error(), "not a planner's") {
+	if _, _, err := runPlanner(ctx0, "cage", write("dev.yaml", "dev"), "o/r", dir, prompt, "m", "{}", dir, nil, env); err == nil || !strings.Contains(err.Error(), "not a planner's") {
 		t.Errorf("another role's config: %v", err)
 	}
 	if _, err := os.Stat(keep); err != nil {
@@ -156,7 +156,7 @@ func TestRunPlannerGuards(t *testing.T) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runPlanner(ctx0, "cage", plan, "o/r", dir, prompt, "m", dir, nil, env); !errors.Is(err, ErrPlannerRuns) {
+	if _, _, err := runPlanner(ctx0, "cage", plan, "o/r", dir, prompt, "m", "{}", dir, nil, env); !errors.Is(err, ErrPlannerRuns) {
 		t.Errorf("with the lock held: %v", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestRunPlannerRemovesALinkInTheClonesPlace(t *testing.T) {
 	}
 	env, _, _ := testEnv(dir)
 	// The base is no clone, so it ends right after the removal.
-	if _, _, err := runPlanner(ctx0, "cage", config, "o/r", filepath.Join(dir, "none"), prompt, "m", dir, nil, env); err == nil || !strings.Contains(err.Error(), "clone of main") {
+	if _, _, err := runPlanner(ctx0, "cage", config, "o/r", filepath.Join(dir, "none"), prompt, "m", "{}", dir, nil, env); err == nil || !strings.Contains(err.Error(), "clone of main") {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := os.Stat(keep); err != nil {

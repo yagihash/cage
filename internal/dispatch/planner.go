@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,7 +37,7 @@ const PlanRetry = 10 * time.Minute
 // returns its answer (state.PlanStack, PlanWait or PlanReached), what to
 // write, and its report. An error is a run that gave no answer.
 type Planner interface {
-	Plan(ctx context.Context, goals string, tasks []state.Task) (answer string, plan state.Plan, report string, err error)
+	Plan(ctx context.Context, goals string, names []string, tasks []state.Task) (answer string, plan state.Plan, report string, err error)
 }
 
 // PlanRunner is the dispatcher's planner: what starts it, and the run.
@@ -128,8 +129,14 @@ func (d *Dispatcher) maybePlan(ctx context.Context, tasks []state.Task) error {
 // plan runs the planner and writes its answer, or counts its failure.
 // seen is what the tasks were when it was started.
 func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks []state.Task, waited map[string]time.Time) {
+	gs, err := d.Store.Goals(ctx)
+	if err != nil {
+		d.Log.Warn("cannot read the goals for the planner; it is started again later", "err", err)
+		return
+	}
+	names := state.OpenGoals(gs)
 	d.Log.Info("starting the planner")
-	answer, plan, report, err := d.Plan.Planner.Plan(ctx, goals, tasks)
+	answer, plan, report, err := d.Plan.Planner.Plan(ctx, goals, names, tasks)
 	if errors.Is(err, ErrPlannerRuns) || ctx.Err() != nil {
 		return
 	}
@@ -145,6 +152,12 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks [
 		if err != nil && !errors.Is(err, state.ErrPlan) {
 			d.Log.Warn("cannot write the planner's answer; it runs again", "err", err)
 			return // the store's fault, not the planner's
+		}
+		if err != nil {
+			if now, gerr := d.Store.Goals(ctx); gerr == nil && !slices.Equal(state.OpenGoals(now), names) {
+				d.Log.Warn("the goals changed while the planner ran, and its answer does not fit them; it runs again, and this is not counted", "err", err)
+				return
+			}
 		}
 	}
 	if err != nil {
