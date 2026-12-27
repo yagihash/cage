@@ -51,14 +51,16 @@ func (d *Dispatcher) fireTimers(ctx context.Context) error {
 	var errs []error
 	d.timersLeft, d.timersAt = false, now
 	for _, tm := range due {
-		switch tm.Kind {
-		case KindReviewRetry:
+		switch {
+		case tm.IsReminder():
+			err = d.fireReminder(ctx, tm)
+		case tm.Kind == KindReviewRetry:
 			err = d.fireReviewRetry(ctx, tm)
-		case kindReport:
+		case tm.Kind == kindReport:
 			err = d.dropReport(ctx)
-		case KindWake:
+		case tm.Kind == KindWake:
 			err = d.fireWake(ctx, tm)
-		case KindUsageProbe:
+		case tm.Kind == KindUsageProbe:
 			err = d.fireUsageProbe(ctx, tm)
 		default:
 			// A timer of a newer cage (a kind this one does not know)

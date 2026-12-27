@@ -21,7 +21,7 @@ var noticeSettle = 300 * time.Millisecond
 
 // runNotices is cage notices: what cage told the operator (from dispatch:
 // a design question, a review that gave up, the planner's stop or its
-// "goals reached"; from the gate and cage review: a pull request that waits
+// "goals reached", a reminder of cage remind; from the gate and cage review: a pull request that waits
 // for the user's review), one line each. With --follow it goes on, and prints each new
 // one as it is written; --next waits for one notice and exits, which is
 // how the operator's background command wakes its session when a design

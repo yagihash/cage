@@ -38,6 +38,9 @@ type Cleaner interface {
 // it is about, for whoever acts on it.
 type Notifier interface {
 	Notify(ctx context.Context, t state.Task, kind notice.Kind, msg string)
+	// Remind tells the operator of a reminder, once for its key. Unlike
+	// Notify, it says when it could not, so that it is tried again.
+	Remind(ctx context.Context, task, msg, key string) error
 	// NotifyOnce is Notify, unless key was told of already. It reports
 	// whether key has been told of, now or before.
 	NotifyOnce(ctx context.Context, t state.Task, kind notice.Kind, key, msg string) bool
@@ -63,6 +66,11 @@ func (n LogNotifier) Notify(_ context.Context, t state.Task, kind notice.Kind, m
 	n.Log.Error("the user is needed", "task", t.Name, "title", t.Title, "kind", string(kind), "msg", msg)
 }
 
+func (n LogNotifier) Remind(_ context.Context, task, msg, _ string) error {
+	n.Log.Info("a reminder of the operator's", "task", task, "msg", msg)
+	return nil
+}
+
 func (n LogNotifier) NotifyOnce(ctx context.Context, t state.Task, kind notice.Kind, _, msg string) bool {
 	n.Notify(ctx, t, kind, msg)
 	return true
@@ -79,13 +87,24 @@ type FileNotifier struct {
 
 func (n FileNotifier) Notify(ctx context.Context, t state.Task, kind notice.Kind, msg string) {
 	n.LogNotifier.Notify(ctx, t, kind, msg)
-	now := time.Now
-	if n.Now != nil {
-		now = n.Now
-	}
-	if err := notice.Write(n.Path, now, notice.Notice{Task: t.Name, Kind: kind, Text: msg}); err != nil {
+	if err := notice.Write(n.Path, n.now(), notice.Notice{Task: t.Name, Kind: kind, Text: msg}); err != nil {
 		n.Log.Warn("cannot write the notice to its file", "path", n.Path, "err", err)
 	}
+}
+
+func (n FileNotifier) Remind(ctx context.Context, task, msg, key string) error {
+	wrote, err := notice.WriteOnce(n.Path, n.now(), notice.Notice{Task: task, Kind: notice.Reminder, Text: msg, Key: key})
+	if err != nil || !wrote {
+		return err
+	}
+	return n.LogNotifier.Remind(ctx, task, msg, key)
+}
+
+func (n FileNotifier) now() func() time.Time {
+	if n.Now != nil {
+		return n.Now
+	}
+	return time.Now
 }
 
 // NotifyOnce writes the notice under its key, and says it in the log if it
