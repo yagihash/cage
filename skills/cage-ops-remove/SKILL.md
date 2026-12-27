@@ -83,7 +83,7 @@ With no project, skip this step: there is no directory to delete. (If `cages.yam
 
 In the cages repository, open a pull request (the operator does so without asking and reports it; any other agent asks the user first):
 
-- Delete the project's directory `<project>/` (`cage.yaml`, `prompts/`, `skills/`, `goals.md`, `policy/`, `follow-ups.md`). The history keeps them.
+- Delete the project's directory `<project>/` (`cage.yaml`, `prompts/`, `skills/`, `goals.md`, `later-goals.md`, `policy/`, `follow-ups.md`). The history keeps them.
 - `cages.yaml`: it is shared by every project, so keep it as it is while another `*/cage.yaml` exists. When the project was the last one and the user is done with cage, ask whether to remove `cages.yaml`, `.pages/` (the JWKS) and the installed cage skills (`gh skill`'s pins); recommend keeping `cages.yaml` and `.pages/` (the machine's key and the issuer still hold for the next project) and removing only what names the project.
 - Anything else that names the project (a README, a pin file): list it, and change it only with the user's yes.
 

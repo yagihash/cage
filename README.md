@@ -99,6 +99,7 @@ cages/
     skills/<role>/<name>/SKILL.md  # optional: skills for the developer, reviewer or planner
     goals.md               # with a planner: what the project is for; you or the operator write it
     policy/gate.rego       # optional: the project's gate policy
+    later-goals.md         # the operator's notes of the goals after these; no agent is given it
     follow-ups.md          # the operator's record of the reviewers' follow-ups it sorted
 ```
 
