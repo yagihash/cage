@@ -108,6 +108,7 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 		Actor:     actor,
 		// The same file as layout.Notices(), which cage notices reads: cage up
 		// gives the agents data_dir = the project's layout base (AgentDataDir).
+		Notices:  filepath.Join(ac.StateDir(), notice.File),
 		Notify:   dispatch.FileNotifier{LogNotifier: dispatch.LogNotifier{Log: log}, Path: filepath.Join(ac.StateDir(), notice.File)},
 		Busy:     dispatchBusy,
 		Pulls:    gh,
