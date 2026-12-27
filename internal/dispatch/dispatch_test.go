@@ -54,6 +54,12 @@ func (n *fakeNotifier) Notify(_ context.Context, t state.Task, _ notice.Kind, wh
 	n.what = append(n.what, what)
 }
 
+func (n *fakeNotifier) Remind(_ context.Context, task, what, _ string) error {
+	n.told = append(n.told, task)
+	n.what = append(n.what, what)
+	return nil
+}
+
 func (n *fakeNotifier) NotifyOnce(ctx context.Context, t state.Task, k notice.Kind, key, what string) bool {
 	if n.keys[key] {
 		return true

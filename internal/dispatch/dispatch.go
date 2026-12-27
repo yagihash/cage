@@ -234,6 +234,10 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	if err := d.fireTimers(ctx); err != nil {
 		errs = append(errs, err)
 	}
+	// After the sync, which ends the tasks.
+	if err := d.remindEnded(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	tasks, err := d.Store.List(ctx)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
