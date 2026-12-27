@@ -55,6 +55,9 @@ const (
 	// TaskStalled is a task that has stayed as it is for long: its
 	// developer runs on, or nobody has brought it on.
 	TaskStalled Kind = "task_stalled"
+	// GoalTasks is a goal with many tasks, or whose tasks grow. The
+	// notice's task is the goal's name.
+	GoalTasks Kind = "goal_tasks"
 )
 
 // Notice is one line of the file.

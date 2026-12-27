@@ -566,3 +566,27 @@ func TestWritePartsKeepsTheValues(t *testing.T) {
 		t.Error("the refused set replaced the earlier one")
 	}
 }
+
+func TestWritePartsWithGoalTasks(t *testing.T) {
+	dir := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngoal_tasks: {limit: 15}\n"+agents)
+	writePrompts(t, dir, DeveloperPrompt, ReviewerPrompt)
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.WriteParts(layout.Layout{Base: filepath.Join(tmp, "rivus")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := dispatch.LoadConfig(ps.Dispatch); err != nil || d.GoalTasks != (dispatch.GoalTasks{Limit: 15}) {
+		t.Errorf("goal_tasks = %+v, %v", d.GoalTasks, err)
+	}
+	bad := writeWorkspace(t, validRoot, "name: rivus\nrepositories: [yagihash/rivus]\ngoal_tasks: {step: -1}\n"+agents)
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "goal_tasks") {
+		t.Errorf("a negative step: %v", err)
+	}
+}

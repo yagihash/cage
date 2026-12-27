@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yagihash/cage/internal/state"
 )
@@ -122,5 +123,52 @@ func TestThePlannerSaysTheGoalOfATask(t *testing.T) {
 	p, err := a.Plan()
 	if err != nil || p.Tasks[0].Label != (state.Label{Goal: "G1", Origin: state.FromSplit, OriginRef: "00001-a"}) {
 		t.Errorf("plan %+v, %v", p, err)
+	}
+}
+
+// What the operator chose is kept with its reason, and the list says when a
+// notice has no answer, and when "continue" goes on and on.
+func TestGoalDecisions(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	if _, e, code := cageGoal(t, dir, "add", "G1"); code != 0 {
+		t.Fatal(e)
+	}
+	if _, e, code := cageTask(t, dir, "", "add", "a", "--goal", "G1", "--from", "other"); code != 0 {
+		t.Fatal(e)
+	}
+	e, _, _ := testEnv(dir)
+	s, err := openTaskStore(e, "agent.yaml", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.GoalTold(context.Background(), "G1", state.GoalTold{Open: 21, At: time.Now().Add(-time.Minute)})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(want string) {
+		t.Helper()
+		if out, _, _ := cageGoal(t, dir, "list"); !strings.Contains(out, want) {
+			t.Errorf("list %q, want %q", out, want)
+		}
+	}
+	list("not answered since")
+	for _, bad := range [][]string{{"G1", "continue"}, {"G1", "wait", "--reason", "x"}, {"G9", "split", "--reason", "x"}} {
+		if _, _, code := cageGoal(t, dir, append([]string{"decide"}, bad...)...); code == 0 {
+			t.Errorf("%v was taken", bad)
+		}
+	}
+	for _, c := range []string{"split", "continue", "continue"} {
+		if out, e, code := cageGoal(t, dir, "decide", "G1", c, "--reason", "because of "+c); code != 0 || !strings.Contains(out, "with 1 tasks") {
+			t.Fatalf("%s: %q %q", c, out, e)
+		}
+	}
+	list("continue, 2 times in a row")
+	out, _, code := cageGoal(t, dir, "show", "G1")
+	if code != 0 || !strings.Contains(out, "1 tasks have not ended") || strings.Count(out, "because of continue") != 2 || !strings.Contains(out, "because of split") {
+		t.Errorf("show: %d %q", code, out)
+	}
+	if _, _, code := cageGoal(t, dir, "show", "G9"); code == 0 {
+		t.Error("a goal that is not there was shown")
 	}
 }

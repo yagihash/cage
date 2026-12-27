@@ -119,6 +119,8 @@ type Dispatcher struct {
 	first  [12]string // what the first one fixed (Config.fixed)
 	warned [12]string // what a change was last warned of
 
+	lastTurn map[string]string // what each task was last found to be at, for the goals' notices
+
 	turns        turns
 	held, paused bool // this round, for the usage: no agent starts; or no developer does
 
@@ -271,6 +273,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		if busy {
 			if err == nil {
 				d.tellLongRun(ctx, t)
+				d.foundAt(t.Name, "its developer works on it now")
 			}
 			if t.Name != extra {
 				running++
@@ -367,6 +370,11 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	if err != nil {
 		errs = append(errs, fmt.Errorf("planner: %w", err))
 	}
+	if tasks, err := d.Store.List(ctx); err != nil {
+		errs = append(errs, err)
+	} else if err := d.checkGoals(ctx, cfg.GoalTasks, tasks); err != nil {
+		errs = append(errs, fmt.Errorf("goals: %w", err))
+	}
 	return errors.Join(errs...)
 }
 
@@ -395,6 +403,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		d.turns.keep(t.Name)
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
+	d.foundAt(t.Name, fmt.Sprintf("it is the turn of %s (%s)", m, why))
 	// A developer that ended to wait is woken at its time, or earlier by
 	// news; until then its turn is not the developer's for what the wait
 	// itself leaves (waiting).
@@ -408,6 +417,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		}
 		var wake, skip bool
 		if m, why, wake, timedOut, skip = d.waiting(tm, s, m, why); skip {
+			d.foundAt(t.Name, fmt.Sprintf("its developer waits until %s for %s", tm.Due.Format(time.RFC3339), WaitReason(tm)))
 			d.Log.Debug("the developer waits", "task", t.Name, "until", tm.Due, "reason", WaitReason(tm))
 			return false, nil
 		} else if wake {
@@ -586,6 +596,14 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// Recorded also when cage is stopping: the developer runs, and a stop of
 	// it is recorded after this.
 	return true, d.Store.RecordWake(context.WithoutCancel(ctx), t.Name, seen, counted)
+}
+
+// foundAt keeps what this round found a started task to be at.
+func (d *Dispatcher) foundAt(task, at string) {
+	if d.lastTurn == nil {
+		d.lastTurn = map[string]string{}
+	}
+	d.lastTurn[task] = at
 }
 
 // countCI keeps since when a task whose developer ended as ready waits for

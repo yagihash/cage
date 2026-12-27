@@ -24,7 +24,7 @@ const completeCommand = "__complete"
 var subcommands = map[string][]string{
 	"agent":   {"run", "clean", "check"},
 	"task":    {"add", "list", "show", "cancel", "move", "depend", "revise", "retry", "extra"},
-	"goal":    {"add", "list", "planned", "assign", "end"},
+	"goal":    {"add", "list", "show", "planned", "assign", "decide", "end"},
 	"key":     {"create", "show"},
 	"token":   {"id", "mint"},
 	"jwks":    {"export"},

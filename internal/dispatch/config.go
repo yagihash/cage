@@ -33,11 +33,12 @@ const DefaultDevelopers = 2
 //	interval: 60s              # optional; the time between rounds
 //	events: true               # optional; run a round at once when GitHub tells a task's pull request changed (set at start)
 //	usage: {five_hour: 95, seven_day: 98}   # optional; the percent of a window at which every agent is held
+//	goal_tasks: {limit: 20, step: 10}       # optional; tell the operator of a goal with more tasks than that, and each step more
 //	ci: {check: ci-ok, app: github-actions} # optional; the CI check and its App, as in gate.yaml
 //	ci_workflow: .github/workflows/ci.yml   # optional; the workflow that makes the CI check, gate.ci_workflow
 //
 // The file is read again each round. Of what it says, developers,
-// interval and usage take effect at once; the rest (reviewer, user and
+// interval, usage and goal_tasks take effect at once; the rest (reviewer, user and
 // the CI's too) is what the dispatcher started with, and a change of it is
 // logged and takes effect after a restart.
 type Config struct {
@@ -72,6 +73,8 @@ type Config struct {
 	// which the agents are held. A window it
 	// leaves out takes quota.DefaultLimits.
 	Usage quota.Limits `yaml:"usage,omitempty"`
+	// GoalTasks is when the operator is told that a goal has many tasks.
+	GoalTasks GoalTasks `yaml:"goal_tasks,omitempty"`
 	// Planner is the planner's agent.yaml, PlannerPrompt its instructions
 	// and Goals the goals.md it plans for.
 	// The three go together; with none, there is no planner. They are what
@@ -147,6 +150,9 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, fmt.Errorf("interval %q must be a duration of 5s or more", c.Interval))
 	}
 	if err := c.Usage.Check(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.GoalTasks.Check(); err != nil {
 		errs = append(errs, err)
 	}
 	if c.Developers != nil && *c.Developers < 0 {

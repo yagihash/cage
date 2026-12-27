@@ -13,7 +13,7 @@ func TestUpgradeFromForm18MakesTheTimers(t *testing.T) {
 	s, st, claims := open(t)
 	d, _ := s.Add(ctx, "a", "")
 	for _, q := range []string{
-		"DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes", "ALTER TABLE gate_pulls DROP COLUMN base_moved", "ALTER TABLE gate_pulls DROP COLUMN base",
+		"DROP TABLE goal_decisions", "DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes", "ALTER TABLE gate_pulls DROP COLUMN base_moved", "ALTER TABLE gate_pulls DROP COLUMN base",
 		"DROP TABLE timers", "PRAGMA user_version = 18",
 	} {
 		if _, err := s.db.Exec(q); err != nil {
