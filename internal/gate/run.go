@@ -39,6 +39,11 @@ type Runner struct {
 	// that waits for the user (Gate.WaitsForUser), at every round it does:
 	// it writes the notice once per head. Nil tells nothing.
 	Notify func(ctx context.Context, repo string, pr PullRequest, d Decision)
+	// Released is told, once or more, of tagpr's release pull request that
+	// merged. One that it returns an error for is told again next round. Nil
+	// tells nothing, and so does a gate without Records: they are how it
+	// knows which pull requests were open, also before it started.
+	Released func(ctx context.Context, repo string, m Merged) error
 	// Events, when set, runs a round as soon as GitHub tells that an open
 	// pull request of EventsRepo changed, besides the interval's. The runner
 	// asks for those of the repository itself: anyone may open one from
@@ -150,6 +155,8 @@ type Records interface {
 	// changed, and records nothing: pending says that a +1 waits for a round
 	// that does.
 	GateLook(ctx context.Context, repo string, n int, head, base string, plusOnes []int64) (stands, pending bool, moved int, err error)
+	// GateSeen are repo's pull requests that have a record of GateSee.
+	GateSeen(ctx context.Context, repo string) ([]int, error)
 	// GateForget drops the records of repo's pull requests not in open.
 	GateForget(ctx context.Context, repo string, open []int) error
 	// GateForgetRepos drops the records of the repositories not in keep.
@@ -249,7 +256,17 @@ func (r *Runner) round(ctx context.Context, interval bool) error {
 			errs = append(errs, err)
 		}
 		if round > 0 {
-			if err := r.Records.GateForget(ctx, repo, pulls); err != nil {
+			seen, err := r.Records.GateSeen(ctx, repo)
+			if err != nil {
+				// Which ones ended is not known: none is forgotten.
+				errs = append(errs, fmt.Errorf("%s: the gate's records: %w", repo, err))
+				continue
+			}
+			keep, err := r.released(ctx, repo, seen, pulls)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: the pull requests that ended: %w", repo, err))
+			}
+			if err := r.Records.GateForget(ctx, repo, append(keep, pulls...)); err != nil {
 				r.Log.Warn("cannot forget the records of closed pull requests", "repo", repo, "err", err)
 			}
 		}
@@ -260,6 +277,33 @@ func (r *Runner) round(ctx context.Context, interval bool) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// released tells of the release pull request among those of repo that were
+// open (seen) and no longer are. It returns the ones it could not see to, whose
+// records are kept so that the next round does: the notice of a release
+// comes even when it merged while cage was down.
+func (r *Runner) released(ctx context.Context, repo string, seen, open []int) (again []int, err error) {
+	if r.Released == nil {
+		return nil, nil
+	}
+	var errs []error
+	for _, n := range seen {
+		if slices.Contains(open, n) {
+			continue
+		}
+		state, m, err := r.GitHub.ended(ctx, repo, n)
+		if err == nil && state == StateMerged && m.Release {
+			err = r.Released(ctx, repo, m)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("#%d: %w", n, err))
+		}
+		if err != nil || state == StateOpen { // opened again since the list was read
+			again = append(again, n)
+		}
+	}
+	return again, errors.Join(errs...)
 }
 
 func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, round int64) error {

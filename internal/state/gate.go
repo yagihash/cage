@@ -245,6 +245,25 @@ func (s *Store) GatePasses(ctx context.Context, repo string) (map[int][]string, 
 	return out, rows.Err()
 }
 
+// GateSeen returns the numbers of repo's pull requests the gate has a record
+// of (GateSee): those that were open at its last round.
+func (s *Store) GateSeen(ctx context.Context, repo string) ([]int, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT number FROM gate_pulls WHERE repo = ? ORDER BY number", strings.ToLower(repo))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 // GateForget removes the gate's records of the pull requests of repo that
 // are not in open: closed or merged ones no longer need them.
 func (s *Store) GateForget(ctx context.Context, repo string, open []int) error {
