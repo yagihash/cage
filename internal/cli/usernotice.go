@@ -121,12 +121,13 @@ func (u *userReviews) gate(_ context.Context, repo string, pr gate.PullRequest, 
 }
 
 // released is the gate's Released: the release pull request merged, told
-// once. cage does not watch what the merge starts.
-func (u *userReviews) released(_ context.Context, repo string, m gate.Merged) error {
-	pr := fmt.Sprintf("%s#%d", repo, m.Number)
+// once. cage does not watch what the merge starts. The title is left out: it
+// is text from GitHub, and the operator acts on what a notice says.
+func (u *userReviews) released(_ context.Context, repo string, n int) error {
+	pr := fmt.Sprintf("%s#%d", repo, n)
 	wrote, err := notice.WriteOnce(u.path, u.now, notice.Notice{
 		Task: pr, Kind: notice.ReleaseMerged,
-		Text: fmt.Sprintf("https://github.com/%s/pull/%d (%s): the release pull request merged; cage does not see whether the release is published", repo, m.Number, m.Title),
+		Text: fmt.Sprintf("https://github.com/%s/pull/%d: the release pull request merged; cage does not see whether the release is published", repo, n),
 		Key:  fmt.Sprintf("%s %s", notice.ReleaseMerged, strings.ToLower(pr)),
 	})
 	if err != nil {

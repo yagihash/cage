@@ -204,12 +204,12 @@ func TestUserReviewNoticeOfTheReleaseIsOnce(t *testing.T) {
 func TestReleaseMergedNotice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), notice.File)
 	for range 2 {
-		if err := testUserReviews(path).released(context.Background(), "O/r", gate.Merged{Number: 7, Title: "Release for v1.2.3", Release: true}); err != nil {
+		if err := testUserReviews(path).released(context.Background(), "O/r", 7); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ns := readNotices(t, path)
-	if len(ns) != 1 || ns[0].Kind != notice.ReleaseMerged || ns[0].Task != "O/r#7" || !strings.Contains(ns[0].Text, "https://github.com/O/r/pull/7 (Release for v1.2.3)") {
+	if len(ns) != 1 || ns[0].Kind != notice.ReleaseMerged || ns[0].Task != "O/r#7" || !strings.Contains(ns[0].Text, "https://github.com/O/r/pull/7: the release") {
 		t.Errorf("notices %+v", ns)
 	}
 }

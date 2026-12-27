@@ -13,10 +13,10 @@ import (
 
 // Of the pull requests that were open at an earlier round and are not now,
 // the release that merged is told of, and only that. One that could not be
-// read or told of, or is open after all, is kept for the next round.
+// read (but for one that is gone) or told of, or is open after all, is kept for the next round.
 func TestTheReleaseThatMergedIsTold(t *testing.T) {
 	pull := func(state string, merged bool, ref, from string) map[string]any {
-		return map[string]any{"state": state, "merged": merged, "title": "Release for v1.2.3", "head": map[string]any{"ref": ref, "repo": map[string]any{"full_name": from}}}
+		return map[string]any{"state": state, "merged": merged, "head": map[string]any{"ref": ref, "repo": map[string]any{"full_name": from}}}
 	}
 	pulls := map[string]any{
 		"1": pull("closed", true, "tagpr-from-v1.2.2", repo),
@@ -31,6 +31,10 @@ func TestTheReleaseThatMergedIsTold(t *testing.T) {
 			return
 		}
 		p, ok := pulls[strings.TrimPrefix(q.URL.Path, "/repos/"+repo+"/pulls/")]
+		if q.URL.Path == "/repos/"+repo+"/pulls/7" { // gone
+			http.Error(w, "{}", http.StatusNotFound)
+			return
+		}
 		if !ok {
 			http.Error(w, "{}", http.StatusBadGateway)
 			return
@@ -39,19 +43,19 @@ func TestTheReleaseThatMergedIsTold(t *testing.T) {
 	}))
 	defer srv.Close()
 	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
-	rec := &fakeRecords{open: []int{1, 2, 3, 4, 5, 6}}
-	var told []Merged
+	rec := &fakeRecords{open: []int{1, 2, 3, 4, 5, 6, 7}}
+	var told []int
 	var fail error
 	r := &Runner{Gate: newGate(t, project), GitHub: g, Repositories: []string{repo}, Log: discard(), Records: rec,
-		Released: func(_ context.Context, _ string, m Merged) error {
-			told = append(told, m)
+		Released: func(_ context.Context, _ string, n int) error {
+			told = append(told, n)
 			return fail
 		}}
-	if err := r.Round(context.Background()); err == nil || !strings.Contains(err.Error(), "#6") {
+	if err := r.Round(context.Background()); err == nil || !strings.Contains(err.Error(), "#6") || strings.Contains(err.Error(), "#7") {
 		t.Errorf("a pull request that cannot be read: %v", err)
 	}
-	if want := (Merged{Number: 1, Title: "Release for v1.2.3", Release: true}); len(told) != 1 || told[0] != want {
-		t.Errorf("told %+v", told)
+	if !slices.Equal(told, []int{1}) {
+		t.Errorf("told %v", told)
 	}
 	if !slices.Equal(rec.forgot, []int{5, 6}) {
 		t.Errorf("kept %v, want 5 and 6", rec.forgot)

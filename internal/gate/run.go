@@ -43,7 +43,7 @@ type Runner struct {
 	// merged. One that it returns an error for is told again next round. Nil
 	// tells nothing, and so does a gate without Records: they are how it
 	// knows which pull requests were open, also before it started.
-	Released func(ctx context.Context, repo string, m Merged) error
+	Released func(ctx context.Context, repo string, n int) error
 	// Events, when set, runs a round as soon as GitHub tells that an open
 	// pull request of EventsRepo changed, besides the interval's. The runner
 	// asks for those of the repository itself: anyone may open one from
@@ -282,7 +282,8 @@ func (r *Runner) round(ctx context.Context, interval bool) error {
 // released tells of the release pull request among those of repo that were
 // open (seen) and no longer are. It returns the ones it could not see to, whose
 // records are kept so that the next round does: the notice of a release
-// comes even when it merged while cage was down.
+// comes even when it merged while cage was down. One that opened and merged
+// between two of the interval's rounds was never recorded, and is not told of.
 func (r *Runner) released(ctx context.Context, repo string, seen, open []int) (again []int, err error) {
 	if r.Released == nil {
 		return nil, nil
@@ -292,9 +293,15 @@ func (r *Runner) released(ctx context.Context, repo string, seen, open []int) (a
 		if slices.Contains(open, n) {
 			continue
 		}
-		state, m, err := r.GitHub.ended(ctx, repo, n)
-		if err == nil && state == StateMerged && m.Release {
-			err = r.Released(ctx, repo, m)
+		state, release, err := r.GitHub.ended(ctx, repo, n)
+		if IsNotFound(err) {
+			// GitHub no longer shows it (its author's account is gone, say),
+			// and will not next round either.
+			r.Log.Info("a pull request is gone", "repo", repo, "pr", n)
+			continue
+		}
+		if err == nil && state == StateMerged && release {
+			err = r.Released(ctx, repo, n)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("#%d: %w", n, err))

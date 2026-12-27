@@ -311,21 +311,14 @@ func (g *GitHub) State(ctx context.Context, repo string, n int) (string, error) 
 	return p.state(), nil
 }
 
-// Merged is a pull request that merged.
-type Merged struct {
-	Number  int
-	Title   string
-	Release bool // tagpr's release pull request (IsRelease)
-}
-
 // ended reads pull request n of repo, which is not among the open ones: its
-// state, and what it is.
-func (g *GitHub) ended(ctx context.Context, repo string, n int) (string, Merged, error) {
+// state, and whether it is tagpr's release pull request (IsRelease).
+func (g *GitHub) ended(ctx context.Context, repo string, n int) (state string, release bool, err error) {
 	p, err := g.pull(ctx, repo, n)
 	if err != nil {
-		return "", Merged{}, err
+		return "", false, err
 	}
-	return p.state(), Merged{Number: n, Title: p.Title, Release: IsRelease(PullRequest{Repo: repo, HeadRepo: p.Head.Repo.FullName, HeadRef: p.Head.Ref})}, nil
+	return p.state(), IsRelease(PullRequest{Repo: repo, HeadRepo: p.Head.Repo.FullName, HeadRef: p.Head.Ref}), nil
 }
 
 // OpenPulls lists the numbers of repo's open pull requests.
