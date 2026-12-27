@@ -122,7 +122,7 @@ name: practice                       # same as the directory's name
 repositories: [<owner>/<repo>]       # exactly one, for now
 claude: ~/.local/bin/claude          # Claude Code itself (see below)
 github: {user: ..., apps: ...}       # as defaults in cages.yaml
-developer: {port: 18201, model: sonnet, parallel: 1}   # parallel: 0 stops new tasks from starting
+developer: {port: 18201, model: sonnet, parallel: 1}   # parallel: 0 stops new tasks from starting (cage task extra NAME runs one beyond it)
                                      # each role may add resources: {qos: background, io: throttle}, compact_window: 200000 and effort: high (see below)
 reviewer:  {port: 18202, model: opus,   parallel: 1}
 allow_read: [~/tools/some-tool]      # optional: more directories or files the agents may read

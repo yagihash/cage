@@ -929,3 +929,39 @@ func TestAgentCleanOfARevisedAndAnUnknownTask(t *testing.T) {
 		t.Errorf("a dry run made the store: %v", err)
 	}
 }
+
+// cage task extra gives the one extra place to a task, says so where the
+// tasks are read, and takes it back.
+func TestTaskExtra(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	out, _, _ := cageTask(t, dir, "", "add", "a")
+	a := strings.TrimSpace(out)
+	out, _, _ = cageTask(t, dir, "", "add", "b")
+	b := strings.TrimSpace(out)
+
+	if out, e, code := cageTask(t, dir, "", "extra", a); code != 0 || !strings.HasPrefix(out, a+"\tin the extra place") {
+		t.Fatalf("extra: %d %q %q", code, out, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "extra", b); code == 0 || !strings.Contains(e, a) || !strings.Contains(e, "--off") {
+		t.Errorf("a second one: %d %q", code, e)
+	}
+	out, _, _ = cageTask(t, dir, "", "list")
+	if !strings.Contains(out, a+"\twaiting (extra)\t") || !strings.Contains(out, b+"\twaiting\t") {
+		t.Errorf("list %q", out)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", a); !strings.Contains(out, "\nextra: ") {
+		t.Errorf("show %q", out)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", a, "--json"); !strings.Contains(out, `"extra": true`) {
+		t.Errorf("show --json %q", out)
+	}
+	if _, _, code := cageTask(t, dir, "", "extra", b, "--off"); code == 0 {
+		t.Error("the place was taken from a task that does not hold it")
+	}
+	if out, e, code := cageTask(t, dir, "", "extra", a, "--off"); code != 0 {
+		t.Errorf("--off: %q %q", out, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "extra", b); code != 0 {
+		t.Errorf("after --off: %q", e)
+	}
+}

@@ -27,7 +27,7 @@ import (
 	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on) | cage task extra NAME [--off] (the task's developer runs beyond developer.parallel, until the task ends or --off; one task at a time)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -173,7 +173,7 @@ func terminator(fs *flag.FlagSet, args []string) (int, []string) {
 func runTask(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	switch sub {
-	case "add", "list", "show", "cancel", "move", "depend", "revise", "retry":
+	case "add", "list", "show", "cancel", "move", "depend", "revise", "retry", "extra":
 	default:
 		// Without a subcommand, only the help is answered.
 		if err := parseAll(newFlagSet(env, "task", "cage task", taskUsage), args); err != nil {
@@ -223,6 +223,10 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	force := new(bool)
 	if sub == "cancel" {
 		force = fs.Bool("force", false, "cancel a task in any state that has not ended: stop its developer, close its open pull requests (its branches stay) and remove its worktree")
+	}
+	off := new(bool)
+	if sub == "extra" {
+		off = fs.Bool("off", false, "take the extra place back from the task: it counts among developer.parallel again")
 	}
 	pos, err := parseMixed(fs, rest)
 	if err != nil {
@@ -381,6 +385,22 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			fmt.Fprintf(env.Stderr, "cage task cancel: %s is cancelled, but its worktree may stay: %v (cage up's next round or cage agent clean removes it)\n", pos[0], err)
 		}
 		fmt.Fprintf(env.Stdout, "%s\tcancelled\n", pos[0])
+	case "extra":
+		// The dispatcher reads it at its next round.
+		if *off {
+			if err := s.TakeExtra(ctx, pos[0]); err != nil {
+				return notATask(ctx, s, pos[0], err)
+			}
+			fmt.Fprintf(env.Stdout, "%s\tno longer in the extra place\n", pos[0])
+			break
+		}
+		if err := s.GiveExtra(ctx, pos[0]); err != nil {
+			if errors.Is(err, state.ErrExtraTaken) {
+				return fmt.Errorf("%w (one task at a time; cage task extra NAME --off takes it back)", err)
+			}
+			return notATask(ctx, s, pos[0], err)
+		}
+		fmt.Fprintf(env.Stdout, "%s\tin the extra place until it ends\n", pos[0])
 	case "retry":
 		// cage review reads it at its next round, and the dispatcher at its.
 		heads, forgot, err := s.Retry(ctx, pos[0])
@@ -420,6 +440,9 @@ func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name strin
 		t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
 	if usagePath != "" {
 		showCompactions(w, errw, usagePath, t.Name)
+	}
+	if t.Extra {
+		fmt.Fprintf(w, "extra: its developer runs beyond developer.parallel until the task ends (cage task extra %s --off takes the place back)\n", t.Name)
 	}
 	showDeps(w, t)
 	for _, n := range slices.Sorted(maps.Keys(t.CIHeads)) {
@@ -571,6 +594,9 @@ func listTasks(ctx context.Context, w, errw io.Writer, s *state.Store, asJSON bo
 		}
 		if t.Blocked() {
 			state += " (blocked)"
+		}
+		if t.Extra {
+			state += " (extra)"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))
 	}

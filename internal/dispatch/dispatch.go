@@ -239,22 +239,29 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// A task whose developer waits for CI counts as one that runs, and
 	// keeps that place for its wake: a short task is not kept waiting for
 	// a free developer each time CI ends.
+	// The task that holds the extra place counts for nothing here either:
+	// its developer runs beyond the setting. Which task that is stays as it
+	// was read here for the whole round.
 	running, procs := 0, 0
+	extra := ""
 	idle, ciHeld := map[string]bool{}, map[string]bool{}
 	for i, t := range tasks {
+		if t.Extra {
+			extra = t.Name
+		}
 		if !started(t.State) {
 			continue
 		}
 		busy, err := d.Busy(t.Name)
 		if err != nil {
 			d.Log.Warn("cannot tell whether a developer runs", "task", t.Name, "err", err)
-			running++ // as if it runs: no more are started on a guess
-			procs++
-			continue
+			busy = true // as if it runs: no more are started on a guess
 		}
 		if busy {
-			running++
-			procs++
+			if t.Name != extra {
+				running++
+				procs++
+			}
 			continue
 		}
 		// Read again now that no developer runs: one that ended since the
@@ -267,13 +274,19 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			}
 		}
 		idle[t.Name] = true
-		if len(t.CIHeads) > 0 {
+		if len(t.CIHeads) > 0 && t.Name != extra {
 			ciHeld[t.Name] = true
 			running++
 		}
 	}
 	slots := cfg.MaxDevelopers() - running
-	d.Log.Debug("round", "tasks", len(tasks), "developers_running", running, "developers_max", cfg.MaxDevelopers())
+	// One developer beyond the setting is the most: while more run than it
+	// allows (the extra place was taken from a task whose developer still
+	// runs, or the setting was lowered), the extra place waits. What this
+	// round starts below keeps within the setting, so this holds for all of
+	// it.
+	extraFree := procs <= cfg.MaxDevelopers()
+	d.Log.Debug("round", "tasks", len(tasks), "developers_running", running, "developers_max", cfg.MaxDevelopers(), "extra", extra)
 
 	// The tasks that have started come first: they are nearer the end.
 	for _, t := range tasks {
@@ -282,8 +295,12 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		}
 		// A task that waits for CI is woken in the place it holds, but
 		// never past the developers that may run: developers: 0 pauses
-		// it too.
-		woke, err := d.one(ctx, t, !held && (slots > 0 || ciHeld[t.Name] && procs < cfg.MaxDevelopers()))
+		// it too. The task in the extra place needs none of theirs.
+		free := slots > 0 || ciHeld[t.Name] && procs < cfg.MaxDevelopers()
+		if t.Name == extra {
+			free = extraFree
+		}
+		woke, err := d.one(ctx, t, !held && free)
 		if err != nil {
 			var limit *gate.RateLimitError
 			if errors.As(err, &limit) {
@@ -291,7 +308,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			}
 			errs = append(errs, fmt.Errorf("%s: %w", t.Name, err))
 		}
-		if woke {
+		if woke && t.Name != extra {
 			procs++
 			if !ciHeld[t.Name] {
 				slots--
@@ -307,12 +324,20 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		if held {
 			break
 		}
-		if slots <= 0 {
+		free := slots > 0
+		if t.Name == extra {
+			free = extraFree
+		}
+		if !free {
 			d.Log.Debug("no free developer", "task", t.Name)
 			continue
 		}
 		if err := d.Actor.Start(ctx, t); err != nil {
 			errs = append(errs, fmt.Errorf("%s: start: %w", t.Name, err))
+			continue
+		}
+		if t.Name == extra {
+			d.Log.Info("started the developer in the extra place", "task", t.Name)
 			continue
 		}
 		slots--

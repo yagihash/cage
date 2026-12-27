@@ -148,6 +148,9 @@ type Task struct {
 	// run --task). A ready head is kept only for the run that ended: one
 	// that started since is still at work.
 	Starts int `json:"starts,omitempty"`
+	// Extra is set on the task that holds the extra place (GiveExtra): its
+	// developer runs beyond the number the setting allows.
+	Extra bool `json:"extra,omitempty"`
 }
 
 // ReadyHeadOf is the ready head of the task's pull request number, whose
@@ -1473,7 +1476,8 @@ func headsOf(s string) (map[int]string, error) {
 	return out, nil
 }
 
-// withDeps fills in the dependencies of the tasks.
+// withDeps fills in the dependencies of the tasks, and which of them holds
+// the extra place.
 func (s *Store) withDeps(ctx context.Context, ts []Task) error {
 	rows, err := s.db.QueryContext(ctx, "SELECT d.task, d.dep, t.state FROM task_deps d JOIN tasks t ON t.name = d.dep ORDER BY d.task, t.rank")
 	if err != nil {
@@ -1497,6 +1501,14 @@ func (s *Store) withDeps(ctx context.Context, ts []Task) error {
 		if d := by[ts[i].Name]; d != nil {
 			ts[i].DependsOn = d
 		}
+	}
+	rows.Close()
+	extra, err := extraOf(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	for i := range ts {
+		ts[i].Extra = extra != "" && ts[i].Name == extra
 	}
 	return nil
 }
