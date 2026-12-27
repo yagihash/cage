@@ -41,6 +41,9 @@ type Notifier interface {
 	// Remind tells the operator of a reminder, once for its key. Unlike
 	// Notify, it says when it could not, so that it is tried again.
 	Remind(ctx context.Context, task, msg, key string) error
+	// NotifyOnce is Notify, unless key was told of already. It reports
+	// whether key has been told of, now or before.
+	NotifyOnce(ctx context.Context, t state.Task, kind notice.Kind, key, msg string) bool
 }
 
 // LogActor only logs what it would do.
@@ -66,6 +69,11 @@ func (n LogNotifier) Notify(_ context.Context, t state.Task, kind notice.Kind, m
 func (n LogNotifier) Remind(_ context.Context, task, msg, _ string) error {
 	n.Log.Info("a reminder of the operator's", "task", task, "msg", msg)
 	return nil
+}
+
+func (n LogNotifier) NotifyOnce(ctx context.Context, t state.Task, kind notice.Kind, _, msg string) bool {
+	n.Notify(ctx, t, kind, msg)
+	return true
 }
 
 // FileNotifier tells the user in the log, and in the notices file, which
@@ -97,4 +105,22 @@ func (n FileNotifier) now() func() time.Time {
 		return n.Now
 	}
 	return time.Now
+}
+
+// NotifyOnce writes the notice under its key, and says it in the log if it
+// is new. One that cannot be written is tried again at the next call.
+func (n FileNotifier) NotifyOnce(_ context.Context, t state.Task, kind notice.Kind, key, msg string) bool {
+	now := time.Now
+	if n.Now != nil {
+		now = n.Now
+	}
+	wrote, err := notice.WriteOnce(n.Path, now, notice.Notice{Task: t.Name, Kind: kind, Text: msg, Key: key})
+	if err != nil {
+		n.Log.Warn("cannot write the notice to its file", "path", n.Path, "err", err)
+		return false
+	}
+	if wrote {
+		n.Log.Info("told the operator", "task", t.Name, "title", t.Title, "kind", string(kind), "msg", msg)
+	}
+	return true
 }
