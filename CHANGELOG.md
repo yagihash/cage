@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.21.0](https://github.com/yagihash/cage/compare/v0.20.3...v0.21.0) - 2026-12-27
+
+### Features
+- feat: name the goals, and say which one each task is for (cage goal) by @yagihash in https://github.com/yagihash/cage/pull/433
+- feat: tell the operator of a task that stays as it is for long (task_stalled) by @yagihash in https://github.com/yagihash/cage/pull/437
+- feat: leave a note for a started task's developer (cage task note) by @yagihash in https://github.com/yagihash/cage/pull/435
+- feat: tell the operator of what the planner asks (planner_ask) by @yagihash in https://github.com/yagihash/cage/pull/439
+- feat: tell the operator of a goal with many tasks, or whose tasks grow (goal_tasks) by @yagihash in https://github.com/yagihash/cage/pull/440
+- feat: tell the operator once, at a time or when a task has ended (cage remind) by @yagihash in https://github.com/yagihash/cage/pull/436
+- feat: tell the operator of a task that waits and does not come to start by @yagihash in https://github.com/yagihash/cage/pull/441
+### Bug Fixes
+- fix: tell of the release pull request's wait once, not at every head by @yagihash in https://github.com/yagihash/cage/pull/434
+
 ## [v0.20.3](https://github.com/yagihash/cage/compare/v0.20.2...v0.20.3) - 2026-12-27
 
 ### Features
