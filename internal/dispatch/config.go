@@ -33,7 +33,7 @@ const DefaultDevelopers = 2
 //	interval: 60s              # optional; the time between rounds
 //	events: true               # optional; run a round at once when GitHub tells a task's pull request changed (set at start)
 //	usage: {five_hour: 95, seven_day: 98}   # optional; the percent of a window at which every agent is held
-//	goal_tasks: {limit: 20, step: 10}       # optional; tell the operator of a goal with more tasks than that, and each step more
+//	goal_tasks: {limit: 15, step: 10}       # optional; tell the operator of a goal with more tasks left than that, and each step more
 //	ci: {check: ci-ok, app: github-actions} # optional; the CI check and its App, as in gate.yaml
 //	ci_workflow: .github/workflows/ci.yml   # optional; the workflow that makes the CI check, gate.ci_workflow
 //

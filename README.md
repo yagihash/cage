@@ -138,7 +138,7 @@ gate:                                # optional (see below)
     - {name: main-ci, command: [scripts/main-ci-ok.sh], every: 10m}
     - {name: regress, command: [make, regress], on_main: true, timeout: 1h}
   user_review: guards                # optional: ask you only for ghmint's policies and the CI workflow (see below)
-goal_tasks: {limit: 20, step: 10}   # optional: tell the operator of a goal with more tasks than that, and each step more (these if omitted; see cage goal)
+goal_tasks: {limit: 15, step: 10}   # optional: tell the operator of a goal with more tasks left than that, and each step more (these if omitted; see cage goal)
 events: false                       # optional: no GitHub event subscriptions; dispatch, the gate and cage review read on the interval alone (on by default; needs gh)
 operator: {approve: true}            # optional: the operator reviews cage's pull requests in your place (see below)
 ```

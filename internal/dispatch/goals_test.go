@@ -102,65 +102,95 @@ func TestAGoalPastTheLimitIsToldOnce(t *testing.T) {
 	told(4, "the limit raised")
 }
 
-// A goal below the limit is told of when more of its tasks were added than
-// ended in a day, once until that is over, and not in its first day.
-func TestAGoalThatGrowsIsToldOnce(t *testing.T) {
+// A goal is told of when it takes half its plan more, however fast its tasks
+// end, again each half more, and anew once it was back near its plan or was
+// planned again.
+func TestAGoalFarPastItsPlanIsTold(t *testing.T) {
 	r, add := goalRig(t)
 	r.cfg.GoalTasks.Limit = 100
-	if err := r.store.PlanGoal(ctx, "G1", 0); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	r.d.Now = func() time.Time { return now }
-	names := add(3, state.FromFollowUp)
-	r.round(t)
-	if len(r.notify.told) != 0 {
-		t.Fatalf("told on its first day: %v", r.notify.what)
+	told := func(want int, when string) {
+		t.Helper()
+		now = now.Add(time.Minute)
+		r.round(t)
+		r.d.told = nil
+		r.round(t)
+		if len(r.notify.told) != want {
+			t.Fatalf("%s: told %d times, want %d: %v", when, len(r.notify.told), want, r.notify.what)
+		}
 	}
-	goals, _ := r.store.Goals(ctx)
-	tasks, _ := r.store.List(ctx)
-	if added, ended := growth("G1", tasks, now); added != 3 || ended != 0 {
-		t.Errorf("growth %d, %d", added, ended)
+	plan := func(n int) {
+		t.Helper()
+		if err := r.store.PlanGoal(ctx, "G1", n); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if added, _ := growth("G1", tasks, now.Add(GrowthWindow+time.Minute)); added != 0 {
-		t.Errorf("%d added a day later", added)
+	add(8, state.FromOther)
+	told(0, "no plan counted")
+	plan(8)
+	told(0, "as planned")
+	first := add(3, state.FromFollowUp)
+	told(0, "less than half more")
+	r.cancel(t, first...)
+	others := add(3, state.FromAnswer)
+	told(0, "three others in place of three")
+	more := add(1, state.FromAnswer)
+	told(1, "half more")
+	if !strings.Contains(r.notify.what[0], "takes 4 tasks more than the 8 it was planned with") {
+		t.Errorf("told %q", r.notify.what[0])
 	}
-	// As if it was planned the day before.
-	now = goals[0].PlannedAt.Add(GrowthWindow)
-	r.round(t)
-	r.round(t)
-	if len(r.notify.told) != 1 || !strings.Contains(r.notify.what[0], "3 were added and 0 ended") {
-		t.Fatalf("told %v", r.notify.what)
+	more = append(more, add(3, state.FromSplit)...)
+	told(1, "less than a half more again")
+	more = append(more, add(1, state.FromSplit)...)
+	told(2, "twice the half")
+	r.cancel(t, more...)
+	told(2, "3 more than planned")
+	r.cancel(t, others[0])
+	told(2, "near the plan")
+	add(2, state.FromOther)
+	told(3, "half more anew")
+	plan(12)
+	told(3, "planned again")
+	add(6, state.FromOther)
+	told(4, "half of the new plan more")
+	add(6, state.FromOther)
+	told(5, "twice")
+	trimmed := add(6, state.FromOther)
+	told(6, "three times")
+	r.cancel(t, trimmed...)
+	r.cancel(t, add(1, state.FromOther)...)
+	told(6, "trimmed")
+	add(6, state.FromOther)
+	told(7, "grown again")
+	// Opened again, it has no plan until one is counted.
+	if err := r.store.EndGoal(ctx, "G1"); err != nil {
+		t.Fatal(err)
 	}
-	r.cancel(t, names...)
-	r.round(t)
-	if gs, _ := r.store.Goals(ctx); gs[0].Told.Growing || gs[0].Told.At.IsZero() {
-		t.Errorf("after it stopped growing: %+v", gs[0].Told)
+	if err := r.store.AddGoal(ctx, "G1"); err != nil {
+		t.Fatal(err)
 	}
+	told(7, "opened again")
 }
 
-// The first tasks of a goal are no growth, however long before them it was
-// made, or opened again; those a day after are.
-func TestBegun(t *testing.T) {
-	at := func(day int) time.Time { return time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC) }
-	tasks := []state.Task{
-		{Label: state.Label{Goal: "G1"}, CreatedAt: at(9)},
-		{Label: state.Label{Goal: "G1"}, CreatedAt: at(5)},
-		{Label: state.Label{Goal: "G2"}, CreatedAt: at(3)},
-	}
+func TestOver(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
-		g    state.Goal
-		want int
+		planned, merged, open, over, step int
 	}{
-		{state.Goal{Name: "G1", CreatedAt: at(1)}, 5},
-		{state.Goal{Name: "G1", CreatedAt: at(1), PlannedAt: at(6)}, 6},
-		{state.Goal{Name: "G1", CreatedAt: at(1), PlannedAt: at(6), ReopenedAt: at(8)}, 9},
-		{state.Goal{Name: "G1", CreatedAt: at(10)}, 10}, // its tasks were assigned
-		{state.Goal{Name: "G3", CreatedAt: at(1)}, 1},
+		{10, 0, 10, 0, 5},
+		{10, 9, 6, 5, 5},
+		{11, 2, 3, -6, 6},
+		{2, 1, 3, 2, 3},
+		{0, 1, 2, 3, 3},
 	} {
-		if got := begun(c.g, tasks); !got.Equal(at(c.want)) {
-			t.Errorf("%+v began at %s, want day %d", c.g, got, c.want)
+		r := GoalReport{Goal: state.Goal{Planned: c.planned, PlannedAt: at}, Merged: c.merged, Open: c.open}
+		if r.Over() != c.over || overStep(c.planned) != c.step {
+			t.Errorf("%+v: over %d, step %d", c, r.Over(), overStep(c.planned))
 		}
+	}
+	if over := (GoalReport{Open: 9}).Over(); over != 0 {
+		t.Errorf("with no plan, over %d", over)
 	}
 }
 
@@ -192,11 +222,17 @@ func TestReportGoal(t *testing.T) {
 	for _, tk := range r.Chain {
 		chain = append(chain, tk.Name)
 	}
+	if r.Joined != 0 {
+		t.Errorf("joined %d", r.Joined)
+	}
+	if r := ReportGoal(state.Goal{Name: "G1", PlannedAt: planned}, tasks); r.Joined != 1 || !strings.Contains(r.Text(func(string) string { return "" }), "1 tasks from before the plan are not in it") {
+		t.Errorf("joined %d: %s", r.Joined, r.Text(func(string) string { return "" }))
+	}
 	if r.Open != 2 || r.Merged != 1 || r.Dropped != 1 || strings.Join(chain, " ") != "first mid end" {
 		t.Errorf("open %d, merged %d, dropped %d, chain %v", r.Open, r.Merged, r.Dropped, chain)
 	}
 	text := r.Text(func(string) string { return "" })
-	for _, want := range []string{"planned with 1 tasks", "2 have not ended", "added since: 3 (follow-up 0, answer 1, split 2, other 0;", "first → mid → end", "it can start, and waits for a free developer"} {
+	for _, want := range []string{"planned with 1 tasks", "and 2 have not ended", "since then 0 merged and 3 were added (follow-up 0, answer 1, split 2, other 0;", "first → mid → end", "it can start, and waits for a free developer"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in %s", want, text)
 		}

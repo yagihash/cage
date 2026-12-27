@@ -20,9 +20,11 @@ type GoalTasks struct {
 	Step  int `yaml:"step,omitempty"`
 }
 
-// The defaults of GoalTasks.
+// The defaults of GoalTasks. The limit is also about how many tasks a goal
+// should take from its start to its end (the cage-ops-usage skill, "Setting a
+// goal").
 const (
-	DefaultGoalLimit = 20
+	DefaultGoalLimit = 15
 	DefaultGoalStep  = 10
 )
 
@@ -44,13 +46,6 @@ func (g GoalTasks) withDefaults() GoalTasks {
 	return g
 }
 
-// A goal grows when, over GrowthWindow, at least GrowthLead more of its
-// tasks were added than ended. A lead of one or two is a task cut in two.
-const (
-	GrowthWindow = 24 * time.Hour
-	GrowthLead   = 3
-)
-
 // GoalReport is how the tasks of a goal stand.
 type GoalReport struct {
 	Goal state.Goal `json:"goal"`
@@ -62,6 +57,12 @@ type GoalReport struct {
 	Added   map[state.Origin]int `json:"added,omitempty"`
 	Merged  int                  `json:"merged"`
 	Dropped int                  `json:"dropped"`
+	// Done is how many of Merged did since the plan was counted.
+	Done int `json:"done"`
+	// Joined is how many tasks from before the plan are the goal's beyond
+	// it, not dropped: they were assigned to it later, or the plan left
+	// them out.
+	Joined int `json:"joined,omitempty"`
 	// Chain is the longest line of tasks, each waiting for the one before,
 	// that ends in a task of the goal: how far the goal is from its end.
 	// Tasks that are not the goal's are in it where the goal waits for them.
@@ -74,13 +75,20 @@ func ReportGoal(g state.Goal, tasks []state.Task) GoalReport {
 	if !g.PlannedAt.IsZero() {
 		r.Added = map[state.Origin]int{}
 	}
+	before := 0 // the plan's own tasks, and those assigned later
 	for _, t := range tasks {
 		if t.Goal != g.Name {
 			continue
 		}
+		if r.Added != nil && !t.CreatedAt.After(g.PlannedAt) && (t.State == state.Merged || !t.State.Ended()) {
+			before++
+		}
 		switch {
 		case t.State == state.Merged:
 			r.Merged++
+			if r.Added != nil && t.UpdatedAt.After(g.PlannedAt) {
+				r.Done++
+			}
 		case t.State.Ended():
 			r.Dropped++
 		default:
@@ -90,9 +98,30 @@ func ReportGoal(g state.Goal, tasks []state.Task) GoalReport {
 			r.Added[t.Origin]++
 		}
 	}
+	if r.Added != nil {
+		r.Joined = max(0, before-g.Planned)
+	}
 	r.Chain = longestChain(g.Name, tasks)
 	return r
 }
+
+// Over is how many more tasks the goal takes than it was planned with: those
+// that merged or have not ended, which is what cage goal planned counts. A
+// task that was dropped makes room for another. It is 0 or less while the
+// goal is within its plan, and 0 when the plan was not counted.
+func (r GoalReport) Over() int {
+	if r.Goal.PlannedAt.IsZero() {
+		return 0
+	}
+	return r.Merged + r.Open - r.Goal.Planned
+}
+
+// overStep is how many tasks more than planned are told of, and again each
+// that many more: half the plan. Below minOver, a goal of a few tasks would
+// be told of for a task cut in two.
+func overStep(planned int) int { return max(minOver, (planned+1)/2) }
+
+const minOver = 3
 
 // longestChain is GoalReport.Chain. Of lines as long as each other, it is
 // the one whose tasks come first in the queue.
@@ -195,8 +224,11 @@ func (r GoalReport) Text(at func(task string) string) string {
 			total += n
 			by = append(by, fmt.Sprintf("not said %d", n))
 		}
-		out = append(out, fmt.Sprintf("planned with %d tasks on %s, %d have not ended now; added since: %d (%s; a split adds tasks, not work)",
-			r.Goal.Planned, r.Goal.PlannedAt.Local().Format(time.DateOnly), r.Open, total, strings.Join(by, ", ")))
+		out = append(out, fmt.Sprintf("planned with %d tasks on %s; since then %d merged and %d were added (%s; a split adds tasks, not work), and %d have not ended",
+			r.Goal.Planned, r.Goal.PlannedAt.Local().Format(time.DateOnly), r.Done, total, strings.Join(by, ", "), r.Open))
+	}
+	if r.Joined > 0 {
+		out = append(out, fmt.Sprintf("%d tasks from before the plan are not in it: they were assigned to the goal later, or the plan left them out", r.Joined))
 	}
 	out = append(out, fmt.Sprintf("of all its tasks %d merged and %d were cancelled or closed", r.Merged, r.Dropped))
 	if len(r.Chain) > 0 {
@@ -211,43 +243,10 @@ func (r GoalReport) Text(at func(task string) string) string {
 	return strings.Join(out, ". ")
 }
 
-// growth is how many of the goal's tasks were added and ended in the
-// GrowthWindow before now.
-func growth(goal string, tasks []state.Task, now time.Time) (added, ended int) {
-	from := now.Add(-GrowthWindow)
-	for _, t := range tasks {
-		if t.Goal != goal {
-			continue
-		}
-		if !t.CreatedAt.Before(from) {
-			added++
-		}
-		if t.State.Ended() && !t.UpdatedAt.Before(from) {
-			ended++
-		}
-	}
-	return added, ended
-}
-
-// begun is when the goal's tasks began to be added: its first tasks are no
-// growth. It is the latest of its plan, its opening (the last one), and the
-// first task added after that opening.
-func begun(g state.Goal, tasks []state.Task) time.Time {
-	opened := g.CreatedAt
-	if g.ReopenedAt.After(opened) {
-		opened = g.ReopenedAt
-	}
-	var first time.Time
-	for _, t := range tasks {
-		if t.Goal == g.Name && !t.CreatedAt.Before(opened) && (first.IsZero() || t.CreatedAt.Before(first)) {
-			first = t.CreatedAt
-		}
-	}
-	return slices.MaxFunc([]time.Time{opened, first, g.PlannedAt}, time.Time.Compare)
-}
-
 // checkGoals tells the operator of the goals whose tasks are past the
-// limit, or grow. It stops nothing: what to do is the operator's to choose
+// limit, or far more than planned: the goal was set too far or too vaguely,
+// or its tasks too large. The plan is compared with counts, not over time: a
+// goal of 10 tasks can be over in hours. It stops nothing: what to do is the operator's to choose
 // (cage goal decide). What was told is kept in the store, so that each is
 // told once.
 func (d *Dispatcher) checkGoals(ctx context.Context, set GoalTasks, tasks []state.Task) error {
@@ -285,18 +284,20 @@ func (d *Dispatcher) checkGoals(ctx context.Context, set GoalTasks, tasks []stat
 			// the limit itself, one task more or less would tell each time.
 			told.Open = 0
 		}
-		began := begun(g, tasks)
-		added, ended := growth(g.Name, tasks, now)
+		over, step := r.Over(), overStep(g.Planned)
 		switch {
-		case now.Sub(began) < GrowthWindow:
-			// Its first tasks are being added: that is no growth.
-		case !g.Told.Growing && added >= ended+GrowthLead:
+		case over >= g.Told.Over+step:
 			// The size's notice of this round says it all already.
-			if told.Open > g.Told.Open || tell("growth", fmt.Sprintf("the goal's tasks grow: %d were added and %d ended in the last %d hours", added, ended, int(GrowthWindow.Hours()))) {
-				told.Growing, told.At = true, now
+			if told.Open > g.Told.Open || tell(fmt.Sprintf("plan %d", g.Told.Over), fmt.Sprintf("the goal takes %d tasks more than the %d it was planned with, so it was set too far or too vaguely, or its tasks too large", over, g.Planned)) {
+				told.Over, told.At = over, now
 			}
-		case g.Told.Growing && added <= ended:
-			told.Growing = false
+		case g.Told.Over > 0 && over <= step/2:
+			// Near the plan: the next time past it is a new one.
+			told.Over = 0
+		case over <= g.Told.Over-step:
+			// Trimmed, but still past the plan: it is told of again from
+			// there, not from where it was at most.
+			told.Over = over - over%step
 		}
 		if told == g.Told {
 			continue
