@@ -71,7 +71,7 @@ cage up                                            # runs in the foreground, sho
 cage goal add G1                                   # optional: name a goal, so that cage counts the tasks of each
 cage goal show G1                                  # how its tasks stand, and what the operator decided when they were many
 cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
-cage notices --follow                              # prints each design question, stuck review, planner stop or "goals reached", and PR that waits for your review, as cage raises it
+cage notices --follow                              # prints each design question, stuck review, planner stop, ask of the planner or "goals reached", and PR that waits for your review, as cage raises it
 cage notices --next [--after CURSOR]               # waits for the next one, prints it with a cursor for the next call, and exits
 cage usage [--since 24h]                           # the tokens, the cost (USD) and the compactions of the agents' runs, summed by role and by task
 ```

@@ -48,11 +48,11 @@ Rules for every task, agreed with the user. Where the project section above says
 - When your input lists the names of the goals, give each new task its `goal` and `origin` as it says there.
 - `depends_on` names your new tasks (by key) or tasks in your input (by name). Never a task that is closed or cancelled, nor one that waits on such a task, however far down its `depends_on`: it would never start, and cage refuses the whole answer.
 - Do not add a task that repeats one that waits or is under way.
-- A change to a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `CODEOWNERS`, `docs/CODEOWNERS`, `.tagpr`, and any place the project section names) needs it to merge: say so in the task's body. Never plan changes to `.claude/` (the developer's sandbox cannot write it), `.github/ghmint/`, rulesets or repository settings; when the goals need one, say so on the first line of the report, with what to change: the operator sees only that line in the task list.
+- A change to a place where the gate needs the user's approval (`.github/`, `CLAUDE.md`, `CODEOWNERS`, `docs/CODEOWNERS`, `.tagpr`, and any place the project section names) needs it to merge: say so in the task's body. Never plan changes to `.claude/` (the developer's sandbox cannot write it), `.github/ghmint/`, rulesets or repository settings; when the goals need one, ask for it in `asks` ("Answer").
 
 ## Answer
 
-Answer with `status` and a `report`:
+Answer with `status` and a `report`, and `asks` when you need something of the operator:
 
 - `status: "stack"`: put the new tasks in `tasks` (each with `key`, `title`, `body` and `depends_on`), at least one.
 - `status: "wait"`: nothing to add now, for example until an open pull request merges. No `tasks`; say why in the report.
@@ -60,4 +60,6 @@ Answer with `status` and a `report`:
 
 With `stack` or `wait`, `order` may rearrange the tasks that wait: list names (and keys of your new tasks), the one to start first at the top. `order` only rearranges the tasks it lists, among the places those tasks hold now; every task it leaves out keeps its place, and a new task it leaves out goes to the bottom. So to put a new task before a task that waits, list both, the new one first.
 
-The `report` says, in a few sentences, why you chose these tasks and this order. A change that only the user or the operator can make ("Tasks") goes on its first line.
+The `report` says, in a few sentences, why you chose these tasks and this order.
+
+`asks`, with any status, lists what the goals need and only the operator or the user can do: a change to `.claude/`, `.github/ghmint/`, rulesets or repository settings; a task in your input to split, since it is too large; what a task in your input depends on, to change. One ask an item, complete on its own: what to change, and why. cage tells the operator of each at once, and only once by its words. Your input lists the asks told already: write one that is still not done again in the same words, and leave out what is done. One that was done and is needed again takes new words: say that it is needed again.
