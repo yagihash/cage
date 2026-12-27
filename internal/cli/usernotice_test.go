@@ -199,3 +199,17 @@ func TestUserReviewNoticeOfTheReleaseIsOnce(t *testing.T) {
 		t.Errorf("after the user's approval: %d notices, want 5", len(ns))
 	}
 }
+
+// The release that merged is told once, by a restarted gate too.
+func TestReleaseMergedNotice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), notice.File)
+	for range 2 {
+		if err := testUserReviews(path).released(context.Background(), "O/r", 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ns := readNotices(t, path)
+	if len(ns) != 1 || ns[0].Kind != notice.ReleaseMerged || ns[0].Task != "O/r#7" || !strings.Contains(ns[0].Text, "https://github.com/O/r/pull/7: the release") {
+		t.Errorf("notices %+v", ns)
+	}
+}

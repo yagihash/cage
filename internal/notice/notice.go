@@ -66,6 +66,8 @@ const (
 	// GoalTasks is a goal with many tasks, or far more than planned. The
 	// notice's task is the goal's name.
 	GoalTasks Kind = "goal_tasks"
+	// ReleaseMerged is tagpr's release pull request that merged.
+	ReleaseMerged Kind = "release_merged"
 )
 
 // Notice is one line of the file.

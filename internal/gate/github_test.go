@@ -544,6 +544,7 @@ type fakeRecords struct {
 	looks   int
 	pending bool
 	forgot  []int
+	open    []int // GateSeen's
 	fail    error
 	// moved is what GateSee says of the base; passes are the commits
 	// GatePassed keeps (repo#n@sha), and passFail what it fails with.
@@ -596,6 +597,8 @@ func (f *fakeRecords) GatePasses(_ context.Context, repo string) (map[int][]stri
 	}
 	return out, nil
 }
+
+func (f *fakeRecords) GateSeen(context.Context, string) ([]int, error) { return f.open, nil }
 
 func (f *fakeRecords) GateForget(_ context.Context, _ string, open []int) error {
 	f.forgot = open

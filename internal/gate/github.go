@@ -311,6 +311,16 @@ func (g *GitHub) State(ctx context.Context, repo string, n int) (string, error) 
 	return p.state(), nil
 }
 
+// ended reads pull request n of repo, which is not among the open ones: its
+// state, and whether it is tagpr's release pull request (IsRelease).
+func (g *GitHub) ended(ctx context.Context, repo string, n int) (state string, release bool, err error) {
+	p, err := g.pull(ctx, repo, n)
+	if err != nil {
+		return "", false, err
+	}
+	return p.state(), IsRelease(PullRequest{Repo: repo, HeadRepo: p.Head.Repo.FullName, HeadRef: p.Head.Ref}), nil
+}
+
 // OpenPulls lists the numbers of repo's open pull requests.
 func (g *GitHub) OpenPulls(ctx context.Context, repo string) ([]int, error) {
 	pulls, err := list[ghPull](ctx, g, repo, "/repos/"+repo+"/pulls?state=open")

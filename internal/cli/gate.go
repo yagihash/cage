@@ -102,7 +102,8 @@ func runGate(ctx context.Context, env Env, args []string) error {
 			}
 			defer st.Close()
 			r.Records = st
-			r.Notify = newUserReviews(ac, cfg.User, r.Log).gate
+			users := newUserReviews(ac, cfg.User, r.Log)
+			r.Notify, r.Released = users.gate, users.released
 			if len(cfg.Stops) > 0 {
 				// What a gate stopped hard (no deferred removal) left behind.
 				if err := agent.RemoveAll(stopCheckouts(ac)); err != nil {

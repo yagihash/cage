@@ -120,6 +120,25 @@ func (u *userReviews) gate(_ context.Context, repo string, pr gate.PullRequest, 
 	u.notifyOnce(repo, pr.HeadRepo, pr.HeadRef, pr.Number, pr.HeadSHA, once, askApproval, why)
 }
 
+// released is the gate's Released: the release pull request merged, told
+// once. cage does not watch what the merge starts. The title is left out: it
+// is text from GitHub, and the operator acts on what a notice says.
+func (u *userReviews) released(_ context.Context, repo string, n int) error {
+	pr := fmt.Sprintf("%s#%d", repo, n)
+	wrote, err := notice.WriteOnce(u.path, u.now, notice.Notice{
+		Task: pr, Kind: notice.ReleaseMerged,
+		Text: fmt.Sprintf("https://github.com/%s/pull/%d: the release pull request merged; cage does not see whether the release is published", repo, n),
+		Key:  fmt.Sprintf("%s %s", notice.ReleaseMerged, strings.ToLower(pr)),
+	})
+	if err != nil {
+		return fmt.Errorf("write the notice of the release: %w", err)
+	}
+	if wrote {
+		u.log.Info("told the operator that the release pull request merged", "pr", pr)
+	}
+	return nil
+}
+
 func shortSHA(sha string) string {
 	if len(sha) > 12 {
 		return sha[:12]

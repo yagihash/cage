@@ -178,8 +178,14 @@ func TestGateForget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if got, err := s.GateSeen(ctx, "O/R"); err != nil || len(got) != 2 || got[0] != 7 || got[1] != 8 {
+		t.Errorf("seen %v, %v", got, err)
+	}
 	if err := s.GateForget(ctx, "O/R", []int{8}); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.GateSeen(ctx, "o/r"); err != nil || len(got) != 1 || got[0] != 8 {
+		t.Errorf("seen after %v, %v", got, err)
 	}
 	var n int
 	s.db.QueryRow("SELECT count(*) FROM gate_pulls").Scan(&n)
