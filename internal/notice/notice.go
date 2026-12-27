@@ -1,8 +1,8 @@
 // Package notice is the file where cage puts what the user (the operator)
 // has to be told: a design question, a review that gave up, a planner that
 // says the goals are reached or is stopped (cage dispatch), a pull request
-// that waits for the user's review (cage gate and cage review). The operator reads
-// it with cage notices, and with --next or --follow gets each new one at once, where
+// that waits for the user's review (cage gate and cage review), a reminder
+// the operator set (cage remind). The operator reads it with cage notices, and with --next or --follow gets each new one at once, where
 // the log is only read at a fixed interval.
 //
 // The file is JSON lines, appended to by several processes (or, under cage
@@ -52,6 +52,9 @@ const (
 	// TaskBlocked is a task that waits on one that ended without being
 	// merged: it does not start until the user changes what it waits on.
 	TaskBlocked Kind = "task_blocked"
+	// Reminder is what the operator asked to be told at a time, or when a
+	// task has ended (cage remind).
+	Reminder Kind = "reminder"
 )
 
 // Notice is one line of the file.

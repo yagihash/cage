@@ -51,6 +51,12 @@ func (n *fakeNotifier) Notify(_ context.Context, t state.Task, _ notice.Kind, wh
 	n.what = append(n.what, what)
 }
 
+func (n *fakeNotifier) Remind(_ context.Context, task, what, _ string) error {
+	n.told = append(n.told, task)
+	n.what = append(n.what, what)
+	return nil
+}
+
 // reasonOf is a fake cause of the developer's turn, which the test sets:
 // while it is on for a task, the task is the developer's turn, on its head.
 // While none is on, the task is CI's turn.

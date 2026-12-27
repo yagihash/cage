@@ -31,6 +31,7 @@ var subcommands = map[string][]string{
 	"skill":   {"check"},
 	"review":  {"follow-ups", "retry", "list"},
 	"pr":      {"approve", "request-changes"},
+	"remind":  {"add", "list", "drop"},
 
 	"completion": {"bash", "zsh", "fish"},
 }
@@ -46,7 +47,7 @@ var (
 	}
 	taskNameFlags = map[string]func(state.State) bool{
 		"--before": notEnded, "--after": notEnded, "--on": notEnded, "--depends-on": notEnded,
-		"--remove": anyState, "--task": anyState,
+		"--when-ended": notEnded, "--remove": anyState, "--task": anyState,
 	}
 	taskNameArgs = map[string]func(state.State) bool{
 		"show": anyState, "cancel": notEnded, "move": notEnded, "depend": notEnded, "revise": notEnded, "extra": notEnded,
@@ -207,7 +208,7 @@ func valuesOf(ctx context.Context, env Env, prev []string) (words []string, file
 		return flagWords[at.flag], false
 	case cmd == "agent run" && at.flag == "--review":
 		return reviews(ctx, env, at.config, func(r state.PullReview) string { return r.Name }), false
-	case taskNameFlags[at.flag] != nil && (prev[0] == "task" || prev[0] == "agent"):
+	case taskNameFlags[at.flag] != nil && (prev[0] == "task" || prev[0] == "agent" || prev[0] == "remind"):
 		names := taskNames(ctx, env, at.config, taskNameFlags[at.flag])
 		if cmd == "agent run" {
 			names = append(names, agent.TaskNew)

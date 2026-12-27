@@ -70,6 +70,7 @@ cage task add "Write the README" --body task.md   # queue a task; see --help for
 cage up                                            # runs in the foreground, showing the screen on a terminal; Ctrl-C stops it
 cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
 cage notices --follow                              # prints each design question, stuck review, planner stop or "goals reached", and PR that waits for your review, as cage raises it
+cage remind add TEXT --when-ended TASK             # has cage tell TEXT, once, in cage notices when the task has ended; --at TIME (a date, a time, 3h, 2d) at a time; list and drop
 cage notices --next [--after CURSOR]               # waits for the next one, prints it with a cursor for the next call, and exits
 cage usage [--since 24h]                           # the tokens, the cost (USD) and the compactions of the agents' runs, summed by role and by task
 ```
