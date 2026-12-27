@@ -23,7 +23,7 @@ type fakePlanner struct {
 	during func() // what happens while it runs
 }
 
-func (p *fakePlanner) Plan(context.Context, string, []state.Task) (string, state.Plan, string, error) {
+func (p *fakePlanner) Plan(context.Context, string, []string, []state.Task) (string, state.Plan, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs++
@@ -164,5 +164,29 @@ func TestAPlannerThatCannotRunIsNotCounted(t *testing.T) {
 	st, _ := r.store.PlannerState(ctx)
 	if p.count() != 1 || st.Failures != 0 || len(r.notify.told) != 0 {
 		t.Errorf("%d runs, state %+v, told %v", p.count(), st, r.notify.told)
+	}
+}
+
+// An answer that does not fit the goals because they changed while the
+// planner ran is not the planner's failure.
+func TestGoalsThatChangeDuringTheRunAreNoFailure(t *testing.T) {
+	p := &fakePlanner{answer: state.PlanStack, plan: state.Plan{Tasks: []state.PlanTask{{Key: "x", Title: "x"}}}}
+	r, _ := planRig(t, p)
+	r.d.plan(ctx, "g", "h", "s", nil, nil)
+	if st, _ := r.store.PlannerState(ctx); st.Failures != 0 || st.Answer == "" {
+		t.Fatalf("without goals: %+v", st)
+	}
+	p.during = func() {
+		if err := r.store.AddGoal(ctx, "G1"); err != nil {
+			t.Error(err)
+		}
+	}
+	r.d.plan(ctx, "g", "h", "s", nil, nil)
+	if st, _ := r.store.PlannerState(ctx); st.Failures != 0 {
+		t.Errorf("counted as a failure: %+v", st)
+	}
+	r.d.plan(ctx, "g", "h", "s", nil, nil) // the goal was there from the start
+	if st, _ := r.store.PlannerState(ctx); st.Failures != 1 {
+		t.Errorf("a plan with no goal: %+v", st)
 	}
 }
