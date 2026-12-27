@@ -52,6 +52,9 @@ const (
 	// TaskBlocked is a task that waits on one that ended without being
 	// merged: it does not start until the user changes what it waits on.
 	TaskBlocked Kind = "task_blocked"
+	// TaskStalled is a task that has stayed as it is for long: its
+	// developer runs on, or nobody has brought it on.
+	TaskStalled Kind = "task_stalled"
 )
 
 // Notice is one line of the file.
@@ -63,6 +66,11 @@ type Notice struct {
 	// Key, when set, names what the notice is about (a pull request's
 	// head), for WriteOnce: a notice with the same key is written once.
 	Key string `json:"key,omitempty"`
+}
+
+// HeadKey ends the Key of a notice about the head of a pull request.
+func HeadKey(repo string, n int, head string) string {
+	return fmt.Sprintf(" %s#%d@%s", strings.ToLower(repo), n, head)
 }
 
 // Line is the notice as one line, for a person or a background command to read: the
