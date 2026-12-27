@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.22.0](https://github.com/yagihash/cage/compare/v0.21.1...v0.22.0) - 2026-12-27
+
+### Features
+- docs: set a goal that about 10 to 15 tasks reach by @yagihash in https://github.com/yagihash/cage/pull/445
+- feat: tell the operator when a goal takes far more tasks than planned by @yagihash in https://github.com/yagihash/cage/pull/444
+- feat: tell the operator when tagpr's release pull request merged by @yagihash in https://github.com/yagihash/cage/pull/447
+
 ## [v0.21.1](https://github.com/yagihash/cage/compare/v0.21.0...v0.21.1) - 2026-12-27
 
 ### Features
