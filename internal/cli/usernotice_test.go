@@ -18,7 +18,7 @@ import (
 const noticeHead = "0123456789abcdef0123456789abcdef01234567"
 
 func testUserReviews(path string) *userReviews {
-	return &userReviews{path: path, repo: "o/r", now: time.Now, log: slog.New(slog.NewTextHandler(io.Discard, nil)), done: map[string]bool{}}
+	return &userReviews{path: path, repo: "o/r", user: "alice", now: time.Now, log: slog.New(slog.NewTextHandler(io.Discard, nil)), done: map[string]bool{}}
 }
 
 func readNotices(t *testing.T, path string) []notice.Notice {
@@ -159,5 +159,43 @@ func TestEachReadingsHandOverIsTold(t *testing.T) {
 	}
 	if ns := readNotices(t, path); len(ns) != 3 {
 		t.Errorf("notices = %v; want 3, one for each reading", ns)
+	}
+}
+
+// The release pull request waits for the user at every head, and each merge
+// moves the head: that it waits is told once. A fork's branch of the same
+// name is no release. Once the user approved a head, the next head that
+// waits is told again: the approval went with the old one.
+func TestUserReviewNoticeOfTheReleaseIsOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), notice.File)
+	d := gate.Decision{NeedsUser: true, Missing: []string{"the user has not approved the head commit"}}
+	pr := gate.PullRequest{Repo: "o/r", Number: 9, HeadRef: "tagpr-from-v1.2.3", HeadRepo: "o/r"}
+	for _, c := range []struct {
+		number   int
+		headRepo string
+		want     int
+	}{{9, "o/r", 1}, {10, "o/r", 2}, {11, "fork/r", 4}} {
+		pr.Number, pr.HeadRepo = c.number, c.headRepo
+		for _, h := range []string{"a", "b"} {
+			pr.HeadSHA = strings.Repeat(h, 40)
+			testUserReviews(path).gate(context.Background(), "o/r", pr, d)
+		}
+		if ns := readNotices(t, path); len(ns) != c.want {
+			t.Errorf("#%d of %s: %d notices, want %d", c.number, c.headRepo, len(ns), c.want)
+		}
+	}
+	pr.Number, pr.HeadRepo = 9, "o/r"
+	pr.Reviews = []gate.Review{{Login: "bob", State: "APPROVED", ID: 5}, {Login: "Alice", State: "COMMENTED", ID: 6}}
+	testUserReviews(path).gate(context.Background(), "o/r", pr, d)
+	if ns := readNotices(t, path); len(ns) != 4 {
+		t.Errorf("after another's approval and a comment: %d notices, want 4", len(ns))
+	}
+	pr.Reviews = append(pr.Reviews, gate.Review{Login: "Alice", State: "DISMISSED", ID: 7})
+	for _, h := range []string{"c", "d"} {
+		pr.HeadSHA = strings.Repeat(h, 40)
+		testUserReviews(path).gate(context.Background(), "o/r", pr, d)
+	}
+	if ns := readNotices(t, path); len(ns) != 5 {
+		t.Errorf("after the user's approval: %d notices, want 5", len(ns))
 	}
 }
