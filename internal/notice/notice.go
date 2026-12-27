@@ -50,10 +50,11 @@ const (
 	// approve its head.
 	UserReview Kind = "user_review"
 	// TaskBlocked is a task that waits on one that ended without being
-	// merged: it does not start until the user changes what it waits on.
+	// merged, a cancelled one too: it does not start until the user changes what it waits on.
 	TaskBlocked Kind = "task_blocked"
 	// TaskStalled is a task that has stayed as it is for long: its
-	// developer runs on, or nobody has brought it on.
+	// developer runs on, nobody has brought it on, or it could start and
+	// others of its goal wait behind it.
 	TaskStalled Kind = "task_stalled"
 	// GoalTasks is a goal with many tasks, or whose tasks grow. The
 	// notice's task is the goal's name.

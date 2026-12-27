@@ -332,6 +332,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			}
 		}
 	}
+	if err := d.tellNotStarting(ctx, tasks); err != nil {
+		errs = append(errs, fmt.Errorf("the tasks that do not start: %w", err))
+	}
 	d.turns.end()
 	// The tasks that wait and may start, in the order of the queue.
 	startable, err := d.Store.Startable(ctx)
@@ -798,8 +801,8 @@ func (d *Dispatcher) move(ctx context.Context, t state.Task, to state.State) {
 
 // tellBlocked tells the user of the tasks that wait on t, which ended
 // without being merged: they do not start, and nothing else says so. It is
-// told once, as the task ends; a task the user cancelled is the user's own
-// doing, and cage task says what waits on it there.
+// told once, as the task ends; what waits on a cancelled one is told of
+// later (tellNotStarting).
 func (d *Dispatcher) tellBlocked(ctx context.Context, t state.Task) {
 	tasks, err := d.Store.List(ctx)
 	if err != nil {
