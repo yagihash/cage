@@ -63,7 +63,7 @@ const (
 	// developer runs on, nobody has brought it on, or it could start and
 	// others of its goal wait behind it.
 	TaskStalled Kind = "task_stalled"
-	// GoalTasks is a goal with many tasks, or whose tasks grow. The
+	// GoalTasks is a goal with many tasks, or far more than planned. The
 	// notice's task is the goal's name.
 	GoalTasks Kind = "goal_tasks"
 )

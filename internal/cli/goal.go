@@ -116,6 +116,9 @@ func runGoal(ctx context.Context, env Env, args []string) error {
 			return err
 		}
 		fmt.Fprintf(env.Stdout, "%s\tplanned with %d\n", pos[0], n)
+		if n > dispatch.DefaultGoalLimit {
+			fmt.Fprintf(env.Stderr, "%s takes more than %d tasks: it may be too far. Bring its end nearer, and leave the rest for a later goal; do not make the tasks larger\n", pos[0], dispatch.DefaultGoalLimit)
+		}
 	case "assign":
 		if err := s.LabelTasks(ctx, label, pos[1:]...); err != nil {
 			return err

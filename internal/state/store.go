@@ -462,7 +462,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 22
+const schemaVersion = 23
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form: a cage too old
@@ -948,6 +948,18 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 				"ALTER TABLE goals ADD COLUMN told_at TEXT NOT NULL DEFAULT ''",
 				"ALTER TABLE goals ADD COLUMN reopened_at TEXT NOT NULL DEFAULT ''",
 				goalDecisionsTable,
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+		}
+		if v < 23 {
+			// Form 23 keeps how far past its plan a goal was told to be,
+			// in place of whether it was told to grow in a day.
+			for _, q := range []string{
+				"ALTER TABLE goals ADD COLUMN told_over INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE goals DROP COLUMN told_growing",
 			} {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
