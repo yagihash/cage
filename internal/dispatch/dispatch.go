@@ -531,16 +531,34 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	if len(s.Pulls) > 0 {
 		pull = s.Pulls[0].Pull.Number
 	}
+	// The note is taken now, not read with the task: the operator may have
+	// changed it, or taken it back, while GitHub was read, and one who takes
+	// it back from here on is told that none waits. A wake that fails puts
+	// it back. It decides nothing above: no developer is woken for a note
+	// alone.
+	if d.DryRun {
+		t.Note, err = d.Store.NoteOf(ctx, t.Name)
+	} else if t.Note, err = d.Store.TakeNote(ctx, t.Name); errors.Is(err, state.ErrNoNote) {
+		err = nil
+	}
+	if err != nil {
+		return false, err
+	}
 	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.Developer, d.User)}
 	// The wait is over once the developer is woken: its timer goes before
 	// the developer runs, which may end with a wait of its own at once. A
 	// wake that fails puts it back.
 	if wakeTimer != nil && !d.DryRun {
 		if err := d.Store.DropTimers(ctx, t.Name, KindWake); err != nil {
-			return false, err
+			return false, errors.Join(err, d.Store.PutBackNote(context.WithoutCancel(ctx), t.Name, t.Note))
 		}
 	}
 	if err := d.Actor.Wake(ctx, wake); err != nil {
+		if !d.DryRun {
+			if nerr := d.Store.PutBackNote(context.WithoutCancel(ctx), t.Name, t.Note); nerr != nil {
+				err = errors.Join(err, nerr)
+			}
+		}
 		if wakeTimer != nil && !d.DryRun {
 			if _, serr := d.Store.SetTimer(context.WithoutCancel(ctx), *wakeTimer); serr != nil {
 				err = errors.Join(err, serr)

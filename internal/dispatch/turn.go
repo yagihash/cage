@@ -195,7 +195,8 @@ func TaskTurn(t state.Task, s TaskSnapshot, reviewer, developer, user string) (m
 
 // Goal is the one message that wakes a developer: the goal, in every wake, so that it is
 // not lost to a long session's compaction, and the facts cage read, which
-// are not instructions. why is what made it the developer's turn.
+// are not instructions. The operator's note (t.Note) is given once, in the
+// wake that follows it. why is what made it the developer's turn.
 func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, developer, user string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are woken for task %s: %s.\n\n", t.Name, why)
@@ -215,6 +216,11 @@ func Goal(t state.Task, s TaskSnapshot, why, repo, reviewer, developer, user str
 	b.WriteString("\nFacts:\n")
 	for _, f := range facts {
 		b.WriteString("- " + f + "\n")
+	}
+	if t.Note != "" {
+		// Last, as it is free text of many lines: nothing of cage's follows
+		// that could be read as part of it.
+		b.WriteString("\nA note from the operator, left for you since you were last woken. It corrects or adds to the task: where the two differ, follow the note.\n\n" + strings.TrimRight(t.Note, "\n") + "\n")
 	}
 	return b.String()
 }

@@ -151,7 +151,8 @@ func revisedMessage(t state.Task, withTask bool) string {
 // resumeOrStart is Wake, and the start of a task that started before: it
 // resumes the task's session with msg, or starts a new one.
 func (a *AgentActor) resumeOrStart(ctx context.Context, t state.Task, msg, why string, pull int, head string) error {
-	return a.background(t.Name, func() (string, error) {
+	return a.background(t.Name, func() (path string, err error) {
+		defer func() { a.putBackNote(t, path) }()
 		log := a.Log.With("task", t.Name, "why", why)
 		// Every wake is logged: nothing else says why a developer started.
 		if t.Session != "" {
@@ -186,13 +187,28 @@ func (a *AgentActor) resumeOrStart(ctx context.Context, t state.Task, msg, why s
 		if err != nil {
 			return "", err
 		}
-		path, err := a.exec(t.Name, a.startArgs(session, a.freshMessage(ctx, t, msg)))
+		path, err = a.exec(t.Name, a.startArgs(session, a.freshMessage(ctx, t, msg)))
 		if path == "" {
 			return "", err
 		}
 		a.keepSession(t.Name, path, err)
 		return path, err
 	})
+}
+
+// putBackNote puts the operator's note in the message of t's run back, when
+// claude never read it: the run took the task's lock, which is all Wake waits
+// for, and failed before claude said a word (path, its stream, is empty).
+func (a *AgentActor) putBackNote(t state.Task, path string) {
+	if t.Note == "" {
+		return
+	}
+	if fi, err := os.Stat(path); path != "" && (err != nil || fi.Size() > 0) {
+		return
+	}
+	if err := a.Store.PutBackNote(context.Background(), t.Name, t.Note); err != nil {
+		a.Log.Error("cannot put back the operator's note, which the developer was not given", "task", t.Name, "err", err)
+	}
 }
 
 func bodyOf(t state.Task) string {

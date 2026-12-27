@@ -164,6 +164,7 @@ func TestCompleteTaskStates(t *testing.T) {
 		{[]string{"task", "add", "x", "--depends-on", ""}, open},
 		{[]string{"task", "depend", open, "--remove", ""}, both},
 		{[]string{"task", "retry", ""}, ""}, // none is in review_stuck
+		{[]string{"task", "note", ""}, ""},  // none has started
 		{[]string{"agent", "clean", "--task", ""}, both},
 		{[]string{"agent", "run", "--task", ""}, both + "\nnew"},
 		{[]string{"agent", "run", "--", ""}, ""},

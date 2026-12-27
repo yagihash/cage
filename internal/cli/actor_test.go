@@ -713,3 +713,30 @@ func testAgentActorPauses(t *testing.T, results string) {
 		t.Errorf("the pause file is left: %v", err)
 	}
 }
+
+// A run that took the lock and failed before claude said anything did not
+// give the operator's note: it waits again. One that claude began did.
+func TestAgentActorPutsBackANoteClaudeDidNotRead(t *testing.T) {
+	for script, want := range map[string]string{
+		"exit 3": "the note",
+		`echo '{"type":"system","subtype":"init"}'; exit 3`: "",
+	} {
+		for _, session := range []string{"", "sess-1"} {
+			r := newActorRig(t, script, true)
+			tk, _ := r.store.Add(ctx0, "t", "")
+			r.store.Start(ctx0, tk.Name)
+			if session != "" {
+				r.store.SetSession(ctx0, tk.Name, session)
+			}
+			tk, _ = r.store.Get(ctx0, tk.Name)
+			tk.Note = "the note" // taken from the store by the dispatcher
+			if err := r.a.Wake(ctx0, wakeOf(tk, "x")); err != nil {
+				t.Fatal(err)
+			}
+			r.a.Wait()
+			if got, err := r.store.NoteOf(ctx0, tk.Name); err != nil || got != want {
+				t.Errorf("%q, session %q: note %q %v, want %q", script, session, got, err, want)
+			}
+		}
+	}
+}
