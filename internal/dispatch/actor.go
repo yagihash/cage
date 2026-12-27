@@ -38,6 +38,9 @@ type Cleaner interface {
 // it is about, for whoever acts on it.
 type Notifier interface {
 	Notify(ctx context.Context, t state.Task, kind notice.Kind, msg string)
+	// NotifyOnce is Notify, unless key was told of already. It reports
+	// whether key has been told of, now or before.
+	NotifyOnce(ctx context.Context, t state.Task, kind notice.Kind, key, msg string) bool
 }
 
 // LogActor only logs what it would do.
@@ -60,6 +63,11 @@ func (n LogNotifier) Notify(_ context.Context, t state.Task, kind notice.Kind, m
 	n.Log.Error("the user is needed", "task", t.Name, "title", t.Title, "kind", string(kind), "msg", msg)
 }
 
+func (n LogNotifier) NotifyOnce(ctx context.Context, t state.Task, kind notice.Kind, _, msg string) bool {
+	n.Notify(ctx, t, kind, msg)
+	return true
+}
+
 // FileNotifier tells the user in the log, and in the notices file, which
 // the operator follows (cage notices --next, in the background) to hear of it at once. A
 // notice that cannot be written is said in the log: the log has it either way.
@@ -78,4 +86,22 @@ func (n FileNotifier) Notify(ctx context.Context, t state.Task, kind notice.Kind
 	if err := notice.Write(n.Path, now, notice.Notice{Task: t.Name, Kind: kind, Text: msg}); err != nil {
 		n.Log.Warn("cannot write the notice to its file", "path", n.Path, "err", err)
 	}
+}
+
+// NotifyOnce writes the notice under its key, and says it in the log if it
+// is new. One that cannot be written is tried again at the next call.
+func (n FileNotifier) NotifyOnce(_ context.Context, t state.Task, kind notice.Kind, key, msg string) bool {
+	now := time.Now
+	if n.Now != nil {
+		now = n.Now
+	}
+	wrote, err := notice.WriteOnce(n.Path, now, notice.Notice{Task: t.Name, Kind: kind, Text: msg, Key: key})
+	if err != nil {
+		n.Log.Warn("cannot write the notice to its file", "path", n.Path, "err", err)
+		return false
+	}
+	if wrote {
+		n.Log.Info("told the operator", "task", t.Name, "title", t.Title, "kind", string(kind), "msg", msg)
+	}
+	return true
 }

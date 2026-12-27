@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -30,7 +32,7 @@ func TestPlanMessage(t *testing.T) {
 			DependsOn: []state.Dependency{{Name: "00002-done-task", State: state.Merged}}},
 		state.Task{Number: 32, Name: "00032-asked-task", Title: "asked", State: state.DesignQuestion, Body: "long body", Question: "which?"},
 	)
-	msg, err := planMessage("Build a todo CLI.", nil, tasks)
+	msg, err := planMessage("Build a todo CLI.", nil, tasks, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,7 @@ func TestPlanMessage(t *testing.T) {
 	for i := 33; i <= 1000; i++ {
 		more = append(more, state.Task{Number: i, Name: fmt.Sprintf("%05d-gone-task", i), Title: "gone", State: state.Closed, UpdatedAt: at})
 	}
-	big, err := planMessage("Build a todo CLI.", nil, more)
+	big, err := planMessage("Build a todo CLI.", nil, more, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +115,11 @@ func TestReadPlan(t *testing.T) {
 // With no tasks yet, the planner is shown empty lists; titles are not
 // escaped for HTML.
 func TestPlanMessageEmptyAndPlain(t *testing.T) {
-	msg, err := planMessage("g", nil, nil)
+	msg, err := planMessage("g", nil, nil, nil)
 	if err != nil || strings.Count(msg, "```json\n[]\n```") != 2 {
 		t.Errorf("no tasks:\n%s (%v)", msg, err)
 	}
-	msg, _ = planMessage("g", nil, []state.Task{{Name: "00001-a", Title: "a < b && c", State: state.Waiting}})
+	msg, _ = planMessage("g", nil, []state.Task{{Name: "00001-a", Title: "a < b && c", State: state.Waiting}}, nil)
 	if !strings.Contains(msg, "a < b && c") {
 		t.Errorf("escaped:\n%s", msg)
 	}
@@ -208,5 +210,58 @@ func TestSelfIsThisBinary(t *testing.T) {
 	}
 	if got, _ := (Env{Cage: "/x/cage"}).self(); got != "/x/cage" {
 		t.Errorf("self = %q", got)
+	}
+}
+
+// The planner is shown what it asked before, in the words the operator was
+// told, so that it can ask again in the same ones: only the latest, and
+// none of the other notices.
+func TestPlanMessageShowsEarlierAsks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), notice.File)
+	if asked, err := toldAsks(path); err != nil || len(asked) != 0 {
+		t.Fatalf("no file: %q, %v", asked, err)
+	}
+	add := func(k notice.Kind, text string) {
+		if err := notice.Write(path, time.Now, notice.Notice{Task: "planner", Kind: k, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(notice.PlannerStopped, "the planner is stopped")
+	for i := range dispatch.ToldAsks + 1 {
+		add(notice.PlannerAsk, fmt.Sprintf("Make 00001-a wait on <%d>.", i))
+	}
+	asked, err := toldAsks(path)
+	if err != nil || len(asked) != dispatch.ToldAsks {
+		t.Fatalf("asked = %q, %v", asked, err)
+	}
+	msg, err := planMessage("g", nil, nil, asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "Make 00001-a wait on <1>.") || strings.Contains(msg, "wait on <0>") || strings.Contains(msg, "is stopped") {
+		t.Errorf("message:\n%s", msg)
+	}
+	if msg, _ := planMessage("g", nil, nil, nil); strings.Contains(msg, "told of already") {
+		t.Errorf("no asks, but a list of them:\n%s", msg)
+	}
+}
+
+// asks may come with every status, and an answer without them, as from a
+// prompt that does not know of them, is as good.
+func TestPlanAnswerAsks(t *testing.T) {
+	for _, s := range []string{`"status":"wait"`, `"status":"reached"`, `"status":"stack","tasks":[{"key":"x","title":"X","body":"b"}]`} {
+		for asks, want := range map[string]int{"": 0, `,"asks":["a","b"]`: 2} {
+			p := filepath.Join(t.TempDir(), "out.json")
+			if err := os.WriteFile(p, []byte(`{"structured_output":{`+s+`,"report":"r"`+asks+`}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a, err := readPlan(p)
+			if err != nil || len(a.Asks) != want {
+				t.Errorf("%s%s: %+v, %v", s, asks, a, err)
+			}
+			if _, err := a.Plan(); err != nil {
+				t.Errorf("%s%s: %v", s, asks, err)
+			}
+		}
 	}
 }

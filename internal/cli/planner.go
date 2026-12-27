@@ -17,6 +17,7 @@ import (
 	"github.com/yagihash/cage/internal/agent"
 	cfgpkg "github.com/yagihash/cage/internal/config"
 	"github.com/yagihash/cage/internal/dispatch"
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
 	agentusage "github.com/yagihash/cage/internal/usage"
 )
@@ -34,6 +35,9 @@ const (
 //
 // Where the project has open goals (names), each task names one of them, or
 // none, and says where it came from.
+//
+// The limits of asks are not in it: an answer beyond them is kept, and its
+// asks are cut (dispatch.MaxAsks, dispatch.MaxAsk).
 func planSchema(names []string) string {
 	label, need := "", ""
 	if len(names) > 0 {
@@ -48,6 +52,7 @@ func planSchema(names []string) string {
 		`"key":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},` +
 		`"depends_on":{"type":"array","maxItems":` + strconv.Itoa(state.MaxPlanDeps) + `,"items":{"type":"string"}}` + label + `},"required":["key","title","body"` + need + `]}},` +
 		`"order":{"type":"array","items":{"type":"string"}},` +
+		`"asks":{"type":"array","items":{"type":"string"}},` +
 		`"report":{"type":"string"}},` +
 		`"required":["status","report"]}`
 }
@@ -63,6 +68,7 @@ type PlanAnswer struct {
 		state.Label
 	} `json:"tasks"`
 	Order  []string `json:"order"`
+	Asks   []string `json:"asks"`
 	Report string   `json:"report"`
 }
 
@@ -109,13 +115,31 @@ type plannerTask struct {
 // the latest first, besides those the others depend on.
 const recentEnded = 20
 
+// toldAsks is the latest asks of the planner (dispatch.ToldAsks) in the
+// notices file at path, oldest first.
+func toldAsks(path string) ([]string, error) {
+	ns, err := notice.Read(path, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	var asks []string
+	for _, n := range ns {
+		if n.Kind == notice.PlannerAsk {
+			asks = append(asks, n.Text)
+		}
+	}
+	return asks[max(0, len(asks)-dispatch.ToldAsks):], nil
+}
+
 // planMessage is what the planner is started with: the goals, and the
 // tasks, which it cannot read from the store itself. It stays about the
 // same size however many tasks have ended: every task that has not ended,
 // without its body; of the tasks that ended, only the latest few and those
 // a task that has not ended depends on, by name, title and state. The rest
 // the planner reads through its proxy (cage task show and cage task list).
-func planMessage(goals string, names []string, tasks []state.Task) (string, error) {
+// asked is what earlier runs asked of the operator: an ask is told once by
+// its words, and a run knows those of the others only from here.
+func planMessage(goals string, names []string, tasks []state.Task, asked []string) (string, error) {
 	open, ended := []plannerTask{}, []plannerTask{}
 	needed := map[string]bool{}
 	for _, t := range tasks {
@@ -142,7 +166,7 @@ func planMessage(goals string, names []string, tasks []state.Task) (string, erro
 			ended = append(ended, plannerTask{Name: t.Name, Title: t.Title, State: string(t.State)})
 		}
 	}
-	list := func(ts []plannerTask) (string, error) {
+	list := func(ts any) (string, error) {
 		var b strings.Builder
 		enc := json.NewEncoder(&b)
 		enc.SetEscapeHTML(false) // titles are read by the planner, not a browser
@@ -158,6 +182,14 @@ func planMessage(goals string, names []string, tasks []state.Task) (string, erro
 	if err != nil {
 		return "", err
 	}
+	askedList := ""
+	if len(asked) > 0 {
+		l, err := list(asked)
+		if err != nil {
+			return "", err
+		}
+		askedList = "\n## Asks the operator was told of already (the latest, done or not)\n\n```json\n" + l + "```\n"
+	}
 	label := ""
 	if len(names) > 0 {
 		label = "For each task you add, say its goal, one of: " + strings.Join(names, ", ") + ", or " + state.GoalNone + " for a task that is for none of them; " +
@@ -169,9 +201,12 @@ func planMessage(goals string, names []string, tasks []state.Task) (string, erro
 		"- stack: the next few tasks (a key of your own for each, which depends_on and order may name), and the new order of the tasks that wait (names, or keys of your new tasks);\n" +
 		"- wait: nothing to add now (say why in the report); you may still give a new order;\n" +
 		"- reached: the goals are reached.\n\n" +
+		fmt.Sprintf("With any of them, put in asks what the goals need and only the operator or the user can do: a change to .claude/, .github/ghmint/, rulesets or repository settings, a task there is that has to be split, or what it depends on changed. "+
+			"One ask an item, complete on its own (what to change, and why), at most %d besides those asked before, each under %d characters. "+
+			"cage tells the operator of an ask at once, and only once by its words: write one that was asked before and is still not done in the same words as then, and leave out what is done. One that was done and is needed again takes new words: say that it is needed again.\n\n", dispatch.NewAsks, dispatch.MaxAsk) +
 		label +
 		"## Goals\n\n" + goals + "\n\n## Tasks that have not ended\n\n```json\n" + openList + "```\n\n" +
-		fmt.Sprintf("## Tasks that ended (the latest %d, and those the tasks above depend on), the latest first\n\n```json\n", recentEnded) + endedList + "```\n", nil
+		fmt.Sprintf("## Tasks that ended (the latest %d, and those the tasks above depend on), the latest first\n\n```json\n", recentEnded) + endedList + "```\n" + askedList, nil
 }
 
 // plannerTimeout bounds one planner's run.
@@ -186,30 +221,37 @@ type cliPlanner struct {
 	base string // the developer's base clone, which the planner clones
 	env  Env
 	logs string
+	// notices is the notices file, where the planner's earlier asks are.
+	notices string
 }
 
-func (p cliPlanner) Plan(ctx context.Context, goals string, names []string, tasks []state.Task) (string, state.Plan, string, error) {
-	msg, err := planMessage(goals, names, tasks)
+func (p cliPlanner) Plan(ctx context.Context, goals string, names []string, tasks []state.Task) (string, state.Plan, string, []string, error) {
+	asked, err := toldAsks(p.notices)
 	if err != nil {
-		return "", state.Plan{}, "", err
+		// Without them an ask may be told twice, which is no reason not to plan.
+		newLogger(p.env.Stderr).With("component", "plan").Warn("cannot read what the planner asked before", "err", err)
+	}
+	msg, err := planMessage(goals, names, tasks, asked)
+	if err != nil {
+		return "", state.Plan{}, "", nil, err
 	}
 	token := func(ctx context.Context) (string, error) { return ghLoginToken(p.env)(ctx, p.cfg.Repository) }
 	self, err := p.env.self()
 	if err != nil {
-		return "", state.Plan{}, "", err
+		return "", state.Plan{}, "", nil, err
 	}
 	a, logPath, err := runPlanner(ctx, self, p.cfg.Planner, p.cfg.Repository, p.base, p.cfg.PlannerPrompt, msg, planSchema(names), p.logs, token, p.env)
 	if err != nil {
 		if logPath != "" {
 			err = fmt.Errorf("%w (output: %s)", err, logPath)
 		}
-		return "", state.Plan{}, "", err
+		return "", state.Plan{}, "", nil, err
 	}
 	plan, err := a.Plan()
 	if err != nil {
 		err = fmt.Errorf("%w: %w", dispatch.ErrNoAnswer, err)
 	}
-	return a.Status, plan, a.Report, err
+	return a.Status, plan, a.Report, a.Asks, err
 }
 
 // runPlanner starts the planner of the agent configuration at config on a

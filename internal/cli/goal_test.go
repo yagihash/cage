@@ -103,7 +103,7 @@ func TestThePlannerSaysTheGoalOfATask(t *testing.T) {
 		if err := json.Unmarshal([]byte(schema), &v); err != nil {
 			t.Fatalf("not JSON: %v\n%s", err, schema)
 		}
-		msg, err := planMessage("g", names, []state.Task{{Name: "00001-a", State: state.Waiting, Label: state.Label{Goal: "G1"}}})
+		msg, err := planMessage("g", names, []state.Task{{Name: "00001-a", State: state.Waiting, Label: state.Label{Goal: "G1"}}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
