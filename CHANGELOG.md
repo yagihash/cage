@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.20.3](https://github.com/yagihash/cage/compare/v0.20.2...v0.20.3) - 2026-12-27
+
+### Features
+- feat: run one task beyond developer.parallel (cage task extra) by @yagihash in https://github.com/yagihash/cage/pull/432
+### Dependencies
+- chore(deps): update songmu/tagpr action to v1.22.1 by @renovate[bot] in https://github.com/yagihash/cage/pull/430
+
 ## [v0.20.2](https://github.com/yagihash/cage/compare/v0.20.1...v0.20.2) - 2026-12-25
 
 ### Features
