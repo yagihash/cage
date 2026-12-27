@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yagihash/cage/internal/events"
 	"github.com/yagihash/cage/internal/gate"
 )
 
@@ -122,6 +123,10 @@ type Watcher struct {
 	// Nil asks nothing.
 	AskUser  func(ctx context.Context, t Target) error
 	Interval time.Duration
+	// Events, when set, runs a round as soon as GitHub tells that a pull
+	// request changed, besides the interval's. It is another part's to say
+	// which pull requests are watched.
+	Events *events.Part
 	// Parallel says how many reviewers may run at once. It is asked at the
 	// start of every round, so a change takes effect without a restart. Nil,
 	// or less than 1, means 1.
@@ -189,10 +194,14 @@ func (w *Watcher) held() bool {
 // reviewers it started (ctx has told them to stop).
 func (w *Watcher) Run(ctx context.Context) error {
 	defer w.Wait()
+	if w.Events != nil {
+		defer w.Events.Close()
+	}
 	t := time.NewTicker(w.Interval)
 	defer t.Stop()
+	interval := true
 	for {
-		err := w.round(ctx)
+		err := w.round(ctx, interval)
 		if err != nil && ctx.Err() == nil {
 			w.Log.Warn("a round failed", "err", err)
 		}
@@ -204,12 +213,12 @@ func (w *Watcher) Run(ctx context.Context) error {
 				return nil
 			case <-time.After(limit.Wait(time.Now())):
 			}
+			interval = true
 			continue
 		}
-		select {
-		case <-ctx.Done():
+		var ok bool
+		if interval, ok = events.Next(ctx, t.C, w.Events); !ok {
 			return nil
-		case <-t.C:
 		}
 	}
 }
@@ -220,15 +229,17 @@ func (w *Watcher) Wait() { w.wg.Wait() }
 // Round is one round, and returns when the reviewers it started have
 // finished (cage review --once).
 func (w *Watcher) Round(ctx context.Context) error {
-	err := w.round(ctx)
+	err := w.round(ctx, true)
 	w.Wait()
 	return err
 }
 
 // round starts the reviewer on the pull requests that wait for it, as many
 // as there is room for, and returns without waiting for them: the next
-// round goes on while they run.
-func (w *Watcher) round(ctx context.Context) error {
+// round goes on while they run. What was tried on a head already is tried
+// again only by a round of the interval: the limits of the tries are of
+// rounds a minute or so apart, and events may bring many in a few seconds.
+func (w *Watcher) round(ctx context.Context, interval bool) error {
 	w.mu.Lock()
 	if w.running == nil {
 		w.running = map[string]bool{}
@@ -303,7 +314,7 @@ func (w *Watcher) round(ctx context.Context) error {
 				continue
 			}
 			if !Waits(pr, w.Reviewer, w.Developer) {
-				w.askUser(ctx, pr, t)
+				w.askUser(ctx, pr, t, interval)
 				continue
 			}
 			progress := ProgressOf(pr, w.Reviewer, w.Developer, w.User)
@@ -329,7 +340,7 @@ func (w *Watcher) round(ctx context.Context) error {
 					continue
 				}
 				w.mu.Lock()
-				done := w.handed[key] >= max
+				done := w.handed[key] >= max || !interval && w.handed[key] > 0
 				if !done {
 					w.handed[key]++
 				}
@@ -374,6 +385,7 @@ func (w *Watcher) round(ctx context.Context) error {
 			w.mu.Lock()
 			skip := w.tried[key] >= max // left without a review
 			busy := w.running[pull]     // one reviewer to a pull request
+			later := !interval && w.tried[key]+w.unstarted[key] > 0
 			w.mu.Unlock()
 			if skip && w.GiveUp != nil {
 				if err := w.GiveUp(ctx, t); err != nil {
@@ -388,7 +400,7 @@ func (w *Watcher) round(ctx context.Context) error {
 				w.mu.Unlock()
 				continue
 			}
-			if skip || busy {
+			if skip || busy || later {
 				continue
 			}
 			// The round waits for a free reviewer, as it waited for the one
@@ -489,7 +501,7 @@ func (w *Watcher) round(ctx context.Context) error {
 // nothing to tell the user. A reviewer that requested changes is the
 // developer's move, so the user is not asked then. The ask is made once per
 // head; a failed one is tried again next round.
-func (w *Watcher) askUser(ctx context.Context, pr gate.PullRequest, t Target) {
+func (w *Watcher) askUser(ctx context.Context, pr gate.PullRequest, t Target, interval bool) {
 	if w.AskUser == nil || w.DryRun || pr.State != gate.StateOpen || pr.Draft || !pr.CIOK || pr.HeadSHA == "" {
 		return
 	}
@@ -515,7 +527,7 @@ func (w *Watcher) askUser(ctx context.Context, pr gate.PullRequest, t Target) {
 		max = 2
 	}
 	w.mu.Lock()
-	done := w.asked[t] >= max
+	done := w.asked[t] >= max || !interval && w.asked[t] > 0
 	if !done {
 		w.asked[t]++
 	}

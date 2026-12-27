@@ -95,7 +95,7 @@ Tell the user, in one list at the end, what is left for them (offer each; do not
 
 - **GitHub Apps**: remove the target repository from the Apps' installations (developer, reviewer, gate, and ghmint's default App if only cage used it for the planner). An App that still serves another project stays installed there. Delete an App only when no project uses it.
 - **An old progress report's issue**: an older cage could write a progress report into a pinned issue, which nothing updates any more. Look for an open issue by the developer App (`gh issue list -R <owner>/<name> --search "author:app/<developer App's slug>"`; its title is `cage progress report: <project>` unless `report.title` in an earlier `cage.yaml` said another); if there is one, unpin it and close it.
-- **Event subscriptions**: dispatch deletes each when its pull request closes, and they end after 24 hours. Check `gh event subscription list` and delete what is left with `gh event subscription delete ID`.
+- **Event subscriptions**: `cage up` deletes each when its pull request closes, and they end after 24 hours. Check `gh event subscription list` and delete what is left with `gh event subscription delete ID`.
 - **Branches**: the `cage/*` branches that closed or merged pull requests left (`gh api repos/<owner>/<name>/branches --paginate -q '.[].name | select(startswith("cage/"))'` lists them).
 - **Runtime data** (with a project, or one that was removed before): `~/.local/share/cage/projects/<project>/` (the store, the logs, the base clone, the worktrees) holds the project's history; delete it by hand when it is no longer wanted. cage never deletes it, and neither do you.
 - **Settings by hand**: any repository setting or ruleset the user manages outside code.

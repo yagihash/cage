@@ -338,3 +338,48 @@ func TestGatePassesAreKeptUntilForgotten(t *testing.T) {
 		t.Error("a pass of no commit was taken")
 	}
 }
+
+// A look goes by what the rounds recorded and records nothing: a head or a
+// +1 it is the first to read is as new to the next round as without it.
+func TestGateLookRecordsNothing(t *testing.T) {
+	s, _ := gateStore(t)
+	var pending bool
+	look := func(head, base string, plusOnes ...int64) (bool, int) {
+		t.Helper()
+		var ok bool
+		var moved int
+		var err error
+		ok, pending, moved, err = s.GateLook(ctx, "o/R", 7, head, base, plusOnes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok, moved
+	}
+	if ok, moved := look("a", "main", 1); ok || moved != 0 {
+		t.Errorf("of nothing recorded: %v, %d", ok, moved)
+	}
+	see(t, s, "a", nil, round(t, s))
+	if ok, _ := look("a", "main", 1); ok || !pending {
+		t.Errorf("a +1 no round has seen: stands %v, pending %v", ok, pending)
+	}
+	if !see(t, s, "a", []int64{1}, round(t, s)) {
+		t.Fatal("the look kept the round from binding the +1")
+	}
+	if ok, _ := look("a", "main", 1, 9); !ok || pending {
+		t.Errorf("a +1 that a round bound: stands %v, pending %v", ok, pending)
+	}
+	if ok, moved := look("a", "dev", 1); ok || moved != 1 {
+		t.Errorf("on another base: %v, %d", ok, moved)
+	}
+	// The case it is for: a push, a look at once, and then a +1 the user
+	// gave to the head before. The round that sees both binds it to none.
+	if ok, _ := look("b", "main", 1); ok || pending {
+		t.Errorf("a new head: stands %v, pending %v", ok, pending)
+	}
+	if see(t, s, "b", []int64{1, 2}, round(t, s)) {
+		t.Error("the look made the new head one seen before the +1")
+	}
+	if _, _, _, err := s.GateLook(ctx, "o/r", 7, "", "main", nil); err == nil {
+		t.Error("no head was taken")
+	}
+}

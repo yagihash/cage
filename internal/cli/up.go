@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/events"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/project"
@@ -217,6 +218,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	}
 	st.Close()
 
+	if on := w.Project.Events; on == nil || *on {
+		env.events = &events.Hub{Source: ghEvents{env: env}, Repo: repo, Log: newLogger(env.Stderr).With("component", "events")}
+	}
 	outer := ctx
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -284,6 +288,9 @@ func runUp(ctx context.Context, env Env, args []string) (err error) {
 	ulog.Info("running the proxy, the gate, review and dispatch; press Ctrl-C to stop")
 	<-ctx.Done()
 	parts.Wait()
+	if env.events != nil {
+		env.events.Wait() // a part that failed did not wait for its subscriptions
+	}
 	stopProxy()
 	wg.Wait()
 	if err := failed(); err != nil {

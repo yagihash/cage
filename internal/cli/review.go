@@ -208,6 +208,9 @@ func runReview(ctx context.Context, env Env, args []string) error {
 			return true, nil
 		},
 	}
+	if env.events != nil && !*dryRun && !*once {
+		w.Events = env.events.Part(true)
+	}
 	if *once {
 		return w.Round(ctx)
 	}

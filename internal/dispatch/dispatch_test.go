@@ -1334,3 +1334,10 @@ func TestAReadyHeadWhoseCINeverRunsWakesTheDeveloper(t *testing.T) {
 		t.Errorf("after the wake: ready heads %v, CI since %v", tk.ReadyHeads, tk.CISince)
 	}
 }
+
+func TestWakeOfRateLimit(t *testing.T) {
+	w := make(chan struct{})
+	if wakeOf(w, nil) == nil || wakeOf(w, &gate.RateLimitError{}) != nil {
+		t.Fatal("wakeOf")
+	}
+}

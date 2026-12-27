@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yagihash/cage/internal/config"
+	"github.com/yagihash/cage/internal/events"
 	"github.com/yagihash/cage/internal/gitcheck"
 	"github.com/yagihash/cage/internal/project"
 	"github.com/yagihash/cage/internal/state"
@@ -740,6 +741,52 @@ func TestUpEndHasThePid(t *testing.T) {
 	for _, want := range []string{`msg="cage up ended" component=up err="gate: boom" pid=%d`, `msg=stopped component=up pid=%d`} {
 		if want = fmt.Sprintf(want, os.Getpid()); !strings.Contains(string(log), want) {
 			t.Errorf("up.log has no %q:\n%s", want, log)
+		}
+	}
+}
+
+// The gate, review and dispatch are given one hub of GitHub's events, and
+// none where the project turned them off.
+func TestUpSharesTheEvents(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		stubUp(t, nil, nil, nil)
+		got := make(chan *events.Hub, 3)
+		take := func(ctx context.Context, env Env, _ []string) error {
+			got <- env.events
+			<-ctx.Done()
+			return nil
+		}
+		upParts.gate, upParts.review, upParts.dispatch = take, take, take
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		dir := writeProject(t)
+		if off {
+			f, err := os.OpenFile(filepath.Join(dir, "cage.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.WriteString("\nevents: false\n")
+			f.Close()
+		}
+		env, _, errb := testEnv(dir)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan int, 1)
+		go func() { done <- Main(ctx, []string{"cage", "up"}, env) }()
+		var hubs []*events.Hub
+		for range 3 {
+			select {
+			case h := <-got:
+				hubs = append(hubs, h)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("a part did not start: %s", errb)
+			}
+		}
+		cancel()
+		<-done
+		if (hubs[0] == nil) != off || hubs[0] != hubs[1] || hubs[1] != hubs[2] {
+			t.Errorf("events off %v: hubs %v", off, hubs)
+		}
+		if !off && hubs[0].Repo != "yagihash/rivus" {
+			t.Errorf("the hub's repository is %q", hubs[0].Repo)
 		}
 	}
 }

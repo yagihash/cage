@@ -1,4 +1,4 @@
-package dispatch
+package events
 
 import (
 	"context"
@@ -8,8 +8,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/yagihash/cage/internal/gate"
 )
 
 type fakeSource struct {
@@ -73,8 +71,8 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("timed out: %s", what)
 }
 
-func newEvents(src EventSource) *Events {
-	return &Events{Source: src, Repo: "o/r", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Retry: 20 * time.Millisecond}
+func newEvents(src Source) *Part {
+	return (&Hub{Source: src, Repo: "o/r", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Retry: 20 * time.Millisecond}).Part(false)
 }
 
 func TestEventsWakeAndUnsubscribe(t *testing.T) {
@@ -131,7 +129,7 @@ func (s *shortSource) Listen(context.Context, string, func()) error { return nil
 func TestEventsShortListeningBacksOff(t *testing.T) {
 	src := &shortSource{}
 	e := newEvents(src)
-	e.Retry = 200 * time.Millisecond
+	e.hub.Retry = 200 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wake := e.Wake()
@@ -148,16 +146,9 @@ func TestEventsShortListeningBacksOff(t *testing.T) {
 	e.Close()
 }
 
-func TestWakeOfRateLimit(t *testing.T) {
-	w := make(chan struct{})
-	if wakeOf(w, nil) == nil || wakeOf(w, &gate.RateLimitError{}) != nil {
-		t.Fatal("wakeOf")
-	}
-}
-
 // A stop that comes before Close (in a round) still deletes the
 // subscriptions; a stream that only ended keeps its own.
-func TestEventsAreUnsubscribedWhenDispatchStops(t *testing.T) {
+func TestEventsAreUnsubscribedWhenCageStops(t *testing.T) {
 	src := &fakeSource{}
 	e := newEvents(src)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -165,7 +156,7 @@ func TestEventsAreUnsubscribedWhenDispatchStops(t *testing.T) {
 	e.Sync(ctx, []int{1, 2})
 	eventually(t, "two subscriptions", func() bool { s, _ := src.counts(); return s == 2 })
 	cancel()
-	e.wg.Wait()
+	e.hub.wg.Wait()
 	e.Close()
 	if s, u := src.counts(); s != 2 || u != 2 {
 		t.Errorf("subscribed %d, unsubscribed %d", s, u)
@@ -178,4 +169,82 @@ func TestEventsAreUnsubscribedWhenDispatchStops(t *testing.T) {
 		t.Errorf("%d deleted while the pull request is watched", u)
 	}
 	e.Close()
+}
+
+// Parts share one subscription of a pull request: it ends once none asks for
+// it. A part is woken by what it asks for, or by all.
+func TestPartsShareTheSubscriptions(t *testing.T) {
+	src := &fakeSource{}
+	tasks := newEvents(src)
+	gate, review := tasks.hub.Part(true), tasks.hub.Part(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tasks.Sync(ctx, []int{1})
+	gate.Sync(ctx, []int{1, 2})
+	eventually(t, "two subscriptions", func() bool { s, _ := src.counts(); return s == 2 })
+	send := func(id string) {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		src.streams[id] <- struct{}{}
+	}
+	woken := func(p *Part) bool {
+		select {
+		case <-p.Wake():
+			return true
+		case <-time.After(100 * time.Millisecond):
+			return false
+		}
+	}
+	eventually(t, "the streams", func() bool { src.mu.Lock(); defer src.mu.Unlock(); return len(src.streams) == 2 })
+	send("c") // pull request 2, which is no task's
+	if !woken(gate) || !woken(review) || woken(tasks) {
+		t.Error("pull request 2 is the gate's and the review's, not dispatch's")
+	}
+	send("b")
+	if !woken(gate) || !woken(review) || !woken(tasks) {
+		t.Error("pull request 1 is everyone's")
+	}
+	// The task ended; the gate still asks for its pull request.
+	tasks.Sync(ctx, nil)
+	tasks.Close()
+	time.Sleep(20 * time.Millisecond)
+	if _, u := src.counts(); u != 0 {
+		t.Errorf("%d deleted while the gate asks for them", u)
+	}
+	gate.Close() // does not wait for the last part
+	review.Close()
+	if s, u := src.counts(); s != 2 || u != 2 {
+		t.Errorf("subscribed %d, unsubscribed %d", s, u)
+	}
+}
+
+func TestNext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	tick := make(chan time.Time, 1)
+	p := newEvents(&fakeSource{})
+	const gap = 10 * time.Millisecond
+	p.wake <- struct{}{}
+	if interval, ok := next(ctx, tick, p, gap); interval || !ok {
+		t.Errorf("an event: %v, %v", interval, ok)
+	}
+	tick <- time.Now()
+	if interval, ok := next(ctx, tick, nil, gap); !interval || !ok {
+		t.Errorf("the interval, with no events: %v, %v", interval, ok)
+	}
+	// Both: the round is the interval's, and the event is taken with it.
+	p.wake <- struct{}{}
+	go func() { time.Sleep(gap); tick <- time.Now() }()
+	start := time.Now()
+	if interval, ok := next(ctx, tick, p, 5*gap); !interval || !ok || time.Since(start) < 5*gap {
+		t.Errorf("both: %v, %v after %s", interval, ok, time.Since(start))
+	}
+	select {
+	case <-p.wake:
+		t.Error("the event was not taken")
+	default:
+	}
+	cancel()
+	if _, ok := next(ctx, tick, p, gap); ok {
+		t.Error("ctx is done")
+	}
 }

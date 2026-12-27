@@ -20,9 +20,9 @@ var eventTypes = []string{
 	"com.github.pull_request.check_suite.status.changed.v1",
 }
 
-// ghEvents is dispatch.EventSource with gh's event commands: GitHub opens
+// ghEvents is events.Source with gh's event commands: GitHub opens
 // its event subscriptions (a preview) to the GitHub CLI's own requests only,
-// and the user's gh login is what makes them. It runs in dispatch, outside
+// and the user's gh login is what makes them. It runs in cage, outside
 // the sandbox: no agent gets the token. gh reconnects a stream that breaks by
 // itself.
 type ghEvents struct{ env Env }
