@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.1](https://github.com/yagihash/cage/compare/v0.21.0...v0.21.1) - 2026-12-27
+
+### Features
+- feat: wake the gate and cage review by GitHub's events too by @yagihash in https://github.com/yagihash/cage/pull/442
+
 ## [v0.21.0](https://github.com/yagihash/cage/compare/v0.20.3...v0.21.0) - 2026-12-27
 
 ### Features
