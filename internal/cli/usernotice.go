@@ -50,7 +50,7 @@ const (
 // that cannot be written is said in the log and tried again at the next
 // call.
 func (u *userReviews) notify(repo, headRepo, branch string, n int, head, ask, why string) {
-	key := fmt.Sprintf("%s %s %s#%d@%s", notice.UserReview, ask, strings.ToLower(repo), n, head)
+	key := fmt.Sprintf("%s %s", notice.UserReview, ask) + notice.HeadKey(repo, n, head)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.done[key] {

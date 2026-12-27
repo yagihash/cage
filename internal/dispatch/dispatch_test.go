@@ -44,11 +44,26 @@ func (a *fakeActor) Wake(_ context.Context, w Wake) error {
 	return a.err
 }
 
-type fakeNotifier struct{ told, what []string }
+type fakeNotifier struct {
+	told, what []string
+	keys       map[string]bool
+}
 
 func (n *fakeNotifier) Notify(_ context.Context, t state.Task, _ notice.Kind, what string) {
 	n.told = append(n.told, t.Name)
 	n.what = append(n.what, what)
+}
+
+func (n *fakeNotifier) NotifyOnce(ctx context.Context, t state.Task, k notice.Kind, key, what string) bool {
+	if n.keys[key] {
+		return true
+	}
+	if n.keys == nil {
+		n.keys = map[string]bool{}
+	}
+	n.keys[key] = true
+	n.Notify(ctx, t, k, what)
+	return true
 }
 
 // reasonOf is a fake cause of the developer's turn, which the test sets:
