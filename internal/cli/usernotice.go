@@ -59,7 +59,7 @@ func (u *userReviews) notify(repo, headRepo, branch string, n int, head, ask, wh
 // notifyOnce is notify, told once for once, which stands for the head or
 // for what is told of whatever the head is.
 func (u *userReviews) notifyOnce(repo, headRepo, branch string, n int, head, once, ask, why string) {
-	key := fmt.Sprintf("%s %s %s#%d@%s", notice.UserReview, ask, strings.ToLower(repo), n, once)
+	key := fmt.Sprintf("%s %s", notice.UserReview, ask) + notice.HeadKey(repo, n, once)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.done[key] {

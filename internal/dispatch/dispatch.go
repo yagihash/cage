@@ -70,6 +70,10 @@ type Dispatcher struct {
 	Look   func(ctx context.Context, t state.Task) (TaskSnapshot, Mover, string, error)
 	Actor  Actor
 	Notify Notifier
+	// Notices is the notices file, which the gate and cage review write to
+	// also: what the operator was told there is not told again. Empty reads
+	// none.
+	Notices string
 	// Busy reports whether a developer runs in the task now.
 	Busy func(name string) (bool, error)
 	// Pulls and Cleaner keep the states of the tasks in step with GitHub at
@@ -114,6 +118,11 @@ type Dispatcher struct {
 	last   *Config    // the last config that was read well
 	first  [12]string // what the first one fixed (Config.fixed)
 	warned [12]string // what a change was last warned of
+
+	turns        turns
+	held, paused bool // this round, for the usage: no agent starts; or no developer does
+
+	told map[string]bool // what tellOnce told of, to spare the read of the notices file
 
 	cleanFailed map[string]string // the last failure to remove a cancelled task's files, by task, logged once
 }
@@ -231,6 +240,8 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// developer is started or woken, and the planner is not started. A
 	// developer that runs goes on to its end.
 	held := d.checkUsage(ctx, cfg)
+	d.held, d.paused = held, held || cfg.MaxDevelopers() == 0
+	d.turns.begin()
 	// What is shown on the screen is read after the round's work, and a
 	// failure of it (the rate limit too) never stops the round.
 	defer d.recordPulls(ctx, tasks)
@@ -258,6 +269,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			busy = true // as if it runs: no more are started on a guess
 		}
 		if busy {
+			if err == nil {
+				d.tellLongRun(ctx, t)
+			}
 			if t.Name != extra {
 				running++
 				procs++
@@ -315,6 +329,7 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			}
 		}
 	}
+	d.turns.end()
 	// The tasks that wait and may start, in the order of the queue.
 	startable, err := d.Store.Startable(ctx)
 	if err != nil {
@@ -377,6 +392,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	if err != nil {
 		// A task that cannot be read is left as it is: nothing in the store
 		// changes on a guess.
+		d.turns.keep(t.Name)
 		return false, fmt.Errorf("reading the task: %w", err)
 	}
 	// A developer that ended to wait is woken at its time, or earlier by
@@ -402,6 +418,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		// GitHub has not worked out whether it conflicts: the turn may be
 		// the developer's. Nothing is changed until it says.
 		d.Log.Debug("GitHub has not worked out the merge yet", "task", t.Name)
+		d.turns.keep(t.Name)
 		return false, nil
 	}
 	switch {
@@ -448,6 +465,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 		// coming back on the same head is a new event, not a developer that
 		// ended without a push.
 		d.Log.Debug("someone else's turn", "task", t.Name, "turn", m, "why", why)
+		d.tellLongTurn(ctx, t, s, m, why, d.held && m == Reviewer)
 		if d.DryRun {
 			return false, nil
 		}
@@ -518,6 +536,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	}
 	if !free {
 		d.Log.Debug("no free developer", "task", t.Name, "why", why)
+		d.tellLongTurn(ctx, t, s, Developer, why, d.held || d.paused && !t.Extra)
 		return false, nil
 	}
 	// The developer works again: nothing of the task is ready, and it waits
@@ -559,6 +578,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 				err = errors.Join(err, nerr)
 			}
 		}
+		d.tellLongTurn(ctx, t, s, Developer, fmt.Sprintf("%s; waking the developer fails: %v", why, err), false)
 		if wakeTimer != nil && !d.DryRun {
 			if _, serr := d.Store.SetTimer(context.WithoutCancel(ctx), *wakeTimer); serr != nil {
 				err = errors.Join(err, serr)
