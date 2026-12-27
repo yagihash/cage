@@ -151,6 +151,9 @@ type Task struct {
 	// Extra is set on the task that holds the extra place (GiveExtra): its
 	// developer runs beyond the number the setting allows.
 	Extra bool `json:"extra,omitempty"`
+	// Note is what the operator left for the developer, and no wake has
+	// given it yet (SetNote).
+	Note string `json:"note,omitempty"`
 	// Label is which goal the task is for and where it came from.
 	Label
 }
@@ -1107,11 +1110,16 @@ func CheckText(title, body string) error {
 	if !utf8.ValidString(title) || strings.IndexFunc(title, unicode.IsControl) >= 0 {
 		return errors.New("the title has a control character or is not UTF-8")
 	}
-	if len(body) > MaxBody {
-		return fmt.Errorf("the body is %d bytes; the most is %d", len(body), MaxBody)
+	return checkBody("body", body)
+}
+
+// checkBody checks a text of many lines, which the error calls what.
+func checkBody(what, text string) error {
+	if len(text) > MaxBody {
+		return fmt.Errorf("the %s is %d bytes; the most is %d", what, len(text), MaxBody)
 	}
-	if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
-		return errors.New("the body is not UTF-8 text")
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		return fmt.Errorf("the %s is not UTF-8 text", what)
 	}
 	return nil
 }
@@ -1295,8 +1303,9 @@ func (s *Store) Move(ctx context.Context, name string, to Place) error {
 // task). A nil title or body is kept. A task that waits for a design decision
 // goes back to waiting in the same transaction, at the place it had in the
 // queue or at "at", and its wakes are forgotten, so that the counts start
-// again. For a task that waits, only the text changes, and "at" must be
-// empty (cage task move moves it). The session and the dependencies stay.
+// again. A note not given yet goes too: it was for the text before, and the
+// new one is where the answer is. For a task that waits, only the text
+// changes, and "at" must be empty (cage task move moves it). The session and the dependencies stay.
 func (s *Store) Revise(ctx context.Context, name string, title, body *string, at Place) error {
 	if err := at.check(); err != nil {
 		return err
@@ -1351,6 +1360,9 @@ func (s *Store) Revise(ctx context.Context, name string, title, body *string, at
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM wakes WHERE task = ?", name); err != nil {
+			return err
+		}
+		if err := dropNote(ctx, tx, name); err != nil {
 			return err
 		}
 		return forgetReady(ctx, tx, name)
@@ -1521,7 +1533,8 @@ func headsOf(s string) (map[int]string, error) {
 }
 
 // withDeps fills in what is kept of the tasks in other tables: their
-// dependencies, which of them holds the extra place, and their labels.
+// dependencies, which of them holds the extra place, the notes that wait
+// for their developers, and their labels.
 func (s *Store) withDeps(ctx context.Context, ts []Task) error {
 	rows, err := s.db.QueryContext(ctx, "SELECT d.task, d.dep, t.state FROM task_deps d JOIN tasks t ON t.name = d.dep ORDER BY d.task, t.rank")
 	if err != nil {
@@ -1553,6 +1566,13 @@ func (s *Store) withDeps(ctx context.Context, ts []Task) error {
 	}
 	for i := range ts {
 		ts[i].Extra = extra != "" && ts[i].Name == extra
+	}
+	notes, err := notesOf(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	for i := range ts {
+		ts[i].Note = notes[ts[i].Name]
 	}
 	return s.withLabels(ctx, ts)
 }
@@ -1642,6 +1662,11 @@ func (s *Store) move(ctx context.Context, name string, to State, also ...func(*s
 		}
 		if _, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, updated_at = ? WHERE name = ?", to, stamp(time.Now()), name); err != nil {
 			return err
+		}
+		if to.Ended() {
+			if err := dropNote(ctx, tx, name); err != nil {
+				return err
+			}
 		}
 		for _, f := range also {
 			if err := f(tx); err != nil {
@@ -1739,6 +1764,9 @@ func (s *Store) ForceCancel(ctx context.Context, name string) (from State, err e
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM timers WHERE task = ?", name); err != nil {
+			return err
+		}
+		if err := dropNote(ctx, tx, name); err != nil {
 			return err
 		}
 		return forgetReady(ctx, tx, name)

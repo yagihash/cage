@@ -1,6 +1,6 @@
 // Package notice is the file where cage puts what the user (the operator)
 // has to be told: a design question, a review that gave up, a planner that
-// says the goals are reached or is stopped (cage dispatch), a pull request
+// says the goals are reached, is stopped or asks for something (cage dispatch), a pull request
 // that waits for the user's review (cage gate and cage review). The operator reads
 // it with cage notices, and with --next or --follow gets each new one at once, where
 // the log is only read at a fixed interval.
@@ -46,6 +46,9 @@ const (
 	ReviewStuck    Kind = "review_stuck"
 	GoalsReached   Kind = "goals_reached"
 	PlannerStopped Kind = "planner_stopped"
+	// PlannerAsk is what the planner asks of the operator or the user: its
+	// Text is the ask alone, which the planner is shown again.
+	PlannerAsk Kind = "planner_ask"
 	// UserReview is a pull request that waits for the user to review or
 	// approve its head.
 	UserReview Kind = "user_review"
