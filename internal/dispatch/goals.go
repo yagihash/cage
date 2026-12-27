@@ -59,6 +59,10 @@ type GoalReport struct {
 	Dropped int                  `json:"dropped"`
 	// Done is how many of Merged did since the plan was counted.
 	Done int `json:"done"`
+	// Joined is how many tasks from before the plan are the goal's beyond
+	// it, not dropped: they were assigned to it later, or the plan left
+	// them out.
+	Joined int `json:"joined,omitempty"`
 	// Chain is the longest line of tasks, each waiting for the one before,
 	// that ends in a task of the goal: how far the goal is from its end.
 	// Tasks that are not the goal's are in it where the goal waits for them.
@@ -71,9 +75,13 @@ func ReportGoal(g state.Goal, tasks []state.Task) GoalReport {
 	if !g.PlannedAt.IsZero() {
 		r.Added = map[state.Origin]int{}
 	}
+	before := 0 // the plan's own tasks, and those assigned later
 	for _, t := range tasks {
 		if t.Goal != g.Name {
 			continue
+		}
+		if r.Added != nil && !t.CreatedAt.After(g.PlannedAt) && (t.State == state.Merged || !t.State.Ended()) {
+			before++
 		}
 		switch {
 		case t.State == state.Merged:
@@ -89,6 +97,9 @@ func ReportGoal(g state.Goal, tasks []state.Task) GoalReport {
 		if r.Added != nil && t.CreatedAt.After(g.PlannedAt) {
 			r.Added[t.Origin]++
 		}
+	}
+	if r.Added != nil {
+		r.Joined = max(0, before-g.Planned)
 	}
 	r.Chain = longestChain(g.Name, tasks)
 	return r
@@ -216,6 +227,9 @@ func (r GoalReport) Text(at func(task string) string) string {
 		out = append(out, fmt.Sprintf("planned with %d tasks on %s; since then %d merged and %d were added (%s; a split adds tasks, not work), and %d have not ended",
 			r.Goal.Planned, r.Goal.PlannedAt.Local().Format(time.DateOnly), r.Done, total, strings.Join(by, ", "), r.Open))
 	}
+	if r.Joined > 0 {
+		out = append(out, fmt.Sprintf("%d tasks from before the plan are not in it: they were assigned to the goal later, or the plan left them out", r.Joined))
+	}
 	out = append(out, fmt.Sprintf("of all its tasks %d merged and %d were cancelled or closed", r.Merged, r.Dropped))
 	if len(r.Chain) > 0 {
 		head := r.Chain[0]
@@ -280,6 +294,10 @@ func (d *Dispatcher) checkGoals(ctx context.Context, set GoalTasks, tasks []stat
 		case g.Told.Over > 0 && over <= step/2:
 			// Near the plan: the next time past it is a new one.
 			told.Over = 0
+		case over <= g.Told.Over-step:
+			// Trimmed, but still past the plan: it is told of again from
+			// there, not from where it was at most.
+			told.Over = over - over%step
 		}
 		if told == g.Told {
 			continue

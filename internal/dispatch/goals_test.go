@@ -154,6 +154,23 @@ func TestAGoalFarPastItsPlanIsTold(t *testing.T) {
 	told(3, "planned again")
 	add(6, state.FromOther)
 	told(4, "half of the new plan more")
+	add(6, state.FromOther)
+	told(5, "twice")
+	trimmed := add(6, state.FromOther)
+	told(6, "three times")
+	r.cancel(t, trimmed...)
+	r.cancel(t, add(1, state.FromOther)...)
+	told(6, "trimmed")
+	add(6, state.FromOther)
+	told(7, "grown again")
+	// Opened again, it has no plan until one is counted.
+	if err := r.store.EndGoal(ctx, "G1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.AddGoal(ctx, "G1"); err != nil {
+		t.Fatal(err)
+	}
+	told(7, "opened again")
 }
 
 func TestOver(t *testing.T) {
@@ -204,6 +221,12 @@ func TestReportGoal(t *testing.T) {
 	var chain []string
 	for _, tk := range r.Chain {
 		chain = append(chain, tk.Name)
+	}
+	if r.Joined != 0 {
+		t.Errorf("joined %d", r.Joined)
+	}
+	if r := ReportGoal(state.Goal{Name: "G1", PlannedAt: planned}, tasks); r.Joined != 1 || !strings.Contains(r.Text(func(string) string { return "" }), "1 tasks from before the plan are not in it") {
+		t.Errorf("joined %d: %s", r.Joined, r.Text(func(string) string { return "" }))
 	}
 	if r.Open != 2 || r.Merged != 1 || r.Dropped != 1 || strings.Join(chain, " ") != "first mid end" {
 		t.Errorf("open %d, merged %d, dropped %d, chain %v", r.Open, r.Merged, r.Dropped, chain)

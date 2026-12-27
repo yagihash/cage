@@ -208,13 +208,13 @@ func (s *Store) Decisions(ctx context.Context) ([]Decision, error) {
 	return out, rows.Err()
 }
 
-// AddGoal makes the goal, or opens one that ended again, of which nothing is
-// told yet (when it last was stays, as the notices are told apart by it).
+// AddGoal makes the goal, or opens one that ended again, whose plan was of
+// what is over, and of which nothing is told yet (when it last was stays, as the notices are told apart by it).
 func (s *Store) AddGoal(ctx context.Context, name string) error {
 	if !goalName.MatchString(name) || name == GoalNone {
 		return fmt.Errorf("%q cannot be a goal's name: letters, digits, '.', '_' and '-', 64 at most, and not %q", name, GoalNone)
 	}
-	_, err := s.db.ExecContext(ctx, "INSERT INTO goals (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET ended_at = '', told_open = 0, told_over = 0, reopened_at = excluded.created_at WHERE ended_at <> ''", name, stamp(time.Now()))
+	_, err := s.db.ExecContext(ctx, "INSERT INTO goals (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET ended_at = '', planned = 0, planned_at = '', told_open = 0, told_over = 0, reopened_at = excluded.created_at WHERE ended_at <> ''", name, stamp(time.Now()))
 	return err
 }
 
