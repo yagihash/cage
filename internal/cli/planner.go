@@ -31,14 +31,26 @@ const (
 // planSchema is the JSON schema of the planner's structured output. Its
 // limits are the store's (state.MaxPlanTasks, state.MaxPlanDeps), which
 // refuses an answer beyond them.
-var planSchema = `{"type":"object","properties":{` +
-	`"status":{"type":"string","enum":["stack","wait","reached"]},` +
-	`"tasks":{"type":"array","maxItems":` + strconv.Itoa(state.MaxPlanTasks) + `,"items":{"type":"object","properties":{` +
-	`"key":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},` +
-	`"depends_on":{"type":"array","maxItems":` + strconv.Itoa(state.MaxPlanDeps) + `,"items":{"type":"string"}}},"required":["key","title","body"]}},` +
-	`"order":{"type":"array","items":{"type":"string"}},` +
-	`"report":{"type":"string"}},` +
-	`"required":["status","report"]}`
+//
+// Where the project has open goals (names), each task names one of them, or
+// none, and says where it came from.
+func planSchema(names []string) string {
+	label, need := "", ""
+	if len(names) > 0 {
+		enum, _ := json.Marshal(append(slices.Clone(names), state.GoalNone)) // strings
+		origins, _ := json.Marshal(state.Origins)
+		label = `,"goal":{"type":"string","enum":` + string(enum) + `},"origin":{"type":"string","enum":` + string(origins) + `},"origin_ref":{"type":"string"}`
+		need = `,"goal","origin"`
+	}
+	return `{"type":"object","properties":{` +
+		`"status":{"type":"string","enum":["stack","wait","reached"]},` +
+		`"tasks":{"type":"array","maxItems":` + strconv.Itoa(state.MaxPlanTasks) + `,"items":{"type":"object","properties":{` +
+		`"key":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},` +
+		`"depends_on":{"type":"array","maxItems":` + strconv.Itoa(state.MaxPlanDeps) + `,"items":{"type":"string"}}` + label + `},"required":["key","title","body"` + need + `]}},` +
+		`"order":{"type":"array","items":{"type":"string"}},` +
+		`"report":{"type":"string"}},` +
+		`"required":["status","report"]}`
+}
 
 // PlanAnswer is the planner's answer to planSchema.
 type PlanAnswer struct {
@@ -48,6 +60,7 @@ type PlanAnswer struct {
 		Title     string   `json:"title"`
 		Body      string   `json:"body"`
 		DependsOn []string `json:"depends_on"`
+		state.Label
 	} `json:"tasks"`
 	Order  []string `json:"order"`
 	Report string   `json:"report"`
@@ -75,7 +88,7 @@ func (a PlanAnswer) Plan() (state.Plan, error) {
 		return p, fmt.Errorf("the answer's status is %q", a.Status)
 	}
 	for _, t := range a.Tasks {
-		p.Tasks = append(p.Tasks, state.PlanTask{Key: t.Key, Title: t.Title, Body: t.Body, DependsOn: t.DependsOn})
+		p.Tasks = append(p.Tasks, state.PlanTask{Key: t.Key, Title: t.Title, Body: t.Body, DependsOn: t.DependsOn, Label: t.Label})
 	}
 	p.Order = a.Order
 	return p, nil
@@ -89,6 +102,7 @@ type plannerTask struct {
 	State     string   `json:"state"`
 	Position  int      `json:"position,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty"`
+	Goal      string   `json:"goal,omitempty"`
 }
 
 // recentEnded is how many of the tasks that ended the planner is told of,
@@ -101,14 +115,14 @@ const recentEnded = 20
 // without its body; of the tasks that ended, only the latest few and those
 // a task that has not ended depends on, by name, title and state. The rest
 // the planner reads through its proxy (cage task show and cage task list).
-func planMessage(goals string, tasks []state.Task) (string, error) {
+func planMessage(goals string, names []string, tasks []state.Task) (string, error) {
 	open, ended := []plannerTask{}, []plannerTask{}
 	needed := map[string]bool{}
 	for _, t := range tasks {
 		if t.State.Ended() {
 			continue
 		}
-		pt := plannerTask{Name: t.Name, Title: t.Title, State: string(t.State), Position: t.Position}
+		pt := plannerTask{Name: t.Name, Title: t.Title, State: string(t.State), Position: t.Position, Goal: t.Goal}
 		for _, d := range t.DependsOn {
 			pt.DependsOn = append(pt.DependsOn, d.Name)
 			needed[d.Name] = true
@@ -144,12 +158,18 @@ func planMessage(goals string, tasks []state.Task) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	label := ""
+	if len(names) > 0 {
+		label = "For each task you add, say its goal, one of: " + strings.Join(names, ", ") + ", or " + state.GoalNone + " for a task that is for none of them; " +
+			"and its origin: follow-up (of a review), answer (to a developer's question), split (a piece of a task that was too large) or other, with what it came from (a task's name, or #N) in origin_ref when there is one. cage counts the tasks of each goal by them.\n\n"
+	}
 	return "You are started to plan the next tasks toward the goals below. The goals are the user's; the tasks are cage's, as the state store has them now (position is the place in the queue of a task that waits).\n\n" +
 		"The tasks are listed without their bodies, and of the tasks that ended only the latest few and those the others depend on. Read what you need, and only that, with cage task show NAME (a task's body, its question, when it ended) and cage task list --ended (with --since or --grep to narrow it) in your sandbox.\n\n" +
 		"Answer with one of:\n" +
 		"- stack: the next few tasks (a key of your own for each, which depends_on and order may name), and the new order of the tasks that wait (names, or keys of your new tasks);\n" +
 		"- wait: nothing to add now (say why in the report); you may still give a new order;\n" +
 		"- reached: the goals are reached.\n\n" +
+		label +
 		"## Goals\n\n" + goals + "\n\n## Tasks that have not ended\n\n```json\n" + openList + "```\n\n" +
 		fmt.Sprintf("## Tasks that ended (the latest %d, and those the tasks above depend on), the latest first\n\n```json\n", recentEnded) + endedList + "```\n", nil
 }
@@ -168,8 +188,8 @@ type cliPlanner struct {
 	logs string
 }
 
-func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []state.Task) (string, state.Plan, string, error) {
-	msg, err := planMessage(goals, tasks)
+func (p cliPlanner) Plan(ctx context.Context, goals string, names []string, tasks []state.Task) (string, state.Plan, string, error) {
+	msg, err := planMessage(goals, names, tasks)
 	if err != nil {
 		return "", state.Plan{}, "", err
 	}
@@ -178,7 +198,7 @@ func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []state.Task) 
 	if err != nil {
 		return "", state.Plan{}, "", err
 	}
-	a, logPath, err := runPlanner(ctx, self, p.cfg.Planner, p.cfg.Repository, p.base, p.cfg.PlannerPrompt, msg, p.logs, token, p.env)
+	a, logPath, err := runPlanner(ctx, self, p.cfg.Planner, p.cfg.Repository, p.base, p.cfg.PlannerPrompt, msg, planSchema(names), p.logs, token, p.env)
 	if err != nil {
 		if logPath != "" {
 			err = fmt.Errorf("%w (output: %s)", err, logPath)
@@ -194,11 +214,11 @@ func (p cliPlanner) Plan(ctx context.Context, goals string, tasks []state.Task) 
 
 // runPlanner starts the planner of the agent configuration at config on a
 // fresh clone of repo's main (from its base clone), with the prompt file
-// and the message, and returns its answer and where its output is kept, in
+// and the message, for an answer of the JSON schema, and returns its answer and where its output is kept, in
 // logDir. The clone is made anew for every run, so that nothing a run
 // wrote is read by the next; a lock next to it lets one planner run at a
 // time (ErrPlannerRuns).
-func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, logDir string, token func(context.Context) (string, error), env Env) (a PlanAnswer, logPath string, err error) {
+func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, schema, logDir string, token func(context.Context) (string, error), env Env) (a PlanAnswer, logPath string, err error) {
 	p, err := os.ReadFile(prompt)
 	if err != nil {
 		return a, "", err
@@ -243,7 +263,7 @@ func runPlanner(ctx context.Context, self, config, repo, base, prompt, message, 
 	// The message goes on stdin: it holds the tasks that have not ended,
 	// and could outgrow what one argument may hold. claude takes stdin with -p.
 	cmd := exec.CommandContext(ctx, self, "agent", "run", "--config", config, "--role", cfgpkg.PlannerRole, "--",
-		"--append-system-prompt", string(p), "--output-format", "json", "--json-schema", planSchema,
+		"--append-system-prompt", string(p), "--output-format", "json", "--json-schema", schema,
 		"-p", "Answer as cage's input with this message asks.")
 	cmd.Stdin = strings.NewReader(message)
 	// As the reviewer's: its own process group, ended with the run.

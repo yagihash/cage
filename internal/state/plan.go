@@ -19,6 +19,8 @@ type PlanTask struct {
 	// DependsOn are the keys of other tasks of the plan, or the names of
 	// tasks in the store.
 	DependsOn []string
+	// Label is the goal it is for; with no Origin, it is FromOther.
+	Label
 }
 
 // Plan is the planner's answer: the tasks to add, and the new order of the
@@ -94,8 +96,21 @@ func (s *Store) ApplyPlan(ctx context.Context, p Plan, waited map[string]time.Ti
 				return err
 			}
 			names[t.Key] = agent.TaskName(n)
+			l := t.Label
+			if l.Origin == "" && l.Goal != "" {
+				l.Origin = FromOther
+			}
+			if !validRef(l.OriginRef) {
+				l.OriginRef = "" // it only informs: not worth the whole plan
+			}
+			if err := checkLabel(ctx, tx, l, true); err != nil {
+				return fmt.Errorf("%q: %w: %w", t.Key, err, ErrPlan)
+			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO tasks (number, name, title, body, state, created_at, updated_at, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 				n, names[t.Key], t.Title, t.Body, Waiting, now, now, rank); err != nil {
+				return err
+			}
+			if err := setLabel(ctx, tx, names[t.Key], l); err != nil {
 				return err
 			}
 		}

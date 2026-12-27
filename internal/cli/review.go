@@ -106,7 +106,7 @@ func runReview(ctx context.Context, env Env, args []string) error {
 		Base: "https://api.github.com", Token: tok, HTTPClient: env.httpClient(),
 		CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Log: log,
 	}
-	users := newUserReviews(ac, log)
+	users := newUserReviews(ac, cfg.User, log)
 	var made sync.Mutex // the base clone takes one fetch at a time
 	parallel := cfg.Parallel
 	w := &review.Watcher{

@@ -15,7 +15,8 @@ import (
 )
 
 // userReviews writes the user_review notices of cage gate and cage review:
-// a pull request's head that waits for the user, once per head. The once is
+// a pull request's head that waits for the user, once per head (tagpr's
+// release pull request once for all its heads until the user answers: see gate). The once is
 // kept in the notices file (notice.WriteOnce, by the key of the pull
 // request and its head), so that a restart, or the other of the two
 // writers, does not write it again; done spares the file's read at every
@@ -24,6 +25,8 @@ type userReviews struct {
 	path string
 	// repo is the project's task repository: a branch of it names a task.
 	repo string
+	// user is the user's login, whose reviews the gate reads.
+	user string
 	now  func() time.Time
 	log  *slog.Logger
 
@@ -31,8 +34,8 @@ type userReviews struct {
 	done map[string]bool
 }
 
-func newUserReviews(ac agent.Config, log *slog.Logger) *userReviews {
-	return &userReviews{path: filepath.Join(ac.StateDir(), notice.File), repo: ac.Tasks.Repository, now: time.Now, log: log, done: map[string]bool{}}
+func newUserReviews(ac agent.Config, user string, log *slog.Logger) *userReviews {
+	return &userReviews{user: user, path: filepath.Join(ac.StateDir(), notice.File), repo: ac.Tasks.Repository, now: time.Now, log: log, done: map[string]bool{}}
 }
 
 // What a user_review notice asks of the user, in its key: a head is told
@@ -50,7 +53,13 @@ const (
 // that cannot be written is said in the log and tried again at the next
 // call.
 func (u *userReviews) notify(repo, headRepo, branch string, n int, head, ask, why string) {
-	key := fmt.Sprintf("%s %s", notice.UserReview, ask) + notice.HeadKey(repo, n, head)
+	u.notifyOnce(repo, headRepo, branch, n, head, head, ask, why)
+}
+
+// notifyOnce is notify, told once for once, which stands for the head or
+// for what is told of whatever the head is.
+func (u *userReviews) notifyOnce(repo, headRepo, branch string, n int, head, once, ask, why string) {
+	key := fmt.Sprintf("%s %s", notice.UserReview, ask) + notice.HeadKey(repo, n, once)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.done[key] {
@@ -78,7 +87,23 @@ func (u *userReviews) task(repo, headRepo, branch string, n int) string {
 	return fmt.Sprintf("%s#%d", repo, n)
 }
 
-// gate is the gate's Notify: the user's approval is needed, and why.
+// sinceAnswer is once of a pull request that is told of once for all its
+// heads until the user answers it, and then once more: a head that moves
+// after the user approved it takes the approval away.
+func (u *userReviews) sinceAnswer(pr gate.PullRequest) string {
+	last := int64(0)
+	for _, r := range pr.Reviews {
+		if strings.EqualFold(r.Login, u.user) && r.State != "COMMENTED" {
+			last = max(last, r.ID)
+		}
+	}
+	return fmt.Sprintf("any-after-%d", last)
+}
+
+// gate is the gate's Notify: the user's approval is needed, and why. Each
+// merge into main moves the head of tagpr's release pull request, and it
+// waits for the user at every one of them: that it waits is told once, and
+// again only after the user reviewed it (sinceAnswer).
 func (u *userReviews) gate(_ context.Context, repo string, pr gate.PullRequest, d gate.Decision) {
 	why := "the gate waits for the user's approval of the head"
 	if len(d.Missing) > 0 {
@@ -87,7 +112,12 @@ func (u *userReviews) gate(_ context.Context, repo string, pr gate.PullRequest, 
 	if len(d.KeyFiles) > 0 {
 		why += "; changed files that need the user's approval: " + strings.Join(d.KeyFiles, ", ")
 	}
-	u.notify(repo, pr.HeadRepo, pr.HeadRef, pr.Number, pr.HeadSHA, askApproval, why)
+	once := pr.HeadSHA
+	if gate.IsRelease(pr) {
+		once = u.sinceAnswer(pr)
+		why += "; this is the release pull request: it is told once until the user reviews it, not again each time its head moves"
+	}
+	u.notifyOnce(repo, pr.HeadRepo, pr.HeadRef, pr.Number, pr.HeadSHA, once, askApproval, why)
 }
 
 func shortSHA(sha string) string {
