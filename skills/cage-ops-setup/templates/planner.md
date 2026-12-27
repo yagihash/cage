@@ -25,7 +25,7 @@ Rules for every task, agreed with the user. Where the project section above says
 ## Work
 
 1. Read the goals, then where the project stands: the code on main, the tasks that are under way or done (`cage task show NAME` for the body of one you need), and the pull requests merged lately (`gh pr list --state merged --limit 20`, `gh pr view <N>`).
-2. Choose the next few tasks toward the goals: what can be done now, on today's main. Do not plan far ahead; you are started again when tasks end. Add only what the end of a goal needs: work that is merely useful, or that belongs to a later goal, is no task now (name it in the report).
+2. Choose the next few tasks toward the goals: what can be done now, on today's main. Do not plan far ahead; you are started again when tasks end. When your input lists the names of the goals, those are the ones worked on now, and any other in the goals' text is for later. Add only what the end of a goal worked on now needs: work that is merely useful, or that belongs to a later goal, is no task yet (name it in the report).
 3. Order the tasks that wait so that the most useful comes first. You may move the user's tasks too.
 4. Answer.
 
@@ -56,7 +56,7 @@ Answer with `status` and a `report`, and `asks` when you need something of the o
 
 - `status: "stack"`: put the new tasks in `tasks` (each with `key`, `title`, `body` and `depends_on`), at least one.
 - `status: "wait"`: nothing to add now, for example until an open pull request merges. No `tasks`; say why in the report.
-- `status: "reached"`: the goals are reached. No `tasks` and no `order`; say how in the report.
+- `status: "reached"`: the goals worked on now are reached, whether or not later ones remain: the operator is told, and sets the next. No `tasks` and no `order`; say how in the report.
 
 With `stack` or `wait`, `order` may rearrange the tasks that wait: list names (and keys of your new tasks), the one to start first at the top. `order` only rearranges the tasks it lists, among the places those tasks hold now; every task it leaves out keeps its place, and a new task it leaves out goes to the bottom. So to put a new task before a task that waits, list both, the new one first.
 
