@@ -69,6 +69,7 @@ In the project directory (the operator adds tasks and starts `cage up` for you, 
 cage task add "Write the README" --body task.md   # queue a task; see --help for order and dependencies
 cage up                                            # runs in the foreground, showing the screen on a terminal; Ctrl-C stops it
 cage goal add G1                                   # optional: name a goal, so that cage counts the tasks of each
+cage goal show G1                                  # how its tasks stand, and what the operator decided when they were many
 cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
 cage notices --follow                              # prints each design question, stuck review, planner stop, ask of the planner or "goals reached", and PR that waits for your review, as cage raises it
 cage notices --next [--after CURSOR]               # waits for the next one, prints it with a cursor for the next call, and exits
@@ -135,6 +136,7 @@ gate:                                # optional (see below)
     - {name: main-ci, command: [scripts/main-ci-ok.sh], every: 10m}
     - {name: regress, command: [make, regress], on_main: true, timeout: 1h}
   user_review: guards                # optional: ask you only for ghmint's policies and the CI workflow (see below)
+goal_tasks: {limit: 20, step: 10}   # optional: tell the operator of a goal with more tasks than that, and each step more (these if omitted; see cage goal)
 events: false                       # optional: no GitHub event subscriptions; dispatch reads on the interval alone (on by default; needs gh)
 operator: {approve: true}            # optional: the operator reviews cage's pull requests in your place (see below)
 ```

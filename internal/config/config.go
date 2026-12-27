@@ -17,6 +17,7 @@ import (
 	"github.com/goccy/go-yaml/parser"
 
 	"github.com/yagihash/cage/internal/agent"
+	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/quota"
 )
@@ -142,6 +143,9 @@ type Project struct {
 	// a preview; dispatch makes them with the user's gh login). Nil means
 	// yes; false leaves it to the interval alone.
 	Events *bool `yaml:"events"`
+	// GoalTasks is when the operator is told that a goal has many tasks
+	// (cage goal): past limit, 20 by default, and each step more, 10.
+	GoalTasks dispatch.GoalTasks `yaml:"goal_tasks,omitempty"`
 	// Operator is what the user lets the operator do in their place.
 	Operator Operator `yaml:"operator"`
 }
@@ -357,6 +361,9 @@ func (w *Workspace) validate() error {
 	}
 	if err := gate.ValidateUserReview(p.Gate.UserReview, p.Gate.CIWorkflow); err != nil {
 		errs = append(errs, fmt.Errorf("%s: gate.%w", ProjectFile, err))
+	}
+	if err := p.GoalTasks.Check(); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", ProjectFile, err))
 	}
 	if pl := p.Planner; pl != nil {
 		switch {

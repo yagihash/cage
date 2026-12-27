@@ -28,6 +28,43 @@ type Goal struct {
 	PlannedAt time.Time `json:"planned_at,omitzero"`
 	// EndedAt is when the goal ended; zero while it is open.
 	EndedAt time.Time `json:"ended_at,omitzero"`
+	// ReopenedAt is when it was last opened again after an end.
+	ReopenedAt time.Time `json:"reopened_at,omitzero"`
+	// Told is what the operator was last told of its tasks.
+	Told GoalTold `json:"told"`
+}
+
+// GoalTold is what the operator was told of a goal's tasks.
+type GoalTold struct {
+	// Open is how many had not ended when it was told that they were many;
+	// 0 when it was not, or when they are few again.
+	Open int `json:"open,omitempty"`
+	// Growing says it was told that they grow, and they still do.
+	Growing bool `json:"growing,omitempty"`
+	// At is when it was last told of either.
+	At time.Time `json:"at,omitzero"`
+}
+
+// Choice is what the operator does about a goal with many tasks.
+type Choice string
+
+const (
+	SplitGoal     Choice = "split"
+	PostponeTasks Choice = "postpone"
+	Continue      Choice = "continue"
+)
+
+// Choices are the choices there are.
+var Choices = []Choice{SplitGoal, PostponeTasks, Continue}
+
+// Decision is a choice the operator made about a goal, and why.
+type Decision struct {
+	Goal   string    `json:"goal"`
+	At     time.Time `json:"at"`
+	Choice Choice    `json:"choice"`
+	Reason string    `json:"reason"`
+	// Open is how many of the goal's tasks had not ended then.
+	Open int `json:"open"`
 }
 
 // GoalNone is the goal of a task that is said to be for no goal, apart from
@@ -105,12 +142,78 @@ const taskGoalsTable = `CREATE TABLE task_goals (
 	origin_ref TEXT NOT NULL DEFAULT ''
 )`
 
-// AddGoal makes the goal, or opens one that ended again.
+const goalDecisionsTable = `CREATE TABLE goal_decisions (
+	id     INTEGER PRIMARY KEY AUTOINCREMENT,
+	goal   TEXT NOT NULL REFERENCES goals(name),
+	at     TEXT NOT NULL,
+	choice TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	open   INTEGER NOT NULL
+)`
+
+// GoalTold keeps what the operator was told of the goal.
+func (s *Store) GoalTold(ctx context.Context, name string, t GoalTold) error {
+	return s.setGoal(ctx, name, "UPDATE goals SET told_open = ?, told_growing = ?, told_at = ? WHERE name = ?", t.Open, t.Growing, stampOrEmpty(t.At), name)
+}
+
+// Decide records a choice about the goal, now, with how many of its tasks
+// have not ended.
+func (s *Store) Decide(ctx context.Context, goal string, c Choice, reason string) (Decision, error) {
+	d := Decision{Goal: goal, At: time.Now().UTC().Truncate(time.Second), Choice: c, Reason: strings.TrimSpace(reason)}
+	if !slices.Contains(Choices, c) {
+		return d, fmt.Errorf("%q is no choice: give split, postpone or continue", c)
+	}
+	if d.Reason == "" {
+		return d, errors.New("give the reason")
+	}
+	if err := CheckText("reason", d.Reason); err != nil {
+		return d, err
+	}
+	return d, s.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM goals WHERE name = ?", goal).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", goal, ErrNoGoal)
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_goals g JOIN tasks t ON t.name = g.task WHERE g.goal = ? AND t.state NOT IN (?, ?, ?)", goal, Merged, Closed, Cancelled).Scan(&d.Open); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO goal_decisions (goal, at, choice, reason, open) VALUES (?, ?, ?, ?, ?)", goal, stamp(d.At), string(c), d.Reason, d.Open)
+		return err
+	})
+}
+
+// Decisions are the choices recorded, of every goal, the latest first.
+func (s *Store) Decisions(ctx context.Context) ([]Decision, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT goal, at, choice, reason, open FROM goal_decisions ORDER BY id DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Decision{}
+	for rows.Next() {
+		var d Decision
+		var at string
+		if err := rows.Scan(&d.Goal, &at, &d.Choice, &d.Reason, &d.Open); err != nil {
+			return nil, err
+		}
+		if d.At, err = time.Parse(time.RFC3339, at); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// AddGoal makes the goal, or opens one that ended again, of which nothing is
+// told yet (when it last was stays, as the notices are told apart by it).
 func (s *Store) AddGoal(ctx context.Context, name string) error {
 	if !goalName.MatchString(name) || name == GoalNone {
 		return fmt.Errorf("%q cannot be a goal's name: letters, digits, '.', '_' and '-', 64 at most, and not %q", name, GoalNone)
 	}
-	_, err := s.db.ExecContext(ctx, "INSERT INTO goals (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET ended_at = ''", name, stamp(time.Now()))
+	_, err := s.db.ExecContext(ctx, "INSERT INTO goals (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET ended_at = '', told_open = 0, told_growing = 0, reopened_at = excluded.created_at WHERE ended_at <> ''", name, stamp(time.Now()))
 	return err
 }
 
@@ -124,7 +227,7 @@ func (s *Store) PlanGoal(ctx context.Context, name string, n int) error {
 	if n < 0 {
 		return errors.New("a goal is planned with no negative number of tasks")
 	}
-	return s.setGoal(ctx, name, "UPDATE goals SET planned = ?, planned_at = ? WHERE name = ?", n, stamp(time.Now()), name)
+	return s.setGoal(ctx, name, "UPDATE goals SET planned = ?, planned_at = ?, told_growing = 0 WHERE name = ?", n, stamp(time.Now()), name)
 }
 
 func (s *Store) setGoal(ctx context.Context, name, q string, args ...any) error {
@@ -140,7 +243,7 @@ func (s *Store) setGoal(ctx context.Context, name, q string, args ...any) error 
 
 // Goals are the goals, the oldest first, those that ended too.
 func (s *Store) Goals(ctx context.Context) ([]Goal, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT name, created_at, planned, planned_at, ended_at FROM goals ORDER BY created_at, name")
+	rows, err := s.db.QueryContext(ctx, "SELECT name, created_at, planned, planned_at, ended_at, told_open, told_growing, told_at, reopened_at FROM goals ORDER BY created_at, name")
 	if err != nil {
 		return nil, err
 	}
@@ -148,14 +251,14 @@ func (s *Store) Goals(ctx context.Context) ([]Goal, error) {
 	out := []Goal{}
 	for rows.Next() {
 		var g Goal
-		var made, planned, ended string
-		if err := rows.Scan(&g.Name, &made, &g.Planned, &planned, &ended); err != nil {
+		var made, planned, ended, told, reopened string
+		if err := rows.Scan(&g.Name, &made, &g.Planned, &planned, &ended, &g.Told.Open, &g.Told.Growing, &told, &reopened); err != nil {
 			return nil, err
 		}
 		for _, f := range []struct {
 			from string
 			to   *time.Time
-		}{{made, &g.CreatedAt}, {planned, &g.PlannedAt}, {ended, &g.EndedAt}} {
+		}{{made, &g.CreatedAt}, {planned, &g.PlannedAt}, {ended, &g.EndedAt}, {told, &g.Told.At}, {reopened, &g.ReopenedAt}} {
 			if f.from == "" {
 				continue
 			}

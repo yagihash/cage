@@ -126,7 +126,7 @@ func TestParseOrigin(t *testing.T) {
 func TestUpgradeFromForm20MakesTheGoals(t *testing.T) {
 	s, st, claims := open(t)
 	d, _ := s.Add(ctx, "a", "")
-	for _, q := range []string{"DROP TABLE goals", "DROP TABLE task_goals", "PRAGMA user_version = 20"} {
+	for _, q := range []string{"DROP TABLE goal_decisions", "DROP TABLE goals", "DROP TABLE task_goals", "PRAGMA user_version = 20"} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
