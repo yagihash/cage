@@ -27,7 +27,7 @@ import (
 	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on) | cage task extra NAME [--off] (the task's developer runs beyond developer.parallel, until the task ends or --off; one task at a time) | cage task note NAME (TEXT | --body FILE | --drop) (what the developer of a task that has started is told when it is next woken, in place of a note not given yet; no developer is woken for it, so a task that merges first never gives it; --drop takes it back)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... [--goal GOAL|none --from ORIGIN[:REF]] (both are needed once the project has a goal: see cage goal; ORIGIN is follow-up, answer, split or other, REF the task or pull request it came from) | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on) | cage task extra NAME [--off] (the task's developer runs beyond developer.parallel, until the task ends or --off; one task at a time) | cage task note NAME (TEXT | --body FILE | --drop) (what the developer of a task that has started is told when it is next woken, in place of a note not given yet; no developer is woken for it, so a task that merges first never gives it; --drop takes it back)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -208,7 +208,10 @@ func runTask(ctx context.Context, env Env, args []string) error {
 		body = fs.String("body", "", "a file with the note, in place of TEXT")
 		drop = fs.Bool("drop", false, "take back the note that was not given yet")
 	}
+	goal, from := new(string), new(string)
 	if sub == "add" {
+		goal = fs.String("goal", "", "the goal the task is for (cage goal list), or \"none\"")
+		from = fs.String("from", "", "where the task came from: follow-up, answer, split or other, and :REF, the task or the pull request it came from (split:00012-brave-otter, follow-up:#34)")
 		fs.Var(&dependsOn, "depends-on", "a task this one waits for until it is merged (may be given again)")
 	}
 	if sub == "depend" {
@@ -262,6 +265,12 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	}
 	if sub == "depend" && len(on)+len(remove) == 0 {
 		return errors.New("cage task depend needs --on or --remove")
+	}
+	label := state.Label{Goal: *goal}
+	if *from != "" {
+		if label.Origin, label.OriginRef, err = state.ParseOrigin(*from); err != nil {
+			return err
+		}
 	}
 	explicit := false
 	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "config" })
@@ -324,7 +333,11 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	defer s.Close()
 	switch sub {
 	case "add":
-		t, err := s.AddAt(ctx, pos[0], text, place, dependsOn)
+		t, err := s.AddFor(ctx, pos[0], text, place, dependsOn, label)
+		if errors.Is(err, state.ErrLabel) {
+			gs, _ := s.Goals(ctx)
+			return fmt.Errorf("%w: give --goal (%s or %s) and --from (follow-up, answer, split or other)", err, strings.Join(state.OpenGoals(gs), ", "), state.GoalNone)
+		}
 		if err != nil {
 			return err
 		}
@@ -469,6 +482,16 @@ func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name strin
 		t.CreatedAt.Format("2006-01-02 15:04:05Z"), t.UpdatedAt.Format("2006-01-02 15:04:05Z"))
 	if usagePath != "" {
 		showCompactions(w, errw, usagePath, t.Name)
+	}
+	if t.Goal != "" {
+		fmt.Fprintf(w, "goal: %s\n", t.Goal)
+	}
+	if t.Origin != "" {
+		ref := ""
+		if t.OriginRef != "" {
+			ref = " (" + printable(t.OriginRef) + ")"
+		}
+		fmt.Fprintf(w, "from: %s%s\n", t.Origin, ref)
 	}
 	if t.Extra {
 		fmt.Fprintf(w, "extra: its developer runs beyond developer.parallel until the task ends (cage task extra %s --off takes the place back)\n", t.Name)
