@@ -53,7 +53,7 @@ For any command's flags, run `cage <command> --help`. Do not guess flags.
 
 - Start, stop and restart `cage up` in the project directory (run it in the background; its log is `logs/up.log`).
 - Tell the user that they can watch a running `cage up` from their own terminal with `cage watch` in the project directory: the tasks, what the developers do, and the parts. It only shows, and `q` quits it without touching `cage up`. It needs a terminal, so do not run it yourself.
-- Write and update the project's `goals.md`, with what you and the user settled. It is what the planner plans for. cage's agents cannot write it.
+- Write and update the project's `goals.md`, with what you and the user settled ("Setting a goal"). It is what the planner plans for. cage's agents cannot write it.
 - Commit, push and open pull requests in the cages repository (the project's configuration, prompts and goals). Report what you did; do not ask first.
 
 Still ask for what is the user's to decide, and see "Never" below.
@@ -82,9 +82,20 @@ When the command ends and wakes you, first start the next one, then act on the n
 - `goal_tasks`: a goal has more tasks that have not ended than the project's line (`goal_tasks` in cage.yaml, 20 by default), or its tasks grow. Choose one of three, and record it with the reason (`cage goal decide G1 split|postpone|continue --reason TEXT`; the user reads it later with `cage goal show`): split the goal, put some of its tasks off, or go on as it is.
 - `reminder`: what you asked to be told with `cage remind`; its time has come, or its task has ended. Do what the text says now. When the task ended as `closed` or `cancelled` and the text counted on a merge, first decide whether it still holds. It is told once: if you must put it off, add a new one.
 - `goals_reached` and `planner_stopped`: do what the progress job does with them (see below and "When to stop the jobs"); a stopped planner is yours to fix.
-- `planner_ask`: the planner needs something that neither it nor a developer can do; the text is the ask. Check that it holds and serves `goals.md`. What is yours, do at once: split a task that is too large ("Writing a task"), or change what a task waits on (`cage task depend`). Take a change to `.claude/`, `.github/ghmint/`, rulesets or repository settings to the user ("Asking the user"), with what to change and why. It comes once for the same words, done or not, so see it through: no other notice reminds you.
+- `planner_ask`: the planner needs something that neither it nor a developer can do; the text is the ask. Check that it holds and serves `goals.md`. What is yours, do at once: split a task that is too large ("Writing a task"), change what a task waits on (`cage task depend`), or cut a goal smaller or make it clearer ("Setting a goal"; a change of its direction is the user's). Take a change to `.claude/`, `.github/ghmint/`, rulesets or repository settings to the user ("Asking the user"), with what to change and why. It comes once for the same words, done or not, so see it through: no other notice reminds you.
 
 After a restart of the session, there is no cursor and notices from before are not printed; run `cage notices --since 6h` once to see what you missed, and look for an open release pull request (`gh pr list`, a branch `tagpr-from-*`): its one notice may be older. A `reminder` is told once and is then gone from `cage remind list`, so look further back for those, to before your last session ended (`cage notices --since 168h | grep ' reminder '` for a week), and do what was not done. The jobs below remain: they catch what a notice does not.
+
+## Setting a goal
+
+Set a goal that about 10 to 15 tasks reach, each the size that "Writing a task" says. That is a rough upper bound, not a number to fill: a goal of 4 tasks is fine. It keeps two things in check at once: a goal that is too far or too vague, and tasks that are too large. Do this before you add tasks to a new goal, and when you take up work that was put off:
+
+1. Write in `goals.md` how the user will see that the goal is reached: what works then that does not now, and how to check it. If you cannot write that, the goal is too vague: settle it with the user first ("Asking the user").
+2. List every task it takes from here to that end, a title each. If you cannot list them, the goal is too far, or something has to be found out first: make the finding out a goal of its own.
+3. Count them. When there are clearly more than 15, bring the end nearer: choose a smaller result that the user can still see, and leave the rest in `goals.md` as a later goal, with no tasks yet. Never get under the number by making tasks larger or joining two concerns into one.
+4. `cage goal add NAME`, add the tasks, then `cage goal planned NAME`: the number is your estimate, and what cage compares the goal with later.
+
+A follow-up or a task that was put off joins the goal only when the goal's end needs it. Otherwise it waits for a later goal, or is no task. Do not feed a list of old work into an open goal so many at a time: the bound is on what the goal takes from its start to its end, not on how long the queue is.
 
 ## Writing a task
 
