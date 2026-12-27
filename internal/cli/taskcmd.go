@@ -27,7 +27,7 @@ import (
 	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... [--goal GOAL|none --from ORIGIN[:REF]] (both are needed once the project has a goal: see cage goal; ORIGIN is follow-up, answer, split or other, REF the task or pull request it came from) | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on) | cage task extra NAME [--off] (the task's developer runs beyond developer.parallel, until the task ends or --off; one task at a time)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... [--goal GOAL|none --from ORIGIN[:REF]] (both are needed once the project has a goal: see cage goal; ORIGIN is follow-up, answer, split or other, REF the task or pull request it came from) | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on) | cage task extra NAME [--off] (the task's developer runs beyond developer.parallel, until the task ends or --off; one task at a time) | cage task note NAME (TEXT | --body FILE | --drop) (what the developer of a task that has started is told when it is next woken, in place of a note not given yet; no developer is woken for it, so a task that merges first never gives it; --drop takes it back)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -173,7 +173,7 @@ func terminator(fs *flag.FlagSet, args []string) (int, []string) {
 func runTask(ctx context.Context, env Env, args []string) error {
 	sub, rest := subcommand(args)
 	switch sub {
-	case "add", "list", "show", "cancel", "move", "depend", "revise", "retry", "extra":
+	case "add", "list", "show", "cancel", "move", "depend", "revise", "retry", "extra", "note":
 	default:
 		// Without a subcommand, only the help is answered.
 		if err := parseAll(newFlagSet(env, "task", "cage task", taskUsage), args); err != nil {
@@ -202,6 +202,11 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	}
 	if sub == "add" || sub == "revise" {
 		body = fs.String("body", "", "a file with the task's text")
+	}
+	drop := new(bool)
+	if sub == "note" {
+		body = fs.String("body", "", "a file with the note, in place of TEXT")
+		drop = fs.Bool("drop", false, "take back the note that was not given yet")
 	}
 	goal, from := new(string), new(string)
 	if sub == "add" {
@@ -239,8 +244,14 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if sub == "list" {
 		want = 0
 	}
+	if sub == "note" && *body == "" && !*drop {
+		want = 2 // the note is an argument
+	}
 	if len(pos) != want {
 		return errors.New(taskUsage)
+	}
+	if sub == "note" && *body != "" && *drop {
+		return errors.New("cage task note takes one of TEXT, --body and --drop")
 	}
 	var place state.Place
 	if before != nil {
@@ -296,7 +307,7 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if (sub == "add" || sub == "revise") && *body != "" {
+	if body != nil && *body != "" {
 		if text, err = readBody(*body); err != nil {
 			return err
 		}
@@ -414,6 +425,24 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			return notATask(ctx, s, pos[0], err)
 		}
 		fmt.Fprintf(env.Stdout, "%s\tin the extra place until it ends\n", pos[0])
+	case "note":
+		if *drop {
+			if _, err := s.TakeNote(ctx, pos[0]); err != nil {
+				return notATask(ctx, s, pos[0], err)
+			}
+			fmt.Fprintf(env.Stdout, "%s\tthe note is taken back\n", pos[0])
+			break
+		}
+		if len(pos) == 2 {
+			text = pos[1]
+		}
+		if err := s.SetNote(ctx, pos[0], text); err != nil {
+			if t, gerr := s.Get(ctx, pos[0]); errors.Is(err, state.ErrNotUnderWay) && gerr == nil && !t.State.Ended() {
+				return fmt.Errorf("%w (its text can still be rewritten: cage task revise %s --body FILE)", err, pos[0])
+			}
+			return notATask(ctx, s, pos[0], err)
+		}
+		fmt.Fprintf(env.Stdout, "%s\tthe developer is given the note when it is next woken\n", pos[0])
 	case "retry":
 		// cage review reads it at its next round, and the dispatcher at its.
 		heads, forgot, err := s.Retry(ctx, pos[0])
@@ -501,6 +530,15 @@ func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name strin
 	}
 	if t.State == state.DesignQuestion && t.Question != "" {
 		fmt.Fprintf(w, "question:\n%s\n", indent(printable(t.Question)))
+	}
+	// The planner is shown it too: it reads the body here, and must not
+	// plan on what the note corrects.
+	if t.Note != "" {
+		when := "given when it is next woken, and it is not woken for this"
+		if t.State == state.DesignQuestion {
+			when = "cage task revise drops it: put what still holds in the new body"
+		}
+		fmt.Fprintf(w, "note for the developer, not given yet (%s):\n%s\n", when, indent(printable(t.Note)))
 	}
 	if t.Body != "" {
 		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(printable(t.Body), "\n"))

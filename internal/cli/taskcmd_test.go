@@ -965,3 +965,60 @@ func TestTaskExtra(t *testing.T) {
 		t.Errorf("after --off: %q", e)
 	}
 }
+
+// cage task note leaves a note for the developer of a started task, shows
+// it until it is given, and takes it back.
+func TestTaskNote(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	out, _, _ := cageTask(t, dir, "", "add", "a")
+	a := strings.TrimSpace(out)
+	if _, e, code := cageTask(t, dir, "", "note", a, "x"); code == 0 || !strings.Contains(e, "cage task revise "+a) {
+		t.Errorf("a task that waits: %d %q", code, e)
+	}
+	s, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Start(ctx0, a); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "note.md")
+	os.WriteFile(file, []byte("from a file\nand \x1b[31mred\n"), 0o600)
+	for _, args := range [][]string{{a}, {a, "x", "--body", file}, {a, "x", "--drop"}, {a, "--body", file, "--drop"}, {a, ""}, {a, "--drop"}} {
+		if _, _, code := cageTask(t, dir, "", append([]string{"note"}, args...)...); code == 0 {
+			t.Errorf("note %q was taken", args)
+		}
+	}
+	if _, e, code := cageTask(t, dir, "", "note", a, "in words"); code != 0 {
+		t.Fatal(e)
+	}
+	if _, e, code := cageTask(t, dir, "", "note", a, "--body", file); code != 0 {
+		t.Fatal(e)
+	}
+	out, _, _ = cageTask(t, dir, "", "show", a)
+	if !strings.Contains(out, "note for the developer, not given yet") || !strings.Contains(out, "\n  from a file\n  and ?[31mred\n") || strings.Contains(out, "in words") {
+		t.Errorf("show %q", out)
+	}
+	if err := s.AskDesign(ctx0, a, "q"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", a); !strings.Contains(out, "cage task revise drops it") {
+		t.Errorf("show of a design question %q", out)
+	}
+	if _, e, code := cageTask(t, dir, "", "note", a, "x"); code == 0 || !strings.Contains(e, "cage task revise "+a) {
+		t.Errorf("a design question: %d %q", code, e)
+	}
+	if _, e, code := cageTask(t, dir, "", "note", a, "--drop"); code != 0 {
+		t.Fatal(e)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", a); strings.Contains(out, "note for the developer") {
+		t.Errorf("show after --drop %q", out)
+	}
+	if err := s.Cancel(ctx0, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, e, code := cageTask(t, dir, "", "note", a, "x"); code == 0 || strings.Contains(e, "revise") {
+		t.Errorf("an ended task: %d %q", code, e)
+	}
+}

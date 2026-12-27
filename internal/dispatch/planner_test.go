@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
 )
 
@@ -19,18 +23,19 @@ type fakePlanner struct {
 	runs   int
 	answer string
 	plan   state.Plan
+	asks   []string
 	err    error
 	during func() // what happens while it runs
 }
 
-func (p *fakePlanner) Plan(context.Context, string, []string, []state.Task) (string, state.Plan, string, error) {
+func (p *fakePlanner) Plan(context.Context, string, []string, []state.Task) (string, state.Plan, string, []string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs++
 	if p.during != nil {
 		p.during()
 	}
-	return p.answer, p.plan, "report", p.err
+	return p.answer, p.plan, "report", p.asks, p.err
 }
 
 func (p *fakePlanner) count() int {
@@ -188,5 +193,97 @@ func TestGoalsThatChangeDuringTheRunAreNoFailure(t *testing.T) {
 	r.d.plan(ctx, "g", "h", "s", nil, nil) // the goal was there from the start
 	if st, _ := r.store.PlannerState(ctx); st.Failures != 1 {
 		t.Errorf("a plan with no goal: %+v", st)
+	}
+}
+
+// What the planner asks is told once by its words, whatever its answer and
+// even when its tasks are refused; no ask costs the answer its tasks.
+func TestThePlannersAsksAreToldOnce(t *testing.T) {
+	p := &fakePlanner{answer: state.PlanStack, plan: state.Plan{Tasks: []state.PlanTask{{Key: "x", Title: "x"}}},
+		asks: []string{"Let the App  write\nchecks.", " ", "", "Let the App write checks."}}
+	r, _ := planRig(t, p)
+	path := filepath.Join(t.TempDir(), notice.File)
+	r.d.Notify = FileNotifier{LogNotifier: LogNotifier{r.d.Log}, Path: path}
+	told := func() (out []string) {
+		t.Helper()
+		ns, err := notice.Read(path, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range ns {
+			if n.Kind == notice.PlannerAsk && n.Task == "planner" {
+				out = append(out, n.Text)
+			}
+		}
+		return out
+	}
+	r.round(t)
+	if ts, _ := r.store.List(ctx); len(ts) != 1 {
+		t.Errorf("tasks %+v", ts)
+	}
+	if got := told(); !slices.Equal(got, []string{"Let the App write checks."}) {
+		t.Fatalf("told %q", got)
+	}
+
+	// The next run asks for it again, and for one thing more.
+	p.answer, p.plan = state.PlanWait, state.Plan{}
+	p.asks = []string{"Let the App write checks.", "Split 00001-x."}
+	r.store.Add(ctx, "y", "")
+	r.round(t)
+	if got := told(); p.count() != 2 || len(got) != 2 || got[1] != "Split 00001-x." {
+		t.Fatalf("%d runs, told %q", p.count(), got)
+	}
+
+	// An answer whose tasks cannot be written still asks.
+	p.err, p.asks = fmt.Errorf("%w: bad", ErrNoAnswer), []string{"Change the ruleset."}
+	r.d.plan(ctx, "g", "h", "s", nil, nil)
+	if got := told(); len(got) != 3 || got[2] != "Change the ruleset." {
+		t.Errorf("told %q", got)
+	}
+}
+
+// Asks past the limits are cut or dropped, and the answer is kept.
+func TestThePlannersAsksAreBounded(t *testing.T) {
+	p := &fakePlanner{answer: state.PlanReached, asks: []string{strings.Repeat("é", MaxAsk+5)}}
+	for i := range MaxAsks + 3 {
+		p.asks = append(p.asks, fmt.Sprintf("ask %d", i))
+	}
+	r, _ := planRig(t, p)
+	r.round(t)
+	if st, _ := r.store.PlannerState(ctx); st.Answer != state.PlanReached {
+		t.Errorf("state %+v", st)
+	}
+	what := r.notify.what
+	if len(what) != MaxAsks+1 { // and that the goals are reached
+		t.Fatalf("told %d: %q", len(what), what)
+	}
+	if n := utf8.RuneCountInString(what[0]); n != MaxAsk {
+		t.Errorf("the long ask has %d characters", n)
+	}
+	// The planner is shown the cut ask, and writes it again as it is.
+	r.d.tellAsks(ctx, what[:1])
+	if len(r.notify.what) != len(what) {
+		t.Errorf("told again: %q", r.notify.what[len(what):])
+	}
+	if !strings.Contains(r.logs.String(), "dropped") {
+		t.Errorf("the drop is not logged: %s", r.logs)
+	}
+}
+
+// The asks told already that the planner repeats leave room for its new
+// ones, wherever in the answer these are.
+func TestRepeatedAsksLeaveRoomForNewOnes(t *testing.T) {
+	r, _ := planRig(t, &fakePlanner{})
+	var asks []string
+	for i := range ToldAsks {
+		asks = append(asks, fmt.Sprintf("old %d", i))
+	}
+	r.d.tellAsks(ctx, asks)
+	for i := range NewAsks {
+		asks = append(asks, fmt.Sprintf("new %d", i))
+	}
+	r.d.tellAsks(ctx, asks)
+	if !slices.Equal(r.notify.what, asks) {
+		t.Errorf("told %q", r.notify.what)
 	}
 }

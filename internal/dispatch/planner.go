@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,11 +34,24 @@ var ErrNoAnswer = errors.New("the planner gave no answer")
 // than its answer waits before the next.
 const PlanRetry = 10 * time.Minute
 
+// The limits of the planner's asks. An answer may hold NewAsks of its own
+// and again the ToldAsks it is shown of those told already, so that these
+// never crowd out a new one; MaxAsk is how long one is, in characters. What
+// is past them is cut or dropped: an answer is never refused for its asks,
+// since its tasks matter more.
+const (
+	NewAsks  = 10
+	ToldAsks = 20
+	MaxAsks  = NewAsks + ToldAsks
+	MaxAsk   = 1000
+)
+
 // Planner runs the project's planner once on goals and the tasks, and
 // returns its answer (state.PlanStack, PlanWait or PlanReached), what to
-// write, and its report. An error is a run that gave no answer.
+// write, its report, and what it asks of the operator, as it wrote it. An
+// error is a run that gave no answer; it may still ask.
 type Planner interface {
-	Plan(ctx context.Context, goals string, names []string, tasks []state.Task) (answer string, plan state.Plan, report string, err error)
+	Plan(ctx context.Context, goals string, names []string, tasks []state.Task) (answer string, plan state.Plan, report string, asks []string, err error)
 }
 
 // PlanRunner is the dispatcher's planner: what starts it, and the run.
@@ -136,10 +150,12 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks [
 	}
 	names := state.OpenGoals(gs)
 	d.Log.Info("starting the planner")
-	answer, plan, report, err := d.Plan.Planner.Plan(ctx, goals, names, tasks)
+	answer, plan, report, asks, err := d.Plan.Planner.Plan(ctx, goals, names, tasks)
 	if errors.Is(err, ErrPlannerRuns) || ctx.Err() != nil {
 		return
 	}
+	// Whatever becomes of the tasks: an ask does not depend on them.
+	d.tellAsks(ctx, asks)
 	if err != nil && !errors.Is(err, ErrNoAnswer) {
 		d.Plan.mu.Lock()
 		d.Plan.retry = time.Now().Add(PlanRetry)
@@ -173,6 +189,33 @@ func (d *Dispatcher) plan(ctx context.Context, goals, hash, seen string, tasks [
 	d.Log.Info("the planner answered", "answer", answer, "tasks", len(plan.Tasks), "report", report)
 	if answer == state.PlanReached {
 		d.Notify.Notify(ctx, state.Task{Name: "planner"}, notice.GoalsReached, "the planner says the goals are reached: "+report)
+	}
+}
+
+// tellAsks tells the operator what the planner asks, each ask once by its
+// words: the planner starts afresh each time, and asks again for what is
+// not done yet.
+func (d *Dispatcher) tellAsks(ctx context.Context, asks []string) {
+	var tell []string
+	for _, a := range asks {
+		a = strings.Join(strings.Fields(a), " ")
+		if r := []rune(a); len(r) > MaxAsk {
+			a = string(r[:MaxAsk-1]) + "…"
+		}
+		if a != "" && !slices.Contains(tell, a) {
+			tell = append(tell, a)
+		}
+	}
+	if len(tell) > MaxAsks {
+		d.Log.Warn("the planner asks for too much at once; the last asks are dropped", "asks", len(tell), "max", MaxAsks)
+		tell = tell[:MaxAsks]
+	}
+	for _, a := range tell {
+		sum := sha256.Sum256([]byte(a))
+		key := string(notice.PlannerAsk) + " " + hex.EncodeToString(sum[:])
+		if !d.Notify.NotifyOnce(ctx, state.Task{Name: "planner"}, notice.PlannerAsk, key, a) {
+			d.Log.Error("the operator is not told of what the planner asks", "ask", a)
+		}
 	}
 }
 

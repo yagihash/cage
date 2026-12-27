@@ -635,7 +635,7 @@ func TestUpgradeFromForm6(t *testing.T) {
 	for _, q := range []string{
 		// Back to form 15: the ready head was the task's.
 		// Back to form 16: no stop of a run was kept.
-		"DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
+		"DROP TABLE goal_decisions", "DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
 		"ALTER TABLE gate_pulls DROP COLUMN base_moved",
 		"ALTER TABLE gate_pulls DROP COLUMN base",
 		"ALTER TABLE tasks DROP COLUMN ci_since",
@@ -980,7 +980,7 @@ func TestUpgradeKeepsTheReadyHead(t *testing.T) {
 	}
 	for _, q := range []string{
 		// Back to form 16: no stop of a run was kept.
-		"DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
+		"DROP TABLE goal_decisions", "DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
 		"ALTER TABLE gate_pulls DROP COLUMN base_moved",
 		"ALTER TABLE gate_pulls DROP COLUMN base",
 		"ALTER TABLE tasks DROP COLUMN ci_since",
@@ -1322,7 +1322,7 @@ func TestTheStoreKeepsTheCageVersion(t *testing.T) {
 		// The tasks of forms 9 to 14: with kinds and give-ups.
 		// Back to form 15: the ready head was the task's.
 		// Back to form 16: no stop of a run was kept.
-		"DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
+		"DROP TABLE goal_decisions", "DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
 		"ALTER TABLE gate_pulls DROP COLUMN base_moved",
 		"ALTER TABLE gate_pulls DROP COLUMN base",
 		"ALTER TABLE tasks DROP COLUMN ci_since",

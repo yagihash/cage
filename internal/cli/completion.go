@@ -23,8 +23,8 @@ const completeCommand = "__complete"
 // shells), for completion. A test holds them against the usage lines.
 var subcommands = map[string][]string{
 	"agent":   {"run", "clean", "check"},
-	"task":    {"add", "list", "show", "cancel", "move", "depend", "revise", "retry", "extra"},
-	"goal":    {"add", "list", "planned", "assign", "end"},
+	"task":    {"add", "list", "show", "cancel", "move", "depend", "revise", "retry", "extra", "note"},
+	"goal":    {"add", "list", "show", "planned", "assign", "decide", "end"},
 	"key":     {"create", "show"},
 	"token":   {"id", "mint"},
 	"jwks":    {"export"},
@@ -53,6 +53,9 @@ var (
 	taskNameArgs = map[string]func(state.State) bool{
 		"show": anyState, "cancel": notEnded, "move": notEnded, "depend": notEnded, "revise": notEnded, "extra": notEnded,
 		"retry": func(s state.State) bool { return s == state.ReviewStuck },
+		"note": func(s state.State) bool {
+			return s == state.Running || s == state.PROpen || s == state.ReviewStuck
+		},
 	}
 )
 
