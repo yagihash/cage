@@ -315,6 +315,15 @@ echo '{"type":"result","session_id":"sess-1"}'`, true)
 		if logs := r.logged()[before:]; strings.Contains(logs, " model=") != (extra != "") || !strings.Contains(logs, extra) {
 			t.Errorf("%s: want the model %q in the log:\n%s", what, model, logs)
 		}
+		// Kept with the run's stream, for whose usage limit it speaks of.
+		kept := ""
+		streams, _ := filepath.Glob(filepath.Join(r.a.Agent.StateDir(), "sessions", tk.Name+"-*.jsonl"))
+		if b, err := os.ReadFile(strings.TrimSuffix(streams[len(streams)-1], ".jsonl") + ".extra-model"); err == nil {
+			kept = strings.TrimSpace(string(b))
+		}
+		if kept != extra {
+			t.Errorf("%s: kept the model %q with the stream, want %q", what, kept, extra)
+		}
 	}
 	give := func(name, model string) {
 		t.Helper()

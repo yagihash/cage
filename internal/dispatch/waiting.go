@@ -57,8 +57,10 @@ func (d *Dispatcher) tellNotStarting(ctx context.Context, tasks []state.Task) er
 		}
 		first := chain[0]
 		told[first.Name] = true
-		tn := d.turns.see(first.Name, "the queue", d.now(), d.paused)
-		if d.paused || tn.lasted < LongQueue {
+		_, held := d.modelHold(first)
+		held = held || d.paused
+		tn := d.turns.see(first.Name, "the queue", d.now(), held)
+		if held || tn.lasted < LongQueue {
 			continue
 		}
 		names := make([]string, len(chain))

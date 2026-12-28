@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -383,10 +384,22 @@ func (c Config) taskFileDirs(name string) []string {
 
 // sessionFiles are the files the dispatcher kept of the task's developer
 // runs: their streams and stderr (state/sessions/<task>-<time>.*). A stream
-// holds what the developer read and ran, so it goes with the task.
+// holds what the developer read and ran, so it goes with the task. The
+// streams come first: one left without its model (quota.WriteRunModel) would
+// be read as a run on the project's own.
 func (c Config) sessionFiles(name string) []string {
 	files, _ := filepath.Glob(filepath.Join(c.StateDir(), "sessions", name+"-[0-9]*T*Z.*"))
+	slices.SortStableFunc(files, func(a, b string) int {
+		return boolInt(!strings.HasSuffix(a, ".jsonl")) - boolInt(!strings.HasSuffix(b, ".jsonl"))
+	})
 	return files
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // RemoveTask removes the task's worktree, its generated files and the

@@ -706,6 +706,50 @@ func TestTaskListShowsTheUsageHold(t *testing.T) {
 	}
 }
 
+// While the usage limit of the extra place's model is used up, list and show
+// say which task waits, until when, and how to run it now; the planner's
+// show does not.
+func TestTasksShowTheHoldOfTheExtraPlacesModel(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	out, _, _ := cageTask(t, dir, "", "add", "t")
+	name := strings.TrimSpace(out)
+	ac, err := agent.LoadConfig(filepath.Join(dir, "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour)
+	if err := quota.Write(ac.StateDir(), quota.State{Models: map[string]quota.ModelReport{
+		"fable scope:s1": {Asked: "fable", Scope: "s1", Window: quota.Window{Status: "rejected", ResetsAt: until}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	want := "usage: the task " + name + " waits: the usage limit of its model fable is used up until " + until.Local().Format(time.DateTime)
+	said := func(when string, yes bool) {
+		t.Helper()
+		_, e, _ := cageTask(t, dir, "", "list", "--grep", "nothing has this")
+		o, _, _ := cageTask(t, dir, "", "show", name)
+		for where, s := range map[string]string{"list": e, "show": o} {
+			if strings.Contains(s, want) != yes || strings.Contains(s, "cage task extra "+name+"\n") != yes || strings.Contains(s, "every agent") {
+				t.Errorf("%s, %s: %q", when, where, s)
+			}
+		}
+	}
+	said("with no model", false)
+	cageTask(t, dir, "", "extra", name, "--model", "fable")
+	said("on fable", true)
+	s, err := openStore(loadTaskConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var planner strings.Builder
+	if err := showTask(context.Background(), &planner, &planner, s, name, false, ""); err != nil || strings.Contains(planner.String(), "usage:") {
+		t.Errorf("the planner is shown %q %v", planner.String(), err)
+	}
+	cageTask(t, dir, "", "extra", name)
+	said("back on developer.model", false)
+}
+
 // show says which heads a developer waits for CI on, and since when.
 func TestTaskShowSaysItWaitsForCI(t *testing.T) {
 	dir, _, _ := taskFixture(t, fakeClaude(t))

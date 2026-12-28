@@ -349,3 +349,21 @@ func TestRemoveTaskRemovesItsStreams(t *testing.T) {
 		t.Errorf("another task's stream went: %v", err)
 	}
 }
+
+// The streams are removed before what is kept beside them.
+func TestSessionFilesListTheStreamsFirst(t *testing.T) {
+	c := Config{DataDir: t.TempDir()}
+	dir := filepath.Join(c.StateDir(), "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"20261205T000000.000000000Z.extra-model", "20261205T000000.000000000Z.jsonl", "20261206T000000.000000000Z.extra-model", "20261206T000000.000000000Z.jsonl"} {
+		if err := os.WriteFile(filepath.Join(dir, "00001-a-"+f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := c.sessionFiles("00001-a")
+	if len(got) != 4 || !strings.HasSuffix(got[0], ".jsonl") || !strings.HasSuffix(got[1], ".jsonl") {
+		t.Errorf("in the order %v", got)
+	}
+}

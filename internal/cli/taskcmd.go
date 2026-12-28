@@ -516,6 +516,15 @@ func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name strin
 		if t.ExtraModel != "" {
 			fmt.Fprintf(w, "model: %s, for the developer's runs that start while the task is in the extra place\n", printable(t.ExtraModel))
 		}
+		// The operator's to know and to end, as in the list: not the
+		// planner's, which has no usagePath.
+		if usagePath != "" {
+			if q, err := quota.Read(s.Dir()); err != nil {
+				fmt.Fprintf(errw, "usage: cannot read whether the task is held: %v\n", err)
+			} else if h, held := q.HeldModel(t.ExtraModel, time.Now()); held {
+				fmt.Fprintf(w, "usage: %s\n", printable(h.Line(t.Name)))
+			}
+		}
 	}
 	showDeps(w, t)
 	for _, n := range slices.Sorted(maps.Keys(t.CIHeads)) {
@@ -664,6 +673,7 @@ func listTasks(ctx context.Context, w, errw io.Writer, s *state.Store, asJSON bo
 	if err != nil {
 		return err
 	}
+	all := ts
 	ts = f.pick(ts)
 	if asJSON {
 		return printJSON(w, ts)
@@ -699,8 +709,16 @@ func listTasks(ctx context.Context, w, errw io.Writer, s *state.Store, asJSON bo
 	// The hold of every agent for the Claude account's usage, as the dispatcher last decided it.
 	if q, err := quota.Read(s.Dir()); err != nil {
 		fmt.Fprintf(errw, "usage: cannot read whether the agents are held: %v\n", err)
-	} else if line := q.Line(time.Now()); line != "" {
-		fmt.Fprintln(errw, line)
+	} else {
+		if line := q.Line(time.Now()); line != "" {
+			fmt.Fprintln(errw, line)
+		}
+		// And of the task in the extra place, for its model's own limit.
+		for _, t := range all {
+			if h, held := q.HeldModel(t.ExtraModel, time.Now()); held {
+				fmt.Fprintf(errw, "usage: %s\n", printable(h.Line(t.Name)))
+			}
+		}
 	}
 	// The gate's stop commands that stop every pull request.
 	stops, err := s.GateStopResults(ctx)

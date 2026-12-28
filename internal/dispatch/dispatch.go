@@ -112,6 +112,7 @@ type Dispatcher struct {
 
 	usage     *quota.State // what was read of the usage; nil until the first round
 	usageHold string       // the hold last logged, to log each one once
+	modelHeld string       // the same, of the task in the extra place alone
 
 	timersLeft bool      // a timer stayed due after the last round's timers
 	timersAt   time.Time // the time those timers were read at
@@ -248,6 +249,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	// developer that runs goes on to its end.
 	held := d.checkUsage(ctx, cfg)
 	d.held, d.paused = held, held || cfg.MaxDevelopers() == 0
+	// The limit of the model that the task in the extra place was given
+	// holds that task's developer alone (modelHold).
+	d.logModelHold(tasks)
 	d.turns.begin()
 	// What is shown on the screen is read after the round's work, and a
 	// failure of it (the rate limit too) never stops the round.
@@ -374,8 +378,8 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 		if t.Name == extra {
 			free = extraFree
 		}
-		if !free {
-			d.Log.Debug("no free developer", "task", t.Name)
+		if _, modelHeld := d.modelHoldNow(ctx, t.Name); !free || modelHeld {
+			d.Log.Debug("no free developer, or its model's limit is used up", "task", t.Name)
 			continue
 		}
 		if err := d.Actor.Start(ctx, t); err != nil {
@@ -540,8 +544,8 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// Waking does not mend the task when it was woken for the most times,
 	// or when the head has not moved since a wake in which the developer
 	// ran: it ended without a push, and would do the same again. A wake that
-	// goes on with a run cage stopped is not a new one: that run did not end
-	// of itself.
+	// goes on with a run cage stopped, or one its model's usage limit cut
+	// off, is not a new one: that run did not end of itself.
 	// It is held to the limit only once wakes in which the developer did
 	// not start have been counted after the stop.
 	// A wake for CI's result on the heads the developer waited for CI on
@@ -563,7 +567,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	switch {
 	case (w.Stopped || !counted) && w.N <= MaxWakes:
 		if w.Stopped {
-			why += "; cage stopped your last run before it ended, so check where that run left the work and go on"
+			why += "; your last run was cut off before it ended (cage stopped it, or its model's usage limit was used up), so check where that run left the work and go on"
 		}
 	case w.Stopped || !counted:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", w.N, why))
@@ -572,9 +576,13 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	case !waited && w.N > 0 && head != "" && w.Head == seen:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it ended without a push (the heads of the task's branches are the same) after it was woken, and it is still its turn (%s)", why))
 	}
-	if !free {
-		d.Log.Debug("no free developer", "task", t.Name, "why", why)
-		d.tellLongTurn(ctx, t, s, Developer, why, d.held || d.paused && !t.Extra)
+	h, modelHeld := d.modelHoldNow(ctx, t.Name)
+	if !free || modelHeld {
+		d.Log.Debug("no free developer, or its model's limit is used up", "task", t.Name, "why", why)
+		if modelHeld {
+			d.foundAt(t.Name, h.Line(t.Name))
+		}
+		d.tellLongTurn(ctx, t, s, Developer, why, d.held || modelHeld || d.paused && !t.Extra)
 		return false, nil
 	}
 	// The developer works again: nothing of the task is ready, and it waits
@@ -601,7 +609,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	if err != nil {
 		return false, err
 	}
-	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.Developer, d.User)}
+	recorded := make(chan struct{})
+	defer close(recorded)
+	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.Developer, d.User), Recorded: recorded}
 	// The wait is over once the developer is woken: its timer goes before
 	// the developer runs, which may end with a wait of its own at once. A
 	// wake that fails puts it back.

@@ -293,4 +293,9 @@ type Wake struct {
 	Head string
 	// Message is the one wake message (Goal).
 	Message string
+	// Recorded is closed once the store has what the wake counts as, or
+	// never will. What the actor records of the end of the wake's run
+	// (Store.RecordStopped) waits for it: the run may end first. Nil waits
+	// for nothing.
+	Recorded <-chan struct{}
 }

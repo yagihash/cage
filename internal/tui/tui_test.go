@@ -17,6 +17,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/tui/source"
 )
@@ -611,6 +612,37 @@ func TestRenderSaysTheExtraPlaceAndItsModel(t *testing.T) {
 		s.Tasks[1].Extra, s.Tasks[1].ExtraModel = true, model
 		if out := ansi.Strip(Render(s, "00001-fond-firefly", "", 120, 20)); !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+}
+
+// The task in the extra place says that it waits for its model's usage
+// limit, until when, and how to run it now, as the Loader reads it.
+func TestTheScreenSaysTheHoldOfTheExtraPlacesModel(t *testing.T) {
+	st := t.TempDir()
+	until := time.Now().Add(time.Hour)
+	if err := quota.Write(st, quota.State{Models: map[string]quota.ModelReport{
+		"fable scope:s1": {Asked: "fable", Scope: "s1", Window: quota.Window{Status: "rejected", ResetsAt: until}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ld := NewLoader(st, filepath.Join(st, "up.log"), 5)
+	defer ld.Close()
+	for model, held := range map[string]bool{"": false, "opus": false, "fable": true} {
+		s := snapshot()
+		s.Selected = "00001-fond-firefly"
+		s.Tasks[1].Extra, s.Tasks[1].ExtraModel = true, model
+		if s.ModelHold, s.UsageErr = ld.modelHold(s.Tasks, time.Now()); s.UsageErr != nil {
+			t.Fatal(s.UsageErr)
+		}
+		out := ansi.Strip(Render(s, s.Selected, "", 160, 20))
+		for _, want := range []string{"Waits until " + until.Local().Format(time.DateTime) + ": the usage limit of fable is used up", "cage task extra 00001-fond-firefly runs it"} {
+			if strings.Contains(out, want) != held {
+				t.Errorf("on %q, %q said: %v, want %v:\n%s", model, want, !held, held, out)
+			}
+		}
+		if out := ansi.Strip(Render(s, "00002-wise-owl", "", 160, 20)); strings.Contains(out, "usage limit") {
+			t.Errorf("another task says it waits:\n%s", out)
 		}
 	}
 }

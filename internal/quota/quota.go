@@ -24,7 +24,9 @@ const File = "usage.json"
 
 // The windows cage knows by name. A plan may have only some of them; a
 // window claude reports by another name is kept and shown, and holds the
-// agents only when claude says it is used up (rejected).
+// agents only when claude says it is used up (rejected); reported by a run
+// on a model named with the extra place, it holds that model alone
+// (ModelReport).
 const (
 	FiveHour = "five_hour"
 	SevenDay = "seven_day"
@@ -122,6 +124,13 @@ type State struct {
 	// written since is read again.
 	Scanned time.Time         `json:"scanned"`
 	Windows map[string]Window `json:"windows"`
+	// Models are the reports of the limits that only some models have, by
+	// the runs on a model named with the extra place, and Scopes those of
+	// the same limits by any run. An older cage writes neither, and holds
+	// every agent for what this one keeps in Models; it reads the rest of
+	// File as before. Models is always written, so that Read can tell.
+	Models map[string]ModelReport `json:"models"`
+	Scopes map[string]ScopeReport `json:"scopes,omitempty"`
 	// Hold is set while cage holds its agents.
 	Hold *Hold `json:"hold,omitempty"`
 }
@@ -176,6 +185,14 @@ func Read(dir string) (State, error) {
 	}
 	if s.Form < form {
 		return State{}, nil
+	}
+	if s.Models == nil {
+		// Written by a cage that did not look for them: the streams it
+		// read are read again. A window it kept by another name may be
+		// that of a model named with the extra place: it comes back from
+		// the streams, as whose it is.
+		s.Scanned = time.Time{}
+		maps.DeleteFunc(s.Windows, func(name string, _ Window) bool { return name != FiveHour && name != SevenDay })
 	}
 	return s, nil
 }
