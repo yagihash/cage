@@ -16,7 +16,6 @@ import (
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/config"
-	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
 	"github.com/yagihash/cage/internal/state"
@@ -74,7 +73,7 @@ func forceCancel(ctx context.Context, env Env, s *state.Store, c agent.Config, n
 	}
 	// A task never claimed here was never started: it has no branches.
 	if fi, err := os.Lstat(filepath.Join(c.TaskClaims(), name)); err == nil && fi.IsDir() && c.HasTasks() {
-		gh := github.New(&gate.GitHub{Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient()})
+		gh := github.New(loginGitHub(env))
 		if err := closeTaskPulls(ctx, gh, c.Tasks.Repository, name, env.Stdout); err != nil {
 			return fmt.Errorf("closing its pull requests: %w: %s", err, again)
 		}
