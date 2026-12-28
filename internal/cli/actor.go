@@ -614,12 +614,14 @@ func (a *AgentActor) ask(name string) {
 
 // stoppedRun reports whether the run whose result is at path is one cage
 // stopped: cage asked it to stop, and it
-// ended with no structured output, or with a question after the pause hook
-// had stopped it. A run the hook stopped can go on (a background task's end
-// wakes claude), and the developer, told that cage is stopping, ends with a
-// question that only says so: it is no question for the user, and the next
-// start goes on with the session. A question with no stop before it is
-// judged as any other, even as cage stops: it may be a real one. So is a
+// ended with no structured output, or with a question or a wait after the
+// pause hook had stopped it. A run the hook stopped can go on (a background
+// task's end wakes claude), and the developer, told that cage is stopping,
+// ends with a question or a wait that only says so: it is no question for
+// the user, and nothing to wait for, and the next start goes on with the
+// session. A real wait taken so costs one early wake: the developer ends
+// with it again. A question or a wait with no stop before it is judged as
+// any other, even as cage stops: it may be a real one. So is a
 // run that ended as ready or to wait for CI: its push is done. One whose
 // stream claude wrote nothing to did not run (it was stopped while it
 // prepared).
@@ -638,7 +640,8 @@ func (a *AgentActor) stoppedRun(name, path string) bool {
 	if ok && r.SessionID == "" {
 		return false
 	}
-	return !ok || r.Structured == nil || r.stoppedBefore && r.Structured.Status == dispatch.StatusQuestion
+	return !ok || r.Structured == nil ||
+		r.stoppedBefore && (r.Structured.Status == dispatch.StatusQuestion || r.Structured.Status == dispatch.StatusWait)
 }
 
 // keepStopped records that cage stopped the task's developer's last run:
