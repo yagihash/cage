@@ -340,6 +340,16 @@ func detailLines(s Snapshot, sel string, w, h int) []string {
 			text = "In the extra place, on " + source.Clean(t.ExtraModel) + ": runs beyond developer.parallel"
 		}
 		lines = append(lines, faint.Render(fit(text, w)))
+		if t.ExtraModel != "" && s.UsageErr != nil {
+			lines = append(lines, bad.Render(fit("usage: "+s.UsageErr.Error(), w)))
+		}
+		if h := s.ModelHold; h != nil && h.Model == t.ExtraModel {
+			// Two lines, so that a narrow screen cuts neither the time nor
+			// the command.
+			lines = append(lines,
+				warn.Render(fit("Waits until "+h.Until.Local().Format(time.DateTime)+": the usage limit of "+source.Clean(h.Model)+" is used up", w)),
+				warn.Render(fit("cage task extra "+source.Clean(t.Name)+" runs it on developer.model instead", w)))
+		}
 	}
 	if waitsForCI(t) {
 		lines = append(lines, review.Render(fit("The developer ended to wait for CI at "+clock(t.CISince), w)))

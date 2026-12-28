@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/yagihash/cage/internal/quota"
+	"github.com/yagihash/cage/internal/state"
 )
 
 // checkUsage reads what the developers' streams said of the Claude account's
@@ -51,4 +52,44 @@ func (d *Dispatcher) checkUsage(ctx context.Context, cfg Config) bool {
 	}
 	d.armUsageProbe(ctx, held)
 	return held
+}
+
+// modelHold is the hold of the task's next run for the usage limit of the
+// model it was given with the extra place, when that is used up. It is
+// asked of the task as it is now: another model, or none, ends it at once.
+func (d *Dispatcher) modelHold(t state.Task) (quota.ModelHold, bool) {
+	if d.usage == nil || !t.Extra {
+		return quota.ModelHold{}, false
+	}
+	return d.usage.HeldModel(t.ExtraModel, d.now())
+}
+
+// modelHoldNow is modelHold of the task as the store has it now. The run
+// takes its model from there (AgentActor.exec), and the round may have read
+// the task long before, with reads of GitHub between. A task that cannot be
+// read is not held here: its run reads it too, and fails.
+func (d *Dispatcher) modelHoldNow(ctx context.Context, name string) (quota.ModelHold, bool) {
+	t, err := d.Store.Get(ctx, name)
+	if err != nil {
+		return quota.ModelHold{}, false
+	}
+	return d.modelHold(t)
+}
+
+// logModelHold logs, once each, that the task in the extra place begins to
+// wait for its model's limit, and that it does not any more.
+func (d *Dispatcher) logModelHold(tasks []state.Task) {
+	said := ""
+	for _, t := range tasks {
+		if h, held := d.modelHold(t); held {
+			said = h.Line(t.Name)
+			if said != d.modelHeld {
+				d.Log.Warn("holding the task in the extra place: "+said, "task", t.Name, "model", h.Model, "until", h.Until)
+			}
+		}
+	}
+	if said == "" && d.modelHeld != "" {
+		d.Log.Info("the task in the extra place is no longer held for its model's usage limit", "was", d.modelHeld)
+	}
+	d.modelHeld = said
 }

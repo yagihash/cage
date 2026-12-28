@@ -16,6 +16,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
 	"github.com/yagihash/cage/internal/tui/source"
 )
@@ -31,6 +32,11 @@ type Snapshot struct {
 	// Tasks are the tasks still open, the ones that need the user first.
 	Tasks    []state.Task
 	TasksErr error
+	// ModelHold is the hold of the task in the extra place for its model's
+	// own usage limit, nil when there is none, and UsageErr why it could not
+	// be read.
+	ModelHold *quota.ModelHold
+	UsageErr  error
 	// Pulls are the open pull requests of the started tasks, drafts too, as
 	// the dispatcher last wrote them (PullsAt), and PullsErr why they could
 	// not be read. None written yet is no error.
@@ -80,10 +86,28 @@ func (l *Loader) Load(ctx context.Context, selected string) Snapshot {
 	ts, err := source.Tasks(ctx, l.StateDir)
 	s.Tasks, s.TasksErr = open(ts), err
 	s.Pulls, s.PullsAt, s.PullsErr = l.pulls(s.Tasks)
+	s.ModelHold, s.UsageErr = l.modelHold(s.Tasks, s.At)
 	if selected != "" {
 		s.Events, s.EventsErr = l.readEvents(selected)
 	}
 	return s
+}
+
+// modelHold reads the hold of the task in the extra place, if one of the
+// open tasks has it and a model.
+func (l *Loader) modelHold(open []state.Task, now time.Time) (*quota.ModelHold, error) {
+	i := slices.IndexFunc(open, func(t state.Task) bool { return t.ExtraModel != "" })
+	if i < 0 {
+		return nil, nil
+	}
+	q, err := quota.Read(l.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	if h, held := q.HeldModel(open[i].ExtraModel, now); held {
+		return &h, nil
+	}
+	return nil, nil
 }
 
 // pulls reads the open pull requests the dispatcher kept, of the tasks that

@@ -26,6 +26,7 @@ import (
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/layout"
+	"github.com/yagihash/cage/internal/quota"
 	"github.com/yagihash/cage/internal/state"
 	agentusage "github.com/yagihash/cage/internal/usage"
 )
@@ -532,6 +533,14 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		return "", err
 	}
 	defer errFile.Close()
+	if t.ExtraModel != "" {
+		// Before the stream is there: a round that reads it must know whose
+		// limit it speaks of.
+		if err := quota.WriteRunModel(resultPath, t.ExtraModel); err != nil {
+			os.Remove(stderrOf(resultPath))
+			return "", err
+		}
+	}
 	result, err := os.OpenFile(resultPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		os.Remove(stderrOf(resultPath))
