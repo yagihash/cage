@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.22.2](https://github.com/yagihash/cage/compare/v0.22.1...v0.22.2) - 2026-12-28
+
+### Features
+- feat: name the model of the task in the extra place (cage task extra --model) by @yagihash in https://github.com/yagihash/cage/pull/453
+### Bug Fixes
+- fix(agent): resume a developer that went on after the pause and ended to wait by @yagihash in https://github.com/yagihash/cage/pull/451
+
 ## [v0.22.1](https://github.com/yagihash/cage/compare/v0.22.0...v0.22.1) - 2026-12-28
 
 ### Bug Fixes
