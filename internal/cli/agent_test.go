@@ -53,6 +53,31 @@ func TestAgentRunKeepsTheSecondDoubleDash(t *testing.T) {
 	}
 }
 
+// --model takes the place of the configuration file's model: claude is given
+// one --model.
+func TestAgentRunModel(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	f, err := os.OpenFile(filepath.Join(dir, "agent.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("model: sonnet\n")
+	f.Close()
+	run := func(args ...string) (string, string, int) {
+		env, out, errb := testEnv(dir)
+		code := Main(context.Background(), append([]string{"cage", "agent", "run", "--role", "dev", "--dry-run"}, args...), env)
+		return out.String(), errb.String(), code
+	}
+	for want, args := range map[string][]string{"sonnet": nil, "fable": {"--model", "fable"}} {
+		if out, e, code := run(args...); code != 0 || strings.Count(out, "--model ") != 1 || !strings.Contains(out, "--model "+want) {
+			t.Errorf("%q: want one --model %s: %d %q\n%s", args, want, code, e, out)
+		}
+	}
+	if _, e, code := run("--model", "--settings={}"); code == 0 || !strings.Contains(e, "--model") {
+		t.Errorf("an option as the model: %d %q", code, e)
+	}
+}
+
 func TestAgentRunPassesTheExitCode(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "claude")
 	os.WriteFile(fake, []byte("#!/bin/sh\nexit 7\n"), 0o755)

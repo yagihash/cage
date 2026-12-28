@@ -27,7 +27,7 @@ import (
 	agentusage "github.com/yagihash/cage/internal/usage"
 )
 
-const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... [--goal GOAL|none --from ORIGIN[:REF]] (both are needed once the project has a goal: see cage goal; ORIGIN is follow-up, answer, split or other, REF the task or pull request it came from) | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on) | cage task extra NAME [--off] (the task's developer runs beyond developer.parallel, until the task ends or --off; one task at a time) | cage task note NAME (TEXT | --body FILE | --drop) (what the developer of a task that has started is told when it is next woken, in place of a note not given yet; no developer is woken for it, so a task that merges first never gives it; --drop takes it back)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
+const taskUsage = "usage: cage task add TITLE [--body FILE] [--before NAME | --after NAME | --top] [--depends-on NAME]... [--goal GOAL|none --from ORIGIN[:REF]] (both are needed once the project has a goal: see cage goal; ORIGIN is follow-up, answer, split or other, REF the task or pull request it came from) | cage task list [--ended] [--since WHEN] [--grep TEXT] [--json] | cage task show NAME [--json] | cage task cancel NAME [--force] (a task that waits, or waits for a design decision; with --force, any task that has not ended: its developer is stopped and its pull requests are closed) | cage task move NAME (--before NAME | --after NAME | --top | --bottom) | cage task depend NAME (--on NAME | --remove NAME)... | cage task revise NAME [--title TITLE] [--body FILE] [--before NAME | --after NAME | --top] | cage task retry NAME (a task in review_stuck: the reviewer is started again on the heads cage review gave up on) | cage task extra NAME [--model MODEL | --off] (the task's developer runs beyond developer.parallel, until the task ends or --off; one task at a time; with --model, on that model instead of developer.model, from its next run) | cage task note NAME (TEXT | --body FILE | --drop) (what the developer of a task that has started is told when it is next woken, in place of a note not given yet; no developer is woken for it, so a task that merges first never gives it; --drop takes it back)   (each takes --config agent.yaml; in a project directory, the project's tasks without it)"
 
 // stringList is a flag that may be given again and again.
 type stringList []string
@@ -232,8 +232,9 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	if sub == "cancel" {
 		force = fs.Bool("force", false, "cancel a task in any state that has not ended: stop its developer, close its open pull requests (its branches stay) and remove its worktree")
 	}
-	off := new(bool)
+	off, model := new(bool), new(string)
 	if sub == "extra" {
+		model = fs.String("model", "", "the model the task's developer runs on while the task holds the extra place, as claude's --model takes it, from its next run on (without it: developer.model of cage.yaml, also for a task that was given another)")
 		off = fs.Bool("off", false, "take the extra place back from the task: it counts among developer.parallel again")
 	}
 	pos, err := parseMixed(fs, rest)
@@ -252,6 +253,19 @@ func runTask(ctx context.Context, env Env, args []string) error {
 	}
 	if sub == "note" && *body != "" && *drop {
 		return errors.New("cage task note takes one of TEXT, --body and --drop")
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "model" {
+			return
+		}
+		if *off {
+			err = errors.New("cage task extra takes one of --model and --off")
+		} else if merr := state.CheckModel(*model); merr != nil {
+			err = fmt.Errorf("--model: %w", merr)
+		}
+	})
+	if err != nil {
+		return err
 	}
 	var place state.Place
 	if before != nil {
@@ -418,13 +432,17 @@ func runTask(ctx context.Context, env Env, args []string) error {
 			fmt.Fprintf(env.Stdout, "%s\tno longer in the extra place\n", pos[0])
 			break
 		}
-		if err := s.GiveExtra(ctx, pos[0]); err != nil {
+		if err := s.GiveExtra(ctx, pos[0], *model); err != nil {
 			if errors.Is(err, state.ErrExtraTaken) {
 				return fmt.Errorf("%w (one task at a time; cage task extra NAME --off takes it back)", err)
 			}
 			return notATask(ctx, s, pos[0], err)
 		}
-		fmt.Fprintf(env.Stdout, "%s\tin the extra place until it ends\n", pos[0])
+		on := ""
+		if *model != "" {
+			on = ", on the model " + *model + " from its developer's next run"
+		}
+		fmt.Fprintf(env.Stdout, "%s\tin the extra place until it ends%s\n", pos[0], on)
 	case "note":
 		if *drop {
 			if _, err := s.TakeNote(ctx, pos[0]); err != nil {
@@ -495,6 +513,9 @@ func showTask(ctx context.Context, w, errw io.Writer, s *state.Store, name strin
 	}
 	if t.Extra {
 		fmt.Fprintf(w, "extra: its developer runs beyond developer.parallel until the task ends (cage task extra %s --off takes the place back)\n", t.Name)
+		if t.ExtraModel != "" {
+			fmt.Fprintf(w, "model: %s, for the developer's runs that start while the task is in the extra place\n", printable(t.ExtraModel))
+		}
 	}
 	showDeps(w, t)
 	for _, n := range slices.Sorted(maps.Keys(t.CIHeads)) {
@@ -656,7 +677,9 @@ func listTasks(ctx context.Context, w, errw io.Writer, s *state.Store, asJSON bo
 		if t.Blocked() {
 			state += " (blocked)"
 		}
-		if t.Extra {
+		if t.ExtraModel != "" {
+			state += " (extra: " + printable(t.ExtraModel) + ")"
+		} else if t.Extra {
 			state += " (extra)"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", pos, t.Name, state, strings.ReplaceAll(printable(t.Title), "\t", " "))

@@ -286,6 +286,74 @@ func TestAgentActorWakeResumes(t *testing.T) {
 	}
 }
 
+// The runs that start while the task holds the extra place are on the model
+// given with it, as the store has it then, not as the dispatcher read it.
+func TestAgentActorRunsOnTheExtraPlacesModel(t *testing.T) {
+	r := newActorRig(t, `case "$*" in *"--resume gone"*) echo 'No conversation found with session ID: gone' >&2; exit 1;; esac
+echo '{"type":"result","session_id":"sess-1"}'`, true)
+	tk, _ := r.store.Add(ctx0, "t", "")
+	other, _ := r.store.Add(ctx0, "other", "")
+	// ran checks the last run: the model of its --model, "" for none, before
+	// the "--". cage.yaml names no model here, so a resume without the extra
+	// place's is told "default": claude would stay on the session's last one.
+	ran := func(what, model string, run func() error) {
+		t.Helper()
+		before := len(r.logged())
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		r.a.Wait()
+		b, _ := os.ReadFile(filepath.Join(r.dir, "args.txt"))
+		own, _, _ := strings.Cut(string(b), "\n--\n")
+		if got := strings.Contains(own, "\n--model\n"+model); strings.Contains(own, "--model") != (model != "") || model != "" && !got {
+			t.Errorf("%s: want the model %q in:\n%s", what, model, own)
+		}
+		extra := model
+		if model == "default" {
+			extra = ""
+		}
+		if logs := r.logged()[before:]; strings.Contains(logs, " model=") != (extra != "") || !strings.Contains(logs, extra) {
+			t.Errorf("%s: want the model %q in the log:\n%s", what, model, logs)
+		}
+	}
+	give := func(name, model string) {
+		t.Helper()
+		if err := r.store.GiveExtra(ctx0, name, model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() error { return r.a.Start(ctx0, tk) }
+	wake := func() error {
+		w := tk
+		w.Session = "sess-1"
+		return r.a.Wake(ctx0, wakeOf(w, "x"))
+	}
+	ran("no extra place", "", start)
+	give(tk.Name, "fable")
+	ran("the start", "fable", start)
+	ran("the wake", "fable", wake)
+	ran("a new session for one that is gone", "fable", func() error {
+		w := tk
+		w.Session = "gone"
+		return r.a.Wake(ctx0, wakeOf(w, "x"))
+	})
+	give(tk.Name, "opus")
+	ran("another model", "opus", wake)
+	give(tk.Name, "")
+	ran("given again without a model", "default", wake)
+	give(tk.Name, "fable")
+	if err := r.store.TakeExtra(ctx0, tk.Name); err != nil {
+		t.Fatal(err)
+	}
+	ran("--off", "default", wake)
+	give(other.Name, "fable")
+	ran("the place is another task's", "default", wake)
+
+	// With a model in cage.yaml, cage agent run gives that one.
+	r.a.Agent.Model = "sonnet"
+	ran("the setting's model", "", wake)
+}
+
 // When the session is not found, a new one is started with the task and the
 // wake message, and it is recorded.
 func TestAgentActorWakeStartsANewSession(t *testing.T) {

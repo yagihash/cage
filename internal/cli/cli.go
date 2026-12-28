@@ -312,7 +312,7 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) 
 
 // runAgent runs Claude Code for a role inside its sandbox.
 func runAgent(ctx context.Context, env Env, args []string) error {
-	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--task new|NAME | --review NAME] [--dry-run] [-- claude arguments] | cage agent clean [--config agent.yaml] [--task NAME] [--dry-run] | cage agent check --worktree DIR"
+	const usageLine = "usage: cage agent run --config agent.yaml --role ROLE [--task new|NAME | --review NAME] [--model MODEL] [--dry-run] [-- claude arguments] | cage agent clean [--config agent.yaml] [--task NAME] [--dry-run] | cage agent check --worktree DIR"
 	sub, rest := subcommand(args)
 	if sub == "check" {
 		return runAgentCheck(env, rest)
@@ -330,11 +330,17 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	task := fs.String("task", "", "\"new\" makes a task and runs the agent in it; a task's name runs it there again")
 	rev := fs.String("review", "", "the name of an open review of the review queue, whose worktree cage review made: runs the agent there")
 	pausable := fs.Bool("pausable", false, "with --task: the agent stops at the end of its tool when cage up pauses the developers (cage dispatch sets it)")
+	model := fs.String("model", "", "the model to run on, in place of the configuration file's (cage dispatch sets it for the task in the extra place)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if sub == "" || *role == "" || (*task != "" && *rev != "") {
 		return errors.New(usageLine)
+	}
+	if *model != "" {
+		if err := state.CheckModel(*model); err != nil {
+			return fmt.Errorf("--model: %w", err)
+		}
 	}
 	if *task == agent.TaskNew && *dryRun {
 		return errors.New("--dry-run does not make a task: give the name of one")
@@ -350,6 +356,9 @@ func runAgent(ctx context.Context, env Env, args []string) error {
 	c, err := agent.LoadConfig(path)
 	if err != nil {
 		return err
+	}
+	if *model != "" {
+		c.Model = *model // claude is given one --model
 	}
 	p, err := proxy.LoadConfig(c.Proxy)
 	if err != nil {
