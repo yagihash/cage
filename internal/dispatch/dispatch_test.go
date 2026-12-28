@@ -217,6 +217,44 @@ func TestRunningDevelopersTakeSlotsAndWaitingOnesDoNot(t *testing.T) {
 	}
 }
 
+// A developer that was started holds the task's lock before the task is
+// running (its worktree is made in between): a round in that time does not
+// start it again, and counts its place.
+func TestATaskThatIsStartingIsNotStartedAgain(t *testing.T) {
+	r := newRig(t, 2)
+	starting, next, last := r.add(t, state.Waiting), r.add(t, state.Waiting), r.add(t, state.Waiting)
+	r.busy[starting] = true
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.actor.starts; len(got) != 1 || got[0] != next {
+		t.Errorf("started %v, want only %s (%s is starting, and %s has no place)", got, next, starting, last)
+	}
+	// In the extra place it takes none of the setting's.
+	r.extra(t, starting)
+	r.actor.starts = nil
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.actor.starts; len(got) != 2 || got[0] != next || got[1] != last {
+		t.Errorf("beside a starting extra task, started %v, want %s and %s", got, next, last)
+	}
+}
+
+// A waiting task whose lock cannot be looked at (it has none before its
+// first start) is started all the same.
+func TestAWaitingTaskWithoutALockIsStarted(t *testing.T) {
+	r := newRig(t, 1)
+	n := r.add(t, state.Waiting)
+	r.d.Busy = func(string) (bool, error) { return false, errors.New("no task") }
+	if err := r.d.Round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.actor.starts; len(got) != 1 || got[0] != n {
+		t.Errorf("started %v, want %s", got, n)
+	}
+}
+
 func TestBusyThatCannotBeToldTakesTheSlot(t *testing.T) {
 	r := newRig(t, 1)
 	r.add(t, state.Running)
