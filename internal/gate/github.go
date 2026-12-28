@@ -470,10 +470,13 @@ func (g *GitHub) RequestReview(ctx context.Context, repo string, n int, login st
 	return g.do(ctx, repo, http.MethodPost, "/repos/"+repo+"/pulls/"+strconv.Itoa(n)+"/requested_reviewers", map[string]any{"reviewers": []string{login}}, nil)
 }
 
-// Head returns pull request n's head commit.
-func (g *GitHub) Head(ctx context.Context, repo string, n int) (string, error) {
+// head returns pull request n's head commit and its state.
+func (g *GitHub) head(ctx context.Context, repo string, n int) (sha, state string, err error) {
 	p, err := g.pull(ctx, repo, n)
-	return p.Head.SHA, err
+	if err != nil {
+		return "", "", err
+	}
+	return p.Head.SHA, p.state(), nil
 }
 
 // Position is where a pull request stands: its state, what it would merge
@@ -600,7 +603,9 @@ func (g *GitHub) filesAtHead(ctx context.Context, repo string, pr PullRequest) (
 
 // PullRequest reads what the gate decides on. Everything is read for one
 // head commit and one base: if either moves meanwhile, it fails with
-// errMoved, and the next round reads it again.
+// errMoved, and the next round reads it again. The state is the one at the
+// end of the read: GitHub ties CI's runs only to an open pull request
+// (ciJobs), so CIOK of one that merged meanwhile says nothing.
 func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullRequest, error) {
 	p, err := g.pull(ctx, repo, n)
 	if err != nil {
@@ -737,6 +742,7 @@ func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (PullReque
 	if again.Head.SHA != pr.HeadSHA || again.Base.Ref != pr.Base {
 		return PullRequest{}, errMoved
 	}
+	pr.State = again.state()
 	pr.Merged = func(dep int) (bool, error) {
 		d, err := g.pull(ctx, repo, dep)
 		if errors.Is(err, errNotFound) {

@@ -312,12 +312,12 @@ func TestConditionalRequestsAndTheRateLimit(t *testing.T) {
 	defer srv.Close()
 	g := &GitHub{Base: srv.URL, Token: func(context.Context, string) (string, error) { return "t", nil }, HTTPClient: srv.Client()}
 	for i := 0; i < 2; i++ {
-		if h, err := g.Head(context.Background(), repo, 7); err != nil || h != head {
+		if h, _, err := g.head(context.Background(), repo, 7); err != nil || h != head {
 			t.Fatalf("read %d: %q, %v", i, h, err)
 		}
 	}
 	limited = true
-	_, err := g.Head(context.Background(), repo, 7)
+	_, _, err := g.head(context.Background(), repo, 7)
 	var rl *RateLimitError
 	if !errors.As(err, &rl) || rl.Reset.Year() != 2100 {
 		t.Errorf("err = %v, want the rate limit until 2100", err)

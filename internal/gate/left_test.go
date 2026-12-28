@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -278,4 +279,128 @@ func TestARoundThatDoesNotDecideTakesThePassBack(t *testing.T) {
 			t.Errorf("the commit it left: %q", got)
 		}
 	})
+}
+
+// A pull request that merges after the list was read keeps the check it
+// merged on: GitHub no longer ties CI's runs to it, and a check that waits
+// would stay on the merged commit. Whenever in the round it merges, and
+// whatever else goes wrong, no check is set on it. A commit it had left
+// before is not what merged: its pass is taken back.
+func TestAPullRequestThatMergesDuringTheRoundKeepsItsCheck(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		mergeAt int    // the read of the pull request that first says it merged
+		head    string // its head from then on
+		// moved and failRound make the records fail: the pull request's, and the round's.
+		moved     int
+		failRound error
+		fails     bool // the round returns an error
+	}{
+		"before it is read":                      {mergeAt: 1, head: "aaa"},
+		"while it is read":                       {mergeAt: 2, head: "aaa"},
+		"while it is read, after a push":         {mergeAt: 2, head: "bbb"},
+		"before it is read, after a push":        {mergeAt: 1, head: "bbb"},
+		"and it cannot be decided, after a push": {mergeAt: 1, head: "bbb", moved: 1, fails: true},
+		"and it cannot be decided":               {mergeAt: 1, head: "aaa", moved: 1, fails: true},
+		"and no round can be started":            {mergeAt: 1, head: "aaa", failRound: errors.New("disk full"), fails: true},
+		"after it could not be decided":          {mergeAt: 3, head: "aaa", moved: 1, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, r := newMoving(t)
+			rec := &fakeRecords{}
+			r.Records = rec
+			if err := r.Round(ctx); err != nil || f.latest("aaa") != "pass" {
+				t.Fatalf("while it was open: %v, %q", err, f.latest("aaa"))
+			}
+			// From here on CI is not found once it merged, as GitHub has it.
+			reads := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				if q.Method == http.MethodGet && q.URL.Path == "/repos/o/r/pulls/7" {
+					if reads++; reads == c.mergeAt {
+						f.set(c.head, "merged")
+					}
+				}
+				if q.URL.Query().Get("check_name") == "ci-ok" && (reads >= c.mergeAt || c.mergeAt == 2) {
+					w.Write([]byte(`{"check_runs":[]}`))
+					return
+				}
+				f.ServeHTTP(w, q)
+			}))
+			defer srv.Close()
+			r.GitHub.Base, r.GitHub.HTTPClient = srv.URL, srv.Client()
+			rec.moved, rec.fail = c.moved, c.failRound
+			if err := r.Round(ctx); (err != nil) != c.fails {
+				t.Errorf("the round: %v", err)
+			}
+			if reads < c.mergeAt {
+				t.Fatalf("read %d times: it never merged", reads)
+			}
+			kept := func(when string) {
+				t.Helper()
+				got := f.latest("aaa")
+				if c.head == "aaa" && (got != "pass" || len(f.runs["aaa"]) != 1) {
+					t.Errorf("%s: the check it merged on: %q, runs %v", when, got, f.runs)
+				}
+				if c.head != "aaa" && (!strings.Contains(got, "no longer the head") || len(f.runs[c.head]) != 0) {
+					t.Errorf("%s: the commit it left: %q, runs %v", when, got, f.runs)
+				}
+			}
+			kept("the round")
+			// The next round forgets the pass, and sets no check.
+			rec.moved, rec.fail = 0, nil
+			if err := r.Round(ctx); err != nil {
+				t.Fatal(err)
+			}
+			kept("the round after")
+			if len(r.passed) != 0 || len(rec.passes) != 0 {
+				t.Errorf("still kept %v, %v", r.passed, rec.passes)
+			}
+		})
+	}
+}
+
+// The first round that sees a pull request records it even when it merged
+// meanwhile: the next one tells of a release by that record.
+func TestAPullRequestThatMergesDuringItsFirstRoundIsRecorded(t *testing.T) {
+	f, r := newMoving(t)
+	rec := &fakeRecords{}
+	r.Records = rec
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/repos/o/r/pulls/7" {
+			f.set("aaa", "merged")
+		}
+		f.ServeHTTP(w, q)
+	}))
+	defer srv.Close()
+	r.GitHub.Base, r.GitHub.HTTPClient = srv.URL, srv.Client()
+	if err := r.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.seen) != 1 || len(f.runs) != 0 {
+		t.Errorf("recorded %d times, runs %v; want once, and no check", len(rec.seen), f.runs)
+	}
+}
+
+// Neither does the start of the gate take back the pass of one that merged
+// since the list was read.
+func TestThePassOfAMergedPullRequestIsNotWithdrawnAtStart(t *testing.T) {
+	ctx := context.Background()
+	f, r := newMoving(t)
+	if err := r.Round(ctx); err != nil || f.latest("aaa") != "pass" {
+		t.Fatalf("while it was open: %v, %q", err, f.latest("aaa"))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/repos/o/r/pulls/7" {
+			f.set("aaa", "merged")
+		}
+		f.ServeHTTP(w, q)
+	}))
+	defer srv.Close()
+	r.GitHub.Base, r.GitHub.HTTPClient = srv.URL, srv.Client()
+	if err := r.Withdraw(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest("aaa"); got != "pass" {
+		t.Errorf("the check it merged on: %q", got)
+	}
 }
