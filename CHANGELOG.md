@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.22.1](https://github.com/yagihash/cage/compare/v0.22.0...v0.22.1) - 2026-12-28
+
+### Bug Fixes
+- fix: do not start a task again while its developer is starting by @yagihash in https://github.com/yagihash/cage/pull/448
+- fix: keep the gate's check on a pull request that merged during the round by @yagihash in https://github.com/yagihash/cage/pull/449
+
 ## [v0.22.0](https://github.com/yagihash/cage/compare/v0.21.1...v0.22.0) - 2026-12-27
 
 ### Features
