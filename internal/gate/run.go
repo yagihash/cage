@@ -123,8 +123,8 @@ func (r *Runner) Withdraw(ctx context.Context) error {
 			continue
 		}
 		for _, n := range pulls {
-			head, err := r.GitHub.Head(ctx, repo, n)
-			if err == nil {
+			head, state, err := r.GitHub.head(ctx, repo, n)
+			if err == nil && state != StateMerged { // merged since the list was read: see one
 				var passed bool
 				if passed, err = r.GitHub.Passed(ctx, repo, head); err == nil && passed {
 					_, err = r.GitHub.Report(ctx, repo, head, Decision{Missing: []string{restarted}})
@@ -313,6 +313,11 @@ func (r *Runner) released(ctx context.Context, repo string, seen, open []int) (a
 	return again, errors.Join(errs...)
 }
 
+// one decides on pull request n and reports it. One that merged since the
+// list was read keeps the check it merged on: its CI can no longer be told
+// (ciJobs), and a check that waits would stay on the merged commit for good.
+// The passes of the commits it had left are taken back all the same: another
+// pull request may come to one. The next round forgets the rest (closed).
 func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, round int64) error {
 	pr, err := r.GitHub.PullRequest(ctx, repo, n)
 	pending := false // a +1 of the user's waits for the interval's round
@@ -320,6 +325,9 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 		// Read again next round. The head it came to may have passed
 		// before, and pushes that keep coming may leave every round here:
 		// no pass stands on a pull request that was not decided.
+		if head, state, err := r.GitHub.head(ctx, repo, n); err == nil && state == StateMerged {
+			return r.left(ctx, repo, n, head, notTheHead)
+		}
 		return r.left(ctx, repo, n, "", keepsMoving)
 	}
 	if err == nil && r.Events != nil && strings.EqualFold(repo, r.EventsRepo) {
@@ -351,6 +359,11 @@ func (r *Runner) one(ctx context.Context, repo string, n int, stops []Stop, roun
 			// cannot be told, so none can be counted.
 			err = errors.New("the base of the pull request changed, and its timeline does not say when")
 		}
+	}
+	if err == nil && pr.State == StateMerged {
+		// After the records: by them the next round tells of a release that
+		// merged in the first round that saw it (released).
+		return r.left(ctx, repo, n, pr.HeadSHA, notTheHead)
 	}
 	if err == nil && r.Tasks != nil {
 		// A task that cannot be read is not decided on: it does not pass.
@@ -531,15 +544,19 @@ func (r *Runner) closed(ctx context.Context, repo string, open []int) error {
 }
 
 // cannotDecide sets the head commit's check back to waiting, and takes the
-// pass back from the commits the pull request left.
+// pass back from the commits the pull request left. One that merged keeps
+// the check it merged on (one).
 func (r *Runner) cannotDecide(ctx context.Context, repo string, n int, why error) error {
 	if r.DryRun {
 		fmt.Fprintf(r.Out, "%s#%d cannot decide: %v\n", repo, n, why)
 		return nil
 	}
-	head, err := r.GitHub.Head(ctx, repo, n)
+	head, state, err := r.GitHub.head(ctx, repo, n)
 	if err != nil || head == "" {
 		return err
+	}
+	if state == StateMerged {
+		return r.left(ctx, repo, n, head, notTheHead)
 	}
 	// The check is public, and why may hold what is the Mac's own (a path
 	// of the state store, of a checkout): it goes to the log only, with
