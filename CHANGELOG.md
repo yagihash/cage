@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.22.3](https://github.com/yagihash/cage/compare/v0.22.2...v0.22.3) - 2026-12-28
+
+### Features
+- feat: hold only the extra place's task when its model's limit is used up by @yagihash in https://github.com/yagihash/cage/pull/454
+
 ## [v0.22.2](https://github.com/yagihash/cage/compare/v0.22.1...v0.22.2) - 2026-12-28
 
 ### Features
