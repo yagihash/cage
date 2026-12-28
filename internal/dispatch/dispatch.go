@@ -263,9 +263,26 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	running, procs := 0, 0
 	extra := ""
 	idle, ciHeld := map[string]bool{}, map[string]bool{}
+	// starting are the tasks whose developer was started and has the lock,
+	// but whose state is still waiting: cage agent run makes the worktree
+	// (a fetch, seconds) before it moves the task to running. Their
+	// developers take places, and are not started again.
+	starting := map[string]bool{}
 	for i, t := range tasks {
 		if t.Extra {
 			extra = t.Name
+		}
+		if t.State == state.Waiting {
+			// An error is no guess that one runs: a task that never
+			// started may have no lock to look at yet.
+			if busy, err := d.Busy(t.Name); err == nil && busy {
+				starting[t.Name] = true
+				if t.Name != extra {
+					running++
+					procs++
+				}
+			}
+			continue
 		}
 		if !started(t.State) {
 			continue
@@ -349,6 +366,9 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 	for _, t := range startable {
 		if held {
 			break
+		}
+		if starting[t.Name] {
+			continue
 		}
 		free := slots > 0
 		if t.Name == extra {
