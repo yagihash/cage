@@ -266,7 +266,7 @@ func readStream(path, asked string, mod, now time.Time) (reports, error) {
 		return reports{}, err
 	}
 	defer f.Close()
-	out := reports{windows: map[string]Window{}, models: map[string]ModelReport{}, scopes: map[string]ScopeReport{}}
+	out := reports{windows: map[string]Window{}, models: map[string]ModelReport{}, scopes: map[string]ScopeReport{}, room: map[string]bool{}}
 	model := "" // of the run, as its init event says
 	// from is the first time a line says: when the run started, or a
 	// moment later.

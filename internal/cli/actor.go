@@ -77,6 +77,9 @@ type AgentActor struct {
 	// asked are the tasks whose developers cage asked to stop, until their
 	// runs' ends are looked at (stoppedRun).
 	asked map[string]bool
+	// cutOff is until when the limit that last cut off a run holds, by task
+	// and model (limitedRun).
+	cutOff map[[2]string]time.Time
 }
 
 // Running reports whether the actor has a run in the background for the task.
@@ -108,9 +111,9 @@ func (a *AgentActor) track(name string, d int) {
 // started in the same worktree.
 func (a *AgentActor) Start(ctx context.Context, t state.Task) error {
 	if fi, err := os.Lstat(a.Agent.TaskWorktree(t.Name)); err == nil && fi.IsDir() {
-		return a.resumeOrStart(ctx, t, revisedMessage(t, t.Session != ""), "the task was revised", 0, "")
+		return a.resumeOrStart(ctx, t, revisedMessage(t, t.Session != ""), "the task was revised", 0, "", nil)
 	}
-	return a.background(t.Name, func() (string, error) {
+	return a.background(t.Name, nil, func() (string, error) {
 		session, err := a.newSession(ctx, t.Name)
 		if err != nil {
 			return "", err
@@ -135,7 +138,7 @@ func (a *AgentActor) Start(ctx context.Context, t state.Task) error {
 // A session that is too long is not told from the others yet; when it is,
 // its test goes where sessionGone is called below, and it takes the same way.
 func (a *AgentActor) Wake(ctx context.Context, w dispatch.Wake) error {
-	return a.resumeOrStart(ctx, w.Task, w.Message, w.Why, w.Pull, w.Head)
+	return a.resumeOrStart(ctx, w.Task, w.Message, w.Why, w.Pull, w.Head, w.Recorded)
 }
 
 // revisedMessage tells a developer that its task was revised after a design
@@ -151,8 +154,8 @@ func revisedMessage(t state.Task, withTask bool) string {
 
 // resumeOrStart is Wake, and the start of a task that started before: it
 // resumes the task's session with msg, or starts a new one.
-func (a *AgentActor) resumeOrStart(ctx context.Context, t state.Task, msg, why string, pull int, head string) error {
-	return a.background(t.Name, func() (path string, err error) {
+func (a *AgentActor) resumeOrStart(ctx context.Context, t state.Task, msg, why string, pull int, head string, recorded <-chan struct{}) error {
+	return a.background(t.Name, recorded, func() (path string, err error) {
 		defer func() { a.putBackNote(t, path) }()
 		log := a.Log.With("task", t.Name, "why", why)
 		// Every wake is logged: nothing else says why a developer started.
@@ -399,8 +402,9 @@ func sessionGone(path, session string) bool {
 
 // background runs steps in the background, and returns when the developer
 // holds the task's lock, or when steps are over without that (an error).
-// steps return the last result file and error of the runs.
-func (a *AgentActor) background(name string, steps func() (string, error)) error {
+// steps return the last result file and error of the runs. recorded is the
+// wake's (dispatch.Wake.Recorded), nil for a start, which records none.
+func (a *AgentActor) background(name string, recorded <-chan struct{}, steps func() (string, error)) error {
 	type end struct {
 		path string
 		err  error
@@ -438,6 +442,7 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 	}
 	a.wg.Add(1)
 	a.track(name, 1)
+	began := time.Now()
 	go func() {
 		defer a.wg.Done()
 		defer a.track(name, -1)
@@ -449,9 +454,14 @@ func (a *AgentActor) background(name string, steps func() (string, error)) error
 		ended <- end{p, err}
 		// After the caller can see the end: Ended reads GitHub.
 		if p != "" {
-			if a.stoppedRun(name, p) {
-				a.keepStopped(name, p)
-			} else {
+			// Both are looked at: stoppedRun also forgets that cage asked.
+			stopped := a.stoppedRun(name, p)
+			switch h, limited := a.limitedRun(name, p, began); {
+			case stopped:
+				a.keepStopped(name, p, recorded, "cage stopped the developer; its session goes on at the next start")
+			case limited:
+				a.keepStopped(name, p, recorded, fmt.Sprintf("the usage limit of the model %s cut the developer off; its session goes on once the limit resets (%s), or on another model", h.Model, h.Until.Local().Format(time.DateTime)))
+			default:
 				a.ended(name, p)
 			}
 		}
@@ -669,15 +679,50 @@ func (a *AgentActor) stoppedRun(name, path string) bool {
 		r.stoppedBefore && (r.Structured.Status == dispatch.StatusQuestion || r.Structured.Status == dispatch.StatusWait)
 }
 
-// keepStopped records that cage stopped the task's developer's last run:
-// its end is not judged, and the next wake goes on with it, uncounted.
-func (a *AgentActor) keepStopped(name, path string) {
+// limitedRun reports whether the run whose result is at path, which began at
+// began, was cut off by the usage limit of the model it was given with the
+// extra place: it ended with no structured output, and its own stream says
+// that the limit is used up. The dispatcher holds the task until the limit
+// resets, so the wake that goes on with the run need not be counted. A run
+// that began while the limit that cut off the one before was to hold, and
+// never said that there was room again, shows that nothing held it: it is
+// judged as any other, so that the wakes that are not counted do not go on
+// and on.
+func (a *AgentActor) limitedRun(name, path string, began time.Time) (quota.ModelHold, bool) {
+	if r, ok := readResult(path); ok && r.Structured != nil {
+		return quota.ModelHold{}, false
+	}
+	h, room, limited, err := quota.CutOff(path, began, time.Now())
+	if err != nil {
+		a.Log.Warn("cannot tell whether a usage limit cut the developer off", "task", name, "result", path, "err", err)
+	}
+	if !limited {
+		return quota.ModelHold{}, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key := [2]string{name, h.Model}
+	before := a.cutOff[key]
+	if a.cutOff == nil {
+		a.cutOff = map[[2]string]time.Time{}
+	}
+	a.cutOff[key] = h.Until
+	return h, room || !began.Before(before)
+}
+
+// keepStopped records that the task's developer's last run was cut off, and
+// logs said: its end is not judged, and the next wake goes on with it,
+// uncounted. It waits until the run's own wake is recorded.
+func (a *AgentActor) keepStopped(name, path string, recorded <-chan struct{}, said string) {
 	log := a.Log.With("task", name, "result", path)
+	if recorded != nil {
+		<-recorded
+	}
 	if err := a.Store.RecordStopped(context.Background(), name); err != nil {
-		log.Error("cannot record that cage stopped the developer: the next start may take it for one that ended without a push, and ask the user", "err", err)
+		log.Error("cannot record that the developer was cut off: the next start may take it for one that ended without a push, and ask the user", "err", err)
 		return
 	}
-	log.Info("cage stopped the developer; its session goes on at the next start")
+	log.Info(said)
 }
 
 // ended tells Ended how the run whose result is at path ended. A run with

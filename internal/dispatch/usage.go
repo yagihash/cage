@@ -68,10 +68,20 @@ func (d *Dispatcher) modelHold(t state.Task) (quota.ModelHold, bool) {
 // takes its model from there (AgentActor.exec), and the round may have read
 // the task long before, with reads of GitHub between. A task that cannot be
 // read is not held here: its run reads it too, and fails.
+//
+// The streams are read again too: the task's last run may have ended, for
+// that very limit, after the round read them.
 func (d *Dispatcher) modelHoldNow(ctx context.Context, name string) (quota.ModelHold, bool) {
 	t, err := d.Store.Get(ctx, name)
 	if err != nil {
 		return quota.ModelHold{}, false
+	}
+	h, held := d.modelHold(t)
+	if held || d.usage == nil || !t.Extra || t.ExtraModel == "" {
+		return h, held
+	}
+	if err := d.usage.Scan(d.Sessions, d.now()); err != nil {
+		d.Log.Warn("cannot read the usage from the developers' streams", "err", err)
 	}
 	return d.modelHold(t)
 }

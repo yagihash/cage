@@ -138,6 +138,33 @@ func runModel(stream string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// CutOff is the hold that the run whose stream is at path asks for: the run
+// was on a model named with the extra place, and the last it said of that
+// model's own limit is that it is used up. It is false for a run on the
+// project's own model, for a report that cannot be true at now (plausible),
+// and for a limit that reset before the run began. One that reset since
+// counts: the run ended for it all the same. room says that the run had said
+// before that the same limit was not used up: it used up the rest itself.
+func CutOff(stream string, began, now time.Time) (h ModelHold, room, ok bool, err error) {
+	asked, err := runModel(stream)
+	if err != nil || asked == "" {
+		return ModelHold{}, false, false, err
+	}
+	fi, err := os.Stat(stream)
+	if err != nil {
+		return ModelHold{}, false, false, err
+	}
+	rs, err := readStream(stream, asked, fi.ModTime(), now)
+	if err != nil {
+		return ModelHold{}, false, false, err
+	}
+	h, ok = State{Models: rs.models, Scopes: rs.scopes}.HeldModel(asked, began)
+	for k, r := range rs.models {
+		room = room || r.Status == usedUp && rs.room[k]
+	}
+	return h, ok && room, ok, nil
+}
+
 // scope is one entry of a rate_limit_event's usageScopes.
 type scope struct {
 	ID          string   `json:"usage_scope"`
@@ -196,16 +223,41 @@ type reports struct {
 	windows map[string]Window
 	models  map[string]ModelReport
 	scopes  map[string]ScopeReport
+	// room has the keys of models whose limit the stream said, at any time,
+	// not to be used up.
+	room map[string]bool
+}
+
+// keepModel is addModel to r, of the stream's next report.
+func (r *reports) keepModel(m ModelReport) {
+	if m.Status != usedUp {
+		r.room[m.key()] = true
+	}
+	addModel(r.models, m, later)
+}
+
+// key is r's key in State.Models.
+func (r ModelReport) key() string {
+	if r.Name == "" {
+		return scopeKey(r.Asked, r.Scope)
+	}
+	return r.Asked + " window:" + r.Name
 }
 
 // addModel keeps r, or the report of the same limit it has, by the rule of
 // pick.
 func addModel(m map[string]ModelReport, r ModelReport, pick func(old, w Window) Window) {
-	key := r.Asked + " window:" + r.Name
-	if r.Name == "" {
-		key = scopeKey(r.Asked, r.Scope)
-	}
+	key := r.key()
 	if old, ok := m[key]; ok {
+		// The id that one report of a window gave (addWindow) stays with
+		// the window until it resets: another may come without it.
+		if old.ResetsAt.Equal(r.ResetsAt) {
+			if r.Scope == "" {
+				r.Scope = old.Scope
+			} else if old.Scope == "" {
+				old.Scope = r.Scope
+			}
+		}
 		if w := pick(old.Window, r.Window); w != r.Window {
 			old.Window = w
 			r = old
@@ -251,7 +303,7 @@ func (r *reports) addScopes(raw json.RawMessage, asked, model string, from, seen
 		return nil
 	}
 	m := ModelReport{Window: w, Asked: asked, Model: model, Scope: claimed.ID}
-	addModel(r.models, m, later)
+	r.keepModel(m)
 	if w.Status != usedUp {
 		return nil
 	}
@@ -271,5 +323,5 @@ func (r *reports) addWindow(name string, w Window, asked, model string, claim *M
 	if claim != nil && w.Status == usedUp && w.ResetsAt.Equal(claim.ResetsAt) {
 		m.Scope = claim.Scope
 	}
-	addModel(r.models, m, later)
+	r.keepModel(m)
 }

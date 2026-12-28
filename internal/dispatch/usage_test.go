@@ -280,3 +280,43 @@ func TestAModelGivenDuringTheRoundIsHeld(t *testing.T) {
 		t.Errorf("woke %v on a model whose limit is used up", r.actor.wakes)
 	}
 }
+
+// A run that the limit cuts off after the round read the streams, and before
+// it looks at the task, is not woken again in that round.
+func TestALimitReachedDuringTheRoundHolds(t *testing.T) {
+	r, x, _, _ := modelRig(t, 1, state.PROpen)
+	if err := r.store.RecordWake(ctx, x, "h1", true); err != nil {
+		t.Fatal(err)
+	}
+	stream := filepath.Join(r.d.Sessions, "00009-gone-20261211T000000.000000000Z.jsonl")
+	said, err := os.ReadFile(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stream, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ended := false
+	r.d.Busy = func(string) (bool, error) {
+		if !ended {
+			ended = true
+			if err := os.WriteFile(stream, said, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.store.RecordStopped(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false, nil
+	}
+	m, h := Developer, "h1"
+	r.d.Look = lookAs(&m, &h)
+	r.round(t)
+	r.round(t)
+	if len(r.actor.wakes) != 0 {
+		t.Errorf("woke %v", r.actor.wakes)
+	}
+	if w, _ := r.store.Wakes(ctx, x); !w.Stopped {
+		t.Errorf("wakes = %+v", w)
+	}
+}

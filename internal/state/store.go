@@ -2127,9 +2127,10 @@ type WakeCount struct {
 	// Head is the head commit at the last wake in which the developer ran;
 	// empty if not known, or forgotten. Empty matches no head.
 	Head string
-	// Stopped is set when cage stopped the developer's last run (it paused
-	// it, or stopped it at cage's stop): the next wake goes on with that
-	// run, and is not a new one.
+	// Stopped is set when the developer's last run was cut off: cage paused
+	// it, or stopped it at cage's stop, or the usage limit of the extra
+	// place's model was used up. The next wake goes on with that run, and
+	// is not a new one.
 	Stopped bool
 }
 
@@ -2172,10 +2173,10 @@ func (s *Store) RecordWake(ctx context.Context, name, head string, counted bool)
 	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, head) VALUES (?, ?, ?) ON CONFLICT (task) DO UPDATE SET n = n + CASE WHEN stopped = 1 THEN 0 ELSE excluded.n END, head = excluded.head, stopped = 0", name, c, head)
 }
 
-// RecordStopped keeps that cage stopped the task's developer's last run: its end said nothing of the task, and
-// the next wake goes on with it. It must come after RecordWake of that run's
-// wake, which forgets a stop: cage stops its developers only after the
-// dispatcher's rounds are over.
+// RecordStopped keeps that the task's developer's last run was cut off
+// (WakeCount.Stopped): its end said nothing of the task, and the next wake
+// goes on with it. It must come after RecordWake of that run's wake, which
+// forgets a stop: the actor waits for that (dispatch.Wake.Recorded).
 func (s *Store) RecordStopped(ctx context.Context, name string) error {
 	return s.countWake(ctx, name, "INSERT INTO wakes (task, n, stopped) VALUES (?, 0, 1) ON CONFLICT (task) DO UPDATE SET stopped = 1", name)
 }

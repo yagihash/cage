@@ -663,7 +663,7 @@ func TestAStoppedRunIsGoneOnWith(t *testing.T) {
 	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: MaxWakes, Head: ci.head}) {
 		t.Errorf("wakes = %v", got)
 	}
-	if msg := r.actor.wakes[MaxWakes].Message; !strings.Contains(msg, "cage stopped your last run") {
+	if msg := r.actor.wakes[MaxWakes].Message; !strings.Contains(msg, "your last run was cut off") {
 		t.Errorf("the wake does not say the run was stopped:\n%s", msg)
 	}
 	ci.head = "new"
@@ -719,7 +719,7 @@ func TestSomeoneElsesTurnForgetsAStoppedRun(t *testing.T) {
 	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: 2, Head: "aaa"}) {
 		t.Errorf("wakes = %v", got)
 	}
-	if msg := r.actor.wakes[1].Message; strings.Contains(msg, "cage stopped your last run") {
+	if msg := r.actor.wakes[1].Message; strings.Contains(msg, "your last run was cut off") {
 		t.Errorf("a new turn was told of the stopped run:\n%s", msg)
 	}
 }

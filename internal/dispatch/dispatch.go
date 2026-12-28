@@ -544,8 +544,8 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	// Waking does not mend the task when it was woken for the most times,
 	// or when the head has not moved since a wake in which the developer
 	// ran: it ended without a push, and would do the same again. A wake that
-	// goes on with a run cage stopped is not a new one: that run did not end
-	// of itself.
+	// goes on with a run cage stopped, or one its model's usage limit cut
+	// off, is not a new one: that run did not end of itself.
 	// It is held to the limit only once wakes in which the developer did
 	// not start have been counted after the stop.
 	// A wake for CI's result on the heads the developer waited for CI on
@@ -567,7 +567,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	switch {
 	case (w.Stopped || !counted) && w.N <= MaxWakes:
 		if w.Stopped {
-			why += "; cage stopped your last run before it ended, so check where that run left the work and go on"
+			why += "; your last run was cut off before it ended (cage stopped it, or its model's usage limit was used up), so check where that run left the work and go on"
 		}
 	case w.Stopped || !counted:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", w.N, why))
@@ -609,7 +609,9 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	if err != nil {
 		return false, err
 	}
-	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.Developer, d.User)}
+	recorded := make(chan struct{})
+	defer close(recorded)
+	wake := Wake{Task: t, Why: why, Pull: pull, Head: head, Message: Goal(t, s, why, d.Repo, d.Reviewer, d.Developer, d.User), Recorded: recorded}
 	// The wait is over once the developer is woken: its timer goes before
 	// the developer runs, which may end with a wait of its own at once. A
 	// wake that fails puts it back.

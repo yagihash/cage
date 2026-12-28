@@ -265,3 +265,32 @@ func TestUsageFileOfAnOlderCage(t *testing.T) {
 	}
 	holds(t, again, now0, true, true)
 }
+
+// A limit that resets while the run it cut off comes to its end cut it off
+// all the same; one that had reset before the run began did not.
+func TestCutOffAcrossTheReset(t *testing.T) {
+	dir := t.TempDir()
+	reset := now0.Add(-5 * time.Second)
+	extraRun(t, dir, "a.jsonl", "fable", initAt("claude-fable-5-2", now0.Add(-time.Hour)), usageAt(now0.Add(-10*time.Second), "", claimed("s1", true, reset)))
+	for began, want := range map[time.Time]bool{now0.Add(-time.Hour): true, reset: false} {
+		if h, room, ok, err := CutOff(filepath.Join(dir, "a.jsonl"), began, now0); err != nil || ok != want || room || want && !h.Until.Equal(reset) {
+			t.Errorf("began %v: %+v room %v, %v, %v, want %v", began, h, room, ok, err, want)
+		}
+	}
+}
+
+// A window's later report without usageScopes keeps the limit's id, by which
+// a run on another model ends the hold.
+func TestAWindowKeepsItsLimitsID(t *testing.T) {
+	dir := t.TempDir()
+	at := now0.Add(-time.Hour)
+	extraRun(t, dir, "a.jsonl", "fable", initAt("claude-fable-5-2", at.Add(-time.Minute)),
+		usageAt(at, ownWindow("rejected", resets0), claimed("s1", true, resets0)),
+		usageAt(at.Add(time.Second), ownWindow("rejected", resets0), ""))
+	var s State
+	scan(t, &s, dir, now0)
+	holds(t, s, now0, false, true)
+	write(t, dir, "b.jsonl", now0, initAt("claude-opus-5-6", now0.Add(-time.Minute)), usageAt(now0.Add(-time.Second), "", others("s1", false)))
+	scan(t, &s, dir, now0)
+	holds(t, s, now0, false, false)
+}
