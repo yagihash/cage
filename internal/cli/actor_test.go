@@ -163,9 +163,9 @@ func TestAgentActorWaitsAndStopsNow(t *testing.T) {
 }
 
 // A run cage stopped is not judged, and is kept as stopped, also when it
-// went on after the stop and ended with a question; one that ended as
-// ready, or with a question and no stop before it, as it was stopped is
-// judged as any other.
+// went on after the stop and ended with a question or a wait; one that
+// ended as ready, or with a question or a wait and no stop before it, as it
+// was stopped is judged as any other.
 func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 	defer func(g time.Duration) { stopGrace = g }(stopGrace)
 	stopGrace = 2 * time.Second
@@ -178,6 +178,8 @@ func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 		{"before claude", `exit 143`, false},
 		{"question", `echo '{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"A or B?"}}'; exit 0`, false},
 		{"question after a stop", `echo '{"type":"result","session_id":"s1","result":""}'; echo '{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"cage is stopping"}}'; exit 0`, true},
+		{"wait", `echo '{"type":"result","session_id":"s1","structured_output":{"status":"wait","wait_reason":"cage is stopping","wait_minutes":5}}'; exit 0`, false},
+		{"wait after a stop", `echo '{"type":"result","session_id":"s1","result":""}'; echo '{"type":"result","session_id":"s1","structured_output":{"status":"wait","wait_reason":"cage is stopping","wait_minutes":5}}'; exit 0`, true},
 		{"ready", `echo '{"type":"result","session_id":"s1","structured_output":{"status":"ready","report":"r"}}'; exit 0`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -209,7 +211,7 @@ func TestAgentActorKeepsAStoppedRun(t *testing.T) {
 			if tc.stopped && len(judged) != 0 {
 				t.Errorf("a stopped run was judged: %v", judged)
 			}
-			if want := map[string]string{"ready": "ready", "question": "question"}[tc.name]; want != "" && (len(judged) != 1 || judged[0].Status != want) {
+			if want := map[string]string{"ready": "ready", "question": "question", "wait": "wait"}[tc.name]; want != "" && (len(judged) != 1 || judged[0].Status != want) {
 				t.Errorf("judged %v, want %s", judged, want)
 			}
 		})
@@ -672,9 +674,10 @@ func TestAgentActorPauses(t *testing.T) {
 	stoppedResult := `{"type":"result","session_id":"s1","result":""}`
 	// The hook stopped the run, and claude went on (a background task's
 	// end woke it): the developer said that cage is stopping, as a
-	// question.
+	// question or as a wait.
 	wokenAfter := stoppedResult + "'\necho '" + `{"type":"result","session_id":"s1","structured_output":{"status":"question","question":"cage is stopping"}}`
-	for name, results := range map[string]string{"stopped": stoppedResult, "woken after the stop": wokenAfter} {
+	waitAfter := stoppedResult + "'\necho '" + `{"type":"result","session_id":"s1","structured_output":{"status":"wait","wait_reason":"cage is stopping","wait_minutes":5}}`
+	for name, results := range map[string]string{"stopped": stoppedResult, "woken after the stop": wokenAfter, "waits after the stop": waitAfter} {
 		t.Run(name, func(t *testing.T) { testAgentActorPauses(t, results) })
 	}
 }

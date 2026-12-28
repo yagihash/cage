@@ -1150,8 +1150,9 @@ func runAgentCheck(env Env, args []string) error {
 	}
 	if *pause != "" {
 		// Not after the tool that gives the structured output: the run ends
-		// with it, and a stop there could drop the developer's ready or
-		// question. A question after a stop is taken as the stop itself.
+		// with it, and a stop there could drop the developer's ready,
+		// question or wait. A question or a wait after a stop is taken as
+		// the stop itself (stoppedRun).
 		var in struct {
 			Tool string `json:"tool_name"`
 		}
