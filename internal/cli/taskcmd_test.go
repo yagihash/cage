@@ -966,6 +966,47 @@ func TestTaskExtra(t *testing.T) {
 	}
 }
 
+// cage task extra --model names the model of the task's developer, shown
+// where the tasks are read, until a command names none.
+func TestTaskExtraModel(t *testing.T) {
+	dir := agentFixture(t, "/nonexistent/claude")
+	out, _, _ := cageTask(t, dir, "", "add", "a")
+	a := strings.TrimSpace(out)
+
+	for _, args := range [][]string{
+		{"--model", "fable", "--off"}, {"--off", "--model="}, {"--model", ""}, {"--model="},
+		{"--model", "--off"}, {"--model", "-p"}, {"--model", "a b"}, {"--model", "a\n"},
+	} {
+		if out, e, code := cageTask(t, dir, "", append([]string{"extra", a}, args...)...); code == 0 || !strings.Contains(e, "--model") {
+			t.Errorf("%q: %d %q %q", args, code, out, e)
+		}
+	}
+	if out, _, _ := cageTask(t, dir, "", "list"); strings.Contains(out, "extra") {
+		t.Errorf("a refused command gave the place: %q", out)
+	}
+
+	if out, e, code := cageTask(t, dir, "", "extra", a, "--model", "fable"); code != 0 || !strings.Contains(out, "in the extra place") || !strings.Contains(out, "fable") {
+		t.Fatalf("extra --model: %d %q %q", code, out, e)
+	}
+	if out, _, _ := cageTask(t, dir, "", "list"); !strings.Contains(out, a+"\twaiting (extra: fable)\t") {
+		t.Errorf("list %q", out)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", a); !strings.Contains(out, "\nextra: ") || !strings.Contains(out, "\nmodel: fable") {
+		t.Errorf("show %q", out)
+	}
+	for _, args := range [][]string{{"show", a, "--json"}, {"list", "--json"}} {
+		if out, _, _ := cageTask(t, dir, "", args...); !strings.Contains(out, `"extra_model": "fable"`) {
+			t.Errorf("%q %q", args, out)
+		}
+	}
+	if out, e, code := cageTask(t, dir, "", "extra", a); code != 0 || strings.Contains(out, "fable") {
+		t.Errorf("again without --model: %d %q %q", code, out, e)
+	}
+	if out, _, _ := cageTask(t, dir, "", "show", a, "--json"); !strings.Contains(out, `"extra": true`) || strings.Contains(out, "extra_model") {
+		t.Errorf("show --json after a command without --model: %q", out)
+	}
+}
+
 // cage task note leaves a note for the developer of a started task, shows
 // it until it is given, and takes it back.
 func TestTaskNote(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 
 func (r *rig) extra(t *testing.T, name string) {
 	t.Helper()
-	if err := r.store.GiveExtra(ctx, name); err != nil {
+	if err := r.store.GiveExtra(ctx, name, ""); err != nil {
 		t.Fatal(err)
 	}
 }

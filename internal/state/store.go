@@ -151,6 +151,9 @@ type Task struct {
 	// Extra is set on the task that holds the extra place (GiveExtra): its
 	// developer runs beyond the number the setting allows.
 	Extra bool `json:"extra,omitempty"`
+	// ExtraModel is the model its developer runs on while the task holds the
+	// extra place; "" is the setting's.
+	ExtraModel string `json:"extra_model,omitempty"`
 	// Note is what the operator left for the developer, and no wake has
 	// given it yet (SetNote).
 	Note string `json:"note,omitempty"`
@@ -1572,12 +1575,14 @@ func (s *Store) withDeps(ctx context.Context, ts []Task) error {
 		}
 	}
 	rows.Close()
-	extra, err := extraOf(ctx, s.db)
+	extra, model, err := extraOf(ctx, s.db)
 	if err != nil {
 		return err
 	}
 	for i := range ts {
-		ts[i].Extra = extra != "" && ts[i].Name == extra
+		if extra != "" && ts[i].Name == extra {
+			ts[i].Extra, ts[i].ExtraModel = true, model
+		}
 	}
 	notes, err := notesOf(ctx, s.db)
 	if err != nil {

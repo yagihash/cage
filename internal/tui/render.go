@@ -334,7 +334,12 @@ func detailLines(s Snapshot, sel string, w, h int) []string {
 		faint.Render(fit(fmt.Sprintf("%s   %s   updated %s", source.Clean(t.Name), source.Clean(string(t.State)), clock(t.UpdatedAt)), w)),
 	}
 	if t.Extra {
-		lines = append(lines, faint.Render(fit("In the extra place: runs beyond developer.parallel", w)))
+		text := "In the extra place: runs beyond developer.parallel"
+		if t.ExtraModel != "" {
+			// First, so that a narrow screen does not cut it.
+			text = "In the extra place, on " + source.Clean(t.ExtraModel) + ": runs beyond developer.parallel"
+		}
+		lines = append(lines, faint.Render(fit(text, w)))
 	}
 	if waitsForCI(t) {
 		lines = append(lines, review.Render(fit("The developer ended to wait for CI at "+clock(t.CISince), w)))

@@ -603,6 +603,18 @@ func TestRenderSaysATaskWaitsForCI(t *testing.T) {
 	}
 }
 
+// The task in the extra place says so, and the model it was given with it.
+func TestRenderSaysTheExtraPlaceAndItsModel(t *testing.T) {
+	s := snapshot()
+	s.Selected = "00001-fond-firefly"
+	for model, want := range map[string]string{"": "In the extra place: runs", "fable": "In the extra place, on fable: runs"} {
+		s.Tasks[1].Extra, s.Tasks[1].ExtraModel = true, model
+		if out := ansi.Strip(Render(s, "00001-fond-firefly", "", 120, 20)); !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+}
+
 // A task that ended keeps its heads, but no longer waits for CI.
 func TestRenderSaysNothingOfCIOnceATaskEnded(t *testing.T) {
 	s := snapshot()

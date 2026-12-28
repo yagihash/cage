@@ -508,6 +508,13 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Read now, not taken from the dispatcher's task, which was read before
+	// the round's reads of GitHub: the operator may have changed the model, or
+	// taken the place back, since.
+	t, err := a.Store.Get(context.Background(), name)
+	if err != nil {
+		return "", fmt.Errorf("read the model of the developer's run: %w", err)
+	}
 	exe, err := (Env{Cage: a.Cage}).self()
 	if err != nil {
 		return "", err
@@ -540,8 +547,17 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 		defer lines.Close()
 		stderr = io.MultiWriter(bestEffort{errFile}, bestEffort{lines})
 	}
-	args := append([]string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name, "--pausable",
-		"--", "--append-system-prompt", string(prompt), "--output-format", "stream-json", "--verbose", "--json-schema", endSchema}, claudeArgs...)
+	args := []string{"agent", "run", "--config", a.AgentYAML, "--role", developerRole, "--task", name, "--pausable"}
+	if t.ExtraModel != "" {
+		args = append(args, "--model", t.ExtraModel)
+		a.Log.Info("the developer runs on the model given with the extra place", "task", name, "model", t.ExtraModel)
+	} else if a.Agent.Model == "" && len(claudeArgs) > 0 && claudeArgs[0] == "--resume" {
+		// A session resumed with no --model stays on the model it ran on last,
+		// which may be one the task had with the extra place. "default" is
+		// claude's own default, which is what no model in cage.yaml means.
+		args = append(args, "--model", "default")
+	}
+	args = append(append(args, "--", "--append-system-prompt", string(prompt), "--output-format", "stream-json", "--verbose", "--json-schema", endSchema), claudeArgs...)
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
 	// A group of its own: the terminal's Ctrl-C does not reach it; cage
