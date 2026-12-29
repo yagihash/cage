@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.22.4](https://github.com/yagihash/cage/compare/v0.22.3...v0.22.4) - 2026-12-29
+
+### Bug Fixes
+- fix: ask gh for its token again when GitHub refuses it by @yagihash in https://github.com/yagihash/cage/pull/456
+
 ## [v0.22.3](https://github.com/yagihash/cage/compare/v0.22.2...v0.22.3) - 2026-12-28
 
 ### Features
