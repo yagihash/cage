@@ -7,14 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/yagihash/cage/internal/agent"
 	"github.com/yagihash/cage/internal/dispatch"
 	"github.com/yagihash/cage/internal/events"
-	"github.com/yagihash/cage/internal/gate"
 	"github.com/yagihash/cage/internal/github"
 	"github.com/yagihash/cage/internal/notice"
 	"github.com/yagihash/cage/internal/state"
@@ -76,10 +73,8 @@ func runDispatch(ctx context.Context, env Env, args []string) error {
 	stderr := &lockedWriter{w: env.Stderr}
 	log := newLogger(stderr).With("component", "dispatch")
 	busy := func(name string) (bool, error) { return developerRuns(ac, name) }
-	gh := github.New(&gate.GitHub{
-		Base: "https://api.github.com", Token: ghLoginToken(env), HTTPClient: env.httpClient(),
-		CIApp: cfg.CI.App, CICheck: cfg.CI.Check, Log: log,
-	})
+	gh := github.New(loginGitHub(env))
+	gh.CIApp, gh.CICheck, gh.Log = cfg.CI.App, cfg.CI.Check, log
 	// The CI's settings are fixed at start (dispatch.Config's fixed).
 	gh.CIWorkflow = cfg.CIWorkflowPath()
 	var actor dispatch.Actor = dispatch.LogActor{Log: log}
@@ -169,28 +164,6 @@ func developerRuns(ac agent.Config, name string) (bool, error) {
 		return false, nil
 	}
 	return ac.TaskLocked(name)
-}
-
-// ghLoginToken reads GitHub with the user's own gh login, as the dry runs of
-// cage gate and cage review do. It asks gh when a read needs it, and keeps
-// the answer for a while.
-func ghLoginToken(env Env) func(context.Context, string) (string, error) {
-	var mu sync.Mutex
-	var tok string
-	var at time.Time
-	return func(ctx context.Context, _ string) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if tok != "" && time.Since(at) < 5*time.Minute {
-			return tok, nil
-		}
-		out, err := env.gh(ctx, "auth", "token", "--hostname", "github.com")
-		if err != nil {
-			return "", fmt.Errorf("gh auth token: %w", err)
-		}
-		tok, at = strings.TrimSpace(string(out)), time.Now()
-		return tok, nil
-	}
 }
 
 // lockedWriter makes the writes of many goroutines one at a time.

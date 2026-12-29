@@ -115,7 +115,7 @@ func runGate(ctx context.Context, env Env, args []string) error {
 					MainHead: func(ctx context.Context) (string, error) {
 						return r.GitHub.BranchHead(ctx, ac.Tasks.Repository, taskBase)
 					},
-					Checkout: stopCheckout(ac, ghLoginToken(env)),
+					Checkout: stopCheckout(ac, env),
 				}
 				r.Stops = append(r.Stops, cs)
 				// The runs end before the store closes.
@@ -171,8 +171,10 @@ func stopCheckouts(ac agent.Config) string { return filepath.Join(ac.StateDir(),
 // stopCheckout makes, for a stop command, a clone of main from the
 // project's base clone, at commit sha. It reads GitHub with the
 // user's gh login, as the planner's clone does: the commands run as the
-// user.
-func stopCheckout(ac agent.Config, tok func(context.Context, string) (string, error)) func(ctx context.Context, name, sha string) (string, func(), error) {
+// user. gh is asked for its token for each clone: git does not say that
+// GitHub refused a token kept from an earlier one, and a clone that fails
+// stops every pull request until the next round.
+func stopCheckout(ac agent.Config, env Env) func(ctx context.Context, name, sha string) (string, func(), error) {
 	return func(ctx context.Context, name, sha string) (string, func(), error) {
 		if !commitPattern.MatchString(sha) {
 			return "", nil, fmt.Errorf("%q is not a commit", sha)
@@ -188,7 +190,7 @@ func stopCheckout(ac agent.Config, tok func(context.Context, string) (string, er
 		remove := func() { agent.RemoveAll(tmp) }
 		dest := filepath.Join(tmp, "main")
 		repo := ac.Tasks.Repository
-		if err := cloneOfMain(ctx, repo, ac.Tasks.Base, dest, "", func(ctx context.Context) (string, error) { return tok(ctx, repo) }); err != nil {
+		if err := cloneOfMain(ctx, repo, ac.Tasks.Base, dest, "", func(ctx context.Context) (string, error) { return ghLoginToken(env)(ctx, repo) }); err != nil {
 			remove()
 			return "", nil, err
 		}

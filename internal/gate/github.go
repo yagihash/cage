@@ -29,6 +29,11 @@ type GitHub struct {
 	Base string
 	// Token returns the gate App's token for repo.
 	Token func(ctx context.Context, repo string) (string, error)
+	// Refused, when set, is told that GitHub answered 401 to a request that
+	// carried token, the one Token gave for repo. Token is then asked again,
+	// and the request is sent once more if it gives another token. Nil: an
+	// answer of 401 is the request's error, as any other.
+	Refused func(repo, token string)
 	// HTTPClient sends the requests; it must not go through cage's proxy.
 	HTTPClient *http.Client
 	// App is the gate App's slug: only its check runs are the gate's.
@@ -121,6 +126,26 @@ func (g *GitHub) send(ctx context.Context, repo, method, path string, body, out 
 	if err != nil {
 		return err
 	}
+	err = g.sendWith(ctx, tok, method, path, body, out, useCache)
+	var refused *StatusError
+	if g.Refused == nil || !errors.As(err, &refused) || refused.Code != http.StatusUnauthorized {
+		return err
+	}
+	g.Refused(repo, tok)
+	again, tokErr := g.Token(ctx, repo)
+	if tokErr != nil {
+		return fmt.Errorf("%w (no new token: %w)", err, tokErr)
+	}
+	if again == tok {
+		return err
+	}
+	// GitHub did nothing for a request it answered with 401, so one that
+	// writes may be sent again too.
+	return g.sendWith(ctx, again, method, path, body, out, useCache)
+}
+
+// sendWith sends a request once, with the token tok.
+func (g *GitHub) sendWith(ctx context.Context, tok, method, path string, body, out any, useCache bool) error {
 	var r io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
