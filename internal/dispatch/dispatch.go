@@ -128,6 +128,10 @@ type Dispatcher struct {
 
 	told map[string]bool // what tellOnce told of, to spare the read of the notices file
 
+	moved, movedLast map[string]bool // the tasks that moved while they were read, in this round and the last
+	readSoon         bool            // one of this round's did so for the first time in a row
+	unread           []error         // what of those this round did not return as errors
+
 	cleanFailed map[string]string // the last failure to remove a cancelled task's files, by task, logged once
 }
 
@@ -140,8 +144,9 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 		wake = d.Events.Wake()
 		defer d.Events.Close()
 	}
+	soon := false // the wait before this round was cut to movedGap
 	for {
-		err := d.Round(ctx)
+		err := d.round(ctx)
 		if d.last == nil {
 			return err // the first config could not be read: nothing to go on with
 		}
@@ -158,8 +163,14 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 			if until := time.Until(limit.Reset); until > 0 {
 				wait = until
 			}
+			soon = false
 		} else {
 			wait = d.waitFor(ctx, wait)
+			// Never twice in a row: tasks that move in turn do not keep
+			// the rounds seconds apart.
+			if soon = d.readSoon && !soon; soon {
+				wait = min(wait, movedGap)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -195,6 +206,38 @@ func wakeOf(wake <-chan struct{}, err error) <-chan struct{} {
 // follow it.
 const eventGap = 2 * time.Second
 
+// movedGap is how long Run waits before it reads a task again that moved
+// while it was read: long enough for GitHub's lists to agree on a merge and
+// the removal of its branch, and far less than the interval, as what
+// depends on the task waits for it to end.
+const movedGap = 5 * time.Second
+
+// errMoved says that a task's branches or pull requests changed between the
+// first and the last read of them, mostly by a merge. Nothing is decided on
+// such a read.
+var errMoved = errors.New("moved while they were read")
+
+// firstMove reports whether err is only that the task moved while it was
+// read, for the first round in a row. Every merge may do that: it is logged
+// as no warning, and the task is read again soon. One that moved in the last
+// round too may be something wrong (GitHub's lists do not agree): it is left
+// to the caller, to be handled as any other error.
+func (d *Dispatcher) firstMove(task string, err error) bool {
+	if !errors.Is(err, errMoved) {
+		return false
+	}
+	told := d.moved[task] // the end and the snapshot are read in one round
+	d.moved[task] = true
+	if d.movedLast[task] {
+		return false
+	}
+	d.readSoon = true
+	if !told {
+		d.Log.Info("the task moved while it was read; it is left to the next round", "task", task, "err", err)
+	}
+	return true
+}
+
 // config reads the config of this round. Of what it says, only developers
 // and interval take effect without a restart: the reviewer and the user
 // whose reviews are read are set at start.
@@ -220,9 +263,18 @@ func (d *Dispatcher) config() (Config, error) {
 	return cfg, nil
 }
 
-// Round is one round: read the config, read the tasks, count the
-// developers that run, decide whose turn each started task is, and act.
+// Round is one round alone. With no next one to leave it to, a task whose
+// snapshot moved while it was read is an error here, which Run leaves out.
 func (d *Dispatcher) Round(ctx context.Context) error {
+	err := d.round(ctx)
+	return errors.Join(append(d.unread, err)...)
+}
+
+// round is one round: read the config, read the tasks, count the
+// developers that run, decide whose turn each started task is, and act.
+func (d *Dispatcher) round(ctx context.Context) error {
+	d.movedLast, d.moved = d.moved, map[string]bool{}
+	d.readSoon, d.unread = false, nil
 	cfg, err := d.config()
 	if err != nil {
 		return err
@@ -349,7 +401,12 @@ func (d *Dispatcher) Round(ctx context.Context) error {
 			if errors.As(err, &limit) {
 				return err
 			}
-			errs = append(errs, fmt.Errorf("%s: %w", t.Name, err))
+			err = fmt.Errorf("%s: %w", t.Name, err)
+			if d.firstMove(t.Name, err) {
+				d.unread = append(d.unread, err)
+			} else {
+				errs = append(errs, err)
+			}
 		}
 		if woke && t.Name != extra {
 			procs++
@@ -762,7 +819,9 @@ func (d *Dispatcher) sync(ctx context.Context) error {
 			if errors.As(err, &limit) {
 				return err
 			}
-			d.Log.Warn("cannot read the pull requests of the task; it stays as it is", "task", t.Name, "err", err)
+			if !d.firstMove(t.Name, err) {
+				d.Log.Warn("cannot read the pull requests of the task; it stays as it is", "task", t.Name, "err", err)
+			}
 			continue
 		}
 		switch end {

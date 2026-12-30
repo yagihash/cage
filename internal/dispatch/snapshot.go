@@ -139,7 +139,7 @@ func (d *Dispatcher) snapshot(ctx context.Context, t state.Task) (TaskSnapshot, 
 		return s, err
 	}
 	if !slices.Equal(now, open) || !maps.Equal(again, s.Branches) {
-		return s, fmt.Errorf("the pull requests of %s moved while they were read", t.Name)
+		return s, fmt.Errorf("the pull requests of %s %w", t.Name, errMoved)
 	}
 	return s, nil
 }
