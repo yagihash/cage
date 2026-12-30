@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.22.5](https://github.com/yagihash/cage/compare/v0.22.4...v0.22.5) - 2026-12-30
+
+### Bug Fixes
+- fix: read a task that moved while it was read again soon, without a warning by @yagihash in https://github.com/yagihash/cage/pull/460
+### Dependencies
+- fix(deps): update module github.com/charmbracelet/x/ansi to v0.12.2 by @renovate[bot] in https://github.com/yagihash/cage/pull/458
+
 ## [v0.22.4](https://github.com/yagihash/cage/compare/v0.22.3...v0.22.4) - 2026-12-29
 
 ### Bug Fixes
