@@ -84,7 +84,7 @@ func TaskEnd(ctx context.Context, gh PullReader, store *state.Store, repo, name 
 		return EndNone, err
 	}
 	if !maps.Equal(again, branches) {
-		return EndNone, fmt.Errorf("the branches of %s moved while they were read", name)
+		return EndNone, fmt.Errorf("the branches of %s %w", name, errMoved)
 	}
 	return end, nil
 }
