@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -71,15 +70,26 @@ type AgentActor struct {
 	// from before the developer holds the lock to its end (see Running).
 	mu       sync.Mutex
 	inflight map[string]int
-	procs    map[*exec.Cmd]string // the developers running, by task
-	stopping bool                 // StopNow was called: a developer that starts is stopped
-	pausing  bool                 // the pause file was put: every developer is asked to stop
+	procs    map[*exec.Cmd]*devRun // the developers running
+	stopping bool                  // StopNow was called: a developer that starts is stopped
+	pausing  bool                  // the pause file was put: every developer is asked to stop
 	// asked are the tasks whose developers cage asked to stop, until their
 	// runs' ends are looked at (stoppedRun).
 	asked map[string]bool
 	// cutOff is until when the limit that last cut off a run holds, by task
 	// and model (limitedRun).
 	cutOff map[[2]string]time.Time
+}
+
+// devRun is a developer's run that goes on.
+type devRun struct {
+	task string
+	// stream is the path of its stream.
+	stream string
+	// termed is when cage sent it SIGTERM; zero while it has not.
+	termed time.Time
+	// tail is what stopWaiting has read of the stream; only it uses it.
+	tail devStreamTail
 }
 
 // Running reports whether the actor has a run in the background for the task.
@@ -325,6 +335,11 @@ type result struct {
 	// structured output: the pause hook stopped the run there, and claude
 	// went on in the same run (a background task's end woke it).
 	stoppedBefore bool
+	// leftBehind says that background tasks still ran at this event, or
+	// after it with no new turn, and
+	// wentOn that another turn began after it, whose end is not in the
+	// stream.
+	leftBehind, wentOn bool
 }
 
 // readResult reads the result of a run from its stream (stream-json, one
@@ -336,29 +351,23 @@ func readResult(path string) (result, bool) {
 }
 
 // readResultErr is readResult, with the error of a stream that cannot be
-// read. Only lines that name the result type are decoded: the stream is
-// mostly the developer's messages and tool output.
+// read.
 func readResultErr(path string) (result, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return result{}, false, err
 	}
 	defer f.Close()
-	var last result
-	found := false
+	var s devStream
 	br := bufio.NewReader(f)
 	for {
 		line, err := br.ReadBytes('\n')
-		var r result
-		if bytes.Contains(line, []byte(`"result"`)) && json.Unmarshal(line, &r) == nil && r.Type == "result" {
-			r.stoppedBefore = found && (last.stoppedBefore || last.Structured == nil && !last.IsError)
-			last, found = r, true
-		}
+		s.add(line)
 		if err == io.EOF {
-			return last, found, nil
+			return s.last, s.found, nil
 		}
 		if err != nil {
-			return last, found, err
+			return s.last, s.found, err
 		}
 	}
 }
@@ -419,7 +428,8 @@ func (a *AgentActor) background(name string, recorded <-chan struct{}, steps fun
 		done *end
 	)
 	report := func() {
-		if left && done != nil && done.err != nil {
+		// The end of a run cage stopped is what cage asked for.
+		if left && done != nil && done.err != nil && !errors.As(done.err, new(*stoppedError)) {
 			a.Log.Warn("the developer's run ended with an error", "task", name, "result", done.path, "err", done.err)
 		}
 	}
@@ -580,7 +590,8 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = result, stderr // stdin is /dev/null
 	// A group of its own: the terminal's Ctrl-C does not reach it; cage
-	// stops it, at the second stop signal (StopNow).
+	// stops it, at the second stop signal (StopNow), or at the first when it
+	// only waits for its background commands (stopWaiting).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// A child the developer left that holds its output does not keep cage
 	// waiting.
@@ -588,18 +599,21 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	if err = cmd.Start(); err == nil {
 		a.mu.Lock()
 		if a.procs == nil {
-			a.procs = map[*exec.Cmd]string{}
+			a.procs = map[*exec.Cmd]*devRun{}
 		}
-		a.procs[cmd] = name
+		run := &devRun{task: name, stream: resultPath}
+		a.procs[cmd] = run
 		if a.stopping {
 			// Started as StopNow stopped the others: stopped too.
-			a.ask(name)
-			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			a.term(cmd, run)
 		}
 		a.mu.Unlock()
 		err = cmd.Wait()
 		a.mu.Lock()
 		delete(a.procs, cmd)
+		if !run.termed.IsZero() && endedByTerm(err) {
+			err = &stoppedError{err}
+		}
 		a.mu.Unlock()
 	}
 	if len(claudeArgs) == 0 || claudeArgs[0] != "--resume" {
@@ -608,6 +622,23 @@ func (a *AgentActor) exec(name string, claudeArgs []string) (string, error) {
 	// The stream goes with the task; what the run used stays.
 	keepUsage(a.Log, a.Agent.StateDir(), resultPath, agentusage.Record{Role: "developer", Task: name}, err == nil)
 	return resultPath, err
+}
+
+// stoppedError is the error of a run that ended by the SIGTERM cage sent it.
+type stoppedError struct{ error }
+
+func (e *stoppedError) Unwrap() error { return e.error }
+
+// endedByTerm reports whether err is that of a cage agent run that SIGTERM
+// ended: the exit code it gives for its claude, or, before it runs one, the
+// signal itself.
+func endedByTerm(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	ws, ok := exit.Sys().(syscall.WaitStatus)
+	return exit.ExitCode() == 128+int(syscall.SIGTERM) || ok && ws.Signaled() && ws.Signal() == syscall.SIGTERM
 }
 
 // bestEffort writes to w and says it wrote all, whatever w answers.
@@ -655,8 +686,13 @@ func (a *AgentActor) ask(name string) {
 // ends with a question or a wait that only says so: it is no question for
 // the user, and nothing to wait for, and the next start goes on with the
 // session. A real wait taken so costs one early wake: the developer ends
-// with it again. A question or a wait with no stop before it is judged as
-// any other, even as cage stops: it may be a real one. So is a
+// with it again. So is a wait that the stop itself made void: background
+// tasks ran on as the developer ended with it, which went with the run (what
+// they were to tell it never came), or a new turn had begun after it, which
+// was cut. Whether the wait was for them is not known, and the same early
+// wake is the cost when it was not. Any other question or wait is judged as
+// any, even as cage stops: it may be a real one, and a question stands
+// whatever ran in the background. So is a
 // run that ended as ready or to wait for CI: its push is done. One whose
 // stream claude wrote nothing to did not run (it was stopped while it
 // prepared).
@@ -675,8 +711,16 @@ func (a *AgentActor) stoppedRun(name, path string) bool {
 	if ok && r.SessionID == "" {
 		return false
 	}
-	return !ok || r.Structured == nil ||
-		r.stoppedBefore && (r.Structured.Status == dispatch.StatusQuestion || r.Structured.Status == dispatch.StatusWait)
+	if !ok || r.Structured == nil {
+		return true
+	}
+	switch r.Structured.Status {
+	case dispatch.StatusQuestion:
+		return r.stoppedBefore
+	case dispatch.StatusWait:
+		return r.stoppedBefore || r.leftBehind || r.wentOn
+	}
+	return false
 }
 
 // limitedRun reports whether the run whose result is at path, which began at
@@ -802,9 +846,14 @@ func (a *AgentActor) Wait() {
 // do: claude runs in a group of its own.
 var stopGrace = agent.KillAfter + agent.GroupGrace + 10*time.Second
 
+// waitingPoll is how often the first stop looks for developers that only
+// wait for their background commands. A variable for tests.
+var waitingPoll = 500 * time.Millisecond
+
 // WaitOrStop is Wait at cage's stop: it pauses the developers at
 // the end of their current tool, says which
-// it waits for, and stops them when now is closed (the second stop signal).
+// it waits for, stops those that only wait for their background commands
+// (stopWaiting), as they are and as they come to it, and stops them all when now is closed (the second stop signal).
 // ctx is the dispatcher's: done when cage stops. It is called once the
 // dispatcher's rounds are over, so that a stop is recorded after the wake.
 func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
@@ -818,6 +867,7 @@ func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
 		return
 	default:
 	}
+	var look <-chan time.Time
 	if ctx.Err() != nil {
 		defer func() {
 			if err := a.unpause(); err != nil {
@@ -836,14 +886,63 @@ func (a *AgentActor) WaitOrStop(ctx context.Context, now <-chan struct{}) {
 			}
 			a.Log.Info(fmt.Sprintf("stopping: waiting for %d developer(s) %s (%s); %s", len(names), what, strings.Join(names, ", "), how))
 		}
+		a.stopWaiting()
+		tick := time.NewTicker(waitingPoll)
+		defer tick.Stop()
+		look = tick.C
 	}
-	select {
-	case <-done:
+	for {
+		select {
+		case <-done:
+			return
+		case <-look:
+			a.stopWaiting()
+			continue
+		case <-now:
+		}
+		a.StopNow()
+		<-done
 		return
-	case <-now:
 	}
-	a.StopNow()
-	<-done
+}
+
+// stopWaiting stops the developers that have ended their turn and only wait
+// for their background commands (devStream.onlyWaits): SIGTERM, and SIGKILL
+// after stopGrace, as StopNow does. The pause would hold cage until those
+// commands end. One of them may end as its run is stopped, and begin a turn:
+// that turn is cut, as at the second stop, and the session goes on at the
+// next start.
+func (a *AgentActor) stopWaiting() {
+	a.mu.Lock()
+	runs := maps.Clone(a.procs)
+	a.mu.Unlock()
+	for cmd, run := range runs {
+		// Not under the lock: a stream may be long. An error is as nothing
+		// new: the run is waited for.
+		if err := run.tail.read(run.stream); err != nil {
+			a.Log.Debug("cannot read the developer's stream", "task", run.task, "err", err)
+		}
+		waits := run.tail.onlyWaits()
+		a.mu.Lock()
+		// Only one still running: an ended one's pid may be another's now.
+		if a.procs[cmd] == run {
+			switch {
+			case run.termed.IsZero() && waits:
+				a.Log.Info("stopping the developer now: it has ended its turn, and only waits for its background commands", "task", run.task)
+				a.term(cmd, run)
+			case !run.termed.IsZero() && time.Since(run.termed) > stopGrace:
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+		}
+		a.mu.Unlock()
+	}
+}
+
+// term sends the run SIGTERM, and keeps that cage did. a.mu is held.
+func (a *AgentActor) term(cmd *exec.Cmd, run *devRun) {
+	a.ask(run.task)
+	run.termed = time.Now()
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 }
 
 // pause puts the pause file, which the developers' hook looks for, and
@@ -875,10 +974,10 @@ func (a *AgentActor) unpause() error {
 func (a *AgentActor) runningLocked() []string {
 	seen := map[string]bool{}
 	var names []string
-	for _, n := range a.procs {
-		if !seen[n] {
-			seen[n] = true
-			names = append(names, n)
+	for _, r := range a.procs {
+		if !seen[r.task] {
+			seen[r.task] = true
+			names = append(names, r.task)
 		}
 	}
 	for n := range a.inflight {
@@ -898,10 +997,11 @@ func (a *AgentActor) StopNow() {
 	a.mu.Lock()
 	a.stopping = true
 	var names []string
-	for cmd, n := range a.procs {
-		a.ask(n)
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-		names = append(names, n)
+	for cmd, run := range a.procs {
+		names = append(names, run.task)
+		if run.termed.IsZero() { // else stopWaiting has stopped it
+			a.term(cmd, run)
+		}
 	}
 	a.mu.Unlock()
 	if len(names) > 0 {
