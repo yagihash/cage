@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.23.0](https://github.com/yagihash/cage/compare/v0.22.5...v0.23.0) - 2027-01-01
+
+### Features
+- feat: keep what the user decided (cage promise) by @yagihash in https://github.com/yagihash/cage/pull/461
+- feat: tell the operator of a promise that nothing carries on by @yagihash in https://github.com/yagihash/cage/pull/464
+### Dependencies
+- chore(deps): update yagihash/actions action to v0.4.2 by @renovate[bot] in https://github.com/yagihash/cage/pull/465
+
 ## [v0.22.5](https://github.com/yagihash/cage/compare/v0.22.4...v0.22.5) - 2026-12-30
 
 ### Bug Fixes
