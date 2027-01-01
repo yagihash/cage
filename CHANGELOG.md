@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.23.1](https://github.com/yagihash/cage/compare/v0.23.0...v0.23.1) - 2027-01-01
+
+### Bug Fixes
+- fix(dispatch): stop a developer that only waits for its background by @yagihash in https://github.com/yagihash/cage/pull/466
+
 ## [v0.23.0](https://github.com/yagihash/cage/compare/v0.22.5...v0.23.0) - 2027-01-01
 
 ### Features
