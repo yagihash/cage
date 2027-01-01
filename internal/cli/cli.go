@@ -195,6 +195,7 @@ func init() {
 		"agent":      {"run Claude Code for a role in its sandbox (agent run)", runAgent},
 		"task":       {"add, list, show, cancel, move, depend, revise or retry the project's tasks", runTask},
 		"goal":       {"name the project's goals, and say which one each task is for, so that cage counts the tasks of each", runGoal},
+		"promise":    {"keep what the user decided, a policy or work put off until later, with the goals it goes to, so that no goal ends with it forgotten", runPromise},
 		"pr":         {"review a cage task's pull request in the user's place, where cage.yaml lets the operator (pr approve, pr request-changes)", runPR},
 		"key":        {"create or show the machine's Secure Enclave key for ID tokens", runKey},
 		"token":      {"issue an ID token (token id), or check that ghmint mints a GitHub App token for it (token mint)", runToken},

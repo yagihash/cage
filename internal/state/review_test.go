@@ -128,7 +128,7 @@ func TestReviewTasksMoveToTheQueue(t *testing.T) {
 	stmts := []string{
 		// Back to form 15: the ready head was the task's.
 		// Back to form 16: no stop of a run was kept.
-		"DROP TABLE goal_decisions", "DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
+		"DROP TABLE promise_goals", "DROP TABLE promise_tasks", "DROP TABLE promises", "DROP TABLE goal_decisions", "DROP TABLE goals", "DROP TABLE task_goals", "DROP TABLE gate_passes",
 		"ALTER TABLE gate_pulls DROP COLUMN base_moved",
 		"ALTER TABLE gate_pulls DROP COLUMN base",
 		"ALTER TABLE tasks DROP COLUMN ci_since",

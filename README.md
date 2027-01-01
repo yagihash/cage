@@ -70,6 +70,7 @@ cage task add "Write the README" --body task.md   # queue a task; see --help for
 cage up                                            # runs in the foreground, showing the screen on a terminal; Ctrl-C stops it
 cage goal add G1                                   # optional: name a goal, so that cage counts the tasks of each
 cage goal show G1                                  # how its tasks stand, and what the operator decided when they were many
+cage promise add TEXT --kind later --goal G2       # keeps what you decided (a policy, or work put off), so that no goal ends with it forgotten; list, show, move, link and close
 cage watch                                         # in another terminal: the tasks, what the developers do, and the parts; q quits
 cage notices --follow                              # prints each design question, stuck review, planner stop, ask of the planner or "goals reached", and PR that waits for your review, as cage raises it
 cage remind add TEXT --when-ended TASK             # has cage tell TEXT, once, in cage notices when the task has ended; --at TIME (a date, a time, 3h, 2d) at a time; list and drop

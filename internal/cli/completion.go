@@ -33,6 +33,7 @@ var subcommands = map[string][]string{
 	"review":  {"follow-ups", "retry", "list"},
 	"pr":      {"approve", "request-changes"},
 	"remind":  {"add", "list", "drop"},
+	"promise": {"add", "list", "show", "move", "link", "unlink", "close"},
 
 	"completion": {"bash", "zsh", "fish"},
 }
@@ -45,6 +46,7 @@ var (
 	flagWords = map[string][]string{
 		"--role":  {"dev", "review", "plan"},
 		"--state": {"open", "closed", "all"},
+		"--kind":  {"policy", "later"},
 	}
 	taskNameFlags = map[string]func(state.State) bool{
 		"--before": notEnded, "--after": notEnded, "--on": notEnded, "--depends-on": notEnded,
@@ -218,6 +220,8 @@ func valuesOf(ctx context.Context, env Env, prev []string) (words []string, file
 			names = append(names, agent.TaskNew)
 		}
 		return names, false
+	case at.flag == "" && at.args > 0 && (cmd == "promise link" || cmd == "promise unlink"):
+		return taskNames(ctx, env, at.config, anyState), false
 	case at.flag != "" || !takesName:
 		return nil, true
 	case at.args > 0: // the name is there
