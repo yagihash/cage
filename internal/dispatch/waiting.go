@@ -16,7 +16,8 @@ const (
 	// wait for a free developer before the operator is told.
 	LongQueue = 2 * time.Hour
 	// LostGrace is how long a task may wait on a cancelled one: whoever
-	// cancels a task takes the others off it next.
+	// cancels a task takes the others off it next. A promise has as long to
+	// be given a goal or a task (checkPromises).
 	LostGrace = 30 * time.Minute
 )
 

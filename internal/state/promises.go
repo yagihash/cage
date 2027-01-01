@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Promise is something the user decided that outlives the goal it was said
@@ -34,6 +35,48 @@ type Promise struct {
 	Tasks []PromiseTask `json:"tasks"`
 	// Closed is how it ended; nil while it is open.
 	Closed *PromiseEnd `json:"closed,omitempty"`
+	// ChangedAt is when its goals or its links were last changed by hand.
+	ChangedAt time.Time `json:"-"`
+	// Told is what the operator was told of it, and still holds.
+	Told PromiseTold `json:"-"`
+}
+
+// PromiseTold is what the operator was told of a promise that nothing
+// carries on. What no longer holds is taken out, so that it is told again
+// when it comes back.
+type PromiseTold struct {
+	// NoGoal is that no goal takes it.
+	NoGoal bool
+	// Tasks are the tasks that ended without a merge, with none of the
+	// promise's left to do.
+	Tasks []string
+	// At is when it was last told of either; it stays when they are taken
+	// out, as the notices are told apart by it.
+	At time.Time
+}
+
+// Head is the start of the promise's text, for a line of a list or of a
+// notice: its first line, cut short, with no control character.
+func (p Promise) Head() string {
+	const most = 80
+	head, _, more := strings.Cut(p.Text, "\n")
+	r := []rune(strings.TrimSpace(head))
+	if len(r) > most {
+		r, more = r[:most], true
+	}
+	head = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t':
+			return ' '
+		case unicode.IsPrint(r):
+			return r
+		}
+		return '?'
+	}, string(r))
+	if more {
+		head += "..."
+	}
+	return head
 }
 
 // PromiseKind is what sort of thing was decided.
@@ -74,6 +117,8 @@ type PromiseTask struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	State State  `json:"state"`
+	// UpdatedAt is the task's own: of one that ended, when it did.
+	UpdatedAt time.Time `json:"-"`
 }
 
 // PromiseEnd is how a promise ended.
@@ -125,6 +170,14 @@ var promiseTables = []string{
 		task    TEXT NOT NULL REFERENCES tasks(name),
 		PRIMARY KEY (promise, task)
 	)`,
+}
+
+// promiseToldColumns are form 25's.
+var promiseToldColumns = []string{
+	"ALTER TABLE promises ADD COLUMN changed_at TEXT NOT NULL DEFAULT ''", // '': not since it was made
+	"ALTER TABLE promises ADD COLUMN told_no_goal INTEGER NOT NULL DEFAULT 0",
+	"ALTER TABLE promises ADD COLUMN told_tasks TEXT NOT NULL DEFAULT ''", // names, with a space between
+	"ALTER TABLE promises ADD COLUMN told_at TEXT NOT NULL DEFAULT ''",
 }
 
 // promiseText checks a text a promise keeps, and trims it; the error calls
@@ -282,10 +335,19 @@ func (s *Store) changePromise(ctx context.Context, number int64, f func(tx *sql.
 		if err := f(tx, p); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, "UPDATE promises SET changed_at = ? WHERE number = ?", stamp(time.Now()), number); err != nil {
+			return err
+		}
 		p, err = getPromise(ctx, tx, number)
 		return err
 	})
 	return p, err
+}
+
+// PromiseTold keeps what the operator was told of the promise.
+func (s *Store) PromiseTold(ctx context.Context, number int64, t PromiseTold) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE promises SET told_no_goal = ?, told_tasks = ?, told_at = ? WHERE number = ?", t.NoGoal, strings.Join(t.Tasks, " "), stampOrEmpty(t.At), number)
+	return err
 }
 
 // Promise is the promise of that number, open or closed.
@@ -332,9 +394,9 @@ func readPromises(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 	at := map[int64]int{}
 	err := eachRow(ctx, tx, func(r scanner) error {
 		p := Promise{Goals: []PromiseGoal{}, Tasks: []PromiseTask{}}
-		var made, closed string
+		var made, closed, changed, toldTasks, told string
 		var end PromiseEnd
-		err := r.Scan(&p.Number, &p.Kind, &p.Text, &p.DecidedOn, &made, &closed, &end.Reason, &end.User)
+		err := r.Scan(&p.Number, &p.Kind, &p.Text, &p.DecidedOn, &made, &closed, &end.Reason, &end.User, &changed, &p.Told.NoGoal, &toldTasks, &told)
 		if err != nil {
 			return err
 		}
@@ -347,10 +409,22 @@ func readPromises(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 			}
 			p.Closed = &end
 		}
+		p.ChangedAt = p.CreatedAt
+		if changed != "" {
+			if p.ChangedAt, err = time.Parse(time.RFC3339, changed); err != nil {
+				return fmt.Errorf("promise %d: %w", p.Number, err)
+			}
+		}
+		p.Told.Tasks = strings.Fields(toldTasks)
+		if told != "" {
+			if p.Told.At, err = time.Parse(time.RFC3339, told); err != nil {
+				return fmt.Errorf("promise %d: %w", p.Number, err)
+			}
+		}
 		at[p.Number] = len(ps)
 		ps = append(ps, p)
 		return nil
-	}, "SELECT number, kind, text, decided_on, created_at, closed_at, close_reason, close_user FROM promises WHERE "+where+" ORDER BY number", args...)
+	}, "SELECT number, kind, text, decided_on, created_at, closed_at, close_reason, close_user, changed_at, told_no_goal, told_tasks, told_at FROM promises WHERE "+where+" ORDER BY number", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -385,13 +459,18 @@ func readPromises(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 	err = eachRow(ctx, tx, func(r scanner) error {
 		var n int64
 		var t PromiseTask
-		if err := r.Scan(&n, &t.Name, &t.Title, &t.State); err != nil {
+		var updated string
+		err := r.Scan(&n, &t.Name, &t.Title, &t.State, &updated)
+		if err != nil {
 			return err
+		}
+		if t.UpdatedAt, err = time.Parse(time.RFC3339, updated); err != nil {
+			return fmt.Errorf("promise %d: task %s: %w", n, t.Name, err)
 		}
 		p := &ps[at[n]]
 		p.Tasks = append(p.Tasks, t)
 		return nil
-	}, "SELECT promise, name, title, state FROM promise_tasks JOIN tasks ON name = task"+picked+" ORDER BY promise, tasks.number", args...)
+	}, "SELECT promise, name, title, state, updated_at FROM promise_tasks JOIN tasks ON name = task"+picked+" ORDER BY promise, tasks.number", args...)
 	return ps, err
 }
 

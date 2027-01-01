@@ -464,6 +464,9 @@ func (d *Dispatcher) round(ctx context.Context) error {
 	} else if err := d.checkGoals(ctx, cfg.GoalTasks, tasks); err != nil {
 		errs = append(errs, fmt.Errorf("goals: %w", err))
 	}
+	if err := d.checkPromises(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("promises: %w", err))
+	}
 	return errors.Join(errs...)
 }
 
