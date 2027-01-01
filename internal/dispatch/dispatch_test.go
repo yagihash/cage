@@ -663,7 +663,7 @@ func TestAStoppedRunIsGoneOnWith(t *testing.T) {
 	if got, _ := r.store.Wakes(ctx, name); got != (state.WakeCount{N: MaxWakes, Head: ci.head}) {
 		t.Errorf("wakes = %v", got)
 	}
-	if msg := r.actor.wakes[MaxWakes].Message; !strings.Contains(msg, "your last run was cut off") {
+	if msg := r.actor.wakes[MaxWakes].Message; !strings.Contains(msg, "your last run was cut off") || !strings.Contains(msg, "a command it had in the background ended with it") {
 		t.Errorf("the wake does not say the run was stopped:\n%s", msg)
 	}
 	ci.head = "new"

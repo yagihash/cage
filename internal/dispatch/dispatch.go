@@ -627,7 +627,7 @@ func (d *Dispatcher) one(ctx context.Context, t state.Task, free bool) (bool, er
 	switch {
 	case (w.Stopped || !counted) && w.N <= MaxWakes:
 		if w.Stopped {
-			why += "; your last run was cut off before it ended (cage stopped it, or its model's usage limit was used up), so check where that run left the work and go on"
+			why += "; your last run was cut off before it ended (cage stopped it, or its model's usage limit was used up), so check where that run left the work and go on; a command it had in the background ended with it, so run that again if you still need it"
 		}
 	case w.Stopped || !counted:
 		return false, d.escalate(ctx, t, fmt.Sprintf("cage stopped waking the developer: it was woken %d times (a wake in which it did not start counts too: see the log), and it is still its turn (%s)", w.N, why))
