@@ -800,6 +800,7 @@ func TestReadingTheTasksWritesNothing(t *testing.T) {
 	reads := [][]string{
 		{"task", "list"}, {"task", "list", "--json"}, {"task", "show", "00001-x-y"},
 		{"review", "list"}, {"review", "list", "--json"},
+		{"promise", "list"}, {"promise", "list", "--json"}, {"promise", "show", "1"},
 		{completeCommand, "task", "show", ""}, {completeCommand, "review", "retry", ""},
 	}
 	run := func(args []string) (string, string, int) {
@@ -811,7 +812,7 @@ func TestReadingTheTasksWritesNothing(t *testing.T) {
 		out, e, code := run(args)
 		switch {
 		case args[1] == "show":
-			if code == 0 || !strings.Contains(e, "no such task") {
+			if code == 0 || !strings.Contains(e, "no such "+args[0]) {
 				t.Errorf("%q with no store: %d %q", args, code, e)
 			}
 		case args[0] == completeCommand:

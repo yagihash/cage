@@ -208,19 +208,48 @@ func (s *Store) Decisions(ctx context.Context) ([]Decision, error) {
 	return out, rows.Err()
 }
 
+// checkGoalName checks the form of a goal's name.
+func checkGoalName(name string) error {
+	if !goalName.MatchString(name) || name == GoalNone {
+		return fmt.Errorf("%q cannot be a goal's name: letters, digits, '.', '_' and '-', 64 at most, and not %q", name, GoalNone)
+	}
+	return nil
+}
+
 // AddGoal makes the goal, or opens one that ended again, whose plan was of
 // what is over, and of which nothing is told yet (when it last was stays, as the notices are told apart by it).
 func (s *Store) AddGoal(ctx context.Context, name string) error {
-	if !goalName.MatchString(name) || name == GoalNone {
-		return fmt.Errorf("%q cannot be a goal's name: letters, digits, '.', '_' and '-', 64 at most, and not %q", name, GoalNone)
+	if err := checkGoalName(name); err != nil {
+		return err
 	}
 	_, err := s.db.ExecContext(ctx, "INSERT INTO goals (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET ended_at = '', planned = 0, planned_at = '', told_open = 0, told_over = 0, reopened_at = excluded.created_at WHERE ended_at <> ''", name, stamp(time.Now()))
 	return err
 }
 
 // EndGoal ends the goal: it takes no more tasks. Its tasks stay as they are.
+// While an open promise goes to it, it is not ended (GoalHeldError), also when
+// the promise goes to another goal too: what the user decided would be left
+// with a goal nobody works on. The check is in the transaction of the write,
+// so that no promise is given the goal in between.
 func (s *Store) EndGoal(ctx context.Context, name string) error {
-	return s.setGoal(ctx, name, "UPDATE goals SET ended_at = ? WHERE name = ?", stamp(time.Now()), name)
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM goals WHERE name = ?", name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%s: %w", name, ErrNoGoal)
+		}
+		ps, err := readPromises(ctx, tx, "closed_at = '' AND number IN (SELECT promise FROM promise_goals WHERE goal = ?)", name)
+		if err != nil {
+			return err
+		}
+		if len(ps) > 0 {
+			return &GoalHeldError{Goal: name, Promises: ps}
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE goals SET ended_at = ? WHERE name = ?", stamp(time.Now()), name)
+		return err
+	})
 }
 
 // PlanGoal writes how many tasks the goal was planned with.

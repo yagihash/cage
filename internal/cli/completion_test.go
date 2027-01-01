@@ -65,6 +65,7 @@ func TestComplete(t *testing.T) {
 		{[]string{"task", "add", "--b"}, "--before\n--body"},
 		{[]string{"project", "check", "--j"}, "--json"},
 		{[]string{"review", "follow-ups", "--state", "c"}, "closed"},
+		{[]string{"promise", "add", "--kind", ""}, "later\npolicy"},
 		// A file name: the shell completes it.
 		{[]string{"task", "add", "--body", ""}, ""},
 		{[]string{"nosuch", "--"}, ""},
@@ -165,6 +166,7 @@ func TestCompleteTaskStates(t *testing.T) {
 		{[]string{"task", "depend", open, "--remove", ""}, both},
 		{[]string{"task", "retry", ""}, ""}, // none is in review_stuck
 		{[]string{"remind", "add", "x", "--when-ended", ""}, open},
+		{[]string{"promise", "link", "1", ""}, both},
 		{[]string{"task", "note", ""}, ""}, // none has started
 		{[]string{"agent", "clean", "--task", ""}, both},
 		{[]string{"agent", "run", "--task", ""}, both + "\nnew"},

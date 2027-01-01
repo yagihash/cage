@@ -14,7 +14,7 @@ import (
 	"github.com/yagihash/cage/internal/state"
 )
 
-const goalUsage = "usage: cage goal add NAME (or open an ended one again) | cage goal list [--json] | cage goal show NAME (its tasks by origin, the longest line to its end, and what was decided about it) | cage goal planned NAME [--count N] (how many tasks the goal was planned with: N, or as many as it has now, the merged ones too and the cancelled not) | cage goal assign NAME|none TASK... [--from ORIGIN[:REF]] (tasks that are there already) | cage goal decide NAME split|postpone|continue --reason TEXT (what you do about a goal with many tasks: split the goal, put some of its tasks off, or go on) | cage goal end NAME   (each takes --config agent.yaml; in a project directory, the project's goals without it)"
+const goalUsage = "usage: cage goal add NAME (or open an ended one again) | cage goal list [--json] | cage goal show NAME (its tasks by origin, the longest line to its end, and what was decided about it) | cage goal planned NAME [--count N] (how many tasks the goal was planned with: N, or as many as it has now, the merged ones too and the cancelled not) | cage goal assign NAME|none TASK... [--from ORIGIN[:REF]] (tasks that are there already) | cage goal decide NAME split|postpone|continue --reason TEXT (what you do about a goal with many tasks: split the goal, put some of its tasks off, or go on) | cage goal end NAME (not while an open promise goes to it: see cage promise)   (each takes --config agent.yaml; in a project directory, the project's goals without it)"
 
 // goalCount is a goal, and how many of its tasks have not ended.
 type goalCount struct {
@@ -96,6 +96,9 @@ func runGoal(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "%s\topen: every new task now needs --goal and --from\n", pos[0])
 	case "end":
 		if err := s.EndGoal(ctx, pos[0]); err != nil {
+			if held := (*state.GoalHeldError)(nil); errors.As(err, &held) {
+				return heldGoal(held)
+			}
 			return err
 		}
 		fmt.Fprintf(env.Stdout, "%s\tended\n", pos[0])
