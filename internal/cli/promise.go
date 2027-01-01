@@ -191,7 +191,7 @@ func printPromise(w io.Writer, p state.Promise) {
 	if p.Closed != nil {
 		closed = "\tclosed " + p.Closed.At.Local().Format(time.DateOnly)
 	}
-	fmt.Fprintf(w, "%d\t%s\t%s\t%s%s\t%s\n", p.Number, p.Kind, p.DecidedOn, to, closed, promiseHead(p))
+	fmt.Fprintf(w, "%d\t%s\t%s\t%s%s\t%s\n", p.Number, p.Kind, p.DecidedOn, to, closed, p.Head())
 }
 
 // goalState says how a goal of a promise stands. One not made has the day
@@ -201,21 +201,6 @@ func goalState(g state.PromiseGoal) string {
 		return "not made, given on " + g.At.Local().Format(time.DateOnly)
 	}
 	return string(g.State)
-}
-
-// promiseHead is the start of the promise's text: its first line, cut short.
-func promiseHead(p state.Promise) string {
-	const most = 80
-	head, _, more := strings.Cut(p.Text, "\n")
-	r := []rune(strings.TrimSpace(head))
-	if len(r) > most {
-		r, more = r[:most], true
-	}
-	head = strings.ReplaceAll(printable(string(r)), "\t", " ")
-	if more {
-		head += "..."
-	}
-	return head
 }
 
 // showPromise writes all there is of the promise.

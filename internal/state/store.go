@@ -465,7 +465,7 @@ func syncFile(path string) error {
 // syncDir flushes the directory's entries to the disk.
 func syncDir(dir string) error { return syncFile(dir) }
 
-const schemaVersion = 24
+const schemaVersion = 25
 
 // CageVersion is the version of this cage, which a store keeps when this
 // cage upgrades its form: a cage too old
@@ -973,6 +973,15 @@ func (s *Store) migrate(ctx context.Context, claimsDir string) error {
 			// Form 24 keeps the promises: what the user decided, and which
 			// goals and tasks it goes with (see Promise).
 			for _, q := range promiseTables {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+		}
+		if v < 25 {
+			// Form 25 keeps what the operator was told of each promise
+			// (see PromiseTold), and when its goals or links last changed.
+			for _, q := range promiseToldColumns {
 				if _, err := tx.ExecContext(ctx, q); err != nil {
 					return err
 				}

@@ -2,7 +2,8 @@
 // has to be told: a design question, a review that gave up, a planner that
 // says the goals are reached, is stopped or asks for something (cage dispatch), a pull request
 // that waits for the user's review (cage gate and cage review), a reminder
-// the operator set (cage remind). The operator reads
+// the operator set (cage remind), a promise that nothing carries on (cage
+// promise). The operator reads
 // it with cage notices, and with --next or --follow gets each new one at once, where
 // the log is only read at a fixed interval.
 //
@@ -66,6 +67,9 @@ const (
 	// GoalTasks is a goal with many tasks, or far more than planned. The
 	// notice's task is the goal's name.
 	GoalTasks Kind = "goal_tasks"
+	// PromiseAdrift is an open promise (cage promise) that nothing carries
+	// on: no goal takes it, or its tasks all ended and not all merged.
+	PromiseAdrift Kind = "promise_adrift"
 	// ReleaseMerged is tagpr's release pull request that merged.
 	ReleaseMerged Kind = "release_merged"
 )

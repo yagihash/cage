@@ -17,6 +17,15 @@ func goalsOf(p Promise) []string {
 	return out
 }
 
+// tasksOf are the tasks of the promise, as "name title state".
+func tasksOf(p Promise) []string {
+	out := []string{}
+	for _, t := range p.Tasks {
+		out = append(out, t.Name+" "+t.Title+" "+string(t.State))
+	}
+	return out
+}
+
 func TestAddPromise(t *testing.T) {
 	s, _, _ := open(t)
 	for _, g := range []string{"G1", "G2"} {
@@ -136,7 +145,7 @@ func TestPromiseTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.Promise(ctx, p.Number)
-	if err != nil || got.Closed != nil || !slices.Equal(got.Tasks, []PromiseTask{{a.Name, "a", Cancelled}, {b.Name, "b", Cancelled}}) {
+	if err != nil || got.Closed != nil || !slices.Equal(tasksOf(got), []string{a.Name + " a cancelled", b.Name + " b cancelled"}) {
 		t.Errorf("after the cancel: %+v, %v", got, err)
 	}
 	if got, err := s.UnlinkPromise(ctx, p.Number, a.Name); err != nil || len(got.Tasks) != 1 {
@@ -268,5 +277,41 @@ func TestUpgradeFromForm23MakesThePromises(t *testing.T) {
 	defer r.Close()
 	if ps, err := r.Promises(ctx, false); err != nil || len(ps) != 1 || len(ps[0].Tasks) != 1 {
 		t.Errorf("read only: %+v, %v", ps, err)
+	}
+}
+
+// A store of form 24 keeps its promises, of which nothing was told and which
+// nobody changed since they were made.
+func TestUpgradeFromForm24KeepsThePromises(t *testing.T) {
+	s, st, claims := open(t)
+	p, err := s.AddPromise(ctx, PromiseLater, "x", "", []string{"G1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"changed_at", "told_no_goal", "told_tasks", "told_at"} {
+		if _, err := s.db.Exec("ALTER TABLE promises DROP COLUMN " + c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec("PRAGMA user_version = 24"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(st, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, err := s.Promise(ctx, p.Number)
+	if err != nil || got.Text != "x" || len(got.Goals) != 1 || !got.ChangedAt.Equal(p.CreatedAt) || got.Told.NoGoal || len(got.Told.Tasks) != 0 || !got.Told.At.IsZero() {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	// What is told is kept, and read back as it was.
+	told := PromiseTold{NoGoal: true, Tasks: []string{"00001-a", "00002-b"}, At: time.Unix(1800000000, 0)}
+	if err := s.PromiseTold(ctx, p.Number, told); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Promise(ctx, p.Number); err != nil || !got.Told.NoGoal || !slices.Equal(got.Told.Tasks, told.Tasks) || !got.Told.At.Equal(told.At) {
+		t.Errorf("%+v, %v", got.Told, err)
 	}
 }
